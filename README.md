@@ -19,17 +19,22 @@ npm install
 node src/cli.ts show factories/default
 ```
 
-Run one step on a card, in the folder you are in, and print what the step hands off:
+Run a card through a factory, in the folder you are in:
 
 ```sh
 cd <a checkout of the card's repo, on a branch of its own>
-node <hive>/src/cli.ts step <hive>/factories/default plan "Add a --json flag"
+node <hive>/src/cli.ts run <hive>/factories/default "Add a --json flag"
 ```
 
-Each step is a Claude Code session with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent can change files in that folder and run any `git` and `gh` command.
-Any other agent can only read.
+It goes from step to step as the spec says, and prints what each one hands off.
+It can't take your answer at a gate yet, so the default factory stops once the plan is written.
+
+Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
+The main agent keeps one session for the whole card, can change files in that folder, and can run any `git` and `gh` command.
+Any other agent gets a fresh session each time and can only read.
 Sessions load the factory and the repo's own settings, and none of yours.
+
+A run also stops when a step fails, or when one step has run five times.
 
 It needs Node 24 or newer, and there is nothing to build.
 `src/` holds the engine and `factories/` holds the specs, so nothing in `src/` is about any one factory.
