@@ -9,7 +9,16 @@ It has two parts:
 - **The engine** reads a spec and runs it, one card at a time.
   It knows nothing about any one spec, so it can run others later.
 
-The engine is not built yet.
+The engine is being built in small pieces.
+So far it reads a factory, checks it and prints its steps:
+
+```sh
+npm install
+node src/cli.ts show factories/default
+```
+
+It needs Node 24 or newer, and there is nothing to build.
+`src/` holds the engine and `factories/` holds the specs, so nothing in `src/` is about any one factory.
 
 ## The default factory
 
