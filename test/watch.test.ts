@@ -102,6 +102,41 @@ test("a conflict and a failed check each send the card back once for each commit
   assert.deepEqual(readRun(folder)!.handoffs.map(({ note }) => note?.commit), ["c1", "c1", "c2", undefined]);
 });
 
+/** Each row is what a card is sent back for, and what GitHub says after each time: that it is put right, or not yet. */
+const ROUNDS: [what: string, problem: object, after: object, stops: boolean][] = [
+  ["a conflict that is settled each time", CONFLICT, { statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }, false],
+  ["a check that passes each time", FAILED, {}, false],
+  ["a conflict that is never settled", CONFLICT, CONFLICT, true],
+  ["a check that only runs again each time", FAILED, { statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }, true],
+];
+
+for (const [what, problem, after, stops] of ROUNDS) {
+  test(`${what} ${stops ? "stops at the limit" : "is put right however often it comes back"}`, async (t) => {
+    const { gh, calls, watch } = watched(t, [opened]);
+    let status;
+    for (let commit = 1; commit <= MOST_TIMES + 2; commit++) {
+      gh.set({ [BRANCH]: ghPull({ ...problem, headRefOid: `c${commit}` }) });
+      [status] = await pass(watch);
+      await idle(watch);
+      // After the agent's push, the pull request has a newer commit.
+      if (after !== problem) gh.set({ [BRANCH]: ghPull({ ...after, headRefOid: `c${commit + 1}` }) });
+      if (after !== problem) await pass(watch);
+    }
+    assert.equal(calls().length, stops ? MOST_TIMES - 1 : MOST_TIMES + 2);
+    assert.match(status!.text, stops ? /pr has run 5 times without putting it right$/ : /^pr is running/);
+  });
+}
+
+test("a conflict that went away by itself and came back on the same commit sends the card back again", async (t) => {
+  const { gh, calls, watch } = watched(t, [opened]);
+  for (const change of [CONFLICT, {}, CONFLICT]) {
+    gh.set({ [BRANCH]: ghPull(change) });
+    await pass(watch);
+    await idle(watch);
+  }
+  assert.equal(calls().length, 2);
+});
+
 test("a session that gives no answer waits for the human, and a watch started since tries once more", async (t) => {
   const { checkout, gh, calls, watch } = watched(t, [opened], [""], 1);
   gh.set({ [BRANCH]: ghPull(CONFLICT) });

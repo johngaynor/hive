@@ -95,11 +95,14 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
 
     if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
     if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}`);
+    settle(card, run, pull);
     const note = problemOf(pull);
     if (note !== null) {
-      const before = run.handoffs.some((handoff) => handoff.note?.problem === note.problem && handoff.note.commit === note.commit);
+      const before = run.handoffs.some(
+        (handoff, i) => handoff.note?.problem === note.problem && handoff.note.commit === note.commit && !run.handoffs[i + 1]?.settled,
+      );
       if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
-      if (ranTooOften(run, last.step)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${last.step} has run ${MOST_TIMES} times with no answer from you in between`);
+      if (ranTooOften(run, last.step)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${last.step} has run ${MOST_TIMES} times without putting it right`);
       return inHand(sendBack(watch, card, run, note));
     }
     if (pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return inHand(`waits for checks to start on ${pull.url}`);
@@ -112,6 +115,29 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
   }
 }
 
+const FAILED_CHECK = "has a failed check";
+
+/**
+ * Marks the last step as settled once GitHub says that what the card was sent
+ * back for is put right. A pull request that stays open for long may conflict
+ * any number of times, and only a step that gets nowhere should stop.
+ */
+function settle(card: Worktree, run: Run, { conflicts, checks }: Pull): void {
+  const sentFor = run.handoffs.at(-2)?.note;
+  const last = run.handoffs.at(-1)!;
+  const putRight = sentFor?.problem === FAILED_CHECK ? checks === "passed" : !conflicts;
+  if (sentFor === undefined || last.settled || !putRight) return;
+  const free = lockRun(card.folder);
+  if (free === null) return;
+  try {
+    if (!isDeepStrictEqual(readRun(card.folder), run)) return; // Another hive ran it meanwhile.
+    last.settled = true;
+    saveRun(run);
+  } finally {
+    free();
+  }
+}
+
 /** What is wrong with an open pull request that its card's agent may put right. A conflict comes first, since GitHub runs no new checks until it is settled. */
 function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note | null {
   const at = `its newest commit, ${commit}`;
@@ -119,7 +145,7 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
     return { problem: `conflicts with ${base}`, commit, text: `The pull request ${url} conflicts with ${base}, at ${at}.` };
   }
   if (checks === "failed") {
-    return { problem: "has a failed check", commit, text: `A check failed on the pull request ${url}, at ${at}: ${failed.join(", ")}.` };
+    return { problem: FAILED_CHECK, commit, text: `A check failed on the pull request ${url}, at ${at}: ${failed.join(", ")}.` };
   }
   return null;
 }

@@ -67,7 +67,7 @@ For each card's pull request, it does what GitHub's answer calls for:
 - **It never merges.** You do.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again.
-- **What it did is no answer from you,** so a step it keeps sending a card back to stops after five runs as well.
+- **It keeps going for as long as a pull request is open.** Only a step that has run five times without putting the problem right stops and waits for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
 ### What a repo needs

@@ -12,7 +12,7 @@ import type { Run } from "./store.ts";
 /** Why a run stopped: it reached the end, a step failed, a human is asked, or it keeps going round. */
 export type Stop = "end" | "failed" | "gate" | "looping";
 
-/** How often one step may run without a human's answer in between, so that a run that keeps going round stops by itself. */
+/** How often one step may run without getting anywhere, so that a run that keeps going round stops by itself. */
 export const MOST_TIMES = 5;
 
 /** What a step that needs the human waits at, as if the spec had a gate there. */
@@ -44,10 +44,10 @@ export function approves(answer: string): boolean {
   return /^approved?[.!]?$/i.test(answer);
 }
 
-/** Whether a step has run as often as it may without a human's answer in between. What the watch saw is no answer. */
+/** Whether a step has run as often as it may since a human last answered, or the watch last saw its problem put right. */
 export function ranTooOften({ handoffs }: Run, step: string): boolean {
-  const sinceAnswer = handoffs.slice(handoffs.findLastIndex((handoff) => handoff.answers.length > 0) + 1);
-  return sinceAnswer.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
+  const since = handoffs.slice(handoffs.findLastIndex(({ answers, settled }) => answers.length > 0 || settled) + 1);
+  return since.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
 }
 
 /** Runs the card on until it stops, and tells `on` of each step as it starts and as it hands off. */

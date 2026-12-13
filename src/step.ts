@@ -20,6 +20,8 @@ export interface Handoff {
   answers: string[];
   /** What the watch saw go wrong since, which sends the card back to this step. */
   note?: Note;
+  /** Whether the watch has seen since that what the card was sent back for is put right. */
+  settled?: boolean;
 }
 
 /** Something wrong with a card's pull request. */
