@@ -66,7 +66,6 @@ Read until you could explain the change to someone who knows the codebase:
 - **Where similar work already lives.** Find the closest existing feature and read it end to end. The best plan is usually "built like that one".
 - **What you can reuse.** Look for shared helpers, components and test utilities before planning a new one.
 - **How it is tested.** Find the tests for the closest feature, and note the level they work at and how they are set up. Read the cases in the file a new case would go in, so that you know what they check already.
-- **Whether it has `just test`.** Every later step runs the repo's tests with `just test`, so its `justfile` must have a `test` recipe that runs them all. If it has none, and adding it isn't what the card asks for, hand off as failed, saying so.
 
 ## 6. Write how it will be built
 

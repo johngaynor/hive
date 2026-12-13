@@ -14,8 +14,6 @@ The build step ends with commits on the card's branch. Push nothing and open no 
 2. Run `git status`. A new card's worktree has no changes. If it has changes that aren't yours, don't touch them: hand off as failed, naming the files.
 3. If the reviewer sent the work back, this is a later round. Build only what the items not met and the findings sent back need, on top of the commits already there, and leave the items it found met as they are. A finding sent back names its class of bug: fix it at every place its class of bug occurs, not only the line named, in the change and in the code it touches.
 
-4. On the first round, run `just test`, and see it pass before you change anything. Skip this only where the Plan is what adds `just test`. If a test fails now, it was broken before this card: change nothing, and hand off as failed, naming the test and what it said.
-
 ## 1. Read how the repo works
 
 Read the guidance in the worktree: its `CLAUDE.md`, `AGENTS.md`, `README` and any `CONTRIBUTING` file. Look for three things:
