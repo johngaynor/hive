@@ -2,11 +2,29 @@
 // taken from the environment for the one request, and no message ever holds it.
 
 import { HiveError } from "../error.ts";
-import type { Issue, Tracker } from "./tracker.ts";
+import type { Issue, IssueName, Tracker } from "./tracker.ts";
 
 const API = "https://api.linear.app/graphql";
 const KEY = "LINEAR_API_KEY";
-const QUERY = "query ($id: String!) { issue(id: $id) { identifier title description url } }";
+/**
+ * Linear leaves out what is archived unless it is asked for, and what is in
+ * the trash is archived too. It caps what one question may cost, so fewer
+ * relations are read of each sub-issue than of the issue itself.
+ */
+const QUERY = `query ($id: String!) {
+  issue(id: $id) {
+    ...name
+    description
+    inverseRelations(first: 50, includeArchived: true) { ...blockers }
+    parent { ...name description inverseRelations(first: 50, includeArchived: true) { ...blockers } }
+    children(first: 50, includeArchived: true) {
+      nodes { ...name inverseRelations(first: 20, includeArchived: true) { ...blockers } }
+      pageInfo { hasNextPage }
+    }
+  }
+}
+fragment name on Issue { identifier title url trashed state { type } }
+fragment blockers on IssueRelationConnection { nodes { type issue { ...name } } pageInfo { hasNextPage } }`;
 /** How long Linear gets to answer, in milliseconds. */
 const PATIENCE = 30_000;
 
@@ -22,9 +40,31 @@ export const linear: Tracker = {
   },
 };
 
+/** The parts of an issue that are read. */
+interface Name {
+  identifier: string;
+  title: string;
+  url: string;
+  trashed: boolean | null;
+  state: { type: string };
+}
+interface Blocked extends Name {
+  /** What other issues are to this one. One of the type `blocks` is its blocker. */
+  inverseRelations: List<{ type: string; issue: Name }>;
+}
+interface Whole extends Blocked {
+  description: string | null;
+  parent: (Blocked & { description: string | null }) | null;
+  children: List<Blocked>;
+}
+interface List<T> {
+  nodes: T[];
+  pageInfo: { hasNextPage: boolean };
+}
+
 /** The parts of Linear's answer that are read. Any of them can be missing. */
 interface Answer {
-  data?: { issue?: { identifier: string; title: string; description: string | null; url: string } | null } | null;
+  data?: { issue?: Whole | null } | null;
   errors?: { message?: string; extensions?: { code?: string } }[];
 }
 
@@ -48,7 +88,35 @@ async function readIssue(workspace: string, id: string): Promise<Issue> {
   if (found.toLowerCase() !== workspace.toLowerCase()) {
     throw new HiveError(`The key in ${KEY} is for the workspace ${found}, and the link is to ${workspace}. Use a key made in ${workspace}.`);
   }
-  return { name: issue.identifier, title: issue.title, description: issue.description ?? "", link: issue.url };
+  const { parent } = issue;
+  return {
+    ...nameOf(issue),
+    description: issue.description ?? "",
+    blockers: blockersOf(issue),
+    parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },
+    subIssues: allOf(issue.children, issue, "sub-issues")
+      .filter(({ trashed }) => !trashed)
+      .map((sub) => ({ ...nameOf(sub), closed: isClosed(sub), blockers: blockersOf(sub) })),
+  };
+}
+
+function nameOf({ identifier, title, url }: Name): IssueName {
+  return { name: identifier, title, link: url };
+}
+
+function isClosed({ state }: Name): boolean {
+  return ["completed", "canceled", "duplicate"].includes(state.type);
+}
+
+function blockersOf(issue: Blocked): IssueName[] {
+  const blockers = allOf(issue.inverseRelations, issue, "relations").filter(({ type }) => type === "blocks");
+  return blockers.map(({ issue }) => issue).filter((blocker) => !blocker.trashed && !isClosed(blocker)).map(nameOf);
+}
+
+/** A list in full. One that goes on past what was read is refused, since an open blocker may be in the rest. */
+function allOf<T>({ nodes, pageInfo }: List<T>, { identifier }: Name, what: string): T[] {
+  if (pageInfo.hasNextPage) throw new HiveError(`${identifier} has more ${what} than hive can read. Paste the card's text in place of the link.`);
+  return nodes;
 }
 
 async function ask(key: string, id: string): Promise<{ status: number; answer: Answer }> {

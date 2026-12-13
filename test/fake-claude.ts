@@ -33,6 +33,33 @@ export function fakeGhIssue(t: TestContext, output: string, code = 0, complaint 
   return fakeCommand(t, "gh", [output], code, complaint);
 }
 
+/** An issue as a test tells of it, with what isn't said left out. It is open unless `closed`. */
+export interface Told {
+  number: number;
+  title: string;
+  text?: string;
+  closed?: boolean;
+  blockers?: Told[];
+  parent?: Told;
+  subIssues?: Told[];
+}
+
+/** What gh prints when hive asks it for the issue, which is in the repo acme/api. */
+export function ghIssue(told: Told): string {
+  const issue = ({ number, title, text = "", closed = false, blockers = [], parent, subIssues = [] }: Told): object => ({
+    __typename: "Issue",
+    number,
+    title,
+    url: `https://github.com/acme/api/issues/${number}`,
+    state: closed ? "CLOSED" : "OPEN",
+    body: text,
+    blockedBy: { nodes: blockers.map(issue) },
+    parent: parent === undefined ? null : issue(parent),
+    subIssues: { nodes: subIssues.map(issue) },
+  });
+  return JSON.stringify({ data: { repository: { issueOrPullRequest: issue(told) } } });
+}
+
 function fakeCommand(t: TestContext, name: string, outputs: string[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "calls.jsonl");

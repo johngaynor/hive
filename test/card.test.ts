@@ -4,14 +4,39 @@ import type { TestContext } from "node:test";
 import { readCard } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { cardName } from "../src/worktree.ts";
-import { fakeGhIssue, setEnv } from "./fake-claude.ts";
+import { fakeGhIssue, ghIssue, setEnv } from "./fake-claude.ts";
+import type { Told } from "./fake-claude.ts";
 
 const KEY = "lin_api_secret";
 const GITHUB = "https://github.com/acme/api/issues/12";
 const LINEAR = "https://linear.app/acme/issue/LAB-123";
 
+/** An open issue that others name. */
+const OTHER = { identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
+
 /** What Linear says of the issue that LINEAR leads to. */
-const ISSUE = { identifier: "LAB-123", title: "Export orders", description: "As a CSV.", url: `${LINEAR}/export-orders` };
+const ISSUE = { ...linearIssue({ number: 123, title: "Export orders", text: "As a CSV." }), url: `${LINEAR}/export-orders` };
+
+/** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. */
+function linearIssue({ number, title, text = "", closed = false, blockers = [], parent, subIssues = [] }: Told): object {
+  const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
+  return {
+    identifier: `LAB-${number}`,
+    title,
+    url: `https://linear.app/acme/issue/LAB-${number}`,
+    description: text,
+    trashed: null,
+    state: { type: closed ? "completed" : "started" },
+    inverseRelations: all(relations),
+    parent: parent === undefined ? null : linearIssue(parent),
+    children: all(subIssues.map(linearIssue)),
+  };
+}
+
+/** A list in Linear's answer that has all there is. */
+function all(nodes: object[]): object {
+  return { nodes, pageInfo: { hasNextPage: false } };
+}
 
 /** Stands in for Linear, which answers each request with `body`. Gives back the requests it got. A `key` of null is none. */
 function fakeLinear(t: TestContext, body: unknown, status = 200, key: string | null = KEY): { url: string; init: RequestInit }[] {
@@ -59,9 +84,88 @@ test("typed text is the card as it is, even with a link in it", async (t) => {
   assert.deepEqual([gh.calls(), requests], [[], []]);
 });
 
+/** Each tracker: what it calls an issue, the issue's link, and how it is made to tell of one. */
+const TRACKERS: [tracker: string, name: (number: number) => string, link: (number: number) => string, tell: (t: TestContext, told: Told) => void][] = [
+  ["GitHub", (number) => `#${number}`, (number) => `https://github.com/acme/api/issues/${number}`, (t, told) => fakeGhIssue(t, ghIssue(told))],
+  ["Linear", (number) => `LAB-${number}`, (number) => `https://linear.app/acme/issue/LAB-${number}`, (t, told) => fakeLinear(t, { data: { issue: linearIssue(told) } })],
+];
+
+for (const [tracker, name, link, tell] of TRACKERS) {
+  const orders: Told = { number: 10, title: "Export orders", text: "Managers want a spreadsheet." };
+  const csv: Told = { number: 11, title: "Download a CSV" };
+  const filters: Told = { number: 12, title: "Keep the filters", text: "The ones on screen." };
+  const dates: Told = { number: 13, title: "Pick the dates" };
+  const login: Told = { number: 9, title: "Log in" };
+
+  const refuses = async (t: TestContext, told: Told): Promise<string> => {
+    tell(t, told);
+    const error = await readCard(link(told.number)).then(assert.fail, (error: unknown) => error);
+    assert.ok(error instanceof HiveError, String(error));
+    return error.message;
+  };
+
+  test(`a ${tracker} issue that is part of another has both in its card, and is named after itself`, async (t) => {
+    tell(t, { ...filters, parent: orders, blockers: [{ ...csv, closed: true }] });
+    const card = await readCard(link(12));
+    const own = `${name(12)} Keep the filters\n\nLink: ${link(12)}\n\nThe ones on screen.\n\n## The issue this card is a part of\n\n`;
+    assert.ok(card.startsWith(`${own}This card is one part of ${name(10)} Export orders, ${link(10)}. Do only what the card asks.`), card);
+    assert.ok(card.endsWith("\n\nManagers want a spreadsheet."), card);
+    assert.equal(cardName(card), cardName(`${name(12)} Keep the filters`));
+
+    tell(t, { ...filters, parent: { ...orders, text: "" } });
+    assert.match(await readCard(link(12)), /Export orders, [^]* The other parts are cards of their own\.$/);
+  });
+
+  test(`a ${tracker} issue with sub-issues isn't a card, and hive says which of them can start`, async (t) => {
+    const subIssues = [{ ...csv, closed: true }, { ...filters, blockers: [{ ...csv, closed: true }] }, { ...dates, blockers: [filters, login] }];
+    assert.equal(
+      await refuses(t, { ...orders, subIssues }),
+      `${name(10)} Export orders is broken down into sub-issues, so hive runs those as cards, and never the issue itself. Closed so far: 1 of 3.
+
+Nothing blocks:
+- ${name(12)} Keep the filters, ${link(12)}
+
+Blocked:
+- ${name(13)} Pick the dates, ${link(13)}
+  It waits for ${name(12)} Keep the filters and ${name(9)} Log in.
+
+To start one that nothing blocks, give hive its link in place of this one.`,
+    );
+  });
+
+  test(`a blocked ${tracker} issue blocks its sub-issues too`, async (t) => {
+    const message = await refuses(t, { ...orders, blockers: [login], subIssues: [csv, { ...dates, blockers: [login] }] });
+    assert.doesNotMatch(message, /Nothing blocks:|To start one/);
+    assert.equal(message.split(`  It waits for ${name(9)} Log in.`).length, 3, message);
+  });
+
+  test(`a ${tracker} issue whose sub-issues are all closed has nothing left to start`, async (t) => {
+    const closed = [csv, dates].map((told) => ({ ...told, closed: true }));
+    assert.match(await refuses(t, { ...orders, subIssues: closed }), /Closed so far: 2 of 2, so there is nothing left to start\.$/);
+  });
+
+  test(`a blocked ${tracker} issue doesn't start, and hive says what it waits for`, async (t) => {
+    const message = await refuses(t, { ...filters, blockers: [csv, { ...dates, closed: true }], parent: { ...orders, blockers: [login, csv] } });
+    assert.ok(
+      message.startsWith(`${name(12)} Keep the filters is blocked, so hive doesn't start it yet. It waits for:
+- ${name(11)} Download a CSV, ${link(11)}
+- ${name(9)} Log in, ${link(9)}. It blocks ${name(10)}, which this is a part of.
+`),
+      message,
+    );
+  });
+}
+
+test("a Linear issue in the trash is no one's sub-issue or blocker", async (t) => {
+  const trashed = { ...OTHER, trashed: true, inverseRelations: all([]) };
+  fakeLinear(t, { data: { issue: { ...ISSUE, inverseRelations: all([{ type: "blocks", issue: trashed }]), children: all([trashed]) } } });
+  assert.match(await readCard(LINEAR), /^LAB-123 Export orders\n/);
+});
+
 const missing = { errors: [{ message: "Entity not found: Issue" }] };
 const refused = { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] };
-const pull = JSON.stringify({ number: 12, title: "Export orders", body: "", url: "https://github.com/acme/api/pull/12" });
+const pull = JSON.stringify({ data: { repository: { issueOrPullRequest: { __typename: "PullRequest" } } } });
+const unread = { nodes: [], pageInfo: { hasNextPage: true } };
 
 /** Each row is a card that can't be read: what is wrong, its link, how that comes about, and what hive says. */
 const UNREADABLE: [what: string, link: string, spoil: (t: TestContext) => void, reason: RegExp][] = [
@@ -92,6 +196,8 @@ const UNREADABLE: [what: string, link: string, spoil: (t: TestContext) => void, 
     },
     /Couldn't reach Linear/,
   ],
+  ["an issue has too many sub-issues", LINEAR, (t) => fakeLinear(t, { data: { issue: { ...ISSUE, children: unread } } }), /LAB-123 has more sub-issues than hive can read/],
+  ["an issue has too many relations", LINEAR, (t) => fakeLinear(t, { data: { issue: { ...ISSUE, inverseRelations: unread } } }), /LAB-123 has more relations than hive can read/],
   ["the page isn't an issue", "https://github.com/acme/api/pull/12", () => {}, /can't read a card from https:.*\/pull\/12\. .*paste/s],
   ["the link is broken", "https://[", () => {}, /can't read a card from/],
 ];

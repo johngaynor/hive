@@ -35,12 +35,20 @@ hive run <hive>/factories/default https://linear.app/acme/issue/LAB-123/export-o
 ```
 
 The card is then the issue's title, link and description, without its comments. hive reads it once, when the run starts, and writes nothing back.
+An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in.
 - **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. Set it only in the terminal you start cards from to avoid that.
 
-An issue tells the agents what to do, so start a card only from one whose text you trust.
+An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both.
+
+hive goes by the sub-issues and the blocking links that GitHub and Linear keep, and some issues it doesn't start:
+
+- **An issue with sub-issues** is the record of the whole, and is never built. hive lists its open sub-issues instead, with those that nothing blocks first. Give it the link of one of those.
+- **A blocked issue** waits until every issue that blocks it is closed, and so does a sub-issue whose parent is blocked. hive says which ones it waits for.
+
+hive doesn't close an issue when its card merges. Unless your tracker does, close it yourself, or whatever it blocks stays blocked.
 
 The run goes from step to step as the spec says, and prints what each one hands off.
 It stops for you only when a step needs you, with a question and the answer it recommends.

@@ -10,11 +10,21 @@ export interface Tracker {
   read(link: URL): Promise<Issue> | null;
 }
 
-export interface Issue {
+/** An issue, as far as another one names it. */
+export interface IssueName {
   /** What its tracker calls it, such as `#12`. */
   name: string;
   title: string;
+  link: string;
+}
+
+export interface Issue extends IssueName {
   /** Empty when it has none. */
   description: string;
-  link: string;
+  /** The open issues that have to be closed before it can start. */
+  blockers: IssueName[];
+  /** The issue it is a part of, or null. */
+  parent: (IssueName & { description: string; blockers: IssueName[] }) | null;
+  /** The issues it was broken down into. `blockers` are only those that are open, as above. */
+  subIssues: (IssueName & { closed: boolean; blockers: IssueName[] })[];
 }
