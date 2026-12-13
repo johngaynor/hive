@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 
 /** What one call to claude was given. */
@@ -43,6 +44,34 @@ process.exitCode = ${code};
     rmSync(folder, { recursive: true });
   });
   return { folder, calls };
+}
+
+/**
+ * A checkout on main, cloned from an origin that is a folder too.
+ * `commitToOrigin` puts a commit on origin's main that the checkout hasn't
+ * seen, and gives back its hash.
+ */
+export function clonedRepo(t: TestContext): { origin: string; checkout: string; commitToOrigin: () => string } {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const origin = path.join(folder, "origin.git");
+  const checkout = path.join(folder, "repo");
+  const other = path.join(folder, "other");
+  const commit = () => {
+    const settings = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
+    git(other, ...settings, "commit", "--quiet", "--allow-empty", "--message=A commit");
+    return git(other, "rev-parse", "HEAD");
+  };
+  git(folder, "init", "--quiet", "--initial-branch=main", other);
+  commit();
+  git(folder, "clone", "--quiet", "--bare", other, origin);
+  git(folder, "clone", "--quiet", origin, checkout);
+  const commitToOrigin = () => {
+    const hash = commit();
+    git(other, "push", "--quiet", origin, "main");
+    return hash;
+  };
+  return { origin, checkout, commitToOrigin };
 }
 
 /** What claude prints when the session `session` ends with `answer`. */

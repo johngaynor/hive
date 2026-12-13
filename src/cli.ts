@@ -8,17 +8,19 @@ import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { MOST_TIMES, answerGate, position, runCard } from "./run.ts";
+import type { Stop } from "./run.ts";
 import { checkoutOf, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
+import { makeWorktree } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
 
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
-  hive run <factory> <card>   Run a card through a factory, in the checkout you are in
-  hive answer <text>          Answer what the run asks you: approve, or what to change
-  hive resume                 Pick up a run that stopped, such as at a step that failed`;
+  hive run <factory> <card>   Run a card of the repo you are in through a factory, in a new worktree
+  hive answer <text>          In a card's worktree, answer what its run asks you: approve, or what to change
+  hive resume                 In a card's worktree, pick up its run, such as at a step that failed`;
 
 const [command, ...args] = process.argv.slice(2);
 try {
@@ -31,7 +33,6 @@ try {
 } catch (error) {
   if (!(error instanceof HiveError)) throw error;
   fail(error.message);
-  if (error instanceof SessionError) console.error(`Once that is put right, go on with: ${HIVE} resume`);
 }
 
 function fail(message: string, code = 1): void {
@@ -52,8 +53,10 @@ function show(factory: Factory): string {
 
 async function start(folder: string, card: string): Promise<void> {
   const factory = readFactory(folder);
-  const run: Run = { factory: path.resolve(folder), card, folder: checkout(), handoffs: [] };
+  const worktree = makeWorktree(checkout(), card);
+  const run: Run = { factory: path.resolve(folder), card, folder: worktree.folder, handoffs: [] };
   saveRun(run);
+  console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
   await goOn(factory, run);
 }
 
@@ -73,31 +76,43 @@ async function resume(): Promise<void> {
 
 function checkout(): string {
   const folder = checkoutOf(process.cwd());
-  if (folder === null) throw new HiveError("A card runs in a checkout of its repo, and this folder isn't in one.");
+  if (folder === null) throw new HiveError("Run this from a checkout of the card's repo. This folder isn't in one.");
   return folder;
 }
 
 function keptRun(): Run {
   const run = readRun(checkout());
-  if (run === null) throw new HiveError(`No run was started in this checkout. Start one with: ${HIVE} run <factory> <card>`);
+  if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <factory> <card>`);
   return run;
+}
+
+/** The commands that carry a run on, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
+function commands(run: Run, ...own: string[]): string {
+  const there = checkoutOf(process.cwd()) === run.folder ? [] : [`cd "${run.folder}"`];
+  return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
 }
 
 /** Runs the card on from where it is, printing each hand-off, and says why it stopped. */
 async function goOn(factory: Factory, run: Run): Promise<void> {
-  const stop = await runCard(factory, run, {
-    start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
-    handoff: ({ step, text, next, session }) => {
-      console.log(`\n## ${step}\n\n${text}\n`);
-      console.log(`${step} ${next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
-    },
-  });
+  let stop: Stop;
+  try {
+    stop = await runCard(factory, run, {
+      start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
+      handoff: ({ step, text, next, session }) => {
+        console.log(`\n## ${step}\n\n${text}\n`);
+        console.log(`${step} ${next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof SessionError)) throw error;
+    return fail(`${error.message}\nOnce that is put right, go on with:\n${commands(run, "resume")}`);
+  }
 
   const { next, gate } = position(factory, run);
   if (stop === "gate") {
     console.log(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
-    console.log(`  ${HIVE} answer approve\n  ${HIVE} answer "<what to change>"`);
+    console.log(commands(run, "answer approve", 'answer "<what to change>"'));
   } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}.`);
   else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no answer from you in between.`);
-  else fail(`\nThe run stops here. To run ${next} again: ${HIVE} resume`);
+  else fail(`\nThe run stops here. To run ${next} again:\n${commands(run, "resume")}`);
 }

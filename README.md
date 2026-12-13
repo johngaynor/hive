@@ -17,13 +17,18 @@ Check a factory and print its steps:
 hive show factories/default
 ```
 
-Run a card through a factory, from a checkout of the card's repo, on a branch of its own:
+Run a card through a factory, from any checkout of the card's repo:
 
 ```sh
 hive run <hive>/factories/default "Add a --json flag"
 ```
 
-It goes from step to step as the spec says, prints what each one hands off, and stops where the spec says to ask you:
+The card gets a worktree and a branch of its own, named after its first line.
+This one gets the folder `<repo>-worktrees/add-a-json-flag`, beside the repo, and the branch `card/add-a-json-flag`.
+It starts from the latest commit on origin's default branch, and leaves your own checkout as it is.
+
+The run goes from step to step as the spec says, prints what each one hands off, and stops where the spec says to ask you.
+Answer from the card's worktree:
 
 ```sh
 hive answer approve
@@ -32,15 +37,15 @@ hive answer "Print a bare number instead"
 
 Approving goes on, and anything else runs the step again with what you wrote.
 A run also stops when a step fails, or when one step has run five times with no answer from you in between.
-`hive resume` picks it up from there.
+`hive resume`, also from the card's worktree, picks it up from there.
 
-Each checkout keeps one run, inside git's own folder, so nothing shows in `git status`.
-Starting another run there replaces it.
+Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
+hive doesn't remove a worktree: once its card is merged, use `git worktree remove`.
 
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent keeps one session for the whole card, can change files in the checkout, and can run any `git` and `gh` command.
+The main agent keeps one session for the whole card, can change files in the card's worktree, and can run any `git` and `gh` command.
 Any other agent gets a fresh session each time and can only read.
 Sessions load the factory and the repo's own settings, and none of yours.
 
