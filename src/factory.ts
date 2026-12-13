@@ -23,6 +23,8 @@ export interface Agent {
   name: string;
   description: string;
   prompt: string;
+  /** The model it runs on. Empty leaves the choice to Claude Code. */
+  model: string;
 }
 
 export interface Step {
@@ -73,10 +75,16 @@ export function readFactory(folder: string): Factory {
   // The checks below read the files as OFS shapes them, so they wait until that is so.
   if (problems.length > 0) throw new FactoryError(problems);
 
-  const { name, repositories, blueprint } = spec.data as OfsFactory;
+  const { name, repositories, workerDefaults, blueprint } = spec.data as OfsFactory;
   if (blueprint === undefined) throw new FactoryError([`${SPEC}: it has no blueprint, so there are no steps to run`]);
 
-  const agents = Object.fromEntries(workers.map(({ agent }) => [agent.name, agent]));
+  const agents: Record<string, Agent> = {};
+  for (const { name: worker, settings, prompt } of workers) {
+    const harness = settings.harness?.type ?? workerDefaults.harness?.type ?? HARNESS;
+    if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
+    const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
+    agents[worker] = { name: worker, description: settings.description ?? "", prompt, model };
+  }
   const checkAgent = (worker: string, where: string) => {
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
   };
@@ -121,6 +129,8 @@ export function readFactory(folder: string): Factory {
 // The files
 
 const SPEC = "factory.yaml";
+/** The one harness, OFS's word for the program an agent runs in, that the engine can start. */
+const HARNESS = "claude-code";
 
 function readSpec(folder: string): { data: unknown; problems: string[] } {
   const file = path.join(folder, SPEC);
@@ -129,7 +139,7 @@ function readSpec(folder: string): { data: unknown; problems: string[] } {
 }
 
 /** Each agent is a folder in workers/, whose worker.md has OFS's settings at the top and its prompt below them. */
-function readWorkers(folder: string): { agent: Agent; problems: string[] }[] {
+function readWorkers(folder: string): { name: string; settings: OfsWorker; prompt: string; problems: string[] }[] {
   const workers = path.join(folder, "workers");
   if (!existsSync(workers)) return [];
   return readdirSync(workers)
@@ -139,8 +149,7 @@ function readWorkers(folder: string): { agent: Agent; problems: string[] }[] {
       const text = readFileSync(path.join(folder, file), "utf8");
       const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
       const { data, problems } = readYaml(top, file, "worker.schema.json");
-      const description = (data as { description?: string | null } | null)?.description ?? "";
-      return { agent: { name, description, prompt: prompt.trim() }, problems };
+      return { name, settings: data as OfsWorker, prompt: prompt.trim(), problems };
     });
 }
 
@@ -162,7 +171,18 @@ function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, p
 interface OfsFactory {
   name: string;
   repositories: { owner: string; name: string }[];
+  workerDefaults: OfsModel;
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
+}
+
+interface OfsWorker extends OfsModel {
+  description?: string | null;
+}
+
+/** Which model to run on: by its name alone, or with the harness to run it in. */
+interface OfsModel {
+  model?: string | null;
+  harness?: { type?: string; model?: string };
 }
 
 interface OfsStage {
