@@ -1,0 +1,207 @@
+// Watches every card of a repo at once. On each pass it reads where each card
+// has got to and what GitHub says of its pull request, sends a card back to
+// its last step when something went wrong there, clears away what has merged,
+// and says how each card stands. It never merges.
+//
+// What it did is kept with each card's run, so it can be stopped at any time,
+// and the next one goes on from there.
+
+import path from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+import { HiveError } from "./error.ts";
+import { END, readFactory } from "./factory.ts";
+import { readPull } from "./github.ts";
+import type { Pull } from "./github.ts";
+import { MOST_TIMES, position, ranTooOften, runCard } from "./run.ts";
+import type { Handoff, Note } from "./step.ts";
+import { isLocked, lockRun, readRun, savedAt, saveRun } from "./store.ts";
+import type { Run } from "./store.ts";
+import { removeWorktree, worktreesOf } from "./worktree.ts";
+import type { Worktree } from "./worktree.ts";
+
+/** How a card stands. */
+export interface Status {
+  card: string;
+  folder: string;
+  text: string;
+  /** Whether it waits for the human. Otherwise hive or GitHub is at work on it. */
+  needsYou: boolean;
+  /** Whether `hive resume` in its folder is how to go on. */
+  resume: boolean;
+}
+
+export interface Watch {
+  /** The repo's main folder. */
+  repo: string;
+  /** The cards this watch has sent back to a step, by folder, until each stops again. */
+  working: Map<string, Promise<void>>;
+  /** The cards whose session ended with no answer, by folder, with why. They aren't tried again each minute. */
+  stuck: Map<string, string>;
+  on: { handoff?: (card: string, handoff: Handoff) => void; merged?: (card: string, pull: Pull) => void };
+}
+
+export function newWatch(checkout: string, on: Watch["on"] = {}): Watch {
+  return { repo: worktreesOf(checkout).repo, working: new Map(), stuck: new Map(), on };
+}
+
+const MINUTE = 60_000;
+/** How long after a step GitHub may take to start the checks on what it pushed. Until then, having none means nothing. */
+const CHECKS_START = 3 * MINUTE;
+
+/** Makes a pass each minute, and at once when a card it sent back stops, and shows how the cards stand. It goes on until the process ends. */
+export async function keepWatch(watch: Watch, show: (cards: Status[]) => void): Promise<never> {
+  for (;;) {
+    show(await pass(watch));
+    await Promise.race([setTimeout(MINUTE), ...watch.working.values()]);
+  }
+}
+
+/** Looks at every card once, does what each needs, and gives back how each stands. */
+export async function pass(watch: Watch): Promise<Status[]> {
+  const cards = worktreesOf(watch.repo).worktrees.filter(({ folder }) => readRun(folder) !== null);
+  return (await Promise.all(cards.map((card) => look(watch, card)))).filter((status) => status !== null);
+}
+
+/** Gives null for a card that is cleared away. */
+async function look(watch: Watch, card: Worktree): Promise<Status | null> {
+  const stands = (needsYou: boolean, resume: boolean, text: string) => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume });
+  const inHand = (text: string) => stands(false, false, text);
+  const needsYou = (text: string) => stands(true, false, text);
+  const needsResume = (text: string) => stands(true, true, text);
+
+  try {
+    if (isLocked(card.folder)) return inHand(running(card));
+    const run = readRun(card.folder)!;
+    const pull = await readPull(card);
+    if (pull?.state === "MERGED") {
+      const kept = clearAway(watch, card, pull);
+      return kept === null ? null : needsYou(`merged, but its worktree is still there, since ${kept}`);
+    }
+
+    const { next, gate } = position(readFactory(run.factory), run);
+    const last = run.handoffs.at(-1);
+    if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
+    if (last?.note !== undefined) {
+      // It was sent back, and the watch was stopped or the session gave no answer before the step was done.
+      const why = watch.stuck.get(card.folder);
+      if (why !== undefined) return needsResume(`${next} stopped: ${why}`);
+      return inHand(sendBack(watch, card, run));
+    }
+    if (ranTooOften(run, next)) return needsYou(`stopped, since ${next} has run ${MOST_TIMES} times with no answer from you in between`);
+    const failed = last?.next === null && !last.needsHuman ? `${last.step} failed: ${firstLine(last.text)}` : null;
+    if (last === undefined || (failed === null && next !== END)) return needsResume(`stopped before ${next} was done`);
+    if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : needsResume(failed);
+
+    if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
+    if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}`);
+    settle(card, run, pull);
+    const note = problemOf(pull);
+    if (note !== null) {
+      const before = run.handoffs.some(
+        (handoff, i) => handoff.note?.problem === note.problem && handoff.note.commit === note.commit && !run.handoffs[i + 1]?.settled,
+      );
+      if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
+      if (ranTooOften(run, last.step)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${last.step} has run ${MOST_TIMES} times without putting it right`);
+      return inHand(sendBack(watch, card, run, note));
+    }
+    if (pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return inHand(`waits for checks to start on ${pull.url}`);
+    if (pull.checks === "running") return inHand(`waits for the checks on ${pull.url}`);
+    const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? ""].filter((text) => text !== "").join(", and ");
+    return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return needsYou(error.message);
+  }
+}
+
+const FAILED_CHECK = "has a failed check";
+
+/**
+ * Marks the last step as settled once GitHub says that what the card was sent
+ * back for is put right. A pull request that stays open for long may conflict
+ * any number of times, and only a step that gets nowhere should stop.
+ */
+function settle(card: Worktree, run: Run, { conflicts, checks }: Pull): void {
+  const sentFor = run.handoffs.at(-2)?.note;
+  const last = run.handoffs.at(-1)!;
+  const putRight = sentFor?.problem === FAILED_CHECK ? checks === "passed" : !conflicts;
+  if (sentFor === undefined || last.settled || !putRight) return;
+  const free = lockRun(card.folder);
+  if (free === null) return;
+  try {
+    if (!isDeepStrictEqual(readRun(card.folder), run)) return; // Another hive ran it meanwhile.
+    last.settled = true;
+    saveRun(run);
+  } finally {
+    free();
+  }
+}
+
+/** What is wrong with an open pull request that its card's agent may put right. A conflict comes first, since GitHub runs no new checks until it is settled. */
+function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note | null {
+  const at = `its newest commit, ${commit}`;
+  if (conflicts) {
+    return { problem: `conflicts with ${base}`, commit, text: `The pull request ${url} conflicts with ${base}, at ${at}.` };
+  }
+  if (checks === "failed") {
+    return { problem: FAILED_CHECK, commit, text: `A check failed on the pull request ${url}, at ${at}: ${failed.join(", ")}.` };
+  }
+  return null;
+}
+
+/** Runs the card on from its last step, with `note` for it when there is a new one. Gives back how the card stands then, and doesn't wait for the step. */
+function sendBack(watch: Watch, card: Worktree, seen: Run, note?: Note): string {
+  const free = lockRun(card.folder);
+  if (free === null) return running(card);
+  const run = readRun(card.folder)!;
+  if (!isDeepStrictEqual(run, seen)) {
+    free();
+    return "has just moved on"; // Another hive ran it meanwhile. The next pass sees where it is now.
+  }
+  if (note !== undefined) {
+    run.handoffs.at(-1)!.note = note;
+    saveRun(run);
+  }
+  watch.stuck.delete(card.folder);
+  const work = runCard(readFactory(run.factory), run, { handoff: (handoff) => watch.on.handoff?.(nameOf(card), handoff) })
+    .then(() => {})
+    .catch((error: unknown) => {
+      if (!(error instanceof HiveError)) throw error;
+      watch.stuck.set(card.folder, error.message);
+    })
+    .finally(() => {
+      free();
+      watch.working.delete(card.folder);
+    });
+  watch.working.set(card.folder, work);
+  return running(card);
+}
+
+/** Removes the worktree and branch of a card that has merged, or gives back why they are kept. */
+function clearAway(watch: Watch, card: Worktree, pull: Pull): string | null {
+  const free = lockRun(card.folder);
+  if (free === null) return "a hive is at work in it";
+  try {
+    const kept = removeWorktree(card, pull.commit);
+    if (kept === null) watch.on.merged?.(nameOf(card), pull);
+    return kept;
+  } finally {
+    free();
+  }
+}
+
+function running({ folder }: Worktree): string {
+  const run = readRun(folder)!;
+  const { next } = position(readFactory(run.factory), run);
+  const note = run.handoffs.at(-1)?.note;
+  return `${next} is running, since ${savedAt(folder).toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}`;
+}
+
+function nameOf({ folder }: Worktree): string {
+  return path.basename(folder);
+}
+
+function firstLine(text: string): string {
+  return text.split("\n")[0]!;
+}

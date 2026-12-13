@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import { existsSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { END } from "../src/factory.ts";
+import { MOST_TIMES } from "../src/run.ts";
+import type { Handoff } from "../src/step.ts";
+import { git, lockRun, readRun, saveRun } from "../src/store.ts";
+import { newWatch, pass } from "../src/watch.ts";
+import type { Watch } from "../src/watch.ts";
+import { makeWorktree } from "../src/worktree.ts";
+import { answered, clonedRepo, fakeClaude, fakeGh, ghPull, newRun } from "./fake-claude.ts";
+
+const BRANCH = "card/a-card";
+const URL = "https://gh.test/1";
+const CONFLICT = { mergeable: "CONFLICTING" };
+const FAILED = { statusCheckRollup: [{ name: "tests", status: "COMPLETED", conclusion: "FAILURE" }] };
+
+const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
+const opened = handoff("pr", END);
+const fixed = answered("main", { status: "done", handoff: "Fixed." });
+
+/** A card in a worktree of its own that has got as far as `handoffs`, and a watch on its repo. */
+function watched(t: TestContext, handoffs: Handoff[], claude: string[] = [fixed], code = 0) {
+  const calls = fakeClaude(t, claude, code).calls;
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), handoffs });
+  return { checkout, folder, gh, calls, watch: newWatch(checkout) };
+}
+
+const idle = (watch: Watch) => Promise.all(watch.working.values());
+
+/** Each row is where a card has got to, what GitHub says of its pull request, and how it stands. None of them starts a session. */
+const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: boolean, text: RegExp][] = [
+  [[], null, true, /^stopped before plan was done$/],
+  [[handoff("plan", null, { needsHuman: true })], null, true, /^plan asks you: What plan said\.$/],
+  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], null, true, /^stopped before plan was done$/],
+  [[handoff("build", "review")], null, true, /^stopped before review was done$/],
+  [[handoff("build", null)], null, true, /^build failed: What build said\.$/],
+  [[handoff("review", END)], null, true, /^ended after review, with no pull request$/],
+  [[opened], ghPull(), true, /^ready to merge, https:\/\/gh\.test\/1$/],
+  [[handoff("pr", null)], ghPull(), true, /^ready to merge, .*, but pr failed: What pr said\.$/],
+  [[opened], ghPull({ state: "CLOSED" }), true, /closed without merging/],
+  [[opened], ghPull({ mergeable: "UNKNOWN" }), false, /^waits for GitHub to say whether it conflicts with main/],
+  [[opened], ghPull({ statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }), false, /^waits for the checks/],
+  [[opened], ghPull({ statusCheckRollup: [] }), false, /^waits for checks to start/],
+  [[opened], "error connecting to api.github.com", true, /couldn't be asked/],
+  [Array.from({ length: MOST_TIMES }, () => opened), ghPull(CONFLICT), true, /conflicts with main, .*, and pr has run 5 times/],
+];
+
+for (const [handoffs, pull, needsYou, text] of STANDS) {
+  test(`a card after ${handoffs.at(-1)?.step ?? "nothing"} that ${text.source}`, async (t) => {
+    const { folder, gh, calls, watch } = watched(t, handoffs);
+    if (pull !== null) gh.set({ [BRANCH]: pull });
+    const [status, ...others] = await pass(watch);
+    assert.deepEqual(others, []);
+    assert.equal(status!.card, "a-card");
+    assert.equal(status!.folder, folder);
+    assert.match(status!.text, text);
+    assert.equal(status!.needsYou, needsYou);
+    assert.equal(calls().length, 0);
+  });
+}
+
+test("a pull request that no check has run on after a while is the human's to judge", async (t) => {
+  const { folder, gh, watch } = watched(t, [opened]);
+  const long = new Date(Date.now() - 10 * 60_000);
+  utimesSync(git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hive-run.json"), long, long);
+  gh.set({ [BRANCH]: ghPull({ statusCheckRollup: [] }) });
+  assert.match((await pass(watch))[0]!.text, /^ready to merge, .*, but no check has run on it$/);
+});
+
+test("a conflict and a failed check each send the card back once for each commit", async (t) => {
+  const { checkout, folder, gh, calls, watch } = watched(t, [opened]);
+  /** Makes a pass with GitHub saying `change`, lets any session end, and gives the number of sessions so far. */
+  const sessions = async (change: object, by = watch) => {
+    gh.set({ [BRANCH]: ghPull(change) });
+    const [status] = await pass(by);
+    await idle(by);
+    return { text: status!.text, needsYou: status!.needsYou, sessions: calls().length };
+  };
+
+  const first = await sessions(CONFLICT);
+  assert.match(first.text, /^pr is running, since \d\d:\d\d, as its pull request conflicts with main$/);
+  assert.equal(first.sessions, 1);
+  assert.ok(calls()[0]!.message.includes(`**The watch saw:** The pull request ${URL} conflicts with main, at its newest commit, c1.`));
+  assert.equal(calls()[0]!.cwd, folder);
+
+  const again = await sessions(CONFLICT);
+  assert.equal(again.sessions, 1, "not again for the same commit");
+  assert.match(again.text, /^its pull request still conflicts with main, .* pr said: Fixed\.$/);
+  assert.ok(again.needsYou);
+  assert.equal((await sessions(CONFLICT, newWatch(checkout))).sessions, 1, "nor by a watch that was started since");
+
+  assert.equal((await sessions(FAILED)).sessions, 2, "another problem with the same commit");
+  assert.ok(calls()[1]!.message.includes("**The watch saw:** A check failed on the pull request"));
+  assert.equal((await sessions({ ...CONFLICT, headRefOid: "c2" })).sessions, 3, "the same problem with a later commit");
+  assert.match((await sessions({ headRefOid: "c3" })).text, /^ready to merge/);
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ note }) => note?.commit), ["c1", "c1", "c2", undefined]);
+});
+
+/** Each row is what a card is sent back for, and what GitHub says after each time: that it is put right, or not yet. */
+const ROUNDS: [what: string, problem: object, after: object, stops: boolean][] = [
+  ["a conflict that is settled each time", CONFLICT, { statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }, false],
+  ["a check that passes each time", FAILED, {}, false],
+  ["a conflict that is never settled", CONFLICT, CONFLICT, true],
+  ["a check that only runs again each time", FAILED, { statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }, true],
+];
+
+for (const [what, problem, after, stops] of ROUNDS) {
+  test(`${what} ${stops ? "stops at the limit" : "is put right however often it comes back"}`, async (t) => {
+    const { gh, calls, watch } = watched(t, [opened]);
+    let status;
+    for (let commit = 1; commit <= MOST_TIMES + 2; commit++) {
+      gh.set({ [BRANCH]: ghPull({ ...problem, headRefOid: `c${commit}` }) });
+      [status] = await pass(watch);
+      await idle(watch);
+      // After the agent's push, the pull request has a newer commit.
+      if (after !== problem) gh.set({ [BRANCH]: ghPull({ ...after, headRefOid: `c${commit + 1}` }) });
+      if (after !== problem) await pass(watch);
+    }
+    assert.equal(calls().length, stops ? MOST_TIMES - 1 : MOST_TIMES + 2);
+    assert.match(status!.text, stops ? /pr has run 5 times without putting it right$/ : /^pr is running/);
+  });
+}
+
+test("a conflict that went away by itself and came back on the same commit sends the card back again", async (t) => {
+  const { gh, calls, watch } = watched(t, [opened]);
+  for (const change of [CONFLICT, {}, CONFLICT]) {
+    gh.set({ [BRANCH]: ghPull(change) });
+    await pass(watch);
+    await idle(watch);
+  }
+  assert.equal(calls().length, 2);
+});
+
+test("a session that gives no answer waits for the human, and a watch started since tries once more", async (t) => {
+  const { checkout, gh, calls, watch } = watched(t, [opened], [""], 1);
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  await pass(watch);
+  await idle(watch);
+  const [status] = await pass(watch);
+  assert.match(status!.text, /^pr stopped: the session ended with no answer/);
+  assert.ok(status!.needsYou && status!.resume);
+  assert.equal(calls().length, 1);
+
+  const next = newWatch(checkout);
+  await pass(next);
+  await idle(next);
+  assert.equal(calls().length, 2);
+});
+
+test("a card that another hive has is left alone", async (t) => {
+  const { folder, gh, calls, watch } = watched(t, [opened]);
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  const free = lockRun(folder)!;
+  const [status] = await pass(watch);
+  free();
+  assert.equal(status!.needsYou, false);
+  assert.equal(calls().length, 0);
+});
+
+test("a card that merged is cleared away, with its branch", async (t) => {
+  const { checkout, folder, gh, watch } = watched(t, [opened]);
+  const merged: string[] = [];
+  watch.on.merged = (card) => merged.push(card);
+  gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
+  assert.deepEqual(await pass(watch), []);
+  assert.deepEqual(merged, ["a-card"]);
+  assert.equal(existsSync(folder), false);
+  assert.equal(git(checkout, "branch", "--list", BRANCH), "");
+  assert.ok(existsSync(checkout));
+});
+
+test("a merged card whose pull request went on from GitHub is cleared away too", async (t) => {
+  const { origin, checkout, commitToOrigin } = clonedRepo(t);
+  const { folder, branch } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), handoffs: [opened] });
+  fakeGh(t).set({ [branch]: ghPull({ state: "MERGED", headRefOid: commitToOrigin() }) });
+  assert.deepEqual(await pass(newWatch(checkout)), []);
+  assert.ok(!existsSync(folder) && existsSync(origin));
+});
+
+/** Each row is work that clearing the card away would lose: how it got there, and the reason given. */
+const KEPT: [spoil: (folder: string) => void, reason: RegExp][] = [
+  [(folder) => writeFileSync(path.join(folder, "notes.txt"), "Mine"), /changes that aren't committed/],
+  [(folder) => git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "--message=Mine"), /commits that aren't in the pull request/],
+];
+
+for (const [spoil, reason] of KEPT) {
+  test(`a merged card is kept when it has ${reason.source}`, async (t) => {
+    const { checkout, folder, gh, watch } = watched(t, [opened]);
+    const headRefOid = git(folder, "rev-parse", "HEAD");
+    spoil(folder);
+    gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid }) });
+    const [status] = await pass(watch);
+    assert.match(status!.text, reason);
+    assert.ok(status!.needsYou && existsSync(folder));
+    assert.notEqual(git(checkout, "branch", "--list", BRANCH), "");
+    assert.notEqual(lockRun(folder), null, "the card isn't left locked");
+  });
+}

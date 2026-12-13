@@ -1,6 +1,6 @@
 # Open the pull request
 
-The pr step comes after the review step has passed the work. It brings the card's branch up to date, pushes it, opens the pull request, and sees its checks pass.
+The pr step comes after the review step has passed the work. It brings the card's branch up to date, pushes it and opens the pull request. hive watches the pull request from there, and runs this step again when a check on it fails or it comes into conflict, as section 4 says.
 
 The human reads the pull request, not this session. So the pull request has to open with a Try it walkthrough that says how to try the whole card by hand, end to end, and what to expect once it merges, and say, for each Done when item, how the review step showed that it is met and what is left to the human to check.
 
@@ -45,21 +45,25 @@ When a resolution would change what a Done when item says, you cannot settle it.
 5. Open the pull request into the default branch with `gh pr create --base <default branch> --title <title> --body-file <file>`, never as a draft. If the branch already has an open pull request, update that one with `gh pr edit` instead of opening another.
 6. Read the pull request back with `gh pr view <url>`, and check that its description says what you wrote.
 
-## 4. See the checks pass
+Don't wait for the checks on it. hive's watch does, and tells the human once every one has passed, so that they are never asked to merge work whose check may yet fail.
 
-The human is asked to merge only once every check on the pull request has passed, so that they are never asked to merge work whose check may yet fail. Wait for them with `gh pr checks <url> --watch`. When no check runs on the pull request, say so in its description, since only the build step has run the tests.
+## 4. When the watch sends the card back
 
-When a check fails, read the end of the failed job's log, with `gh run view <run> --log-failed`, and find in it the cases that failed. Then judge which of these the failure is:
+This step runs again when the watch saw something wrong with the open pull request. What it saw is under this step's last hand-off. Do what **Before you push anything** says, then only what is below for what it saw. Leave the pull request's title and description as they are, but for the line to add at the end of the description.
 
-- **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `just test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks, and push it, never forced. Add a line for it at the end of the description under **Fixed after a failed check:**, putting that heading in the first time: the check, the case that failed, the commit that fixed it and what the fix changed. Then wait for the checks again.
+**It conflicts with the default branch.** The default branch has moved on, and GitHub can't merge the two as they are. Merge it in as section 2 says, and push, never forced. Add a line under **Brought up to date:**, putting that heading in the first time: the merge commit, and the files that conflicted.
+
+**A check failed.** Read the end of the failed job's log, with `gh run view <run> --log-failed`, and find in it the cases that failed. Then judge which of these the failure is:
+
+- **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `just test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks, and push it, never forced. Add a line for it at the end of the description under **Fixed after a failed check:**, putting that heading in the first time: the check, the case that failed, the commit that fixed it and what the fix changed. Its checks run again, and the watch sends the card back if one fails.
 - **It does not.** It is a flaky case, or one broken before the card, so change nothing and push nothing for it. Hand off as needs-human, with the pull request and the check, the case and why the change does not explain it, and leave the pull request open, as it is. A flaky case is fixed on a card of its own, never in this card's pull request.
 - **You cannot tell.** Hand off the same way, changing and pushing nothing, saying why you cannot tell, as when the job's log names no case.
 
-When a check still fails after you have tried what you can, hand off as failed, with the check, the case and what you tried, and leave the pull request open.
+When you can't fix it, hand off as failed, with the check, the case and what you tried, and leave the pull request open.
 
 ## 5. Hand off
 
-When every check has passed, hand off the link to the pull request, what is left to the human in it, and Try it in short form. The human merges it.
+Hand off the link to the pull request, what is left to the human in it, and Try it in short form. When the watch sent the card back, open with what was wrong and what you did about it. The human merges it once its checks have passed.
 
 ## If something goes wrong
 

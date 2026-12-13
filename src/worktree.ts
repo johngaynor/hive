@@ -1,5 +1,6 @@
 // Gives a card a worktree and a branch of its own, so that it touches nothing
 // in the checkout it was started from, and other cards can run beside it.
+// Takes them away again once the card has merged.
 
 import { existsSync, rmdirSync } from "node:fs";
 import path from "node:path";
@@ -26,8 +27,7 @@ export function cardName(card: string): string {
 export function makeWorktree(checkout: string, card: string): Worktree {
   const name = cardName(card);
   const branch = `card/${name}`;
-  // Git lists the repo's main folder first, whichever of its worktrees this is.
-  const repo = git(checkout, "worktree", "list", "--porcelain").split("\n")[0]!.slice("worktree ".length);
+  const { repo } = worktreesOf(checkout);
   const folder = path.join(`${repo}-worktrees`, name);
 
   const reword = "If this card was started before, carry it on from its own folder. If it is another card, start it in other words.";
@@ -62,6 +62,38 @@ export function makeWorktree(checkout: string, card: string): Worktree {
   return { folder, branch };
 }
 
+/** The main folder of the repo that `checkout` is of, and each worktree made from it that is on a branch. */
+export function worktreesOf(checkout: string): { repo: string; worktrees: Worktree[] } {
+  // Git lists the main folder first, whichever of the repo's worktrees this is.
+  const [main, ...others] = git(checkout, "worktree", "list", "--porcelain").split("\n\n");
+  const line = (worktree: string, name: string) => worktree.split("\n").find((text) => text.startsWith(`${name} `))?.slice(name.length + 1);
+  const worktrees = others.flatMap((worktree) => {
+    const [folder, branch] = [line(worktree, "worktree")!, line(worktree, "branch")?.replace("refs/heads/", "")];
+    return branch === undefined || !existsSync(folder) ? [] : [{ folder, branch }];
+  });
+  return { repo: line(main!, "worktree")!, worktrees };
+}
+
+/**
+ * Removes a card's worktree and branch, once its pull request has merged with
+ * `commit` as its newest. When that would lose work, it removes nothing and
+ * gives back why.
+ */
+export function removeWorktree({ folder, branch }: Worktree, commit: string): string | null {
+  const { repo } = worktreesOf(folder);
+  if (git(folder, "status", "--porcelain") !== "") return "it has changes that aren't committed";
+  // The pull request may have gone on from here on GitHub, so its newest commit may have to be fetched.
+  const merged = () => works(folder, "merge-base", "--is-ancestor", "HEAD", commit);
+  if (!merged() && !(works(folder, "fetch", "--quiet", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
+  try {
+    git(repo, "worktree", "remove", folder);
+    git(repo, "branch", "--quiet", "-D", branch); // GitHub has its commits. After a squash, -d would refuse.
+    return null;
+  } catch (error) {
+    return `git can't remove it: ${saidBy(error)}`;
+  }
+}
+
 /** Whether a git command succeeds. */
 function works(folder: string, ...args: string[]): boolean {
   try {
@@ -77,7 +109,12 @@ function attempt(failure: string, run: () => void): void {
   try {
     run();
   } catch (error) {
-    const { stderr, message } = error as Error & { stderr?: string };
-    throw new HiveError(`${failure}: ${stderr?.trim() || message}`);
+    throw new HiveError(`${failure}: ${saidBy(error)}`);
   }
+}
+
+/** What a command that failed said, or how it failed when it said nothing. */
+export function saidBy(error: unknown): string {
+  const { stderr, message } = error as Error & { stderr?: string };
+  return stderr?.trim() || message;
 }
