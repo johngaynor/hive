@@ -34,14 +34,20 @@ export function position(factory: Factory, { handoffs }: Run): { next: string; g
   const last = handoffs.at(-1);
   if (last === undefined) return { next: factory.first };
   if (last.needsHuman && last.answers.length === 0) return { next: last.step, gate: QUESTION };
-  // A step that failed runs again, and so does one the human has answered or wants changed.
-  if (last.next === null || !last.answers.every(approves)) return { next: last.step };
+  // A step that failed runs again, and so does one the human has answered or wants changed, or the watch has a note on.
+  if (last.next === null || last.note !== undefined || !last.answers.every(approves)) return { next: last.step };
   return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length] };
 }
 
 /** OFS leaves open what a human can say at a gate. Here, approving goes on, and anything else is what to change. */
 export function approves(answer: string): boolean {
   return /^approved?[.!]?$/i.test(answer);
+}
+
+/** Whether a step has run as often as it may without a human's answer in between. What the watch saw is no answer. */
+export function ranTooOften({ handoffs }: Run, step: string): boolean {
+  const sinceAnswer = handoffs.slice(handoffs.findLastIndex((handoff) => handoff.answers.length > 0) + 1);
+  return sinceAnswer.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
 }
 
 /** Runs the card on until it stops, and tells `on` of each step as it starts and as it hands off. */
@@ -54,8 +60,7 @@ export async function runCard(
     const { next, gate } = position(factory, run);
     if (gate !== undefined) return "gate";
     if (next === END) return "end";
-    const sinceAnswer = run.handoffs.slice(run.handoffs.findLastIndex((handoff) => handoff.answers.length > 0) + 1);
-    if (sinceAnswer.filter((handoff) => handoff.step === next).length >= MOST_TIMES) return "looping";
+    if (ranTooOften(run, next)) return "looping";
 
     const step = factory.steps[next]!;
     on.start?.(step);

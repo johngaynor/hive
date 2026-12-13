@@ -1,9 +1,10 @@
-// Keeps a run between commands, so that it can be picked up again. Each card's
-// worktree has one, in a file inside git's own folder, where no commit and no
-// agent comes across it. It goes when the worktree is removed.
+// Keeps a run between commands, so that it can be picked up again, and to one
+// hive at a time. Each card's worktree has one, in a file inside git's own
+// folder, where no commit and no agent comes across it. It goes when the
+// worktree is removed.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Handoff } from "./step.ts";
 
 /** A card on its way through a factory. Where it has got to follows from its hand-offs. */
@@ -26,8 +27,11 @@ export function checkoutOf(folder: string): string | null {
   }
 }
 
+/** Saves it whole or not at all, since the watch may read it at any moment. */
 export function saveRun(run: Run): void {
-  writeFileSync(fileOf(run.folder), `${JSON.stringify(run, null, 2)}\n`);
+  const file = fileOf(run.folder);
+  writeFileSync(`${file}.new`, `${JSON.stringify(run, null, 2)}\n`);
+  renameSync(`${file}.new`, file);
 }
 
 /** The run kept in `checkout`, or null when none was started there. */
@@ -36,8 +40,50 @@ export function readRun(checkout: string): Run | null {
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Run) : null;
 }
 
-function fileOf(checkout: string): string {
-  return git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "hive-run.json");
+/** Keeps the run in `checkout` to this process until the function it gives back is called. Gives null when a hive has it already. */
+export function lockRun(checkout: string): (() => void) | null {
+  if (isLocked(checkout)) return null;
+  const file = fileOf(checkout, "hive-run.lock");
+  const free = () => rmSync(file, { force: true });
+  free(); // A hive that was stopped leaves its lock behind.
+  const own = `${file}.${process.pid}`;
+  writeFileSync(own, holder(process.pid));
+  try {
+    linkSync(own, file); // Unlike a write, it fails when another hive got there first.
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return null;
+  } finally {
+    rmSync(own);
+  }
+  return free;
+}
+
+/** Whether a hive that is still going has the run in `checkout`. */
+export function isLocked(checkout: string): boolean {
+  const file = fileOf(checkout, "hive-run.lock");
+  if (!existsSync(file)) return false;
+  const lock = readFileSync(file, "utf8");
+  return lock !== "" && lock === holder(parseInt(lock));
+}
+
+/** A process, by its id and when it started, since ids are used again. */
+function holder(pid: number): string {
+  try {
+    const env = { ...process.env, LC_ALL: "C", TZ: "UTC" }; // So that every hive writes the time the same way.
+    return `${pid} ${execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] }).trim()}`;
+  } catch {
+    return ""; // There is no such process.
+  }
+}
+
+/** When the run in `checkout` was last saved, which is when the step it is at began. */
+export function savedAt(checkout: string): Date {
+  return statSync(fileOf(checkout)).mtime;
+}
+
+function fileOf(checkout: string, name = "hive-run.json"): string {
+  return git(checkout, "rev-parse", "--path-format=absolute", "--git-path", name);
 }
 
 /** Runs git in `folder` and gives back what it printed. When git fails, the error's `stderr` says why. */

@@ -77,6 +77,26 @@ test("a run that keeps going round stops", async (t) => {
   assert.equal(run.handoffs.length, 1 + 2 * MOST_TIMES);
 });
 
+test("what the watch saw sends a finished card back to its last step, and doesn't count as an answer", async (t) => {
+  const claude = fakeClaude(t, [pr]);
+  const run = newRun("A card", claude.folder);
+  run.handoffs.push({ step: "pr", text: "The link.", next: END, session: "main", answers: [] });
+  assert.equal(await runCard(factory, run), "end");
+  assert.equal(claude.calls().length, 0, "a finished card stays finished");
+
+  for (let times = 1; times < MOST_TIMES; times++) {
+    run.handoffs.at(-1)!.note = { problem: "conflict", commit: `c${times}`, text: "The pull request conflicts." };
+    assert.equal(await runCard(factory, run), "end");
+  }
+  const { message } = claude.calls()[0]!;
+  assert.ok(message.includes("## 1. pr\n\nThe link.\n\n**The watch saw:** The pull request conflicts."), message);
+  assert.ok(message.includes("Put right what the watch saw"));
+  assert.doesNotMatch(message, /The human answered|The human read its/);
+
+  run.handoffs.at(-1)!.note = { problem: "conflict", commit: "last", text: "The pull request conflicts." };
+  assert.equal(await runCard(factory, run), "looping");
+});
+
 test("an answer is refused when nothing is asked, and a run whose step is gone can't go on", () => {
   const run = newRun("A card", ".");
   assert.throws(() => answerGate(factory, run, "approve"), /isn't waiting for an answer/);
