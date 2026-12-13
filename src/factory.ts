@@ -1,0 +1,212 @@
+// Reads a factory folder, checks it, and gives it to the engine in a shape of
+// its own. Nothing here knows what any one factory's steps are for.
+
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { parse } from "yaml";
+
+export interface Factory {
+  name: string;
+  /** Each repo the factory works on, as owner/name. */
+  repos: string[];
+  /** The agent that keeps one session for the whole card. Every other agent gets a fresh one. */
+  mainAgent: string;
+  agents: Record<string, Agent>;
+  /** The step a card starts at. */
+  first: string;
+  /** The steps by name, in the order the factory lists them. */
+  steps: Record<string, Step>;
+}
+
+export interface Agent {
+  name: string;
+  description: string;
+  prompt: string;
+}
+
+export interface Step {
+  name: string;
+  agent: string;
+  prompt: string;
+  /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
+  inputs: string;
+  outputs: string;
+  gates: Gate[];
+  /** Where a card can go from here, in order. */
+  next: Next[];
+}
+
+/** A stop where a human is asked before the card goes on. */
+export interface Gate {
+  name: string;
+  prompt: string;
+  outputs: string;
+  /** When the gate applies. It always does when this isn't there. */
+  when?: string;
+}
+
+export interface Next {
+  /** A step's name, or END. */
+  step: string;
+  /** When the card goes this way. It always does when this isn't there. */
+  when?: string;
+}
+
+export const END = "end";
+
+/** A factory that can't be used, with everything found wrong with it. */
+export class FactoryError extends Error {
+  readonly problems: string[];
+
+  constructor(problems: string[]) {
+    super(problems.join("\n"));
+    this.problems = problems;
+  }
+}
+
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. */
+export function readFactory(folder: string): Factory {
+  const spec = readSpec(folder);
+  const workers = readWorkers(folder);
+  const problems = [...spec.problems, ...workers.flatMap((worker) => worker.problems)];
+  // The checks below read the files as OFS shapes them, so they wait until that is so.
+  if (problems.length > 0) throw new FactoryError(problems);
+
+  const { name, repositories, blueprint } = spec.data as OfsFactory;
+  if (blueprint === undefined) throw new FactoryError([`${SPEC}: it has no blueprint, so there are no steps to run`]);
+
+  const agents = Object.fromEntries(workers.map(({ agent }) => [agent.name, agent]));
+  const checkAgent = (worker: string, where: string) => {
+    if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
+  };
+  checkAgent(blueprint.worker, `${SPEC} blueprint`);
+
+  const steps: Record<string, Step> = {};
+  for (const [stageName, stage] of Object.entries(blueprint.stages)) {
+    const where = `${SPEC} ${stageName}`;
+    checkAgent(stage.worker, where);
+    const next = edges(stage.to);
+    for (const { step } of next) {
+      if (step !== END && !Object.hasOwn(blueprint.stages, step)) problems.push(`${where}: it goes to ${step}, which isn't a step`);
+    }
+    if (stage.stages !== undefined) problems.push(`${where}: it has steps inside it, which hive can't run yet`);
+    steps[stageName] = {
+      name: stageName,
+      agent: stage.worker,
+      prompt: readPrompt(folder, stage.prompt, where, problems),
+      inputs: stage.inputs ?? "",
+      outputs: stage.outputs ?? "",
+      gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]) => ({ name: gateName, ...only(gate, "prompt", "outputs", "when") })),
+      next,
+    };
+  }
+
+  const starts = edges(blueprint.start.to);
+  const first = starts[0]!.step;
+  if (starts.length > 1) problems.push(`${SPEC} start: it has more than one first step, which hive can't choose between yet`);
+  else if (!Object.hasOwn(steps, first)) problems.push(`${SPEC} start: it goes to ${first}, which isn't a step`);
+
+  if (problems.length > 0) throw new FactoryError(problems);
+  return {
+    name,
+    repos: repositories.map((repo) => `${repo.owner}/${repo.name}`),
+    mainAgent: blueprint.worker,
+    agents,
+    first,
+    steps,
+  };
+}
+
+// The files
+
+const SPEC = "factory.yaml";
+
+function readSpec(folder: string): { data: unknown; problems: string[] } {
+  const file = path.join(folder, SPEC);
+  if (!existsSync(file)) return { data: undefined, problems: [`${SPEC}: there isn't one in ${folder}`] };
+  return readYaml(readFileSync(file, "utf8"), SPEC, "factory.schema.json");
+}
+
+/** Each agent is a folder in workers/, whose worker.md has OFS's settings at the top and its prompt below them. */
+function readWorkers(folder: string): { agent: Agent; problems: string[] }[] {
+  const workers = path.join(folder, "workers");
+  if (!existsSync(workers)) return [];
+  return readdirSync(workers)
+    .filter((name) => existsSync(path.join(workers, name, "worker.md")))
+    .map((name) => {
+      const file = `workers/${name}/worker.md`;
+      const text = readFileSync(path.join(folder, file), "utf8");
+      const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+      const { data, problems } = readYaml(top, file, "worker.schema.json");
+      const description = (data as { description?: string | null } | null)?.description ?? "";
+      return { agent: { name, description, prompt: prompt.trim() }, problems };
+    });
+}
+
+/** A step's prompt is either written in the spec or in a file of the factory's. */
+function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, problems: string[]): string {
+  if (prompt === undefined) return "";
+  if (typeof prompt === "string") return prompt.trim();
+  const root = path.resolve(folder);
+  const file = path.resolve(root, prompt.file);
+  if (!file.startsWith(root + path.sep)) problems.push(`${where}: its prompt ${prompt.file} is outside the factory`);
+  else if (!existsSync(file)) problems.push(`${where}: its prompt ${prompt.file} doesn't exist`);
+  else return readFileSync(file, "utf8").trim();
+  return "";
+}
+
+// OFS
+
+/** The parts of OFS's factory.yaml that the engine reads, once its schema has passed it. */
+interface OfsFactory {
+  name: string;
+  repositories: { owner: string; name: string }[];
+  blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
+}
+
+interface OfsStage {
+  worker: string;
+  prompt?: string | { file: string };
+  inputs?: string;
+  outputs?: string;
+  gates?: Record<string, { prompt: string; outputs: string; when?: string }>;
+  to: OfsEdges;
+  stages?: unknown;
+}
+
+type OfsEdges = string | { stage: string; when: string }[];
+
+function edges(to: OfsEdges): Next[] {
+  return typeof to === "string" ? [{ step: to }] : to.map(({ stage, when }) => ({ step: stage, when }));
+}
+
+/** The named keys of `from`, leaving out any that OFS lets a tool add for itself. */
+function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<T, K> {
+  return Object.fromEntries(keys.filter((key) => key in from).map((key) => [key, from[key]])) as Pick<T, K>;
+}
+
+const SCHEMAS = ["common.schema.json", "factory.schema.json", "worker.schema.json"];
+
+const ajv = new Ajv2020({ allErrors: true, strict: false });
+for (const name of SCHEMAS) {
+  ajv.addSchema(JSON.parse(readFileSync(new URL(`../schemas/ofs-0.1/${name}`, import.meta.url), "utf8")), name);
+}
+
+/** Parses YAML and checks it against one of OFS's schemas. */
+function readYaml(text: string, file: string, schema: string): { data: unknown; problems: string[] } {
+  let data: unknown;
+  try {
+    data = parse(text) ?? {};
+  } catch (error) {
+    return { data: undefined, problems: [`${file}: ${(error as Error).message.split("\n")[0]}`] };
+  }
+  const check = ajv.getSchema(schema)!;
+  if (check(data)) return { data, problems: [] };
+  const problems = check.errors!.map(({ instancePath, message, params }) => {
+    const at = instancePath.split("/").slice(1).join(".");
+    const key = params.additionalProperty === undefined ? "" : `: ${params.additionalProperty}`;
+    return `${file}${at === "" ? "" : ` ${at}`}: ${message}${key}`;
+  });
+  return { data, problems: [...new Set(problems)] };
+}
