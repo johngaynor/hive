@@ -1,31 +1,64 @@
-// Takes a card through a factory, from its first step to wherever the steps'
-// hand-offs lead. A run is the list of its hand-offs, and nothing else is kept.
+// Takes a card through a factory, from wherever it has got to, to wherever the
+// steps' hand-offs and the human's answers lead.
 
+import { HiveError } from "./error.ts";
 import { END } from "./factory.ts";
-import type { Factory } from "./factory.ts";
+import type { Factory, Gate, Step } from "./factory.ts";
 import { runStep } from "./step.ts";
 import type { Handoff } from "./step.ts";
+import { saveRun } from "./store.ts";
+import type { Run } from "./store.ts";
 
 /** Why a run stopped: it reached the end, a step failed, a human is asked, or it keeps going round. */
 export type Stop = "end" | "failed" | "gate" | "looping";
 
-/** How often one step may run on a card. No one is watching, so a run that keeps going round has to stop by itself. */
+/** How often one step may run without a human's answer in between, so that a run that keeps going round stops by itself. */
 export const MOST_TIMES = 5;
 
-/** Runs `card` in `folder`, a checkout of its repo, and tells `onHandoff` of each hand-off as it comes. */
-export async function runCard(factory: Factory, card: string, folder: string, onHandoff: (handoff: Handoff) => void): Promise<Stop> {
-  const soFar: Handoff[] = [];
-  let next = factory.first;
-  while (next !== END) {
-    const step = factory.steps[next]!;
-    if (soFar.filter((handoff) => handoff.step === step.name).length === MOST_TIMES) return "looping";
+/** Records what the human says at the gate the run waits at. */
+export function answerGate(factory: Factory, run: Run, answer: string): void {
+  if (position(factory, run).gate === undefined) throw new HiveError("The run isn't waiting for an answer.");
+  run.handoffs.at(-1)!.answers.push(answer.trim());
+  saveRun(run);
+}
 
-    const handoff = await runStep(factory, step, card, folder, soFar);
-    soFar.push(handoff);
-    onHandoff(handoff);
+/** Where a card goes next, and the gate it waits at first, if any. */
+export function position(factory: Factory, { handoffs }: Run): { next: string; gate?: Gate | undefined } {
+  const named = handoffs.flatMap(({ step, next }) => [step, next ?? step]);
+  const gone = named.find((name) => name !== END && !Object.hasOwn(factory.steps, name));
+  if (gone !== undefined) throw new HiveError(`${factory.name} has no step ${gone} any more, so this run can't go on. Start it again.`);
+
+  const last = handoffs.at(-1);
+  if (last === undefined) return { next: factory.first };
+  // A step that failed runs again, and so does one whose hand-off the human wants changed.
+  if (last.next === null || !last.answers.every(approves)) return { next: last.step };
+  return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length] };
+}
+
+/** OFS leaves open what a human can say at a gate. Here, approving goes on, and anything else is what to change. */
+export function approves(answer: string): boolean {
+  return /^approved?[.!]?$/i.test(answer);
+}
+
+/** Runs the card on until it stops, and tells `on` of each step as it starts and as it hands off. */
+export async function runCard(
+  factory: Factory,
+  run: Run,
+  on: { start?: (step: Step) => void; handoff?: (handoff: Handoff) => void } = {},
+): Promise<Stop> {
+  for (;;) {
+    const { next, gate } = position(factory, run);
+    if (gate !== undefined) return "gate";
+    if (next === END) return "end";
+    const sinceAnswer = run.handoffs.slice(run.handoffs.findLastIndex((handoff) => handoff.answers.length > 0) + 1);
+    if (sinceAnswer.filter((handoff) => handoff.step === next).length >= MOST_TIMES) return "looping";
+
+    const step = factory.steps[next]!;
+    on.start?.(step);
+    const handoff = await runStep(factory, step, run);
+    run.handoffs.push(handoff);
+    saveRun(run);
+    on.handoff?.(handoff);
     if (handoff.next === null) return "failed";
-    if (step.gates.length > 0) return "gate";
-    next = handoff.next;
   }
-  return "end";
 }

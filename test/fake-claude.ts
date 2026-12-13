@@ -1,9 +1,11 @@
 // A stand-in for claude, so that the tests start no real session.
 
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import type { Run } from "../src/store.ts";
 
 /** What one call to claude was given. */
 interface Call {
@@ -14,11 +16,12 @@ interface Call {
 
 /**
  * Puts a claude first on the PATH that prints the next of `outputs` each time
- * it is called, or the last once they run out. `folder` is one to work in, and
- * `calls` is what each call was given.
+ * it is called, or the last once they run out. `folder` is a checkout to work
+ * in, and `calls` is what each call was given.
  */
 export function fakeClaude(t: TestContext, outputs: string[], code = 0): { folder: string; calls: () => Call[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  execFileSync("git", ["init", "--quiet"], { cwd: folder });
   const log = path.join(folder, "calls.jsonl");
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Call) : []);
   writeFileSync(
@@ -45,4 +48,9 @@ process.exitCode = ${code};
 /** What claude prints when the session `session` ends with `answer`. */
 export function answered(session: string, answer: { status: "done" | "failed"; handoff: string; next?: string }): string {
   return JSON.stringify({ session_id: session, result: "", structured_output: answer });
+}
+
+/** A run that nothing has happened in yet. */
+export function newRun(card: string, folder: string): Run {
+  return { factory: path.join(import.meta.dirname, "../factories/default"), card, folder, handoffs: [] };
 }

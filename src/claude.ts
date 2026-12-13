@@ -3,6 +3,7 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { HiveError } from "./error.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -22,7 +23,7 @@ export interface SessionSpec {
 }
 
 /** A session that gave no answer, with why. */
-export class SessionError extends Error {}
+export class SessionError extends HiveError {}
 
 export async function runSession(spec: SessionSpec): Promise<{ id: string; answer: unknown }> {
   const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, maxBuffer: Infinity });
