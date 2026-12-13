@@ -1,6 +1,6 @@
-// Keeps a run between commands, so that it can be picked up again. Each
-// checkout has one, in a file inside git's own folder, where no commit and no
-// agent comes across it. Starting another run there replaces it.
+// Keeps a run between commands, so that it can be picked up again. Each card's
+// worktree has one, in a file inside git's own folder, where no commit and no
+// agent comes across it. It goes when the worktree is removed.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -40,6 +40,7 @@ function fileOf(checkout: string): string {
   return git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "hive-run.json");
 }
 
-function git(folder: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+/** Runs git in `folder` and gives back what it printed. When git fails, the error's `stderr` says why. */
+export function git(folder: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
