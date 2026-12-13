@@ -18,7 +18,7 @@ export interface SessionSpec {
   message: string;
   /** The shape its answer must have, as a JSON Schema. Claude Code holds it to this. */
   answer: object;
-  /** Whether it may change files and use git and GitHub, or only read. */
+  /** Whether it may change files and use git and GitHub. Either way, it may read and run the tests. */
   mayChange: boolean;
 }
 
@@ -48,6 +48,9 @@ export async function runSession(spec: SessionSpec): Promise<{ id: string; answe
   return { id: result.session_id, answer: result.structured_output };
 }
 
+/** The one command every repo gives its tests, so that hive needn't know how any repo runs them. As a rule, it allows no argument after it. */
+const TESTS = "Bash(just test)";
+
 function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec): string[] {
   return [
     "--print",
@@ -62,7 +65,7 @@ function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec):
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(mayChange
-      ? ["--permission-mode=acceptEdits", "--allowedTools=Bash(git:*),Bash(gh:*)"]
-      : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
+      ? ["--permission-mode=acceptEdits", `--allowedTools=${TESTS},Bash(git:*),Bash(gh:*)`]
+      : ["--permission-mode=manual", `--allowedTools=${TESTS}`, "--disallowedTools=Edit,Write,NotebookEdit"]),
   ];
 }

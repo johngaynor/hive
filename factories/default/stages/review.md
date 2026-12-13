@@ -6,8 +6,6 @@ The human is not watching while it runs. They read the Review afterwards, so the
 
 The review step changes no code. Push nothing and open no pull request. What falls short goes back to the build step, and pushing and the pull request come after this step.
 
-You can't run the tests yet, so check by reading. The pull request's checks run the tests.
-
 ## Before you check anything
 
 1. Read the Plan: it is what the human approved, and what you check the work against.
@@ -24,22 +22,30 @@ Read the repo's `CLAUDE.md`, `AGENTS.md` and `README`, where they are there, and
 
 Then read the range: `git log --oneline origin/main..HEAD` lists its commits and `git diff origin/main...HEAD` shows what they changed. Read the code around each change, and what calls it, since a defect is often in how a change meets the code it does not touch.
 
-## 2. Check each Done when item
+## 2. Run the tests
+
+Run `just test`. It runs all of the repo's tests, and it is the one command that does: any other is refused. Run it once, and keep what it prints, rather than running it again to read another part of it.
+
+If a test fails, note which one and what it said. Don't fix it, because the review step changes no code. A failing test is work that goes back to the build step.
+
+If the tests can't run at all, because something they need is missing from the worktree, don't install anything. Hand off as failed, saying what is missing.
+
+## 3. Check each Done when item
 
 Work through the Done when items in order, one at a time. For each one:
 
 1. Take its test from the Plan's Shown by line for that item, and find it in the worktree. Read it, and check that it checks what the item says, not something nearby or something weaker. A test that only checks a page loads doesn't show that the page lists the right rows.
-2. Read the code the test covers, and check that it does what the item says, so that the test would pass.
+2. See in the run that the test passed, and read the code it covers, to check that it does what the item says.
 
 Each item is one of three:
 
-- **Met.** Its test is there and checks what the item says, and the code does it.
-- **Not met.** Its test is missing or checks less than the item says, or the code doesn't do it. Say which, in words the build step can act on.
+- **Met.** Its test is there, checks what the item says, and passes.
+- **Not met.** Its test is missing, checks less than the item says, or fails. Say which, in words the build step can act on.
 - **For the human.** Everything you could do shows it, but part of it can only be shown by a run you may not do. Say what to run and what they should see. An item for the human doesn't send the work back.
 
-On a round after the work was sent back to the build step, check only the items the last Review found not met, and keep the others as the last Review has them: the look for defects, in section 3, shows whether the new commits broke one.
+On a round after the work was sent back to the build step, check only the items the last Review found not met, and keep the others as the last Review has them: the tests, in section 2, and the look for defects, in section 4, show whether the new commits broke one.
 
-## 3. Look for defects
+## 4. Look for defects
 
 You look for what that list does not cover: a change that meets every item but breaks something, in the code it touches or in the code that calls it.
 
@@ -76,16 +82,16 @@ Under that line, name the other places the same class of bug occurs in the chang
 
 Put the most severe first. Leave out style, preferences and anything you could not tie to a failure, but for a repeated test case.
 
-## 4. Check the commits
+## 5. Check the commits
 
 Check each of the build step's commits against the repo's rules for commits: the form of its message, and anything a commit must never contain. Check the change against the repo's rules for a change like this one. A commit or a change that breaks one goes in the Review. It doesn't send the work back on its own: a rule that a Done when item needs, such as a new test that must be added to a list before it runs, is already an item not met.
 
-## 5. Hand off
+## 6. Hand off
 
 Hand off the Review, in this form:
 
 ```
-Round <n>, on <the commit the worktree was at>.
+Round <n>, on <the commit the worktree was at>. <The tests pass, or each test that fails and what it said>
 
 - **Met.** <Done when item, in a few words>: <how it was shown>
 - **Not met.** <Done when item>: <what is missing or fails>
@@ -104,9 +110,9 @@ The round is 1 the first time, and one more each time the work has been sent bac
 
 Then choose what comes next:
 
-- **Nothing must be fixed.** Every Done when item is met or for the human, no finding of this round is Critical or Important, and no finding sent back is still not fixed. The work is ready for its pull request.
-- **Something must be fixed.** A Done when item is not met, a finding of this round is Critical or Important, or one an earlier round sent back is not fixed. The work goes back to the build step. A Minor finding is listed in the Review and sends nothing back.
-- **This is the second failed review.** Something must still be fixed, and the work has been sent back once before. Stop here, so the build step and the review step don't go back and forth with no one watching, and say which items and findings are still open.
+- **Nothing must be fixed.** The tests pass, every Done when item is met or for the human, no finding of this round is Critical or Important, and no finding sent back is still not fixed. The work is ready for its pull request.
+- **Something must be fixed.** A test fails, a Done when item is not met, a finding of this round is Critical or Important, or one an earlier round sent back is not fixed. The work goes back to the build step. A Minor finding is listed in the Review and sends nothing back.
+- **This is the second failed review.** Something must still be fixed, and the work has been sent back once before. Stop here, so the build step and the review step don't go back and forth with no one watching, and say which tests, items and findings are still open.
 
 ## If something goes wrong
 

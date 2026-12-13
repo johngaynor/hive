@@ -16,20 +16,20 @@ test("the main agent is told the step, the card and how to end, and may change f
   const { args, message, cwd } = claude.calls()[0]!;
   assert.equal(cwd, claude.folder);
   assert.ok(args.includes("--permission-mode=acceptEdits"));
-  assert.ok(args.includes("--allowedTools=Bash(git:*),Bash(gh:*)"));
+  assert.ok(args.includes("--allowedTools=Bash(just test),Bash(git:*),Bash(gh:*)"));
   assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes(factory.agents.foreman!.prompt)));
   for (const text of [factory.steps.plan!.prompt, "Add a --json flag", "- build: The plan is approved.", "Choose next as if they approve."]) {
     assert.ok(message.includes(text), `the message says: ${text.slice(0, 60)}`);
   }
 });
 
-test("any other agent may only read", async (t) => {
+test("any other agent may only read and run the tests", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);
   await runStep(factory, factory.steps.review!, newRun("Add a --json flag", claude.folder));
   const { args } = claude.calls()[0]!;
   assert.ok(args.includes("--permission-mode=manual"));
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
-  assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
+  assert.ok(args.includes("--allowedTools=Bash(just test)"));
 });
 
 test("a step with one way on takes it without asking, and a failed step goes nowhere", async (t) => {
