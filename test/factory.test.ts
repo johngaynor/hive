@@ -29,9 +29,9 @@ test("the default factory reads as plan, build, review, pr", () => {
   assert.deepEqual(
     steps.map((step) => [step.name, step.agent, step.gates.map((gate) => gate.name), step.next.map((next) => next.step)]),
     [
-      ["plan", "foreman", ["approval"], ["build", "plan"]],
+      ["plan", "foreman", [], ["build"]],
       ["build", "foreman", [], ["review"]],
-      ["review", "reviewer", [], ["pr", "end", "build"]],
+      ["review", "reviewer", [], ["pr", "build"]],
       ["pr", "foreman", [], ["end"]],
     ],
   );

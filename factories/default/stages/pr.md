@@ -29,7 +29,7 @@ Take the default branch by a merge, never a rebase. Run `git log --oneline HEAD.
 - **It shows nothing.** The card's branch holds everything on the default branch already. Make no merge commit.
 - **It lists commits.** Merge them in with `git merge origin/main`. Resolve each file in conflict, keeping both what the card's work does and what the default branch has done since, and commit the merge. Run no tests for it: the pull request's checks do.
 
-When a resolution would change what a Done when item says, you cannot settle it. Leave the merge in the worktree as it is, push nothing, and hand off as failed, naming the files in conflict and the resolution you recommend.
+When a resolution would change what a Done when item says, you cannot settle it. Leave the merge in the worktree as it is, push nothing, and hand off as needs-human, naming the files in conflict, with the resolution you recommend first.
 
 ## 3. Push the branch and open the pull request
 
@@ -52,7 +52,7 @@ The human is asked to merge only once every check on the pull request has passed
 When a check fails, read the end of the failed job's log, with `gh run view <run> --log-failed`, and find in it the cases that failed. Then judge which of these the failure is:
 
 - **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `just test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks, and push it, never forced. Add a line for it at the end of the description under **Fixed after a failed check:**, putting that heading in the first time: the check, the case that failed, the commit that fixed it and what the fix changed. Then wait for the checks again.
-- **It does not.** It is a flaky case, or one broken before the card, so change nothing and push nothing for it. Hand off as failed, with the pull request and the check, the case and why the change does not explain it, and leave the pull request open, as it is. A flaky case is fixed on a card of its own, never in this card's pull request.
+- **It does not.** It is a flaky case, or one broken before the card, so change nothing and push nothing for it. Hand off as needs-human, with the pull request and the check, the case and why the change does not explain it, and leave the pull request open, as it is. A flaky case is fixed on a card of its own, never in this card's pull request.
 - **You cannot tell.** Hand off the same way, changing and pushing nothing, saying why you cannot tell, as when the job's log names no case.
 
 When a check still fails after you have tried what you can, hand off as failed, with the check, the case and what you tried, and leave the pull request open.
@@ -68,6 +68,6 @@ When every check has passed, hand off the link to the pull request, what is left
 | `gh` is missing or not signed in | Hand off as failed, with what it says to run. Push nothing |
 | The repo has no `origin` | Hand off as failed, saying so. What to run is `git remote add origin <the repo's URL>` |
 | The branch already has an open pull request | Update it. Don't open a second one |
-| A pull request was closed without merging | Don't reopen it or open another. Hand off as failed, saying so |
+| A pull request was closed without merging | Don't reopen it or open another. Hand off as needs-human, asking whether to stop here |
 
 If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried. Don't work around it, and never merge a pull request to get past it.

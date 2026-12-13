@@ -10,9 +10,10 @@ Run no tests: check by reading. The build step ended with `just test` passing on
 
 ## Before you check anything
 
-1. Read the Plan: it is what the human approved, and what you check the work against.
+1. Read the Plan: it is what you check the work against.
 2. Run `git status`. The build step leaves nothing uncommitted. If the worktree has changes, the build step did not finish: change nothing, and hand off as failed, naming the changed files.
-3. Find what was built. The card's branch started from the repo's default branch, so the build step's commits are the ones the default branch doesn't have: `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main`. If there is no commit there, nothing was built. Hand off as failed, saying so.
+3. If the last thing the human said answers whether to build again, as section 5 asks them, don't check the work again. Hand off the same Review: to the build step if they want it built again, or as failed, with the items and findings still open, if they want it stopped.
+4. Find what was built. The card's branch started from the repo's default branch, so the build step's commits are the ones the default branch doesn't have: `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main`. If there is no commit there, nothing was built. Hand off as failed, saying so.
 
 ## 1. Read how the repo works
 
@@ -106,7 +107,7 @@ Then choose what comes next:
 
 - **Nothing must be fixed.** Every Done when item is met or for the human, no finding of this round is Critical or Important, and no finding sent back is still not fixed. The work is ready for its pull request.
 - **Something must be fixed.** A Done when item is not met, a finding of this round is Critical or Important, or one an earlier round sent back is not fixed. The work goes back to the build step. A Minor finding is listed in the Review and sends nothing back.
-- **This is the second failed review.** Something must still be fixed, and the work has been sent back once before. Stop here, so the build step and the review step don't go back and forth with no one watching, and say which items and findings are still open.
+- **This is the second failed review.** Something must still be fixed, and the work has been sent back once before. Ask the human whether it should go round again, so the build step and the review step don't go back and forth with no one watching: hand off as needs-human, with the Review, what the last round changed, and the question, which is to build again or stop here.
 
 ## If something goes wrong
 

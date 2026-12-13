@@ -2,11 +2,11 @@
 
 Plan is the first step. It takes a card that holds a title and a sentence or two, and leaves a Plan of about one page that says what is wanted, how anyone can tell it is done, and how it will be built.
 
-Everything after this step is checked against the Plan. The human reads it to approve the card, so it has to be short and honest. The build step follows it and the reviewer starts with nothing else, so the Plan has to be exact enough to build from cold. A vague Plan doesn't slow an agent down. It gets built as whatever the agent guessed.
+Everything after this step is checked against the Plan. The build step follows it and the reviewer starts with nothing else, so the Plan has to be exact enough to build from cold. The human isn't asked to approve it, so a doubt you don't raise here is one they find in the pull request. A vague Plan doesn't slow an agent down. It gets built as whatever the agent guessed.
 
 Plan only reads. It writes no code.
 
-If the human has read the Plan and asked for changes, revise it in place. Don't write a second one.
+If the human has answered a question, take the answer into the Plan. Don't write a second one.
 
 Work in two parts, in order. Write what is wanted before you work out how, because doing it the other way round tends to leak files and design into what was asked for.
 
@@ -106,28 +106,29 @@ What the card asks for doesn't change to suit the code. It is what the human ask
 
 - **A Done when item can't be met as written.** The code may show that an item is impossible, contradicts how the product works, or costs far more than the card suggests. Ask the human, as section 9 says.
 - **A technical question.** Settle it from the code where you can. Ask the human only what the code can't answer, such as an upcoming change that affects the approach, or a choice between two workable options with different costs.
-- **Something outside the card.** While reading you may find a nearby bug, a missing test or a refactor that would help. Leave it out of the Plan and tell the human when you hand off. Folding it in makes the card bigger than what they approved.
+- **Something outside the card.** While reading you may find a nearby bug, a missing test or a refactor that would help. Leave it out of the Plan and tell the human when you hand off. Folding it in makes the card bigger than what they asked for.
 
 ## 8. Check that it is one pull request
 
 Look at the Plan's Changes. If the whole card is one agent, one sitting and one quick pull request, it stands as one piece, even if you could cut it further. Every slice costs the human a pull request to read and merge, so don't slice for its own sake.
 
-If it is too big, say so in the Plan under **Too big:**, with the slices you would cut it into, so that the human can make a card of each. Cut along behaviour, using Done when as the map. A piece is a slice only if it passes all four checks:
+If it is too big, ask the human, as section 9 says, with the slices you would cut it into, so that they can make a card of each. Cut along behaviour, using Done when as the map. A piece is a slice only if it passes all four checks:
 
 1. **Vertical.** It carries one narrow piece of behaviour through every layer it needs. "The database part" and "the API part" are layers, not slices.
 2. **Testable end to end.** Once it merges, there is something to click, read or call, and its own Done when can be checked without the later slices.
 3. **Mergeable alone.** It is safe on main if nothing after it ever ships.
 4. **Small.** One agent, one sitting, one quick pull request.
 
-Some work has no cut that passes the checks. Then the card stands as one piece, however large it is. Say in one line why it can't be cut.
+Some work has no cut that passes the checks. Then the card stands as one piece, however large it is. When it is large, ask the human before it is built, saying in one line why it can't be cut.
 
 ## 9. When to ask the human
 
-The human reads the Plan and approves it, or says what to change. So a question goes in the Plan, under **Questions:**, with your best guess first, so they can answer with a yes. Ask when:
+With no doubt to raise, don't ask: the card goes straight on to the build step. With one, hand off as needs-human, with your best guess first, so they can answer with a yes. Ask all you need to at once, since the card waits for each answer. Ask when:
 
 - The title and description aren't enough to say who this is for or what done looks like.
 - An item depends on a product decision or a fact only they have, such as a limit, a wording, or which users.
 - There are two readings that would give different Done when lists.
+- Section 7 or section 8 says to.
 
 Never fill a gap with a guess you didn't ask about. A made-up criterion reads exactly like a real one, and it will be built.
 
@@ -151,10 +152,6 @@ Hand off the Plan in full, in this form. Leave out a part that has nothing in it
 **Changes:**
 - `path/to/file`: what changes
 - `path/to/new-file` (new): what it holds
-
-**Too big:** …
-
-**Questions:** …
 ```
 
 ## If something goes wrong

@@ -75,7 +75,7 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
 }
 
 /** What claude prints when the session `session` ends with `answer`. */
-export function answered(session: string, answer: { status: "done" | "failed"; handoff: string; next?: string }): string {
+export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string }): string {
   return JSON.stringify({ session_id: session, result: "", structured_output: answer });
 }
 
