@@ -10,12 +10,26 @@ It has two parts:
   It knows nothing about any one spec, so it can run others later.
 
 The engine is being built in small pieces.
-So far it reads a factory, checks it and prints its steps:
+So far it can do two things.
+
+Check a factory and print its steps:
 
 ```sh
 npm install
 node src/cli.ts show factories/default
 ```
+
+Run one step on a card, in the folder you are in, and print what the step hands off:
+
+```sh
+cd <a checkout of the card's repo, on a branch of its own>
+node <hive>/src/cli.ts step <hive>/factories/default plan "Add a --json flag"
+```
+
+Each step is a Claude Code session with no one at the keyboard, and it uses your Claude Code sign-in.
+The main agent can change files in that folder and run any `git` and `gh` command.
+Any other agent can only read.
+Sessions load the factory and the repo's own settings, and none of yours.
 
 It needs Node 24 or newer, and there is nothing to build.
 `src/` holds the engine and `factories/` holds the specs, so nothing in `src/` is about any one factory.
