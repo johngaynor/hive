@@ -41,7 +41,7 @@ function fail(message: string, code = 1): void {
 }
 
 function show(factory: Factory): string {
-  const lines = [`${factory.name}, for ${factory.repos.join(", ") || "no repo"}`, `Starts at ${factory.first}`];
+  const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
   for (const step of Object.values(factory.steps)) {
     const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
     lines.push("", `${step.name} (${step.agent}, ${own})`);
