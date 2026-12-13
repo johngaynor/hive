@@ -93,6 +93,14 @@ For each card's pull request, it does what GitHub's answer calls for:
 
 That is all hive asks. How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
 
+Allowing only squash merges is recommended, but not needed, since hive works with any merge method.
+An agent commits as it goes and may merge the default branch into the card's, and a squash leaves one commit for each card on the default branch.
+With admin rights on the repo, run this once from a checkout of it:
+
+```sh
+gh repo edit --enable-squash-merge --enable-merge-commit=false --enable-rebase-merge=false
+```
+
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
