@@ -9,16 +9,4 @@ It has two parts:
 - **The engine** reads a spec and runs it, one card at a time.
   It knows nothing about any one spec, so it can run others later.
 
-The engine is not built yet.
-
-## The default factory
-
-[`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in four steps:
-
-1. **plan** says what is wanted and how it will be built, and a human approves it.
-2. **build** makes the change the plan says.
-3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed.
-4. **pr** opens the pull request and sees its checks pass. A human merges it.
-
-The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
-The agents can't run tests yet, so a card's tests first run as checks on its pull request.
+Neither is here yet.
