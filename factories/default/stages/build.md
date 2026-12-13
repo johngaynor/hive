@@ -1,0 +1,70 @@
+# Build a card
+
+The build step comes after the human has approved the Plan. It makes the change that the Plan describes, in the card's worktree, so that each Done when item is true.
+
+The human is not watching while it runs. They read the commits and the hand-off afterwards, so the commits have to match the Plan, and the hand-off has to say plainly how the build step ended and what it could not show.
+
+The build step ends with commits on the card's branch. Push nothing and open no pull request. The review step, pushing and the pull request come after this step.
+
+You can't run the tests yet. Write them all the same: the reviewer reads them, and the pull request's checks run them.
+
+## Before you change anything
+
+1. Run `git branch --show-current`. If you are on the repo's default branch, change nothing and hand off as failed, saying where you are.
+2. Run `git status`. A new card's worktree has no changes. If it has changes that aren't yours, don't touch them: hand off as failed, naming the files.
+3. If the reviewer sent the work back, this is a later round. Build only what the items not met and the findings sent back need, on top of the commits already there, and leave the items it found met as they are. A finding sent back names its class of bug: fix it at every place its class of bug occurs, not only the line named, in the change and in the code it touches.
+
+## 1. Read how the repo works
+
+Read the guidance in the worktree: its `CLAUDE.md`, `AGENTS.md`, `README` and any `CONTRIBUTING` file. Look for three things:
+
+- **How it is tested.** Where the tests live, and how they are written.
+- **How commits are written.** The form of a commit message, and anything a commit must never contain.
+- **Rules for a change like this one.** A file that must not be edited by hand, a list that a new file must be added to, a version that only a release changes.
+
+## 2. Build what the Plan says
+
+Work through the Done when items in order, one at a time. In a later round, work through only the items the reviewer found not met, and each finding it sent back, and start each from what the reviewer says is missing or fails. For each item:
+
+1. Take its test from the Plan's Shown by line for that item. Write the test first where the Plan names one.
+2. Make the change the Plan's Changes list gives for it, in the files it names. Reuse the helpers it names.
+3. Read the test against the change, and check that it would fail without the change and pass with it.
+
+**Before you add a test case, read the cases in its file.** When one takes the same path as the new case and differs only in an input, such as a step name, a command or a bad value, add the new input as a row of that case, making the case table-driven if it is not yet, rather than a case of its own. When one already checks all that the new case would, add no case. Where the Plan named a case of its own, say so when you hand off, as a detail where you followed the code rather than the Plan.
+
+Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case. A test made to pass by weakening it is a failure you have hidden from the human.
+
+Stay inside the Plan. The human approved this Plan, not a better one you could write now:
+
+- **The code differs from the Plan in a detail** that changes nothing they approved, such as a helper with another name or a file that moved. Follow the code, and say so when you hand off.
+- **The Plan can't be built as written.** Following it would change what they approved: a Done when item that can't be met, a different approach, or a new dependency. Change nothing more, and hand off as failed, with why and what you recommend.
+- **Something outside the Plan.** You may find a nearby bug, a missing test or a refactor that would help. Leave it alone and say so when you hand off.
+
+## 3. Commit
+
+Commit on the card's branch, by the repo's own rules for commits. Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.
+
+- Leave nothing behind: `git status` shows no changes when you are done.
+- Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names, and commit again.
+- Push nothing and open no pull request.
+
+## 4. Hand off
+
+When the commits are made, hand off:
+
+- What was built, and how many commits.
+- For each Done when item, in the Plan's order, the test or the code that makes it true.
+- Any detail where you followed the code rather than the Plan.
+- Any Done when item you could not show to be true, and why.
+- Anything you found outside the Plan.
+
+In a later round, say what was done for each item the reviewer found not met and each finding it sent back, with the places each finding's class of bug was fixed.
+
+## If something goes wrong
+
+| When this happens | Do this |
+|---|---|
+| A path in the Plan doesn't exist | Find the real one. If there isn't one, and the file isn't marked as new, hand off as failed, naming it |
+| A commit hook refuses the commit | Fix what it names and commit again. Never skip the hook |
+
+If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried, and leave the work as it is for the human. Don't work around it.

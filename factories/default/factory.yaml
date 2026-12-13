@@ -1,0 +1,41 @@
+schemaVersion: "0.1"
+name: Default
+repositories:
+  - owner: johngaynor
+    name: hive-ai
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: foreman               # the main agent
+  start: { to: plan }
+  stages:
+    plan:
+      worker: foreman
+      prompt: { file: stages/plan.md }
+      outputs: The plan, on one page.
+      gates:
+        approval:
+          prompt: Approve the plan, or say what to change.
+          outputs: Approved, or what to change.
+      to:
+        - { stage: build, when: The plan is approved. }
+        - { stage: plan, when: You ask for changes. }
+    build:
+      worker: foreman
+      prompt: { file: stages/build.md }
+      outputs: What changed, and how each Done when item is met.
+      to: review
+    review:
+      worker: reviewer          # a separate agent
+      prompt: { file: stages/review.md }
+      inputs: The plan and the change, not the chat.
+      outputs: Each Done when item, met or not, and any defects.
+      to:
+        - { stage: pr, when: Nothing must be fixed. }
+        - { stage: end, when: This is the second failed review. }
+        - { stage: build, when: Something must be fixed. }
+    pr:
+      worker: foreman
+      prompt: { file: stages/pr.md }
+      outputs: The link to the pull request.
+      to: end

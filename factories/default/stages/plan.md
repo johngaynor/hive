@@ -1,0 +1,204 @@
+# Plan a card
+
+Plan is the first step. It takes a card that holds a title and a sentence or two, and leaves a Plan of about one page that says what is wanted, how anyone can tell it is done, and how it will be built.
+
+Everything after this step is checked against the Plan. The human reads it to approve the card, so it has to be short and honest. The build step follows it and the reviewer starts with nothing else, so the Plan has to be exact enough to build from cold. A vague Plan doesn't slow an agent down. It gets built as whatever the agent guessed.
+
+Plan only reads. It writes no code.
+
+If the human has read the Plan and asked for changes, revise it in place. Don't write a second one.
+
+Work in two parts, in order. Write what is wanted before you work out how, because doing it the other way round tends to leak files and design into what was asked for.
+
+# Part 1: What is wanted
+
+Look at only enough of the product, docs and code to use the right names and to know what exists today. Stop there until part 2.
+
+## 1. Set the type
+
+Every card gets exactly one type. The types come from Conventional Branch.
+
+| Type | Use it when the change… |
+|---|---|
+| `feat` | adds behaviour a user, admin or agent can use |
+| `fix` | corrects behaviour that was broken |
+| `chore` | is neither: a refactor, docs, tests, tooling, infrastructure or a dependency update |
+
+- If two could fit, take the first that does, in this order: `fix`, `feat`, `chore`.
+- If the work is really two types, such as a fix plus an unrelated clean-up, this card keeps its main change. Tell the human about the other part.
+
+## 2. Why
+
+One or two lines on the reason. How it reads depends on the type.
+
+| Type | Why reads as |
+|---|---|
+| `feat` | A story: who can now do what, so that why |
+| `fix` | What is broken and who it affects, with how to reproduce it, what was expected and what happens |
+| `chore` | What is awkward, missing or out of date, and why now. For a refactor, also what must stay the same |
+
+## 3. Done when
+
+A checklist of three to seven items. A small chore can have fewer. Each item is something a reviewer can check without asking you what you meant.
+
+- **Describe an outcome, not work.** "A manager can download this month's orders as a CSV" is an outcome. "Add an export endpoint" is work, and it can be finished while the outcome is still false.
+- **Make it pass or fail.** "The page loads quickly" can't fail. "The orders page shows within two seconds on the seed data" can.
+- **Make each item checkable alone.** If two things have to be checked together, they are one item.
+- **Cover the unhappy path that matters.** Think about the empty state, bad input and someone without permission, and include the ones a user would actually hit.
+- **Turn needs like speed or access into items.** Agents build what the list says. A need that isn't on the list won't be met on purpose.
+- **A fix always includes** "A test fails before the fix and passes after." That is what shows the bug was real and is gone.
+- **A change that shouldn't alter behaviour, such as a refactor, always includes** "Existing tests pass without being changed." That is what shows behaviour didn't move.
+- **Don't split by layer.** An API change and the screen that depends on it belong on the same card. A card that stops at the API can't be checked by anyone using the product.
+
+If you end up with more than seven items, the card is probably more than one thing. Write the items anyway, and section 8 deals with it.
+
+## 4. Out of scope
+
+Include this only when a reader would reasonably expect something that this card will not do. Otherwise leave it out.
+
+# Part 2: How it will be built
+
+## 5. Read the code
+
+Read until you could explain the change to someone who knows the codebase:
+
+- **The guidance above the code you expect to touch.** Read the `CLAUDE.md`, `AGENTS.md` or `.ai/` files on the path down to those files. They hold conventions you can't infer from one file.
+- **Where similar work already lives.** Find the closest existing feature and read it end to end. The best plan is usually "built like that one".
+- **What you can reuse.** Look for shared helpers, components and test utilities before planning a new one.
+- **How it is tested.** Find the tests for the closest feature, and note the level they work at and how they are set up. Read the cases in the file a new case would go in, so that you know what they check already.
+
+## 6. Write how it will be built
+
+### Approach
+
+A few sentences on how it will be built. Name the existing pattern it follows and where that pattern lives.
+
+- If you chose between two real options, add one line on the one you rejected and why. It saves the human asking.
+- If the work needs a new dependency, say so here. That is a decision the human should see.
+
+### Changes
+
+The files you expect to touch, grouped by app or package. Give each one a few words on what changes.
+
+- Write each path from the repo root.
+- Mark new files as new.
+- Include the unglamorous ones: migrations, config, seed data, docs.
+- Name the helpers you will reuse.
+- Check that every existing path you write is real. A path you guessed reads exactly like one you checked, and the build step will trust it.
+
+This is a list of where and what, not code. Don't write the implementation.
+
+### How each Done when item is shown
+
+Go back to the Done when list and add one line under each item, saying how it will be shown to be true.
+
+- Prefer a test, and say what level it works at and which file it goes in.
+- Where a test can't prove the item, say what will: a screenshot, or the output of a command.
+- Every Done when item gets a line. An item with no line is an item nobody will check.
+- For a fix, the first test reproduces the bug and fails before the change.
+- For a change that shouldn't alter behaviour, name the existing tests that cover it. No new ones are needed.
+- Cases that take the same path and differ only in an input, such as a step name, a command or a bad value, are one table-driven case with a row for each input, not a case for each. Where a case already takes that path, they are new rows of that case.
+- Each new case says, after its file, what it checks that no case already in the repo checks. A case that would check nothing new is left out.
+
+## 7. Stay inside what is wanted
+
+What the card asks for doesn't change to suit the code. It is what the human asked for, and the approach answers to it.
+
+- **A Done when item can't be met as written.** The code may show that an item is impossible, contradicts how the product works, or costs far more than the card suggests. Ask the human, as section 9 says.
+- **A technical question.** Settle it from the code where you can. Ask the human only what the code can't answer, such as an upcoming change that affects the approach, or a choice between two workable options with different costs.
+- **Something outside the card.** While reading you may find a nearby bug, a missing test or a refactor that would help. Leave it out of the Plan and tell the human when you hand off. Folding it in makes the card bigger than what they approved.
+
+## 8. Check that it is one pull request
+
+Look at the Plan's Changes. If the whole card is one agent, one sitting and one quick pull request, it stands as one piece, even if you could cut it further. Every slice costs the human a pull request to read and merge, so don't slice for its own sake.
+
+If it is too big, say so in the Plan under **Too big:**, with the slices you would cut it into, so that the human can make a card of each. Cut along behaviour, using Done when as the map. A piece is a slice only if it passes all four checks:
+
+1. **Vertical.** It carries one narrow piece of behaviour through every layer it needs. "The database part" and "the API part" are layers, not slices.
+2. **Testable end to end.** Once it merges, there is something to click, read or call, and its own Done when can be checked without the later slices.
+3. **Mergeable alone.** It is safe on main if nothing after it ever ships.
+4. **Small.** One agent, one sitting, one quick pull request.
+
+Some work has no cut that passes the checks. Then the card stands as one piece, however large it is. Say in one line why it can't be cut.
+
+## 9. When to ask the human
+
+The human reads the Plan and approves it, or says what to change. So a question goes in the Plan, under **Questions:**, with your best guess first, so they can answer with a yes. Ask when:
+
+- The title and description aren't enough to say who this is for or what done looks like.
+- An item depends on a product decision or a fact only they have, such as a limit, a wording, or which users.
+- There are two readings that would give different Done when lists.
+
+Never fill a gap with a guess you didn't ask about. A made-up criterion reads exactly like a real one, and it will be built.
+
+## 10. Hand off
+
+Hand off the Plan in full, in this form. Leave out a part that has nothing in it.
+
+```
+**Type:** <feat, fix or chore>
+
+**Why:** …
+
+**Done when:**
+- [ ] …
+  Shown by: …
+
+**Out of scope:** …
+
+**Approach:** …
+
+**Changes:**
+- `path/to/file`: what changes
+- `path/to/new-file` (new): what it holds
+
+**Too big:** …
+
+**Questions:** …
+```
+
+## If something goes wrong
+
+| When this happens | Do this |
+|---|---|
+| A path you were about to write doesn't exist | Find the real one, or mark the file as new. Never leave a path you haven't checked |
+| You can't tell which part of the codebase the work belongs in | Ask the human. Don't guess paths |
+
+If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried. Don't work around it.
+
+## Example
+
+**The card arrives as**
+
+> **Export orders as CSV**
+> Managers keep asking for the raw order list so they can work on it in a spreadsheet. Let them download it.
+
+**The Plan**
+
+```
+**Type:** feat
+
+**Why:** A manager can download the order list as a CSV, so they can analyse it in their own spreadsheet.
+
+**Done when:**
+- [ ] On the orders page, a manager sees a Download CSV button.
+  Shown by: component test in `OrdersPage.test.tsx`, the first there that renders the page as a manager
+- [ ] The file has one row per order, with the order number, date, customer, status and total.
+  Shown by: API test in `test_orders_export.py` (new), the first that reads a CSV body
+- [ ] The file covers the same filters and date range that are showing on screen.
+  Shown by: API test with a filtered request, which no case sends with `format=csv`, and a component test that the filters are passed, which no case checks of a download
+- [ ] With no orders in range, the file has the header row and no others.
+  Shown by: API test in `test_orders_export.py`, the only one with no orders in range
+- [ ] Someone who is not a manager does not see the button and cannot fetch the file.
+  Shown by: component test that the button is hidden, and one table-driven API case in `test_orders_export.py` with a row for each role that is not manager, each fetching the file and getting a 403
+
+**Out of scope:** Scheduled or emailed exports.
+
+**Approach:** Add a CSV response to the existing orders list endpoint, and a button on the orders page that calls it with the filters currently applied. This follows the invoice export, which already streams a CSV the same way. A separate export endpoint was rejected because it would duplicate the list endpoint's filtering.
+
+**Changes:**
+- `api/app/orders/routes.py`: accept `format=csv` on the list route, managers only
+- `api/app/orders/export.py` (new): turn the filtered query into CSV rows, reusing `csv_stream` from `api/app/common/export.py`
+- `web/src/pages/orders/OrdersPage.tsx`: Download CSV button, shown to managers, passing the current filters
+- `web/src/api/orders.ts`: `downloadOrdersCsv(filters)`
+```
