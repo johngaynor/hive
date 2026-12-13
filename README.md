@@ -46,15 +46,16 @@ hive doesn't remove a worktree: once its card is merged, use `git worktree remov
 
 - **A `just test`:** a `justfile` whose `test` recipe runs all of the repo's tests. A card's worktree starts with nothing installed, so the recipe sets up what the tests need first.
 - **An `origin` on GitHub**, with `gh` signed in, for the pull request.
+- **A check on its pull requests that runs `just test`,** so that a failing test never reaches the default branch. hive's own is [`.github/workflows/tests.yml`](.github/workflows/tests.yml).
 
 That is all hive asks. How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
 
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent keeps one session for the whole card, can change files in the card's worktree, and can run any `git` and `gh` command.
+The main agent keeps one session for the whole card, can change files in the card's worktree, and can run `just test` and any `git` and `gh` command.
 Any other agent gets a fresh session each time and can only read.
-Both can also run `just test`, and any other command that changes something is refused.
+Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.
 Sessions load the factory and the repo's own settings, and none of yours.
 
@@ -73,4 +74,4 @@ It needs Node 24 or newer, and there is nothing to build.
 4. **pr** opens the pull request and sees its checks pass. A human merges it.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
-Each change is built test first, and both the build step and the reviewer run `just test`.
+Each change is built test first. All the tests run twice: at the end of the build step, and as a check on the pull request.

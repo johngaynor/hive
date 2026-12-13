@@ -1,0 +1,25 @@
+# Runs just test on each pull request, so that a failing test never reaches main.
+name: Tests
+
+on: pull_request
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels the run before it.
+concurrency:
+  group: tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install --yes just
+      - run: just test

@@ -23,13 +23,13 @@ test("the main agent is told the step, the card and how to end, and may change f
   }
 });
 
-test("any other agent may only read and run the tests", async (t) => {
+test("any other agent may only read", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);
   await runStep(factory, factory.steps.review!, newRun("Add a --json flag", claude.folder));
   const { args } = claude.calls()[0]!;
   assert.ok(args.includes("--permission-mode=manual"));
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
-  assert.ok(args.includes("--allowedTools=Bash(just test)"));
+  assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
 });
 
 test("a step with one way on takes it without asking, and a failed step goes nowhere", async (t) => {

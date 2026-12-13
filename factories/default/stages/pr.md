@@ -27,7 +27,7 @@ The card's branch was cut from the default branch when the card started, and oth
 Take the default branch by a merge, never a rebase. Run `git log --oneline HEAD..origin/main`:
 
 - **It shows nothing.** The card's branch holds everything on the default branch already. Make no merge commit.
-- **It lists commits.** Merge them in with `git merge origin/main`. Resolve each file in conflict, keeping both what the card's work does and what the default branch has done since, and commit the merge. Then run `just test`, which runs all of the repo's tests. If one fails, find out why and fix it, and commit the fix.
+- **It lists commits.** Merge them in with `git merge origin/main`. Resolve each file in conflict, keeping both what the card's work does and what the default branch has done since, and commit the merge. Run no tests for it: the pull request's checks do.
 
 When a resolution would change what a Done when item says, you cannot settle it. Leave the merge in the worktree as it is, push nothing, and hand off as failed, naming the files in conflict and the resolution you recommend.
 
@@ -47,7 +47,7 @@ When a resolution would change what a Done when item says, you cannot settle it.
 
 ## 4. See the checks pass
 
-The human is asked to merge only once every check on the pull request has passed, so that they are never asked to merge work whose check may yet fail. Wait for them with `gh pr checks <url> --watch`. When no check runs on the pull request, say so in its description, and that `just test` passed on its last commit.
+The human is asked to merge only once every check on the pull request has passed, so that they are never asked to merge work whose check may yet fail. Wait for them with `gh pr checks <url> --watch`. When no check runs on the pull request, say so in its description, since only the build step has run the tests.
 
 When a check fails, read the end of the failed job's log, with `gh run view <run> --log-failed`, and find in it the cases that failed. Then judge which of these the failure is:
 
