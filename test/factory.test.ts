@@ -32,7 +32,7 @@ test("the default factory reads as plan, build, review, pr", () => {
       ["plan", "foreman", [], ["build"]],
       ["build", "foreman", [], ["review"]],
       ["review", "reviewer", [], ["pr", "build"]],
-      ["pr", "foreman", [], ["end"]],
+      ["pr", "foreman", [], ["end", "review"]],
     ],
   );
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);

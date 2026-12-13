@@ -74,15 +74,15 @@ For each card's pull request, it does what GitHub's answer calls for:
 | GitHub says | What the watch does |
 |---|---|
 | Its checks are running | Waits |
-| It conflicts, or a check failed | Runs the card's last step again, once for each commit |
+| It conflicts, or a check failed | Sends the card back to its last step, once for each commit |
 | Its checks passed | Lists it as ready for you to merge |
 | It was closed without merging | Lists it for you |
 | It merged | Removes the card's worktree and local branch |
 
 - **It never merges.** You do.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
-- **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again.
-- **It keeps going for as long as a pull request is open.** Only a step that has run five times without putting the problem right stops and waits for you.
+- **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through.
+- **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
 ### What a repo needs
@@ -114,7 +114,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 
 1. **plan** says what is wanted and how it will be built.
 2. **build** makes the change the plan says.
-3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed.
+3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
