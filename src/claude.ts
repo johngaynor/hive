@@ -7,6 +7,8 @@ import { promisify } from "node:util";
 export interface SessionSpec {
   /** The folder it works in. */
   folder: string;
+  /** The session to carry on, with all it has seen. A new one starts when there is none. */
+  resume?: string | undefined;
   /** Empty leaves the choice to Claude Code. */
   model: string;
   /** Who the agent is, added to Claude Code's own system prompt. */
@@ -45,9 +47,10 @@ export async function runSession(spec: SessionSpec): Promise<{ id: string; answe
   return { id: result.session_id, answer: result.structured_output };
 }
 
-function sessionArgs({ model, prompt, answer, mayChange }: SessionSpec): string[] {
+function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec): string[] {
   return [
     "--print",
+    ...(resume === undefined ? [] : [`--resume=${resume}`]),
     "--output-format=json",
     `--json-schema=${JSON.stringify(answer)}`,
     `--append-system-prompt=${prompt}`,

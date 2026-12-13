@@ -1,0 +1,48 @@
+// A stand-in for claude, so that the tests start no real session.
+
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { TestContext } from "node:test";
+
+/** What one call to claude was given. */
+interface Call {
+  args: string[];
+  message: string;
+  cwd: string;
+}
+
+/**
+ * Puts a claude first on the PATH that prints the next of `outputs` each time
+ * it is called, or the last once they run out. `folder` is one to work in, and
+ * `calls` is what each call was given.
+ */
+export function fakeClaude(t: TestContext, outputs: string[], code = 0): { folder: string; calls: () => Call[] } {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  const log = path.join(folder, "calls.jsonl");
+  const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Call) : []);
+  writeFileSync(
+    path.join(folder, "claude"),
+    `#!${process.execPath}
+const fs = require("node:fs");
+const [log, outputs] = ${JSON.stringify([log, outputs])};
+const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
+fs.appendFileSync(log, JSON.stringify({ args: process.argv.slice(2), message: fs.readFileSync(0, "utf8"), cwd: process.cwd() }) + "\\n");
+process.stdout.write(outputs[Math.min(before, outputs.length - 1)]);
+process.exitCode = ${code};
+`,
+  );
+  chmodSync(path.join(folder, "claude"), 0o755);
+  const before = process.env.PATH;
+  process.env.PATH = `${folder}${path.delimiter}${before}`;
+  t.after(() => {
+    process.env.PATH = before;
+    rmSync(folder, { recursive: true });
+  });
+  return { folder, calls };
+}
+
+/** What claude prints when the session `session` ends with `answer`. */
+export function answered(session: string, answer: { status: "done" | "failed"; handoff: string; next?: string }): string {
+  return JSON.stringify({ session_id: session, result: "", structured_output: answer });
+}
