@@ -27,15 +27,18 @@ The card gets a worktree and a branch of its own, named after its first line.
 This one gets the folder `<repo>-worktrees/add-a-json-flag`, beside the repo, and the branch `card/add-a-json-flag`.
 It starts from the latest commit on origin's default branch, and leaves your own checkout as it is.
 
-The run goes from step to step as the spec says, prints what each one hands off, and stops where the spec says to ask you.
-Answer from the card's worktree:
+The run goes from step to step as the spec says, and prints what each one hands off.
+It stops for you only when a step needs you, with a question and the answer it recommends.
+Answer from the card's worktree, and the step runs again with what you wrote:
 
 ```sh
-hive answer approve
+hive answer yes
 hive answer "Print a bare number instead"
 ```
 
-Approving goes on, and anything else runs the step again with what you wrote.
+A spec can also have a gate, which asks after a step every time.
+There, `hive answer approve` goes on, and anything else runs the step again with what to change.
+
 A run also stops when a step fails, or when one step has run five times with no answer from you in between.
 `hive resume`, also from the card's worktree, picks it up from there.
 
@@ -68,7 +71,7 @@ It needs Node 24 or newer, and there is nothing to build.
 
 [`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in four steps:
 
-1. **plan** says what is wanted and how it will be built, and a human approves it.
+1. **plan** says what is wanted and how it will be built.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed.
 4. **pr** opens the pull request and sees its checks pass. A human merges it.

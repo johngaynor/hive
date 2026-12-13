@@ -15,6 +15,9 @@ export type Stop = "end" | "failed" | "gate" | "looping";
 /** How often one step may run without a human's answer in between, so that a run that keeps going round stops by itself. */
 export const MOST_TIMES = 5;
 
+/** What a step that needs the human waits at, as if the spec had a gate there. */
+const QUESTION: Gate = { name: "needs-human", prompt: "Answer it, or say yes to what it recommends.", outputs: "An answer." };
+
 /** Records what the human says at the gate the run waits at. */
 export function answerGate(factory: Factory, run: Run, answer: string): void {
   if (position(factory, run).gate === undefined) throw new HiveError("The run isn't waiting for an answer.");
@@ -30,7 +33,8 @@ export function position(factory: Factory, { handoffs }: Run): { next: string; g
 
   const last = handoffs.at(-1);
   if (last === undefined) return { next: factory.first };
-  // A step that failed runs again, and so does one whose hand-off the human wants changed.
+  if (last.needsHuman && last.answers.length === 0) return { next: last.step, gate: QUESTION };
+  // A step that failed runs again, and so does one the human has answered or wants changed.
   if (last.next === null || !last.answers.every(approves)) return { next: last.step };
   return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length] };
 }
@@ -59,6 +63,6 @@ export async function runCard(
     run.handoffs.push(handoff);
     saveRun(run);
     on.handoff?.(handoff);
-    if (handoff.next === null) return "failed";
+    if (handoff.next === null && !handoff.needsHuman) return "failed";
   }
 }

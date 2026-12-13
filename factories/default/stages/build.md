@@ -1,6 +1,6 @@
 # Build a card
 
-The build step comes after the human has approved the Plan. It makes the change that the Plan describes, in the card's worktree, so that each Done when item is true.
+The build step comes after the plan step. It makes the change that the Plan describes, in the card's worktree, so that each Done when item is true.
 
 The human is not watching while it runs. They read the commits and the hand-off afterwards, so the commits have to match the Plan, and the hand-off has to say plainly how the build step ended and what it could not show.
 
@@ -32,10 +32,10 @@ Work through the Done when items in order, one at a time. In a later round, work
 
 **Before you add a test case, read the cases in its file.** When one takes the same path as the new case and differs only in an input, such as a step name, a command or a bad value, add the new input as a row of that case, making the case table-driven if it is not yet, rather than a case of its own. When one already checks all that the new case would, add no case. Where the Plan named a case of its own, say so when you hand off, as a detail where you followed the code rather than the Plan.
 
-Stay inside the Plan. The human approved this Plan, not a better one you could write now:
+Stay inside the Plan. Build this Plan, not a better one you could write now:
 
-- **The code differs from the Plan in a detail** that changes nothing they approved, such as a helper with another name or a file that moved. Follow the code, and say so when you hand off.
-- **The Plan can't be built as written.** Following it would change what they approved: a Done when item that can't be met, a different approach, or a new dependency. Change nothing more, and hand off as failed, with why and what you recommend.
+- **The code differs from the Plan in a detail** that changes nothing the card asks for, such as a helper with another name or a file that moved. Follow the code, and say so when you hand off.
+- **The Plan can't be built as written.** Following it would change what it says: a Done when item that can't be met, a different approach, or a new dependency. Ask the human before going any further: hand off as needs-human, with why, and your recommendation first.
 - **Something outside the Plan.** You may find a nearby bug, a missing test or a refactor that would help. Leave it alone and say so when you hand off.
 
 ## 3. Run the tests

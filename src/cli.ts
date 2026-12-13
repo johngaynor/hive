@@ -19,7 +19,7 @@ const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${proce
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
   hive run <factory> <card>   Run a card of the repo you are in through a factory, in a new worktree
-  hive answer <text>          In a card's worktree, answer what its run asks you: approve, or what to change
+  hive answer <text>          In a card's worktree, answer what its run asks you
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed`;
 
 const [command, ...args] = process.argv.slice(2);
@@ -98,9 +98,9 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   try {
     stop = await runCard(factory, run, {
       start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
-      handoff: ({ step, text, next, session }) => {
+      handoff: ({ step, text, next, needsHuman, session }) => {
         console.log(`\n## ${step}\n\n${text}\n`);
-        console.log(`${step} ${next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
+        console.log(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
       },
     });
   } catch (error) {
@@ -111,7 +111,8 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   const { next, gate } = position(factory, run);
   if (stop === "gate") {
     console.log(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
-    console.log(commands(run, "answer approve", 'answer "<what to change>"'));
+    const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
+    console.log(commands(run, ...replies));
   } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}.`);
   else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no answer from you in between.`);
   else fail(`\nThe run stops here. To run ${next} again:\n${commands(run, "resume")}`);

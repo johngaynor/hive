@@ -8,7 +8,7 @@ import { answered, clonedRepo, fakeClaude } from "./fake-claude.ts";
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const FACTORY = path.join(import.meta.dirname, "../factories/default");
 
-const plan = answered("main", { status: "done", handoff: "The plan.", next: "build" });
+const asks = answered("main", { status: "needs-human", handoff: "Text or a number?" });
 
 /** Runs hive in `cwd`, as a person would. */
 function hive(cwd: string, ...args: string[]) {
@@ -16,7 +16,7 @@ function hive(cwd: string, ...args: string[]) {
 }
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
-  const claude = fakeClaude(t, [plan]);
+  const claude = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
   const folder = path.join(`${checkout}-worktrees`, "add-a-json-flag");
 
@@ -25,7 +25,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
   assert.equal(git(folder, "branch", "--show-current"), "card/add-a-json-flag");
   assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/add-a-json-flag.\nRunning plan`), stdout);
-  assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer approve\n`), stdout);
+  assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer yes\n`), stdout);
 
   const again = hive(checkout, "run", FACTORY, "Add a --json flag");
   assert.equal(again.status, 1);
@@ -50,7 +50,7 @@ for (const [what, output, code] of STOPPED) {
 }
 
 test("two cards started from one checkout are carried on apart", (t) => {
-  const claude = fakeClaude(t, [plan]);
+  const claude = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
   const one = path.join(`${checkout}-worktrees`, "one");
   const two = path.join(`${checkout}-worktrees`, "two");
@@ -62,7 +62,7 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [one, two, one]);
   assert.deepEqual(readRun(one)!.handoffs.map(({ answers }) => answers), [["Print a bare number."], []]);
 
-  assert.match(hive(two, "resume").stdout, /^The plan\.\n/);
+  assert.match(hive(two, "resume").stdout, /^Text or a number\?\n/);
   assert.deepEqual(readRun(two)!.handoffs.map(({ answers }) => answers), [[]], "the other card still waits");
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });

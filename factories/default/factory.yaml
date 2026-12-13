@@ -11,13 +11,7 @@ blueprint:
       worker: foreman
       prompt: { file: stages/plan.md }
       outputs: The plan, on one page.
-      gates:
-        approval:
-          prompt: Approve the plan, or say what to change.
-          outputs: Approved, or what to change.
-      to:
-        - { stage: build, when: The plan is approved. }
-        - { stage: plan, when: You ask for changes. }
+      to: build
     build:
       worker: foreman
       prompt: { file: stages/build.md }
@@ -30,7 +24,6 @@ blueprint:
       outputs: Each Done when item, met or not, and any defects.
       to:
         - { stage: pr, when: Nothing must be fixed. }
-        - { stage: end, when: This is the second failed review. }
         - { stage: build, when: Something must be fixed. }
     pr:
       worker: foreman

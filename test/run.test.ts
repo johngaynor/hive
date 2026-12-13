@@ -4,19 +4,21 @@ import { test } from "node:test";
 import { END, readFactory } from "../src/factory.ts";
 import { MOST_TIMES, answerGate, approves, position, runCard } from "../src/run.ts";
 import { readRun } from "../src/store.ts";
+import type { Factory } from "../src/factory.ts";
 import { answered, fakeClaude, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
-const plan = answered("main", { status: "done", handoff: "The plan.", next: "build" });
+const asks = answered("main", { status: "needs-human", handoff: "Text or a number?" });
+const plan = answered("main", { status: "done", handoff: "The plan." });
 const build = answered("main", { status: "done", handoff: "Built." });
 const sentBack = answered("review-1", { status: "done", handoff: "No test.", next: "build" });
 const passed = answered("review-2", { status: "done", handoff: "All met.", next: "pr" });
 const noGitHub = answered("main", { status: "failed", handoff: "Not signed in." });
 const pr = answered("main", { status: "done", handoff: "The link." });
 
-test("a card goes from its plan to its pull request, as the hand-offs and the answers say", async (t) => {
-  const claude = fakeClaude(t, [plan, plan, build, sentBack, build, passed, noGitHub, pr]);
+test("a card goes from its plan to its pull request, and stops only where a step asks or fails", async (t) => {
+  const claude = fakeClaude(t, [asks, plan, build, sentBack, build, passed, noGitHub, pr]);
   let run = newRun("A card", claude.folder);
   /** Goes on from the run as it was kept, as a new command would. */
   const goOn = async (answer?: string) => {
@@ -26,8 +28,8 @@ test("a card goes from its plan to its pull request, as the hand-offs and the an
   };
 
   assert.equal(await goOn(), "gate");
-  assert.equal(await goOn("Print a bare number."), "gate", "the changed plan is asked about again");
-  assert.equal(await goOn("approve"), "failed");
+  assert.equal(await goOn(), "gate", "it still waits for the answer");
+  assert.equal(await goOn("A number."), "failed");
   assert.equal(await goOn(), "end");
   assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "plan", "build", "review", "build", "review", "pr", "pr"]);
 
@@ -40,10 +42,26 @@ test("a card goes from its plan to its pull request, as the hand-offs and the an
     for (const text of texts) assert.ok(calls[call]!.message.includes(text), `call ${call} is told: ${text}`);
   };
   assert.doesNotMatch(calls[0]!.message, /handed off/);
-  told(1, "## 1. plan\n\nThe plan.\n\n**The human answered:** Print a bare number.", "hand off the whole of it again");
-  told(2, "**The human answered:** approve");
+  told(1, "## 1. plan (asked the human)\n\nText or a number?\n\n**The human answered:** A number.", "It stopped to ask the human, who has answered.");
   told(5, "## 3. build\n\nBuilt.", "## 4. review\n\nNo test.", "This step has run once on this card already.");
   told(7, "## 7. pr (could not be done)\n\nNot signed in.");
+});
+
+test("a gate in the spec asks after its step every time, and only approving goes on", async (t) => {
+  const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
+  const gated: Factory = { ...factory, steps: { ...factory.steps, plan: { ...factory.steps.plan!, gates: [gate] } } };
+  const claude = fakeClaude(t, [plan, plan, noGitHub]);
+  const run = newRun("A card", claude.folder);
+
+  assert.equal(await runCard(gated, run), "gate");
+  answerGate(gated, run, "Print a bare number.");
+  assert.equal(await runCard(gated, run), "gate", "the changed plan is asked about again");
+  answerGate(gated, run, "approve");
+  assert.equal(await runCard(gated, run), "failed");
+  assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "plan", "build"]);
+  const messages = claude.calls().map(({ message }) => message);
+  assert.ok(messages[0]!.includes(`Once you hand off, a human is asked: "${gate.prompt}"`));
+  assert.ok(messages[1]!.includes("hand off the whole of it again"));
 });
 
 test("only a plain approval approves", () => {
@@ -55,8 +73,6 @@ test("a run that keeps going round stops", async (t) => {
   const rounds = Array.from({ length: MOST_TIMES }, () => [build, sentBack]).flat();
   const claude = fakeClaude(t, [plan, ...rounds, build]);
   const run = newRun("A card", claude.folder);
-  await runCard(factory, run);
-  answerGate(factory, run, "approve");
   assert.equal(await runCard(factory, run), "looping");
   assert.equal(run.handoffs.length, 1 + 2 * MOST_TIMES);
 });
