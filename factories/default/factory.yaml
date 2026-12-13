@@ -1,8 +1,6 @@
 schemaVersion: "0.1"
 name: Default
-repositories:
-  - owner: johngaynor
-    name: hive-ai
+repositories: []                # none, since it works in any repo
 workerDefaults:
   harness: { type: claude-code, model: "" }
 blueprint:
