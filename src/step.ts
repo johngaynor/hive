@@ -3,6 +3,7 @@
 
 import { runSession } from "./claude.ts";
 import type { Factory, Step } from "./factory.ts";
+import type { Run } from "./store.ts";
 
 /** How a step ended. */
 export interface Handoff {
@@ -13,27 +14,25 @@ export interface Handoff {
   next: string | null;
   /** The Claude Code session that ran it. */
   session: string;
+  /** What the human said at each of the step's gates, in turn. */
+  answers: string[];
 }
 
-/**
- * Runs `step` on `card`, what the human wants done, in `folder`, a checkout of
- * the card's repo, after the steps that handed off `soFar`. The main agent
- * carries on the session it had. Any other agent starts a fresh one.
- */
-export async function runStep(factory: Factory, step: Step, card: string, folder: string, soFar: Handoff[]): Promise<Handoff> {
+/** Runs `step` next in `run`. The main agent carries on the session it had. Any other agent starts a fresh one. */
+export async function runStep(factory: Factory, step: Step, { card, folder, handoffs }: Run): Promise<Handoff> {
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   const { id, answer } = await runSession({
     folder,
-    resume: isMain ? soFar.find((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
+    resume: isMain ? handoffs.find((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
     model: agent.model,
     prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS}`,
-    message: stepMessage(step, card, soFar),
+    message: stepMessage(step, card, handoffs),
     answer: answerShape(step),
     mayChange: isMain,
   });
   const { status, handoff, next = step.next[0]!.step } = answer as { status: "done" | "failed"; handoff: string; next?: string };
-  return { step: step.name, text: handoff, next: status === "done" ? next : null, session: id };
+  return { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, session: id, answers: [] };
 }
 
 const MAIN_AGENT = `No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git and gh. Other commands that change anything are refused.`;
@@ -50,7 +49,7 @@ function answerShape(step: Step): object {
   return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
 }
 
-function stepMessage(step: Step, card: string, soFar: Handoff[]): string {
+function stepMessage(step: Step, card: string, handoffs: Handoff[]): string {
   const parts = [
     `# The card
 
@@ -58,13 +57,20 @@ This is what the human wants done. It goes through several steps, which may alre
 
 ${card}`,
   ];
-  if (soFar.length > 0) {
+  if (handoffs.length > 0) {
     parts.push("# What the steps before this one handed off", "In the order they ran. Where a step ran more than once, its last one counts.");
-    parts.push(...soFar.map(({ step: name, text }, i) => `## ${i + 1}. ${name}\n\n${text}`));
+    for (const [i, { step: name, text, next, answers }] of handoffs.entries()) {
+      parts.push(`## ${i + 1}. ${name}${next === null ? " (could not be done)" : ""}`, text);
+      for (const answer of answers) parts.push(`**The human answered:** ${answer}`);
+    }
   }
   parts.push(`# The ${step.name} step`);
-  const times = soFar.filter((handoff) => handoff.step === step.name).length;
+  const times = handoffs.filter((handoff) => handoff.step === step.name).length;
   if (times > 0) parts.push(`This step has run ${times === 1 ? "once" : `${times} times`} on this card already.`);
+  const last = handoffs.at(-1);
+  if (last?.step === step.name && last.answers.length > 0) {
+    parts.push("The human read its last hand-off and answered with what to change. Take that in, and hand off the whole of it again, not only what changed.");
+  }
   parts.push(step.prompt);
   if (step.inputs !== "") parts.push(`This step is given: ${step.inputs}`);
   parts.push("# How the step ends");

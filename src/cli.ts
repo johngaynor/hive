@@ -2,25 +2,36 @@
 // The command line: reads the command, calls the engine and prints what it
 // gives back. It decides nothing itself.
 
+import path from "node:path";
 import { SessionError } from "./claude.ts";
-import { END, FactoryError, readFactory } from "./factory.ts";
+import { HiveError } from "./error.ts";
+import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { MOST_TIMES, runCard } from "./run.ts";
-import type { Handoff } from "./step.ts";
+import { MOST_TIMES, answerGate, position, runCard } from "./run.ts";
+import { checkoutOf, readRun, saveRun } from "./store.ts";
+import type { Run } from "./store.ts";
+
+/** How to call this hive, for commands the person can copy. */
+const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
 
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
-  hive run <factory> <card>   Run a card through a factory, in the folder you are in`;
+  hive run <factory> <card>   Run a card through a factory, in the checkout you are in
+  hive answer <text>          Answer what the run asks you: approve, or what to change
+  hive resume                 Pick up a run that stopped, such as at a step that failed`;
 
-const [command, folder = "", ...rest] = process.argv.slice(2);
+const [command, ...args] = process.argv.slice(2);
 try {
-  if (command === "show" && folder !== "" && rest.length === 0) console.log(show(readFactory(folder)));
-  else if (command === "run" && folder !== "" && rest.length === 1) await run(readFactory(folder), rest[0]!);
+  if (args.some((arg) => arg.trim() === "")) fail(USAGE, 2);
+  else if (command === "show" && args.length === 1) console.log(show(readFactory(args[0]!)));
+  else if (command === "run" && args.length === 2) await start(args[0]!, args[1]!);
+  else if (command === "answer" && args.length > 0) await answer(args.join(" "));
+  else if (command === "resume" && args.length === 0) await resume();
   else fail(USAGE, 2);
 } catch (error) {
-  if (error instanceof FactoryError) fail(`${folder} can't be used:\n${error.problems.map((problem) => `- ${problem}`).join("\n")}`);
-  else if (error instanceof SessionError) fail(error.message);
-  else throw error;
+  if (!(error instanceof HiveError)) throw error;
+  fail(error.message);
+  if (error instanceof SessionError) console.error(`Once that is put right, go on with: ${HIVE} resume`);
 }
 
 function fail(message: string, code = 1): void {
@@ -39,22 +50,54 @@ function show(factory: Factory): string {
   return lines.join("\n");
 }
 
-async function run(factory: Factory, card: string): Promise<void> {
-  const at = (name: string) => (name === END ? "the end" : `${name}, with ${factory.steps[name]!.agent}`);
-  console.log(`Running ${at(factory.first)}, in ${process.cwd()}. Each step can take a few minutes.`);
+async function start(folder: string, card: string): Promise<void> {
+  const factory = readFactory(folder);
+  const run: Run = { factory: path.resolve(folder), card, folder: checkout(), handoffs: [] };
+  saveRun(run);
+  await goOn(factory, run);
+}
 
-  let last: Handoff | undefined;
-  const stop = await runCard(factory, card, process.cwd(), (handoff) => {
-    last = handoff;
-    console.log(`\n## ${handoff.step}\n\n${handoff.text}\n`);
-    console.log(`${handoff.step} ${handoff.next === null ? "failed" : "is done"}. To see how it went: claude --resume ${handoff.session}`);
-    if (handoff.next !== null && factory.steps[handoff.step]!.gates.length === 0) console.log(`Next is ${at(handoff.next)}.`);
+async function answer(text: string): Promise<void> {
+  const run = keptRun();
+  const factory = readFactory(run.factory);
+  answerGate(factory, run, text);
+  await goOn(factory, run);
+}
+
+async function resume(): Promise<void> {
+  const run = keptRun();
+  const factory = readFactory(run.factory);
+  if (position(factory, run).gate !== undefined) console.log(run.handoffs.at(-1)!.text);
+  await goOn(factory, run);
+}
+
+function checkout(): string {
+  const folder = checkoutOf(process.cwd());
+  if (folder === null) throw new HiveError("A card runs in a checkout of its repo, and this folder isn't in one.");
+  return folder;
+}
+
+function keptRun(): Run {
+  const run = readRun(checkout());
+  if (run === null) throw new HiveError(`No run was started in this checkout. Start one with: ${HIVE} run <factory> <card>`);
+  return run;
+}
+
+/** Runs the card on from where it is, printing each hand-off, and says why it stopped. */
+async function goOn(factory: Factory, run: Run): Promise<void> {
+  const stop = await runCard(factory, run, {
+    start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
+    handoff: ({ step, text, next, session }) => {
+      console.log(`\n## ${step}\n\n${text}\n`);
+      console.log(`${step} ${next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
+    },
   });
 
-  if (stop === "end") return;
+  const { next, gate } = position(factory, run);
   if (stop === "gate") {
-    for (const gate of factory.steps[last!.step]!.gates) console.log(`\n${gate.prompt}`);
-    console.log("hive can't take an answer yet, so the run stops here.");
-  } else if (stop === "looping") fail(`\n${last!.next} has run ${MOST_TIMES} times already, so the run stops here.`);
-  else fail("\nThe run stops here.");
+    console.log(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
+    console.log(`  ${HIVE} answer approve\n  ${HIVE} answer "<what to change>"`);
+  } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}.`);
+  else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no answer from you in between.`);
+  else fail(`\nThe run stops here. To run ${next} again: ${HIVE} resume`);
 }

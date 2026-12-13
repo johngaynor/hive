@@ -9,32 +9,42 @@ It has two parts:
 - **The engine** reads a spec and runs it, one card at a time.
   It knows nothing about any one spec, so it can run others later.
 
-The engine is being built in small pieces.
-So far it can do two things.
+It needs `npm install` once, and then it runs as `node src/cli.ts`, written `hive` here.
 
 Check a factory and print its steps:
 
 ```sh
-npm install
-node src/cli.ts show factories/default
+hive show factories/default
 ```
 
-Run a card through a factory, in the folder you are in:
+Run a card through a factory, from a checkout of the card's repo, on a branch of its own:
 
 ```sh
-cd <a checkout of the card's repo, on a branch of its own>
-node <hive>/src/cli.ts run <hive>/factories/default "Add a --json flag"
+hive run <hive>/factories/default "Add a --json flag"
 ```
 
-It goes from step to step as the spec says, and prints what each one hands off.
-It can't take your answer at a gate yet, so the default factory stops once the plan is written.
+It goes from step to step as the spec says, prints what each one hands off, and stops where the spec says to ask you:
+
+```sh
+hive answer approve
+hive answer "Print a bare number instead"
+```
+
+Approving goes on, and anything else runs the step again with what you wrote.
+A run also stops when a step fails, or when one step has run five times with no answer from you in between.
+`hive resume` picks it up from there.
+
+Each checkout keeps one run, inside git's own folder, so nothing shows in `git status`.
+Starting another run there replaces it.
+
+### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent keeps one session for the whole card, can change files in that folder, and can run any `git` and `gh` command.
+The main agent keeps one session for the whole card, can change files in the checkout, and can run any `git` and `gh` command.
 Any other agent gets a fresh session each time and can only read.
 Sessions load the factory and the repo's own settings, and none of yours.
 
-A run also stops when a step fails, or when one step has run five times.
+### The code
 
 It needs Node 24 or newer, and there is nothing to build.
 `src/` holds the engine and `factories/` holds the specs, so nothing in `src/` is about any one factory.

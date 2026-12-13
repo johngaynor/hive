@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parse } from "yaml";
+import { HiveError } from "./error.ts";
 
 export interface Factory {
   name: string;
@@ -58,11 +59,11 @@ export interface Next {
 export const END = "end";
 
 /** A factory that can't be used, with everything found wrong with it. */
-export class FactoryError extends Error {
+export class FactoryError extends HiveError {
   readonly problems: string[];
 
-  constructor(problems: string[]) {
-    super(problems.join("\n"));
+  constructor(folder: string, problems: string[]) {
+    super(`${folder} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
     this.problems = problems;
   }
 }
@@ -73,10 +74,10 @@ export function readFactory(folder: string): Factory {
   const workers = readWorkers(folder);
   const problems = [...spec.problems, ...workers.flatMap((worker) => worker.problems)];
   // The checks below read the files as OFS shapes them, so they wait until that is so.
-  if (problems.length > 0) throw new FactoryError(problems);
+  if (problems.length > 0) throw new FactoryError(folder, problems);
 
   const { name, repositories, workerDefaults, blueprint } = spec.data as OfsFactory;
-  if (blueprint === undefined) throw new FactoryError([`${SPEC}: it has no blueprint, so there are no steps to run`]);
+  if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`]);
 
   const agents: Record<string, Agent> = {};
   for (const { name: worker, settings, prompt } of workers) {
@@ -115,7 +116,7 @@ export function readFactory(folder: string): Factory {
   if (starts.length > 1) problems.push(`${SPEC} start: it has more than one first step, which hive can't choose between yet`);
   else if (!Object.hasOwn(steps, first)) problems.push(`${SPEC} start: it goes to ${first}, which isn't a step`);
 
-  if (problems.length > 0) throw new FactoryError(problems);
+  if (problems.length > 0) throw new FactoryError(folder, problems);
   return {
     name,
     repos: repositories.map((repo) => `${repo.owner}/${repo.name}`),
