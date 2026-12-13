@@ -1,6 +1,6 @@
 # Review a card
 
-The review step comes after the build step. The build step made the change the Plan describes and committed it on the card's branch. The review step checks that work against the card's Done when before anyone else sees it, looks for defects the Done when list does not cover, and sends what falls short back to the build step.
+The review step comes after the build step. The build step made the change the Plan describes and committed it on the card's branch. The review step checks that work against the card's Done when before anyone else sees it, looks for defects the Done when list does not cover, and sends what falls short back to the build step. It also comes after a pr step that settled a conflict or fixed a failed check, to check that fix before it is pushed.
 
 The human is not watching while it runs. They read the Review afterwards, so the Review has to say of each Done when item whether it is met and how that was shown, and list each defect found with its grade.
 
@@ -14,6 +14,15 @@ Run no tests: check by reading. The build step ended with `just test` passing on
 2. Run `git status`. The build step leaves nothing uncommitted. If the worktree has changes, the build step did not finish: change nothing, and hand off as failed, naming the changed files.
 3. If the last thing the human said answers whether to build again, as section 5 asks them, don't check the work again. Hand off the same Review: to the build step if they want it built again, or as failed, with the items and findings still open, if they want it stopped.
 4. Find what was built. The card's branch started from the repo's default branch, so the build step's commits are the ones the default branch doesn't have: `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main`. If there is no commit there, nothing was built. Hand off as failed, saying so.
+
+### When the pr step sent a fix
+
+The last hand-off is then the pr step's, and it names the commits of the fix. The work passed a review before, so check only the fix, and anything the build step did for it since. Read how the repo works, as section 1 says, then read the fix:
+
+- **A merge that had conflicts.** `git show <the merge commit>` shows the places where the two sides were put together by hand. Compare them with what each side did: `git diff <the merge commit>^2...<the merge commit>^1` is the card's side, and `git diff <the merge commit>^1...<the merge commit>^2` the default branch's. Check that the result keeps both, also where they meet outside the files that conflicted, such as a function that one side renamed and the other calls. A side's change that is lost is at least **Important**.
+- **A fix for a failed check.** Read it with `git show <the commit>`. Check that it puts right what the check's log points at, and doesn't hide it, such as by weakening the test that failed.
+
+Keep each Done when item as the last Review has it, unless the fix changed its code or its test: check that one again. Look for defects and check the commits, as sections 3 and 4 say, in the fix alone. Then hand off as section 5 says, with the rounds and the failed reviews counted from the fix on, not from the card's first review.
 
 ## 1. Read how the repo works
 

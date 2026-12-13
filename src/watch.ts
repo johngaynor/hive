@@ -82,15 +82,14 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     const { next, gate } = position(readFactory(run.factory), run);
     const last = run.handoffs.at(-1);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
-    if (last?.note !== undefined) {
-      // It was sent back, and the watch was stopped or the session gave no answer before the step was done.
-      const why = watch.stuck.get(card.folder);
-      if (why !== undefined) return needsResume(`${next} stopped: ${why}`);
-      return inHand(sendBack(watch, card, run));
-    }
     if (ranTooOften(run, next)) return needsYou(`stopped, since ${next} has run ${MOST_TIMES} times with no answer from you in between`);
-    const failed = last?.next === null && !last.needsHuman ? `${last.step} failed: ${firstLine(last.text)}` : null;
-    if (last === undefined || (failed === null && next !== END)) return needsResume(`stopped before ${next} was done`);
+    const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
+    if (last === undefined || (failed === null && next !== END)) {
+      if (sentFor(run) === undefined) return needsResume(`stopped before ${next} was done`);
+      // The watch sent it back, so it sees it through, from wherever a watch that was stopped left it.
+      const why = watch.stuck.get(card.folder);
+      return why === undefined ? inHand(sendBack(watch, card, run)) : needsResume(`${next} stopped: ${why}`);
+    }
     if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : needsResume(failed);
 
     if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
@@ -99,10 +98,10 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     const note = problemOf(pull);
     if (note !== null) {
       const before = run.handoffs.some(
-        (handoff, i) => handoff.note?.problem === note.problem && handoff.note.commit === note.commit && !run.handoffs[i + 1]?.settled,
+        ({ note: earlier }, i) => earlier?.problem === note.problem && earlier.commit === note.commit && !run.handoffs.slice(i + 1).some(({ settled }) => settled),
       );
       if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
-      if (ranTooOften(run, last.step)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${last.step} has run ${MOST_TIMES} times without putting it right`);
+      if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${MOST_TIMES} tries haven't put it right`);
       return inHand(sendBack(watch, card, run, note));
     }
     if (pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return inHand(`waits for checks to start on ${pull.url}`);
@@ -117,16 +116,28 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
 
 const FAILED_CHECK = "has a failed check";
 
+/** What the watch last sent the card back for, if it ever did. */
+function sentFor({ handoffs }: Run): Note | undefined {
+  return handoffs.findLast(({ note }) => note !== undefined)?.note;
+}
+
+/** Whether the watch has sent the card back as often as it may since a human last answered, or since a try last put things right. */
+function triedTooOften({ handoffs }: Run): boolean {
+  const last = handoffs.findLastIndex(({ answers, settled }) => answers.length > 0 || settled);
+  // A hand-off's note comes after its answers and after it settled anything, so it counts.
+  return handoffs.slice(Math.max(last, 0)).filter(({ note }) => note !== undefined).length >= MOST_TIMES;
+}
+
 /**
  * Marks the last step as settled once GitHub says that what the card was sent
  * back for is put right. A pull request that stays open for long may conflict
- * any number of times, and only a step that gets nowhere should stop.
+ * any number of times, and only a card that gets nowhere should stop.
  */
 function settle(card: Worktree, run: Run, { conflicts, checks }: Pull): void {
-  const sentFor = run.handoffs.at(-2)?.note;
+  const note = sentFor(run);
   const last = run.handoffs.at(-1)!;
-  const putRight = sentFor?.problem === FAILED_CHECK ? checks === "passed" : !conflicts;
-  if (sentFor === undefined || last.settled || !putRight) return;
+  const putRight = note?.problem === FAILED_CHECK ? checks === "passed" : !conflicts;
+  if (note === undefined || last.settled || !putRight) return;
   const free = lockRun(card.folder);
   if (free === null) return;
   try {
@@ -150,7 +161,7 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
   return null;
 }
 
-/** Runs the card on from its last step, with `note` for it when there is a new one. Gives back how the card stands then, and doesn't wait for the step. */
+/** Runs the card on, from its last step with `note` for it when there is a new one. Gives back how the card stands then, and doesn't wait for it. */
 function sendBack(watch: Watch, card: Worktree, seen: Run, note?: Note): string {
   const free = lockRun(card.folder);
   if (free === null) return running(card);
@@ -194,7 +205,7 @@ function clearAway(watch: Watch, card: Worktree, pull: Pull): string | null {
 function running({ folder }: Worktree): string {
   const run = readRun(folder)!;
   const { next } = position(readFactory(run.factory), run);
-  const note = run.handoffs.at(-1)?.note;
+  const note = sentFor(run);
   return `${next} is running, since ${savedAt(folder).toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}`;
 }
 

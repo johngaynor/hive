@@ -19,7 +19,16 @@ const FAILED = { statusCheckRollup: [{ name: "tests", status: "COMPLETED", concl
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
 const opened = handoff("pr", END);
-const fixed = answered("main", { status: "done", handoff: "Fixed." });
+const fixed = answered("main", { status: "done", handoff: "Fixed.", next: END });
+/** A fix that the reviewer checks before the pr step pushes it. */
+const REVIEWED = [
+  answered("main", { status: "done", handoff: "Settled, not pushed.", next: "review" }),
+  answered("review", { status: "done", handoff: "Nothing to fix.", next: "pr" }),
+  fixed,
+];
+
+/** The pr step's hand-offs, each with a note the watch put on it for another commit. */
+const sentBack = (times: number) => Array.from({ length: times }, (_, i) => handoff("pr", END, { note: { problem: "conflicts with main", commit: `old${i}`, text: "" } }));
 
 /** A card in a worktree of its own that has got as far as `handoffs`, and a watch on its repo. */
 function watched(t: TestContext, handoffs: Handoff[], claude: string[] = [fixed], code = 0) {
@@ -48,7 +57,7 @@ const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: bool
   [[opened], ghPull({ statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }), false, /^waits for the checks/],
   [[opened], ghPull({ statusCheckRollup: [] }), false, /^waits for checks to start/],
   [[opened], "error connecting to api.github.com", true, /couldn't be asked/],
-  [Array.from({ length: MOST_TIMES }, () => opened), ghPull(CONFLICT), true, /conflicts with main, .*, and pr has run 5 times/],
+  [[...sentBack(MOST_TIMES), opened], ghPull(CONFLICT), true, /conflicts with main, .*, and 5 tries haven't put it right$/],
 ];
 
 for (const [handoffs, pull, needsYou, text] of STANDS) {
@@ -112,7 +121,7 @@ const ROUNDS: [what: string, problem: object, after: object, stops: boolean][] =
 
 for (const [what, problem, after, stops] of ROUNDS) {
   test(`${what} ${stops ? "stops at the limit" : "is put right however often it comes back"}`, async (t) => {
-    const { gh, calls, watch } = watched(t, [opened]);
+    const { gh, calls, watch } = watched(t, [opened], Array.from({ length: MOST_TIMES + 2 }, () => REVIEWED).flat());
     let status;
     for (let commit = 1; commit <= MOST_TIMES + 2; commit++) {
       gh.set({ [BRANCH]: ghPull({ ...problem, headRefOid: `c${commit}` }) });
@@ -122,10 +131,21 @@ for (const [what, problem, after, stops] of ROUNDS) {
       if (after !== problem) gh.set({ [BRANCH]: ghPull({ ...after, headRefOid: `c${commit + 1}` }) });
       if (after !== problem) await pass(watch);
     }
-    assert.equal(calls().length, stops ? MOST_TIMES - 1 : MOST_TIMES + 2);
-    assert.match(status!.text, stops ? /pr has run 5 times without putting it right$/ : /^pr is running/);
+    assert.equal(calls().length, REVIEWED.length * (stops ? MOST_TIMES : MOST_TIMES + 2));
+    assert.match(status!.text, stops ? /5 tries haven't put it right$/ : /^pr is running/);
   });
 }
+
+test("a watch started since sees a fix through from the step it had got to", async (t) => {
+  const note = { problem: "conflicts with main", commit: "c1", text: "It conflicts." };
+  const { folder, gh, calls, watch } = watched(t, [{ ...opened, note }, handoff("pr", "review")], REVIEWED.slice(1));
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  const [status] = await pass(watch);
+  assert.match(status!.text, /^review is running, since \d\d:\d\d, as its pull request conflicts with main$/);
+  await idle(watch);
+  assert.equal(calls().length, 2);
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ step }) => step), ["pr", "pr", "review", "pr"]);
+});
 
 test("a conflict that went away by itself and came back on the same commit sends the card back again", async (t) => {
   const { gh, calls, watch } = watched(t, [opened]);

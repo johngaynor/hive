@@ -29,6 +29,8 @@ Take the default branch by a merge, never a rebase. Run `git log --oneline HEAD.
 - **It shows nothing.** The card's branch holds everything on the default branch already. Make no merge commit.
 - **It lists commits.** Merge them in with `git merge origin/main`. Resolve each file in conflict, keeping both what the card's work does and what the default branch has done since, and commit the merge. Run no tests for it: the pull request's checks do.
 
+When files were in conflict, push nothing yet. The review step checks how you settled them first, so hand off with it next, as section 5 says. A merge that git made by itself needs no review: push it, as section 3 says.
+
 When a resolution would change what a Done when item says, you cannot settle it. Leave the merge in the worktree as it is, push nothing, and hand off as needs-human, naming the files in conflict, with the resolution you recommend first.
 
 ## 3. Push the branch and open the pull request
@@ -49,21 +51,33 @@ Don't wait for the checks on it. hive's watch does, and tells the human once eve
 
 ## 4. When the watch sends the card back
 
-This step runs again when the watch saw something wrong with the open pull request. What it saw is under this step's last hand-off. Do what **Before you push anything** says, then only what is below for what it saw. Leave the pull request's title and description as they are, but for the line to add at the end of the description.
+This step runs again when the watch saw something wrong with the open pull request. What it saw is under the hand-off it came after. Do what **Before you push anything** says, then put right what the watch saw, and nothing else.
 
-**It conflicts with the default branch.** The default branch has moved on, and GitHub can't merge the two as they are. Merge it in as section 2 says, and push, never forced. Add a line under **Brought up to date:**, putting that heading in the first time: the merge commit, and the files that conflicted.
+**It conflicts with the default branch.** The default branch has moved on, and GitHub can't merge the two as they are. Merge it in as section 2 says.
 
 **A check failed.** Read the end of the failed job's log, with `gh run view <run> --log-failed`, and find in it the cases that failed. Then judge which of these the failure is:
 
-- **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `just test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks, and push it, never forced. Add a line for it at the end of the description under **Fixed after a failed check:**, putting that heading in the first time: the check, the case that failed, the commit that fixed it and what the fix changed. Its checks run again, and the watch sends the card back if one fails.
+- **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `just test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks. Push nothing yet: the review step checks the fix first, so hand off with it next.
 - **It does not.** It is a flaky case, or one broken before the card, so change nothing and push nothing for it. Hand off as needs-human, with the pull request and the check, the case and why the change does not explain it, and leave the pull request open, as it is. A flaky case is fixed on a card of its own, never in this card's pull request.
 - **You cannot tell.** Hand off the same way, changing and pushing nothing, saying why you cannot tell, as when the job's log names no case.
 
 When you can't fix it, hand off as failed, with the check, the case and what you tried, and leave the pull request open.
 
+### Back from the review step
+
+Once the review step has passed the fix, this step runs again to push it. Merge nothing more in: if the default branch has moved on again, the watch sees any conflict.
+
+1. Push the card's branch, as section 3 says.
+2. Add a line for the fix at the end of the pull request's description, and leave its title and the rest as they are. Put the heading in the first time:
+   - **Brought up to date:** for a conflict. The merge commit, and the files that conflicted.
+   - **Fixed after a failed check:** for a failed check. The check, the case that failed, the commit that fixed it and what the fix changed.
+
+When the branch had no pull request yet, as for a conflict before the first push, go on with section 3 instead.
+
 ## 5. Hand off
 
-Hand off the link to the pull request, what is left to the human in it, and Try it in short form. When the watch sent the card back, open with what was wrong and what you did about it. The human merges it once its checks have passed.
+- **With a fix for the review step to check,** hand off what was wrong, the commits of the fix, and what each changed. For a merge, name the files that conflicted and say how you settled each. The review step comes next.
+- **With everything pushed,** hand off the link to the pull request, what is left to the human in it, and Try it in short form. When the watch sent the card back, open with what was wrong and what you did about it. The human merges it once its checks have passed.
 
 ## If something goes wrong
 
