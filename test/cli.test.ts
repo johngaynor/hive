@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { git, readRun } from "../src/store.ts";
-import { answered, clonedRepo, fakeClaude } from "./fake-claude.ts";
+import { answered, clonedRepo, fakeClaude, fakeGh, setEnv } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const FACTORY = path.join(import.meta.dirname, "../factories/default");
@@ -32,6 +33,46 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.match(again.stderr, /a branch card\/add-a-json-flag already/);
   assert.equal(claude.calls().length, 1, "no session starts");
 });
+
+test("a link to an issue starts its card, and the issue is read only once", (t) => {
+  const link = "https://github.com/acme/api/issues/12";
+  const gh = fakeGh(t, JSON.stringify({ number: 12, title: "Export orders", body: "As a CSV.\n", url: link }));
+  const claude = fakeClaude(t, [asks]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "12-export-orders");
+
+  const { status, stderr } = hive(checkout, "run", FACTORY, link);
+  assert.equal(status, 0, stderr);
+  assert.equal(git(folder, "branch", "--show-current"), "card/12-export-orders");
+  assert.equal(hive(folder, "answer", "A number.").status, 0);
+
+  const messages = claude.calls().map(({ message }) => message);
+  assert.equal(messages.length, 2);
+  for (const message of messages) assert.ok(message.includes(`\n\n#12 Export orders\n\nLink: ${link}\n\nAs a CSV.\n\n# `), message);
+  const asked = ["issue", "view", "12", "--repo=github.com/acme/api", "--json=number,title,body,url"];
+  assert.deepEqual(gh.calls().map(({ args }) => args), [asked], "it is read once, with no comments");
+});
+
+/** Each row is a link that no card can be read from, and the reason given. */
+const UNREADABLE: [what: string, link: string, reason: RegExp][] = [
+  ["a web page", "https://example.com/orders", /can't read a card from https:\/\/example\.com\/orders/],
+  ["an issue whose tracker needs a key", "https://linear.app/acme/issue/LAB-123", /LINEAR_API_KEY isn't set/],
+];
+
+for (const [what, link, reason] of UNREADABLE) {
+  test(`a link to ${what} is refused, and nothing is made`, (t) => {
+    setEnv(t, "LINEAR_API_KEY", undefined);
+    const claude = fakeClaude(t, [asks]);
+    const { checkout } = clonedRepo(t);
+    const { status, stdout, stderr } = hive(checkout, "run", FACTORY, link);
+    assert.equal(status, 1);
+    assert.equal(stdout, "");
+    assert.match(stderr, reason);
+    assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+    assert.ok(!existsSync(`${checkout}-worktrees`));
+    assert.deepEqual(claude.calls(), []);
+  });
+}
 
 /** Each row is a first step that doesn't get done: what happens, what claude prints, and how it exits. */
 const STOPPED: [what: string, output: string, code: number][] = [

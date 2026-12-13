@@ -1,4 +1,5 @@
-// A stand-in for claude, so that the tests start no real session.
+// Stand-ins for claude and gh, so that the tests start no real session and
+// never ask GitHub.
 
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -8,11 +9,13 @@ import type { TestContext } from "node:test";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 
-/** What one call to claude was given. */
+/** What one call to a stand-in was given. */
 interface Call {
   args: string[];
   message: string;
   cwd: string;
+  /** Whether its environment had LINEAR_API_KEY. */
+  hadKey: boolean;
 }
 
 /**
@@ -21,29 +24,48 @@ interface Call {
  * in, and `calls` is what each call was given.
  */
 export function fakeClaude(t: TestContext, outputs: string[], code = 0): { folder: string; calls: () => Call[] } {
+  const claude = fakeCommand(t, "claude", outputs, code);
+  execFileSync("git", ["init", "--quiet"], { cwd: claude.folder });
+  return claude;
+}
+
+/** Puts a gh first on the PATH that prints `output`, and `complaint` as its error. */
+export function fakeGh(t: TestContext, output: string, code = 0, complaint = ""): { calls: () => Call[] } {
+  return fakeCommand(t, "gh", [output], code, complaint);
+}
+
+function fakeCommand(t: TestContext, name: string, outputs: string[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  execFileSync("git", ["init", "--quiet"], { cwd: folder });
   const log = path.join(folder, "calls.jsonl");
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Call) : []);
   writeFileSync(
-    path.join(folder, "claude"),
+    path.join(folder, name),
     `#!${process.execPath}
 const fs = require("node:fs");
-const [log, outputs] = ${JSON.stringify([log, outputs])};
+const [log, outputs, complaint] = ${JSON.stringify([log, outputs, complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-fs.appendFileSync(log, JSON.stringify({ args: process.argv.slice(2), message: fs.readFileSync(0, "utf8"), cwd: process.cwd() }) + "\\n");
+const call = { args: process.argv.slice(2), message: fs.readFileSync(0, "utf8"), cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env };
+fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 process.stdout.write(outputs[Math.min(before, outputs.length - 1)]);
+process.stderr.write(complaint);
 process.exitCode = ${code};
 `,
   );
-  chmodSync(path.join(folder, "claude"), 0o755);
-  const before = process.env.PATH;
-  process.env.PATH = `${folder}${path.delimiter}${before}`;
-  t.after(() => {
-    process.env.PATH = before;
-    rmSync(folder, { recursive: true });
-  });
+  chmodSync(path.join(folder, name), 0o755);
+  setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
+  t.after(() => rmSync(folder, { recursive: true }));
   return { folder, calls };
+}
+
+/** Sets an environment variable for one test, or takes it away when `value` is undefined. */
+export function setEnv(t: TestContext, name: string, value: string | undefined): void {
+  const set = (to: string | undefined) => {
+    if (to === undefined) delete process.env[name];
+    else process.env[name] = to;
+  };
+  const before = process.env[name];
+  set(value);
+  t.after(() => set(before));
 }
 
 /**

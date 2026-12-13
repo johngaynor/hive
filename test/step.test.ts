@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { SessionError } from "../src/claude.ts";
 import { readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
-import { answered, fakeClaude, newRun } from "./fake-claude.ts";
+import { answered, fakeClaude, newRun, setEnv } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -43,6 +43,13 @@ test("a step with one way on takes it without asking, and a step that isn't done
     const { next, needsHuman } = await runStep(factory, factory.steps.review!, newRun("A card", stopping.folder));
     assert.deepEqual([next, needsHuman], [null, status === "needs-human"]);
   }
+});
+
+test("a session isn't given the key that hive reads cards with", async (t) => {
+  setEnv(t, "LINEAR_API_KEY", "lin_api_secret");
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+  for (const step of ["plan", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
+  assert.deepEqual(claude.calls().map(({ hadKey }) => hadKey), [false, false]);
 });
 
 /** Each row is a session that gives no answer: what it prints, how it exits, and the reason given. */

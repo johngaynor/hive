@@ -27,6 +27,21 @@ The card gets a worktree and a branch of its own, named after its first line.
 This one gets the folder `<repo>-worktrees/add-a-json-flag`, beside the repo, and the branch `card/add-a-json-flag`.
 It starts from the latest commit on origin's default branch, and leaves your own checkout as it is.
 
+A card can also be a link to the issue that holds it:
+
+```sh
+hive run <hive>/factories/default https://github.com/acme/api/issues/12
+hive run <hive>/factories/default https://linear.app/acme/issue/LAB-123/export-orders
+```
+
+The card is then the issue's title, link and description, without its comments. hive reads it once, when the run starts, and writes nothing back.
+The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
+
+- **GitHub Issues** needs `gh`, signed in.
+- **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. Set it only in the terminal you start cards from to avoid that.
+
+An issue tells the agents what to do, so start a card only from one whose text you trust.
+
 The run goes from step to step as the spec says, and prints what each one hands off.
 It stops for you only when a step needs you, with a question and the answer it recommends.
 Answer from the card's worktree, and the step runs again with what you wrote:
@@ -66,6 +81,7 @@ Sessions load the factory and the repo's own settings, and none of yours.
 
 It needs Node 24 or newer, and there is nothing to build.
 `src/` holds the engine and `factories/` holds the specs, so nothing in `src/` is about any one factory.
+Each tracker that a card can come from is a file in `src/trackers/`. To add one, write its file and put it in the list in `index.ts` there.
 
 ## The default factory
 

@@ -4,6 +4,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError } from "./error.ts";
+import { TRACKERS } from "./trackers/index.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -26,7 +27,7 @@ export interface SessionSpec {
 export class SessionError extends HiveError {}
 
 export async function runSession(spec: SessionSpec): Promise<{ id: string; answer: unknown }> {
-  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, maxBuffer: Infinity });
+  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: withoutKeys(), maxBuffer: Infinity });
   running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
   running.child.stdin?.end(spec.message);
   // Claude Code prints its result when it fails too, so a failure is read the same way.
@@ -46,6 +47,13 @@ export async function runSession(spec: SessionSpec): Promise<{ id: string; answe
     throw new SessionError(`the session ended with no answer: ${result.result || "claude gave no reason"}`);
   }
   return { id: result.session_id, answer: result.structured_output };
+}
+
+/** This environment, less the keys that hive reads cards with, which no agent needs. */
+function withoutKeys(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
+  return env;
 }
 
 function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec): string[] {

@@ -3,6 +3,7 @@
 // gives back. It decides nothing itself.
 
 import path from "node:path";
+import { readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
@@ -18,7 +19,8 @@ const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${proce
 
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
-  hive run <factory> <card>   Run a card of the repo you are in through a factory, in a new worktree
+  hive run <factory> <card>   Run a card of the repo you are in through a factory, in a new worktree.
+                              The card is its text, or a link to the issue that holds it
   hive answer <text>          In a card's worktree, answer what its run asks you
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed`;
 
@@ -51,9 +53,11 @@ function show(factory: Factory): string {
   return lines.join("\n");
 }
 
-async function start(folder: string, card: string): Promise<void> {
+async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
-  const worktree = makeWorktree(checkout(), card);
+  const from = checkout();
+  const card = await readCard(text);
+  const worktree = makeWorktree(from, card);
   const run: Run = { factory: path.resolve(folder), card, folder: worktree.folder, handoffs: [] };
   saveRun(run);
   console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
