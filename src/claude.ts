@@ -18,7 +18,7 @@ export interface SessionSpec {
   message: string;
   /** The shape its answer must have, as a JSON Schema. Claude Code holds it to this. */
   answer: object;
-  /** Whether it may change files and use git and GitHub, or only read. */
+  /** Whether it may change files, run the tests and use git and GitHub, or only read. */
   mayChange: boolean;
 }
 
@@ -61,8 +61,9 @@ function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec):
     "--strict-mcp-config",
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
+    // Every repo runs its tests with just test, so hive needn't know how. Nothing may follow it, as that would run another recipe.
     ...(mayChange
-      ? ["--permission-mode=acceptEdits", "--allowedTools=Bash(git:*),Bash(gh:*)"]
+      ? ["--permission-mode=acceptEdits", "--allowedTools=Bash(just test),Bash(git:*),Bash(gh:*)"]
       : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
   ];
 }

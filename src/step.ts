@@ -35,8 +35,8 @@ export async function runStep(factory: Factory, step: Step, { card, folder, hand
   return { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, session: id, answers: [] };
 }
 
-const MAIN_AGENT = `No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git and gh. Other commands that change anything are refused.`;
-const OTHER_AGENTS = `No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read files and run commands that only read, such as git log. Anything that changes something is refused. You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too.`;
+const MAIN_AGENT = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git, gh and `just test`. Other commands that change anything are refused.";
+const OTHER_AGENTS = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read files and run commands that only read, such as git log. Anything that changes something is refused. You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too.";
 
 /** Where the card can go, each step once. An agent is asked to choose only when there is more than one. */
 function choices(step: Step): string[] {

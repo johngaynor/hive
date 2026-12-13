@@ -6,7 +6,7 @@ The human is not watching while it runs. They read the Review afterwards, so the
 
 The review step changes no code. Push nothing and open no pull request. What falls short goes back to the build step, and pushing and the pull request come after this step.
 
-You can't run the tests yet, so check by reading. The pull request's checks run the tests.
+Run no tests: check by reading. The build step ended with `just test` passing on these commits, and the pull request's checks run it again.
 
 ## Before you check anything
 

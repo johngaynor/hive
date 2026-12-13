@@ -42,11 +42,21 @@ A run also stops when a step fails, or when one step has run five times with no 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 hive doesn't remove a worktree: once its card is merged, use `git worktree remove`.
 
+### What a repo needs
+
+- **A `just test`:** a `justfile` whose `test` recipe runs all of the repo's tests. A card's worktree starts with nothing installed, so the recipe sets up what the tests need first.
+- **An `origin` on GitHub**, with `gh` signed in, for the pull request.
+- **A check on its pull requests that runs `just test`,** so that a failing test never reaches the default branch. hive's own is [`.github/workflows/tests.yml`](.github/workflows/tests.yml).
+
+That is all hive asks. How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
+
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent keeps one session for the whole card, can change files in the card's worktree, and can run any `git` and `gh` command.
+The main agent keeps one session for the whole card, can change files in the card's worktree, and can run `just test` and any `git` and `gh` command.
 Any other agent gets a fresh session each time and can only read.
+Any other command that changes something is refused.
+A test can do anything on your machine that you can, so run hive only in repos you trust.
 Sessions load the factory and the repo's own settings, and none of yours.
 
 ### The code
@@ -64,4 +74,4 @@ It needs Node 24 or newer, and there is nothing to build.
 4. **pr** opens the pull request and sees its checks pass. A human merges it.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
-The agents can't run tests yet, so a card's tests first run as checks on its pull request.
+Each change is built test first. All the tests run twice: at the end of the build step, and as a check on the pull request.

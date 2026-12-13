@@ -16,7 +16,7 @@ test("the main agent is told the step, the card and how to end, and may change f
   const { args, message, cwd } = claude.calls()[0]!;
   assert.equal(cwd, claude.folder);
   assert.ok(args.includes("--permission-mode=acceptEdits"));
-  assert.ok(args.includes("--allowedTools=Bash(git:*),Bash(gh:*)"));
+  assert.ok(args.includes("--allowedTools=Bash(just test),Bash(git:*),Bash(gh:*)"));
   assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes(factory.agents.foreman!.prompt)));
   for (const text of [factory.steps.plan!.prompt, "Add a --json flag", "- build: The plan is approved.", "Choose next as if they approve."]) {
     assert.ok(message.includes(text), `the message says: ${text.slice(0, 60)}`);
