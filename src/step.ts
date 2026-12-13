@@ -18,6 +18,20 @@ export interface Handoff {
   session: string;
   /** What the human said to what it asked, or at each of the step's gates, in turn. */
   answers: string[];
+  /** What the watch saw go wrong since, which sends the card back to this step. */
+  note?: Note;
+  /** Whether the watch has seen since that what the card was sent back for is put right. */
+  settled?: boolean;
+}
+
+/** Something wrong with a card's pull request. */
+export interface Note {
+  /** What it is, in a word or two. Together with the commit, it says whether the card was sent back for it before. */
+  problem: string;
+  /** The pull request's newest commit when it was seen. */
+  commit: string;
+  /** What the step's agent is told. */
+  text: string;
 }
 
 /** Runs `step` next in `run`. The main agent carries on the session it had. Any other agent starts a fresh one. */
@@ -64,16 +78,19 @@ ${card}`,
   ];
   if (handoffs.length > 0) {
     parts.push("# What the steps before this one handed off", "In the order they ran. Where a step ran more than once, its last one counts.");
-    for (const [i, { step: name, text, next, needsHuman, answers }] of handoffs.entries()) {
+    for (const [i, { step: name, text, next, needsHuman, answers, note }] of handoffs.entries()) {
       parts.push(`## ${i + 1}. ${name}${needsHuman ? " (asked the human)" : next === null ? " (could not be done)" : ""}`, text);
       for (const answer of answers) parts.push(`**The human answered:** ${answer}`);
+      if (note !== undefined) parts.push(`**The watch saw:** ${note.text}`);
     }
   }
   parts.push(`# The ${step.name} step`);
   const times = handoffs.filter((handoff) => handoff.step === step.name).length;
   if (times > 0) parts.push(`This step has run ${times === 1 ? "once" : `${times} times`} on this card already.`);
   const last = handoffs.at(-1);
-  if (last?.step === step.name && last.answers.length > 0) {
+  if (last?.note !== undefined) {
+    parts.push("hive watches the card's pull request, and sent the card back to this step for what it saw. Put right what the watch saw, and hand off the whole of the step again, not only what changed.");
+  } else if (last?.step === step.name && last.answers.length > 0) {
     parts.push(
       last.needsHuman
         ? "It stopped to ask the human, who has answered. Go on from there, and hand off the whole of the step, not only what the answer settled."

@@ -6,7 +6,7 @@ It has two parts:
 
 - **The spec** says what the steps are, in plain [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec).
   Each one is a folder in `factories/`.
-- **The engine** reads a spec and runs it, one card at a time.
+- **The engine** reads a spec, runs cards through it, and watches their pull requests.
   It knows nothing about any one spec, so it can run others later.
 
 It needs `npm install` once, and then it runs as `node src/cli.ts`, written `hive` here.
@@ -58,7 +58,32 @@ A run also stops when a step fails, or when one step has run five times with no 
 `hive resume`, also from the card's worktree, picks it up from there.
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
-hive doesn't remove a worktree: once its card is merged, use `git worktree remove`.
+Only one `hive` at a time can run a card.
+
+### Watching the cards
+
+Leave this open in a terminal, from any checkout of the repo:
+
+```sh
+hive watch
+```
+
+It looks at every card of the repo once a minute, and prints how they stand whenever that changes, with those that need you first.
+For each card's pull request, it does what GitHub's answer calls for:
+
+| GitHub says | What the watch does |
+|---|---|
+| Its checks are running | Waits |
+| It conflicts, or a check failed | Runs the card's last step again, once for each commit |
+| Its checks passed | Lists it as ready for you to merge |
+| It was closed without merging | Lists it for you |
+| It merged | Removes the card's worktree and local branch |
+
+- **It never merges.** You do.
+- **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
+- **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again.
+- **It keeps going for as long as a pull request is open.** Only a step that has run five times without putting the problem right stops and waits for you.
+- **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
 ### What a repo needs
 
@@ -90,7 +115,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 1. **plan** says what is wanted and how it will be built.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed.
-4. **pr** opens the pull request and sees its checks pass. A human merges it.
+4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
 Each change is built test first. All the tests run twice: at the end of the build step, and as a check on the pull request.

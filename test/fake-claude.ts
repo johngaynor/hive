@@ -1,5 +1,4 @@
-// Stand-ins for claude and gh, so that the tests start no real session and
-// never ask GitHub.
+// Stand-ins for claude and gh, so that the tests start no real session and ask GitHub nothing.
 
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -29,8 +28,8 @@ export function fakeClaude(t: TestContext, outputs: string[], code = 0): { folde
   return claude;
 }
 
-/** Puts a gh first on the PATH that prints `output`, and `complaint` as its error. */
-export function fakeGh(t: TestContext, output: string, code = 0, complaint = ""): { calls: () => Call[] } {
+/** Puts a gh first on the PATH that answers for an issue: it prints `output`, and `complaint` as its error. */
+export function fakeGhIssue(t: TestContext, output: string, code = 0, complaint = ""): { calls: () => Call[] } {
   return fakeCommand(t, "gh", [output], code, complaint);
 }
 
@@ -66,6 +65,44 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
   const before = process.env[name];
   set(value);
   t.after(() => set(before));
+}
+
+/**
+ * Puts a gh first on the PATH that knows the pull requests that `set` was last
+ * given, by branch, as `gh pr view --json` prints them. A string in place of
+ * one is an error for gh to fail with.
+ */
+export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void } {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  const file = path.join(folder, "pulls.json");
+  const set = (pulls: Record<string, object | string>) => writeFileSync(file, JSON.stringify(pulls));
+  set({});
+  writeFileSync(
+    path.join(folder, "gh"),
+    `#!${process.execPath}
+const [pr, view, branch] = process.argv.slice(2);
+if (pr !== "pr" || view !== "view") throw new Error("this gh can only view a pull request");
+const pull = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"))[branch] ?? \`no pull requests found for branch "\${branch}"\`;
+if (typeof pull === "string") {
+  console.error(pull);
+  process.exitCode = 1;
+} else console.log(JSON.stringify(pull));
+`,
+  );
+  chmodSync(path.join(folder, "gh"), 0o755);
+  const before = process.env.PATH;
+  process.env.PATH = `${folder}${path.delimiter}${before}`;
+  t.after(() => {
+    process.env.PATH = before;
+    rmSync(folder, { recursive: true });
+  });
+  return { set };
+}
+
+/** An open pull request that is ready to merge, as `gh pr view --json` prints it, changed by `change`. */
+export function ghPull(change: object = {}): object {
+  const check = { name: "tests", workflowName: "Tests", startedAt: "2026-12-13T10:00:00Z", status: "COMPLETED", conclusion: "SUCCESS" };
+  return { url: "https://gh.test/1", state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", statusCheckRollup: [check], ...change };
 }
 
 /**

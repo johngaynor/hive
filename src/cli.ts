@@ -10,8 +10,11 @@ import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { MOST_TIMES, answerGate, position, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { checkoutOf, readRun, saveRun } from "./store.ts";
+import { checkoutOf, lockRun, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
+import type { Handoff } from "./step.ts";
+import { keepWatch, newWatch } from "./watch.ts";
+import type { Status } from "./watch.ts";
 import { makeWorktree } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -22,7 +25,8 @@ const USAGE = `Usage:
   hive run <factory> <card>   Run a card of the repo you are in through a factory, in a new worktree.
                               The card is its text, or a link to the issue that holds it
   hive answer <text>          In a card's worktree, answer what its run asks you
-  hive resume                 In a card's worktree, pick up its run, such as at a step that failed`;
+  hive resume                 In a card's worktree, pick up its run, such as at a step that failed
+  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
 
 const [command, ...args] = process.argv.slice(2);
 try {
@@ -31,6 +35,7 @@ try {
   else if (command === "run" && args.length === 2) await start(args[0]!, args[1]!);
   else if (command === "answer" && args.length > 0) await answer(args.join(" "));
   else if (command === "resume" && args.length === 0) await resume();
+  else if (command === "watch" && args.length === 0) await watch();
   else fail(USAGE, 2);
 } catch (error) {
   if (!(error instanceof HiveError)) throw error;
@@ -59,23 +64,68 @@ async function start(folder: string, text: string): Promise<void> {
   const card = await readCard(text);
   const worktree = makeWorktree(from, card);
   const run: Run = { factory: path.resolve(folder), card, folder: worktree.folder, handoffs: [] };
-  saveRun(run);
-  console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
-  await goOn(factory, run);
+  await alone(run.folder, async () => {
+    saveRun(run);
+    console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
+    await goOn(factory, run);
+  });
 }
 
 async function answer(text: string): Promise<void> {
-  const run = keptRun();
-  const factory = readFactory(run.factory);
-  answerGate(factory, run, text);
-  await goOn(factory, run);
+  await alone(checkout(), async () => {
+    const run = keptRun();
+    const factory = readFactory(run.factory);
+    answerGate(factory, run, text);
+    await goOn(factory, run);
+  });
 }
 
 async function resume(): Promise<void> {
-  const run = keptRun();
-  const factory = readFactory(run.factory);
-  if (position(factory, run).gate !== undefined) console.log(run.handoffs.at(-1)!.text);
-  await goOn(factory, run);
+  await alone(checkout(), async () => {
+    const run = keptRun();
+    const factory = readFactory(run.factory);
+    if (position(factory, run).gate !== undefined) console.log(run.handoffs.at(-1)!.text);
+    await goOn(factory, run);
+  });
+}
+
+async function watch(): Promise<void> {
+  const own = newWatch(checkout(), {
+    handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
+    merged: (card, { url }) => console.log(`\n${card} has merged, so its worktree and branch are gone: ${url}`),
+  });
+  process.chdir(own.repo); // The folder it was started in may be a card's, which goes once the card has merged.
+  // Ctrl-C reaches the sessions too, and they take a few seconds to end. A second Ctrl-C doesn't wait for them.
+  process.once("SIGINT", () => void Promise.all(own.working.values()).then(() => process.exit(130)));
+  console.log(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
+  let before = "";
+  await keepWatch(own, (cards) => {
+    const now = list(cards);
+    if (now !== before) console.log(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
+    before = now;
+  });
+}
+
+/** How the cards stand, with those that wait for the human first. */
+function list(cards: Status[]): string {
+  const part = (title: string, needsYou: boolean) => {
+    const lines = cards
+      .filter((card) => card.needsYou === needsYou)
+      .map(({ card, folder, text, resume }) => `- ${card}: ${text}${resume ? `\n${commands(folder, "resume")}` : ""}`);
+    return lines.length === 0 ? [] : [`${title}:\n${lines.join("\n")}`];
+  };
+  return [...part("Needs you", true), ...part("In hand", false)].join("\n") || "There are no cards.";
+}
+
+/** Does `work` on the run in `folder` with no other hive, such as the watch, at it too. */
+async function alone(folder: string, work: () => Promise<void>): Promise<void> {
+  const free = lockRun(folder);
+  if (free === null) throw new HiveError("This card is running already, in another terminal or in hive watch. Wait until it stops.");
+  try {
+    await work();
+  } finally {
+    free();
+  }
 }
 
 function checkout(): string {
@@ -90,10 +140,15 @@ function keptRun(): Run {
   return run;
 }
 
-/** The commands that carry a run on, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
-function commands(run: Run, ...own: string[]): string {
-  const there = checkoutOf(process.cwd()) === run.folder ? [] : [`cd "${run.folder}"`];
+/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
+function commands(folder: string, ...own: string[]): string {
+  const there = checkoutOf(process.cwd()) === folder ? [] : [`cd "${folder}"`];
   return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
+}
+
+function printHandoff({ step, text, next, needsHuman, session }: Handoff, card = ""): void {
+  console.log(`\n## ${card}${step}\n\n${text}\n`);
+  console.log(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
 }
 
 /** Runs the card on from where it is, printing each hand-off, and says why it stopped. */
@@ -102,22 +157,19 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   try {
     stop = await runCard(factory, run, {
       start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
-      handoff: ({ step, text, next, needsHuman, session }) => {
-        console.log(`\n## ${step}\n\n${text}\n`);
-        console.log(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
-      },
+      handoff: (handoff) => printHandoff(handoff),
     });
   } catch (error) {
     if (!(error instanceof SessionError)) throw error;
-    return fail(`${error.message}\nOnce that is put right, go on with:\n${commands(run, "resume")}`);
+    return fail(`${error.message}\nOnce that is put right, go on with:\n${commands(run.folder, "resume")}`);
   }
 
   const { next, gate } = position(factory, run);
   if (stop === "gate") {
     console.log(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
     const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
-    console.log(commands(run, ...replies));
-  } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}.`);
+    console.log(commands(run.folder, ...replies));
+  } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`);
   else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no answer from you in between.`);
-  else fail(`\nThe run stops here. To run ${next} again:\n${commands(run, "resume")}`);
+  else fail(`\nThe run stops here. To run ${next} again:\n${commands(run.folder, "resume")}`);
 }

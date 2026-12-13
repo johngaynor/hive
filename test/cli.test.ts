@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { git, readRun } from "../src/store.ts";
-import { answered, clonedRepo, fakeClaude, fakeGh, setEnv } from "./fake-claude.ts";
+import { setTimeout } from "node:timers/promises";
+import { END } from "../src/factory.ts";
+import { git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
+import { makeWorktree } from "../src/worktree.ts";
+import { answered, clonedRepo, fakeClaude, fakeGh, fakeGhIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const FACTORY = path.join(import.meta.dirname, "../factories/default");
@@ -36,7 +40,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
 
 test("a link to an issue starts its card, and the issue is read only once", (t) => {
   const link = "https://github.com/acme/api/issues/12";
-  const gh = fakeGh(t, JSON.stringify({ number: 12, title: "Export orders", body: "As a CSV.\n", url: link }));
+  const gh = fakeGhIssue(t, JSON.stringify({ number: 12, title: "Export orders", body: "As a CSV.\n", url: link }));
   const claude = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
   const folder = path.join(`${checkout}-worktrees`, "12-export-orders");
@@ -106,4 +110,64 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(two, "resume").stdout, /^Text or a number\?\n/);
   assert.deepEqual(readRun(two)!.handoffs.map(({ answers }) => answers), [[]], "the other card still waits");
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
+});
+
+test("a card that is running already can't be carried on by a second hive", (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  hive(checkout, "run", FACTORY, "A card");
+  const free = lockRun(folder)!;
+  for (const args of [["answer", "yes"], ["resume"]]) {
+    const { status, stderr } = hive(folder, ...args);
+    assert.equal(status, 1);
+    assert.match(stderr, /is running already/);
+  }
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ answers }) => answers), [[]], "the answer isn't taken");
+  free();
+  assert.equal(hive(folder, "resume").status, 0);
+  assert.equal(claude.calls().length, 1);
+});
+
+test("the watch lists every card, those that need you first, and goes on when the folder it was started in goes", async (t) => {
+  fakeClaude(t, [asks]);
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const one = path.join(`${checkout}-worktrees`, "one");
+  for (const card of ["One", "Two", "Three"]) hive(checkout, "run", FACTORY, card);
+  const free = lockRun(one)!;
+  const three = path.join(`${checkout}-worktrees`, "three");
+  gh.set({ "card/three": ghPull({ state: "MERGED", headRefOid: git(three, "rev-parse", "HEAD") }) });
+
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: three, stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => watching.kill());
+  let printed = "";
+  for await (const text of watching.stdout) {
+    printed += text;
+    if (printed.includes("In hand:\n- one")) break;
+  }
+  free();
+  assert.match(printed, /\nthree has merged, so its worktree and branch are gone: https:\/\/gh\.test\/1\n/);
+  const two = `- two: plan asks you: Text or a number?\n  cd "${checkout}-worktrees/two"\n  node ${CLI} resume\n`;
+  assert.match(printed.slice(printed.indexOf("Needs you:")), /^Needs you:\n- two: [^]*\nIn hand:\n- one: plan is running, since \d\d:\d\d\n$/);
+  assert.ok(printed.includes(`Needs you:\n${two}In hand:`), printed);
+  assert.equal(existsSync(three), false);
+});
+
+test("a watch that is stopped waits for its sessions to end, so that the next one never runs a second beside them", async (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const [started, ended] = [path.join(claude.folder, "started"), path.join(claude.folder, "ended")];
+  // This claude goes on until it is stopped, and takes a moment over it.
+  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\ntouch "${started}"\nwhile :; do sleep 0.1; done\n`);
+  fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: "ignore", detached: true });
+  while (!existsSync(started)) await setTimeout(20);
+  process.kill(-watching.pid!, "SIGINT"); // As Ctrl-C does, it reaches the session too.
+  await once(watching, "exit");
+  assert.ok(existsSync(ended));
+  assert.equal(isLocked(folder), false);
 });

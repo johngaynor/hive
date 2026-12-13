@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { readCard } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { cardName } from "../src/worktree.ts";
-import { fakeGh, setEnv } from "./fake-claude.ts";
+import { fakeGhIssue, setEnv } from "./fake-claude.ts";
 
 const KEY = "lin_api_secret";
 const GITHUB = "https://github.com/acme/api/issues/12";
@@ -51,7 +51,7 @@ for (const [what, link, differs, description] of LINKS) {
 }
 
 test("typed text is the card as it is, even with a link in it", async (t) => {
-  const gh = fakeGh(t, "{}");
+  const gh = fakeGhIssue(t, "{}");
   const requests = fakeLinear(t, {}, 200, null);
   for (const text of ["  Add a --json flag\n", `Do what ${GITHUB} says`, `${LINEAR}\n\nOnly the first part.`]) {
     assert.equal(await readCard(text), text);
@@ -66,9 +66,9 @@ const pull = JSON.stringify({ number: 12, title: "Export orders", body: "", url:
 /** Each row is a card that can't be read: what is wrong, its link, how that comes about, and what hive says. */
 const UNREADABLE: [what: string, link: string, spoil: (t: TestContext) => void, reason: RegExp][] = [
   ["gh is missing", GITHUB, (t) => setEnv(t, "PATH", "/nowhere"), /gh isn't installed.*cli\.github\.com/],
-  ["gh is signed out", GITHUB, (t) => fakeGh(t, "", 4, "To get started"), /isn't signed in.*gh auth login/],
-  ["GitHub has no such issue", GITHUB, (t) => fakeGh(t, "", 1, "Could not resolve to an issue"), /Could not resolve to an issue\nCheck the link.*gh auth status/],
-  ["GitHub's issue is a pull request", GITHUB, (t) => fakeGh(t, pull), /is a pull request/],
+  ["gh is signed out", GITHUB, (t) => fakeGhIssue(t, "", 4, "To get started"), /isn't signed in.*gh auth login/],
+  ["GitHub has no such issue", GITHUB, (t) => fakeGhIssue(t, "", 1, "Could not resolve to an issue"), /Could not resolve to an issue\nCheck the link.*gh auth status/],
+  ["GitHub's issue is a pull request", GITHUB, (t) => fakeGhIssue(t, pull), /is a pull request/],
   ["there is no Linear key", LINEAR, (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set.*Create a key/],
   ["the Linear key is empty", LINEAR, (t) => fakeLinear(t, {}, 200, " "), /LINEAR_API_KEY isn't set/],
   ["Linear refuses the key", LINEAR, (t) => fakeLinear(t, refused, 400), /refused the key in LINEAR_API_KEY.*Create a new one/],
