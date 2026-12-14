@@ -162,7 +162,7 @@ test("with HIVE_TESTS_ON, the tests run on that machine, on the checkout as it s
   writeFileSync(path.join(checkout, ".gitignore"), "ignored\n");
   for (const name of ["kept", "gone"]) writeFileSync(path.join(checkout, name), "as committed\n");
   git(checkout, "add", "-A");
-  git(checkout, "commit", "--quiet", "-m", "Some files");
+  git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "Some files");
   rmSync(path.join(checkout, "gone"));
   for (const name of ["kept", "a new file", "ignored"]) writeFileSync(path.join(checkout, name), `${name}, not committed\n`);
   const before = git(checkout, "status", "--porcelain");
