@@ -156,14 +156,12 @@ echo "hive ready $(busy)"
 run unpack > "$own/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$own/said")"
 report=$own/report
 : > "$report"
-set -m
-keep_counting &
+start keep_counting
 counter=$!
-set +m
 testing=yes
 run just_test
 code=$?
-{ kill -KILL -- "-$counter"; wait "$counter"; } 2> /dev/null # So that the last count is the one below.
+{ kill -KILL -- "-$counter"; while kill -0 "$counter"; do sleep 0.1; done; } 2> /dev/null # So that the last count is the one below.
 counter=
 tests_ended
 [ "$code" != 255 ] || code=1
