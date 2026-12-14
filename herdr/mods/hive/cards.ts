@@ -4,27 +4,43 @@
 // the panel can run it all the time. That is also how a new version of the
 // panel gets into Herdr.
 
-import { existsSync, lstatSync, lutimesSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, lutimesSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { END, readFactory } from "../../../src/factory.ts";
 import { readLog } from "../../../src/log.ts";
 import type { Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften } from "../../../src/run.ts";
-import { checkoutOf, git, isLocked, readRun, readTests, savedAt, watchOf } from "../../../src/store.ts";
+import { checkoutOf, git, isLocked, readRun, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
 import type { Run } from "../../../src/store.ts";
 import { worktreesOf } from "../../../src/worktree.ts";
 
-/** What a card waits for: the human, its own steps, or only its pull request. */
-const STATES = ["needs you", "running", "finished"] as const;
+/** How a card stands, those that need the human first. A finished one waits for its pull request. */
+const STATUSES = ["Stuck", "Approve?", "Asking", "Working", "Finished"] as const;
 
-export interface Card {
+/** A status, and what there is to say about it. */
+interface Stand {
+  status: (typeof STATUSES)[number];
+  text: string;
+}
+
+export interface Card extends Stand {
+  /** The name of the issue it came from, such as LAB-123 or #12, or null when the human wrote it. */
+  id: string | null;
+  /** Its first line, without that name. */
+  title: string;
+  /** Its worktree's name, and the worktree. */
   name: string;
   folder: string;
-  state: (typeof STATES)[number];
-  text: string;
   /** Since when, in milliseconds since 1970. */
   since: number;
+  /** Its factory's steps, in order, and how many of them are behind it. It stands on the one after those. */
+  steps: string[];
+  at: number;
+  /** What its steps have cost so far, in US dollars, as Claude Code works it out, or null when the log doesn't say. */
+  cost: number | null;
+  /** The process of the hive that runs it, or null when none does. */
+  pid: number | null;
 }
 
 export interface Watch {
@@ -41,7 +57,7 @@ export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const cards = worktrees.flatMap(({ folder }) => look(folder, log) ?? []);
-  return { repo, cards: cards.sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state) || b.since - a.since), watch: readWatch(repo) };
+  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch: readWatch(repo) };
 }
 
 function readWatch(repo: string): Watch {
@@ -54,39 +70,60 @@ function readWatch(repo: string): Watch {
 
 /** How the card in `folder` stands, or null when there is none, or its worktree is being removed. */
 function look(folder: string, log: Entry[]): Card | null {
-  const card = (state: Card["state"], text: string, since = Date.now()): Card => ({ name: path.basename(folder), folder, state, text, since });
+  const name = path.basename(folder);
+  // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, cost: null, pid: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
+    card.pid = runnerOf(folder);
     const run = readRun(folder);
     if (run === null) return null;
-    const entry = log.findLast((line) => line.card === path.basename(folder) && line.run === run.started);
-    const since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
-    if (running) {
-      const tests = readTests(folder);
-      const { next, slices } = position(readFactory(run.factory), run);
-      if (slices !== undefined) return card("running", "its sub-issues are being made", since);
-      if (tests === null) return card("running", next, since);
-      const progress = progressOf(folder);
-      return card("running", `${next}, ${tests.doing}${progress === null ? "" : `: ${progress}`}`, since);
-    }
-    const why = whyStopped(run, entry);
-    return card(why === null ? "finished" : "needs you", why ?? `ended after ${run.handoffs.at(-1)!.step}`, since);
+    Object.assign(card, headOf(run.card));
+    const entries = log.filter((line) => line.card === name && line.run === run.started);
+    const entry = entries.at(-1);
+    card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
+    const costs = entries.flatMap(({ cost }) => cost ?? []);
+    if (costs.length > 0) card.cost = costs.reduce((sum, cost) => sum + cost);
+
+    const factory = readFactory(run.factory);
+    const { next, gate, slices } = position(factory, run);
+    card.steps = Object.keys(factory.steps);
+    // At a gate it still stands on the step that the gate is of, and one that is broken down ends there.
+    const on = gate !== undefined || slices !== undefined ? run.handoffs.at(-1)!.step : next;
+    card.at = on === END ? card.steps.length : card.steps.indexOf(on);
+    return { ...card, ...(running ? { status: "Working", text: doing(folder, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices })) };
   } catch (error) {
-    return !existsSync(path.join(folder, ".git")) ? null : card("needs you", firstLine((error as Error).message));
+    const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
+    return made === undefined ? null : { ...card, since: card.since || made.mtimeMs, text: firstLine((error as Error).message) };
   }
 }
 
-/** Why a card that isn't running waits for the human, or null when it has reached the end. */
-function whyStopped(run: Run, entry: Entry | undefined): string | null {
-  const { next, gate, slices } = position(readFactory(run.factory), run);
+/** The name of the issue that a card came from, and its title. The text of one that came from an issue starts with both, and then its link. */
+function headOf(card: string): Pick<Card, "id" | "title"> {
+  const issue = /^(\S+) (.+)\n\nLink: /.exec(card);
+  return issue === null ? { id: null, title: firstLine(card.trim()).replace(/^#+ /, "") } : { id: issue[1]!, title: issue[2]! };
+}
+
+/** What the hive that has the card is at. */
+function doing(folder: string, step: string, slicing: boolean): string {
+  if (slicing) return "its sub-issues are being made";
+  const tests = readTests(folder);
+  if (tests === null) return step;
+  const progress = progressOf(folder);
+  return `${step}, ${tests.doing}${progress === null ? "" : `: ${progress}`}`;
+}
+
+/** Why a card isn't running: it has reached the end, or it waits for the human. */
+function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>): Stand {
   const last = run.handoffs.at(-1);
-  if (gate !== undefined) return last!.needsHuman ? `${last!.step} asks: ${firstLine(last!.text)}` : `after ${last!.step}: ${gate.prompt}`;
-  if (slices !== undefined) return isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished";
-  if (next === END) return null;
-  if (ranTooOften(run, next)) return `stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`;
-  if (entry?.event === "crashed") return `${next} stopped: ${firstLine(entry.why!)}`;
-  if (last?.next === null && !last.needsHuman && last.note === undefined) return `${last.step} failed: ${firstLine(last.text)}`;
-  return `stopped before ${next} was done`;
+  const stuck = (text: string): Stand => ({ status: "Stuck", text });
+  if (gate !== undefined) return last!.needsHuman ? { status: "Asking", text: `${last!.step} asks: ${firstLine(last!.text)}` } : { status: "Approve?", text: `after ${last!.step}: ${gate.prompt}` };
+  if (slices !== undefined) return stuck(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
+  if (next === END) return { status: "Finished", text: `ended after ${last!.step}` };
+  if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
+  if (entry?.event === "crashed") return stuck(`${next} stopped: ${firstLine(entry.why!)}`);
+  if (last?.next === null && !last.needsHuman && last.note === undefined) return stuck(`${last.step} failed: ${firstLine(last.text)}`);
+  return stuck(`stopped before ${next} was done`);
 }
 
 /** The log's lines on steps, without those on the tests a step ran. */

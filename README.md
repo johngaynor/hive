@@ -120,7 +120,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 
 ### Your cards in Herdr
 
-[Herdr](https://herdr.dev) is an app for terminals. hive has a panel for it, which lists your cards beside them: those that need you first, then those that are running, then those that have finished.
+[Herdr](https://herdr.dev) is an app for terminals. hive has a layout for it, with your cards, and chats with Claude Code below them, between the sidebar and your terminals.
 Link it into Herdr from the checkout of hive that you keep, and switch to it:
 
 ```sh
@@ -128,13 +128,32 @@ just herdr
 herdr-app do layout.switch '{"name":"hive"}'
 ```
 
-It shows the cards of the repo that your terminal is in, and looks again every five seconds. Click a card to open a tab in its folder, where `hive answer` and `hive resume` work.
+**Agents** lists the cards of the repo that your terminal is in, and looks again every five seconds. Those that need you come first:
+
+- **Stuck:** it failed, or stopped before its step was done. The line under its title says why.
+- **Approve?** and **Asking:** it waits for what you say.
+- **Working:** a hive is running it.
+- **Finished:** it has been through all its steps.
+
+Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words that a card shows. Escape clears it.
+
+Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive answer` and `hive resume` work.
+
+The list only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
+
+**Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with no prompt from hive. It is no card, and hive doesn't watch it.
+
+- **Start a chat** opens the first one. `+` adds another, beside it.
+- **Each chat is called after what it is about,** once Claude Code has a name for that. An orange dot says that one needs you.
+- **× ends a chat,** and so does `/exit` in it.
+
+Each space has its own chats, and shows the one you picked there last. They go on when you close Herdr's window, but not after a restart of the computer: `/resume` in a new chat gets an old one back. Claude Code asks once whether you trust a folder that it hasn't been in before. A space on another computer has no chats.
+
+The chat blinks when you go to another tab or space. Herdr would have you type in the chat from then on, and that is how hive gives the keyboard back to where you went.
 
 A new version of the panel shows by itself within seconds of a pull in that checkout, which `hive watch` does for you while it runs for hive's own repo.
 
-The list of cards only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
-
-Below it, **Watch** says whether `hive watch` is running for that repo:
+Further down, **Watch** says whether `hive watch` is running for that repo:
 
 - **Off:** Start runs it in a new tab called `hive watch`, with the hive that the panel is linked from.
 - **Running:** Show goes to its tab. Ctrl-C there stops it, and leaves you a shell. A watch that runs outside Herdr has no tab to show, so stop that one where you started it.
@@ -147,7 +166,7 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **Claude Code keeps the figures for some minutes,** and for longer with no connection. Once they are over 15 minutes old, the section says how old.
 
-At the bottom, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
+Below that, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
 
 - **MEM** is the memory in use, counted as Activity Monitor does. `claude` is what hive's agents hold, and any Claude Code session of your own, but not what they run, such as tests. A bar is orange, then red, when macOS is running short of memory.
 - **CPU** is the share of all the processors in use: `user` by programs, and `sys` by macOS itself.
