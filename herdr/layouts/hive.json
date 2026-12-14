@@ -6,6 +6,39 @@
     12,
     16
   ],
+  "theme": "graphite",
+  "colors": {
+    "background": "#0f0d0c",
+    "canvas": "#15110a",
+    "chrome": "#1b1610",
+    "surface": "#0f0d0c",
+    "popover": "#2b2419",
+    "raised": "#2b2419",
+    "hover": "#ffffff0f",
+    "selected": "#ffffff1f",
+    "border": "#ffffff14",
+    "input": "#70664f",
+    "foreground": "#f3e8d2",
+    "muted": "#b8a888",
+    "dim": "#8a8a8a",
+    "accent": "#ffaf00",
+    "accent_foreground": "#15110a",
+    "solid": "#ffaf00",
+    "solid_foreground": "#15110a",
+    "ring": "#f3e8d2",
+    "working": "#ffaf00",
+    "blocked": "#ff8700",
+    "done": "#00d700",
+    "idle": "#8a8a8a",
+    "unknown": "#8a8a8a",
+    "terminal_foreground": "#e9e4dc",
+    "cursor": "#e9e4dc",
+    "selection": "#70664f",
+    "ansi1": "#ff5f5f",
+    "ansi2": "#00d700",
+    "ansi3": "#ffaf00",
+    "ansi8": "#8a8a8a"
+  },
   "background": "chrome",
   "terminal_padding": [
     6,
@@ -83,6 +116,19 @@
             "mod": "hive",
             "props": {
               "part": "watch"
+            }
+          }
+        },
+        {
+          "id": "hive-load",
+          "type": "block",
+          "size": {
+            "px": 128
+          },
+          "content": {
+            "mod": "hive",
+            "props": {
+              "part": "load"
             }
           }
         },

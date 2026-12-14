@@ -1,9 +1,10 @@
 // Prints how each card of a repo stands, and whether the repo has a watch, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of
-// the first one in a checkout. It only reads, and asks GitHub nothing, so the
-// panel can run it all the time.
+// the first one in a checkout. It changes no card, and asks GitHub nothing, so
+// the panel can run it all the time. That is also how a new version of the
+// panel gets into Herdr.
 
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, lutimesSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { END, readFactory } from "../../../src/factory.ts";
 import { readLog } from "../../../src/log.ts";
@@ -98,4 +99,23 @@ function firstLine(text: string): string {
   return text.split("\n")[0]!;
 }
 
-if (import.meta.main) console.log(JSON.stringify(cardsOf(process.argv.slice(2))));
+/**
+ * Has Herdr load the panel again when it has changed, such as by a pull. Herdr
+ * does so itself for a folder of its own, but `just herdr` links ours, and it
+ * sees only a change to the link, not to the files behind it. So this gives
+ * the link the time of the newest of them.
+ */
+function showNewest(panel: string): void {
+  const link = lstatSync(panel);
+  if (!link.isSymbolicLink()) return;
+  const scripts = readdirSync(panel).filter((name) => name.endsWith(".js"));
+  const changed = Math.max(...scripts.map((name) => statSync(path.join(panel, name)).mtimeMs));
+  if (link.mtimeMs >= changed) return;
+  const time = Math.ceil(changed / 1000); // Rounded up, or the link could stay a little older, and Herdr would load it every time.
+  lutimesSync(panel, time, time);
+}
+
+if (import.meta.main) {
+  showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
+  console.log(JSON.stringify(cardsOf(process.argv.slice(2))));
+}

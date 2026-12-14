@@ -62,7 +62,7 @@ function tabOf(pid) {
 /** The dot's colour, the word beside it, the line below, and the button, if any. */
 function look(t, at, start) {
   if (at === null) return { color: t.dim, word: "Looking…", line: "" };
-  if (at.problem) return { color: t.blocked, word: "Unknown", line: at.problem };
+  if (at.problem) return { color: t.ansi1, word: "Unknown", line: at.problem };
   if (at.repo === null) return { color: t.dim, word: "No repo", line: "Open a terminal in a repo to watch it." };
   const name = at.repo.split("/").at(-1);
   if (at.running) {
@@ -85,7 +85,7 @@ function section(t, narrow, at, start) {
       .child(div().text_color(t.muted).child("Watch"))
       .child(div().size(6).rounded_full().bg(color))
       .child(div().text_color(at?.running ? t.foreground : t.dim).child(word)))
-    .child(div().id("watch-line").min_w(0).truncate().text_color(at?.problem ? t.blocked : t.muted).tooltip(line).child(line))
+    .child(div().id("watch-line").min_w(0).truncate().text_color(at?.problem ? t.ansi1 : t.muted).tooltip(line).child(line))
     .when(button !== undefined, (el) => el.child(h_flex().flex_none().child(small(t, ...button))));
 }
 

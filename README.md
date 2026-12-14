@@ -130,6 +130,8 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 It shows the cards of the repo that your terminal is in, and looks again every five seconds. Click a card to open a tab in its folder, where `hive answer` and `hive resume` work.
 
+A new version of the panel shows by itself within seconds of a pull in that checkout, which `hive watch` does for you while it runs for hive's own repo.
+
 When `HIVE_TESTS_ON` is set, the panel also draws [the machines that run your tests](#running-the-tests-on-other-machines), stacked beside the hive. A bee flies to each one that is running tests, one that is idle is grey, and one that can't be reached is dark, with a red light. Point at one for its name.
 
 The list of cards only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
@@ -140,6 +142,15 @@ Below it, **Watch** says whether `hive watch` is running for that repo:
 - **Running:** Show goes to its tab. Ctrl-C there stops it, and leaves you a shell. A watch that runs outside Herdr has no tab to show, so stop that one where you started it.
 
 The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
+
+At the bottom, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
+
+- **MEM** is the memory in use, counted as Activity Monitor does. `claude` is what hive's agents hold, and any Claude Code session of your own, but not what they run, such as tests. A bar is orange, then red, when macOS is running short of memory.
+- **CPU** is the share of all the processors in use: `user` by programs, and `sys` by macOS itself.
+
+They need a Mac, and say nothing about the machines in `HIVE_TESTS_ON`.
+
+The layout has colours of its own, which are at the top of [`herdr/layouts/hive.json`](herdr/layouts/hive.json).
 
 ### The tests
 
