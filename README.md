@@ -159,7 +159,11 @@ Click a card that is running to go to the tab its hive runs in, if that is in He
 
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
-**Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with no prompt from hive. It is no card, and hive doesn't watch it.
+**Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
+
+The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. This is an instruction, and doesn't block the chat from doing either.
+
+The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change. With the file empty or gone, a chat has no prompt from hive.
 
 - **Start a chat** opens the first one. `+` adds another, beside it.
 - **Each chat is called after what it is about,** once Claude Code has a name for that. An orange dot says that one needs you.
