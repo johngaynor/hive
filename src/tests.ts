@@ -144,7 +144,7 @@ async function waitForMachine(folder: string, since: number, machines: string[])
 
       if (freeOnes().length > 0 && isAsking()) await setTimeout(GRACE);
       for (const machine of [null, ...freeOnes().map(({ machine }) => machine)]) {
-        const free = takeMachine(machine);
+        const free = takeMachine(machine, folder);
         if (free !== null) return { machine, free };
       }
 

@@ -7,14 +7,16 @@
 // Above them is the word hive, as wide as the sidebar.
 //
 // cards.ts works out how each card stands, with hive's own code. This only
-// draws what it prints. The layout has it four times: the cards, the Watch
-// section, which watch.js draws, the Usage section, which limits.js draws, and
-// the Memory and CPU sections, which load.js draws.
+// draws what it prints. The layout has it five times: the cards, the Tests
+// section, which tests.js draws, the Watch section, which watch.js draws, the
+// Usage section, which limits.js draws, and the Memory and CPU sections, which
+// load.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, run, spaces, theme, window } from "herdr";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { LoadSection, samples as loadSamples } from "./load.js";
+import { TestsSection, samples as testsSamples } from "./tests.js";
 import { WatchSection, samples as watchSamples, tellWatch } from "./watch.js";
 
 const READ_MS = 5000;
@@ -67,7 +69,7 @@ export default class HiveCards extends View {
   init(_props, cx) {
     this.width = Infinity;
     const part = props()?.part;
-    this.section = part === "watch" ? new WatchSection() : part === "limits" ? new LimitsSection(cx) : part === "load" ? new LoadSection(cx) : null;
+    this.section = part === "tests" ? new TestsSection(cx) : part === "watch" ? new WatchSection() : part === "limits" ? new LimitsSection(cx) : part === "load" ? new LoadSection(cx) : null;
     if (this.section !== null) return;
     this.repo = null;
     this.cards = [];
@@ -122,7 +124,7 @@ export default class HiveCards extends View {
     const t = theme();
     const narrow = this.width < NARROW;
     const part = this.section === null ? this.list(t, narrow) : this.section.draw(t, narrow);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...watchSamples(t), ...limitsSamples(t), ...loadSamples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t)] : [])
       .on_size_change(({ width }, cx) => {
         this.width = width;
         cx.notify();

@@ -38,7 +38,7 @@ export function saveRun(run: Run): void {
 }
 
 /** Saves a file whole or not at all, since the watch may read it at any moment. */
-function save(file: string, text: string): void {
+export function save(file: string, text: string): void {
   writeFileSync(`${file}.new`, text);
   renameSync(`${file}.new`, file);
 }

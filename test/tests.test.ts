@@ -9,6 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { macs } from "../herdr/mods/hive/macs.ts";
+import { lineOf } from "../herdr/mods/hive/tests.ts";
 import type { Entry } from "../src/log.ts";
 import { readFactory } from "../src/factory.ts";
 import { takeMachine } from "../src/line.ts";
@@ -153,7 +154,7 @@ function otherMachines(t: TestContext, names: string[], just: string, ssh = ""):
   t.after(() => rmSync(homes, { recursive: true }));
   for (const name of names) mkdirSync(path.join(homes, name));
   setEnv(t, "HOME", path.join(homes, "here"));
-  takeMachine(null);
+  takeMachine(null, homes);
   commands(t, {
     ssh: `while [ "$1" != -- ]; do shift; done; export machine="$2" HOME="${homes}/$2" SHELL="$(dirname "$0")/shell"; ${ssh}\nexec sh -c "$3"`,
     shell: 'exec sh -c "$2"', // A real login shell would set the PATH again.
@@ -226,7 +227,7 @@ test("a machine with no run going runs its own tests, and asks no other", (t) =>
 
 test("when this machine and another are free at the same moment, the tests run here", async (t) => {
   otherMachine(t, "exit 0");
-  const freeMini = takeMachine("mini")!;
+  const freeMini = takeMachine("mini", "/code/api")!;
   const { doing, ended } = startTest(t);
   await until("it waits", () => doing() === "waiting to run the tests, next in line");
   freeMini();
@@ -321,6 +322,7 @@ for (const [signal, what] of CUT_SHORT) {
 
 interface Started {
   process: ChildProcess;
+  checkout: string;
   /** What it has printed so far. */
   said: () => string;
   /** What hive has noted that it does. */
@@ -335,7 +337,7 @@ function startTest(t: TestContext): Started {
   t.after(() => running.kill("SIGKILL"));
   let said = "";
   for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
-  return { process: running, said: () => said, doing: () => readTests(checkout)?.doing, ended: once(running, "close").then(([code]) => code as number | null) };
+  return { process: running, checkout, said: () => said, doing: () => readTests(checkout)?.doing, ended: once(running, "close").then(([code]) => code as number | null) };
 }
 
 test("with several other machines free, the tests run on the least busy for the processors it has, and only there", async (t) => {
@@ -357,6 +359,9 @@ test("runs wait in one line, whichever repo they are of, and the next one takes 
     await until(`the next one is ${does}`, () => run.doing() === does);
     runs.push(run);
   }
+  const shown = lineOf((await macs()).map((mac) => ({ ...mac, since: 0 })));
+  const has = (name: string, checkout: string) => [name, `${path.basename(checkout)}, in ${checkout}`];
+  assert.deepEqual([shown.waiting, shown.rows.map(({ name, more }) => [name, more])], [3, [has("this Mac", path.dirname(homes.mini!)), has("mini", runs[0]!.checkout), has("studio", runs[1]!.checkout)]]);
   const [first, second, third, fourth, fifth] = runs as [Started, Started, Started, Started, Started];
 
   fourth.process.kill("SIGKILL"); // It is out of the line.
@@ -394,7 +399,7 @@ test("the watch says where the tests run, or that they wait", async (t) => {
   const stands = async () => (await pass(watch))[0]!.text;
   fakeGh(t);
 
-  const free = ["mini", "studio"].map((name) => takeMachine(name)!);
+  const free = ["mini", "studio"].map((name) => takeMachine(name, "/code/api")!);
   const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
   const ended = once(tests, "close");
   const note = path.join(checkout, ".git/worktrees/a-card/hive-tests.txt");

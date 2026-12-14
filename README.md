@@ -134,6 +134,15 @@ A new version of the panel shows by itself within seconds of a pull in that chec
 
 The list of cards only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
 
+Below your spaces, **Tests** has a row for your own computer, and for each of [the other machines that run your tests](#running-the-tests-on-other-machines), once `HIVE_TESTS_ON` names them:
+
+- **At the top** it says how many are busy, and how many runs are in the queue.
+- **A machine that runs tests** shows the card and its step, or the folder when you ran `hive test` yourself, with a bar for how many tests have ended. The bar is striped while hive doesn't know [how many there are](#how-far-the-tests-are).
+- **One that can't be reached** has a dulled bar. Point at it to see why.
+- **The time** is how long the run has gone on, or how long the machine has been idle or out of reach.
+
+A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
+
 Below it, **Watch** says whether `hive watch` is running for that repo:
 
 - **Off:** Start runs it in a new tab called `hive watch`, with the hive that the panel is linked from.
