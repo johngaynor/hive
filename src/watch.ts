@@ -16,10 +16,10 @@ import { END, readFactory } from "./factory.ts";
 import { readPull } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { progressOf } from "./progress.ts";
-import { MOST_TIMES, isFinished, position, ranTooOften, runCard } from "./run.ts";
+import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
-import { isLocked, lockRun, readRun, savedAt, saveRun, readTests } from "./store.ts";
-import type { Run } from "./store.ts";
+import { isLocked, lockRun, readRun, savedAt, saveRun, saveSeen, readTests } from "./store.ts";
+import type { Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import { isWorktree, pullDefaultBranch, removeWorktree, saidBy, worktreesOf } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
@@ -105,56 +105,78 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
   }
 }
 
-/** Gives null for a worktree that holds no card, or whose card is cleared away. Whatever goes wrong is told as how this card stands, so that the watch goes on for the others. */
-async function look(watch: Watch, card: Worktree): Promise<Status | null> {
-  const stands = (needsYou: boolean, resume: boolean, text: string) => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume });
-  const inHand = (text: string) => stands(false, false, text);
-  const needsYou = (text: string) => stands(true, false, text);
-  const needsResume = (text: string) => stands(true, true, text);
+/** Says how a card stands, in each of the three ways it can. */
+function standsOf(card: Worktree) {
+  const stands = (needsYou: boolean, resume: boolean) => (text: string): Status => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume });
+  return { inHand: stands(false, false), needsYou: stands(true, false), needsResume: stands(true, true) };
+}
 
+/**
+ * Gives null for a worktree that holds no card, or whose card is cleared away.
+ * Whatever goes wrong is told as how this card stands, so that the watch goes
+ * on for the others. What it saw is saved for the Herdr panel.
+ */
+async function look(watch: Watch, card: Worktree): Promise<Status | null> {
+  const { inHand, needsYou } = standsOf(card);
   try {
     if (readRun(card.folder) === null) return null;
     if (isLocked(card.folder)) return inHand(running(card));
     const run = readRun(card.folder)!;
-    const pull = await readPull(card, run.started);
+    const saw = (pull: Seen["pull"], status: Status): Status => {
+      saveSeen(card.folder, { pull, text: status.text, needsYou: status.needsYou, handoffs: run.handoffs.length });
+      return status;
+    };
+
+    let pull: Pull | null;
+    try {
+      pull = await readPull(card, run.started);
+    } catch (error) {
+      return saw(null, needsYou(wrongWith(error)));
+    }
     if (pull?.state === "MERGED") {
+      saw("merged", inHand("merged, and its worktree and branch are being removed"));
       const kept = clearAway(watch, card, pull);
-      return kept === null ? null : needsYou(`merged, but its worktree is still there, since ${kept}`);
+      return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`));
     }
-
-    const { next, gate, slices } = position(readFactory(run.factory), run);
-    const last = run.handoffs.at(-1);
-    if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
-    if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
-    if (ranTooOften(run, next)) return needsResume(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
-    const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
-    if (last === undefined || (failed === null && next !== END)) {
-      if (sentFor(run) === undefined) return needsResume(`stopped before ${next} was done`);
-      // The watch sent it back, so it sees it through, from wherever a watch that was stopped left it.
-      const why = watch.stuck.get(card.folder);
-      return why === undefined ? inHand(sendBack(watch, card, run)) : needsResume(`${next} stopped: ${why}`);
-    }
-    if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : needsResume(failed);
-
-    if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
-    if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}`);
-    settle(card, run, pull);
-    const note = problemOf(pull);
-    if (note !== null) {
-      const before = run.handoffs.some(
-        ({ note: earlier }, i) => earlier?.problem === note.problem && earlier.commit === note.commit && !run.handoffs.slice(i + 1).some(({ settled }) => settled),
-      );
-      if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
-      if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${MOST_TIMES} tries haven't put it right`);
-      return inHand(sendBack(watch, card, run, note));
-    }
-    if (pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return inHand(`waits for checks to start on ${pull.url}`);
-    if (pull.checks === "running") return inHand(`waits for the checks on ${pull.url}`);
-    const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? ""].filter((text) => text !== "").join(", and ");
-    return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
+    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", seeTo(watch, card, run, pull));
   } catch (error) {
     return isWorktree(card.folder) ? needsYou(wrongWith(error)) : null; // A hive that broke the card down has removed it meanwhile, or a human has.
   }
+}
+
+/** Does what a card that hasn't merged needs, and gives back how it stands. */
+function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Status {
+  const { inHand, needsYou, needsResume } = standsOf(card);
+  const { next, gate, slices } = position(readFactory(run.factory), run);
+  const last = run.handoffs.at(-1);
+  if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
+  if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
+  if (ranTooOften(run, next)) return needsResume(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
+  const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
+  if (last === undefined || (failed === null && next !== END)) {
+    if (sentFor(run) === undefined) return needsResume(`stopped before ${next} was done`);
+    // The watch sent it back, so it sees it through, from wherever a watch that was stopped left it.
+    const why = watch.stuck.get(card.folder);
+    return why === undefined ? inHand(sendBack(watch, card, run)) : needsResume(`${next} stopped: ${why}`);
+  }
+  if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : needsResume(failed);
+
+  if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
+  if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}`);
+  settle(card, run, pull);
+  const note = problemOf(pull);
+  if (note !== null) {
+    const before = run.handoffs.some(
+      ({ note: earlier }, i) => earlier?.problem === note.problem && earlier.commit === note.commit && !run.handoffs.slice(i + 1).some(({ settled }) => settled),
+    );
+    if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
+    if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${MOST_TIMES} tries haven't put it right`);
+    return inHand(sendBack(watch, card, run, note));
+  }
+  if (pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return inHand(`waits for checks to start on ${pull.url}`);
+  if (pull.checks === "running") return inHand(`waits for the checks on ${pull.url}`);
+  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? ""].filter((text) => text !== "").join(", and ");
+  return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
 }
 
 /** A HiveError says all that the human needs. Anything else is a fault in hive. */
@@ -163,11 +185,6 @@ function wrongWith(error: unknown): string {
 }
 
 const FAILED_CHECK = "has a failed check";
-
-/** What the watch last sent the card back for, if it ever did. */
-function sentFor({ handoffs }: Run): Note | undefined {
-  return handoffs.findLast(({ note }) => note !== undefined)?.note;
-}
 
 /** Whether the watch has sent the card back as often as it may since a human last answered, or since a try last put things right. */
 function triedTooOften({ handoffs }: Run): boolean {

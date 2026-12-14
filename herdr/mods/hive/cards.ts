@@ -10,13 +10,13 @@ import { END, readFactory } from "../../../src/factory.ts";
 import { readLog } from "../../../src/log.ts";
 import type { Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
-import { MOST_TIMES, isFinished, position, ranTooOften } from "../../../src/run.ts";
-import { checkoutOf, git, isLocked, readRun, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
+import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
+import { checkoutOf, git, isLocked, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
 import type { Run } from "../../../src/store.ts";
 import { worktreesOf } from "../../../src/worktree.ts";
 
-/** How a card stands, those that need the human first. A finished one waits for its pull request. */
-const STATUSES = ["Stuck", "Approve?", "Asking", "Working", "Finished"] as const;
+/** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
+const STATUSES = ["Stuck", "No PR", "Approve?", "Asking", "See PR", "Working", "On PR", "Finished"] as const;
 
 /** The hive that the panel is linked from, for the commands that the panel runs in a tab. */
 const HIVE = ["node", path.join(import.meta.dirname, "../../../src/cli.ts")];
@@ -74,8 +74,9 @@ export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]
   if (checkout === undefined) return { repo: null, cards: [], watch: null };
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
-  const cards = worktrees.flatMap(({ folder }) => look(folder, log) ?? []);
-  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch: readWatch(repo) };
+  const watch = readWatch(repo);
+  const cards = worktrees.flatMap(({ folder }) => look(folder, log, watch.running) ?? []);
+  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch };
 }
 
 function readWatch(repo: string): Watch {
@@ -87,7 +88,7 @@ function readWatch(repo: string): Watch {
 }
 
 /** How the card in `folder` stands, or null when there is none, or its worktree is being removed. */
-function look(folder: string, log: Entry[]): Card | null {
+function look(folder: string, log: Entry[], watch: Watch["running"]): Card | null {
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
   const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, cost: null, pid: null, asks: null };
@@ -109,7 +110,9 @@ function look(folder: string, log: Entry[]): Card | null {
     // At a gate it still stands on the step that the gate is of, and one that is broken down ends there.
     const on = gate !== undefined || slices !== undefined ? run.handoffs.at(-1)!.step : next;
     card.at = on === END ? card.steps.length : card.steps.indexOf(on);
-    return { ...card, ...(running ? { status: "Working", text: doing(folder, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices })) };
+    // The watch has the run while it clears a merged card away, so this comes before whether one is running.
+    const merged = next === END || !running ? mergedStand(run, watch) : null;
+    return { ...card, ...(merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices }, watch))) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     return made === undefined ? null : { ...card, since: card.since || made.mtimeMs, text: firstLine((error as Error).message) };
@@ -123,16 +126,42 @@ function headOf(card: string): Pick<Card, "id" | "title"> {
 }
 
 /** What the hive that has the card is at. */
-function doing(folder: string, step: string, slicing: boolean): string {
+function doing(run: Run, step: string, slicing: boolean): string {
   if (slicing) return "its sub-issues are being made";
-  const tests = readTests(folder);
-  if (tests === null) return step;
-  const progress = progressOf(folder);
-  return `${step}, ${tests.doing}${progress === null ? "" : `: ${progress}`}`;
+  const note = sentFor(run);
+  const why = note === undefined ? "" : `, as its pull request ${note.problem}`;
+  const tests = readTests(run.folder);
+  if (tests === null) return `${step}${why}`;
+  const progress = progressOf(run.folder);
+  return `${step}, ${tests.doing}${why}${progress === null ? "" : `: ${progress}`}`;
+}
+
+/** What a watch last saw of the card, or null when it has run since. `now` says whether the watch that runs now saw it. */
+function seenOf(run: Run, watch: Watch["running"]) {
+  const seen = readSeen(run.folder);
+  if (seen === null || seen.handoffs !== run.handoffs.length) return null;
+  return { ...seen, now: watch !== null && seen.at.getTime() >= watch.since };
+}
+
+/** How a card whose pull request has merged stands, or null when no watch has seen that. A merge is for good, so the word of an earlier watch counts too, but not why it kept the worktree. */
+function mergedStand(run: Run, watch: Watch["running"]): Stand | null {
+  const seen = seenOf(run, watch);
+  if (seen?.pull !== "merged") return null;
+  return { status: "Finished", text: seen.now ? seen.text : "merged, but its worktree is still there" };
+}
+
+/** How a card that has been through its steps stands, by what the watch that runs now saw of its pull request. */
+function ended(run: Run, watch: Watch["running"]): Stand {
+  const seen = seenOf(run, watch);
+  if (!seen?.now) {
+    const why = watch === null ? "Only hive watch can say how its pull request stands." : "hive watch hasn't looked at its pull request yet.";
+    return { status: "On PR", text: `ended after ${run.handoffs.at(-1)!.step}. ${why}` };
+  }
+  return { status: seen.pull === "none" ? "No PR" : seen.needsYou ? "See PR" : "On PR", text: seen.text };
 }
 
 /** Why a card isn't running: it has reached the end, or it waits for the human. */
-function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>): Stand {
+function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"]): Stand {
   const last = run.handoffs.at(-1);
   const stuck = (text: string): Stand => ({ status: "Stuck", text });
   if (gate !== undefined) {
@@ -143,7 +172,7 @@ function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: 
     return { status: "Approve?", text: `after ${step}: ${gate.prompt}`, asks: { ...asks, text: `${text}\n\n${prompt}`, quick: "approve" } };
   }
   if (slices !== undefined) return stuck(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
-  if (next === END) return { status: "Finished", text: `ended after ${last!.step}` };
+  if (next === END) return ended(run, watch);
   if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
   if (entry?.event === "crashed") return stuck(`${next} stopped: ${firstLine(entry.why!)}`);
   if (last?.next === null && !last.needsHuman && last.note === undefined) return stuck(`${last.step} failed: ${firstLine(last.text)}`);

@@ -26,7 +26,7 @@ const LINE = 17;
 const LETTER = 6.5;
 
 /** The colour of each status. */
-const COLORS = { Stuck: "ansi1", "Approve?": "blocked", Asking: "blocked", Working: "working", Finished: "done" };
+const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked", Asking: "blocked", "See PR": "blocked", Working: "working", "On PR": "muted", Finished: "done" };
 
 /** What `herdr-app check` draws, so that a mistake in a row, or in what is below it, fails it. */
 const STEPS = ["plan", "build", "review", "pr"];
@@ -38,7 +38,12 @@ const CARDS = [
   { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4 },
   { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, asks: QUESTION },
   { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345 },
-  { id: "#12", title: "Fix the login link", name: "fix-the-login-link", status: "Finished", text: "ended after pr", at: 4, cost: 123.4 },
+  { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
+  { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2 },
+  { id: "LAB-127", title: "Drop the old export", name: "drop-the-export", status: "See PR", text: "its pull request was closed without merging, https://github.com/acme/api/pull/32", at: 4, cost: 2.5 },
+  { id: "LAB-128", title: "Filter by customer", name: "filter-by-customer", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33", at: 4, cost: 8 },
+  { id: "LAB-129", title: "Round the prices", name: "round-the-prices", status: "On PR", text: "ended after pr. Only hive watch can say how its pull request stands.", at: 4, cost: 1.9 },
+  { id: "#12", title: "Fix the login link", name: "fix-the-login-link", status: "Finished", text: "merged, but its worktree is still there, since it has changes that aren't committed", at: 4, cost: 123.4 },
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read.", steps: [], at: 0, cost: null },
 ].map(sample);
 const APPROVE = sample({ id: "#14", title: "Filter the orders", name: "filter-the-orders", status: "Approve?", text: "after plan: Approve the plan.", at: 0, cost: 0.2, asks: APPROVAL });

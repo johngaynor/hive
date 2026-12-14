@@ -200,10 +200,15 @@ function head(t, { folder, chats, chat }, problem, on) {
     .when(problem !== null && chats.length > 0, (el) => el.child(div().id("chat-problem").flex_1().min_w(0).truncate().text_color(t.ansi1).tooltip(problem).child(problem)));
 }
 
+/** A tab with nothing in it yet, as high as its row. The one that shows is underlined and bright. */
+export function tabBox(t, id, shows) {
+  return h_flex().id(id).flex_none().h_full().items_center().cursor_pointer().font_medium()
+    .pt(2).border_b(2).border_color(shows ? t.foreground : "#00000000").text_color(shows ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground));
+}
+
 function tab(t, chat, shows, on) {
   const name = nameOf(chat);
-  return h_flex().id(`chat-${chat.address}`).flex_none().h_full().gap(7).items_center().cursor_pointer().font_medium()
-    .pt(2).border_b(2).border_color(shows ? t.foreground : "#00000000").text_color(shows ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground))
+  return tabBox(t, `chat-${chat.address}`, shows).gap(7)
     .on_click(() => on.pick(chat))
     .when(chat.status === "blocked", (el) => el.child(div().id(`chat-asks-${chat.address}`).flex_none().size(7).rounded_full().bg(t.blocked).tooltip("Needs you")))
     .child(div().max_w(200).truncate().child(name))

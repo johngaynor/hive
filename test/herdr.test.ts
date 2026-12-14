@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,9 +11,10 @@ import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun } from "../src/store.ts";
+import { git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun } from "../src/store.ts";
+import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, fakeGh, newRun } from "./fake-claude.ts";
+import { clonedRepo, fakeGh, ghPull, newRun } from "./fake-claude.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
 
@@ -39,7 +40,7 @@ const STANDS: [handoffs: Handoff[], status: string, text: string][] = [
   [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again."],
   [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished"],
   [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there"],
-  [[handoff("pr", END)], "Finished", "ended after pr"],
+  [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands."],
 ];
 for (const [handoffs, status, text] of STANDS) {
   test(`the panel says of a card that ${text}`, (t) => {
@@ -74,7 +75,93 @@ test("the panel has the command that answers a card, and none while the card run
   assert.match(stderr, /^This card is running already/);
 });
 
-test("the panel says which step of a card is running, since when, and whether it is at the tests", async (t: TestContext) => {
+const opened = handoff("pr", END);
+/** The hand-offs of a card that the watch has sent back for `problem` with the pull request's newest commit, and that has ended again. */
+const sentBack = (problem: string) => [{ ...opened, note: { problem, commit: "c1", text: "" } }, opened];
+
+/** Each row is a card whose steps have ended, what GitHub says of its pull request, and how the card stands once a watch has looked. */
+const PULLS: [handoffs: Handoff[], pull: object | string | null, status: string, text: string][] = [
+  [[opened], ghPull({ checks: [{ name: "tests", state: "QUEUED" }] }), "On PR", "waits for the checks on https://gh.test/1"],
+  [[opened], ghPull(), "See PR", "ready to merge, https://gh.test/1"],
+  [sentBack("has a failed check"), ghPull({ checks: [{ name: "tests", state: "FAILURE" }] }), "See PR", "its pull request still has a failed check, https://gh.test/1. pr said: What pr said."],
+  [sentBack("conflicts with main"), ghPull({ mergeable: "CONFLICTING" }), "See PR", "its pull request still conflicts with main, https://gh.test/1. pr said: What pr said."],
+  [[opened], ghPull({ state: "CLOSED" }), "See PR", "its pull request was closed without merging, https://gh.test/1"],
+  [[opened], "error connecting to api.github.com", "See PR", "GitHub couldn't be asked about its pull request: error connecting to api.github.com"],
+  [[handoff("review", END)], null, "No PR", "ended after review, with no pull request"],
+];
+for (const [handoffs, pull, status, text] of PULLS) {
+  test(`the panel says what the watch saw of a card: ${text}`, async (t) => {
+    const gh = fakeGh(t);
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", handoffs);
+    if (pull !== null) gh.set({ "card/a-card": pull });
+    t.after(lockWatch(checkout)!);
+    await pass(newWatch(checkout));
+    assert.deepEqual(only(checkout), [[status, text]]);
+  });
+}
+
+test("the panel doesn't repeat what an earlier watch saw of a pull request", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", [opened]);
+  gh.set({ "card/a-card": ghPull() });
+  const free = lockWatch(checkout)!;
+  await pass(newWatch(checkout));
+  assert.deepEqual(only(checkout), [["See PR", "ready to merge, https://gh.test/1"]]);
+  free();
+  assert.deepEqual(only(checkout), [["On PR", "ended after pr. Only hive watch can say how its pull request stands."]]);
+  t.after(lockWatch(checkout)!);
+  assert.deepEqual(only(checkout), [["On PR", "ended after pr. hive watch hasn't looked at its pull request yet."]]);
+});
+
+test("the panel doesn't repeat what the watch saw of a pull request before the card ran again", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", [opened]);
+  gh.set({ "card/a-card": ghPull() });
+  t.after(lockWatch(checkout)!);
+  await pass(newWatch(checkout));
+  saveRun({ ...run, handoffs: sentBack("conflicts with main") });
+  assert.deepEqual(only(checkout), [["On PR", "ended after pr. hive watch hasn't looked at its pull request yet."]]);
+});
+
+test("a card is finished once its pull request has merged, for as long as its worktree is kept", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", [opened]);
+  gh.set({ "card/a-card": ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
+  writeFileSync(path.join(folder, "notes.txt"), "Mine");
+  const free = lockWatch(checkout)!;
+  await pass(newWatch(checkout));
+  const kept = [["Finished", "merged, but its worktree is still there, since it has changes that aren't committed"]];
+  assert.deepEqual(only(checkout), kept);
+  const unlock = lockRun(folder)!;
+  assert.deepEqual(only(checkout), kept, "also while a hive has it");
+  unlock();
+  free();
+  assert.deepEqual(only(checkout), [["Finished", "merged, but its worktree is still there"]], "a merge is for good, but the reason may be gone");
+});
+
+test("a merged card is finished while the watch clears it away", async (t) => {
+  const gh = fakeGh(t);
+  const { origin, checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", [opened]);
+  git(folder, "push", "--quiet", "origin", "card/a-card");
+  gh.set({ "card/a-card": ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
+  // Origin looks at the panel as the watch removes the branch there, which comes before the worktree goes.
+  const seen = path.join(origin, "seen.json");
+  const panel = path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts");
+  mkdirSync(path.join(origin, "hooks"), { recursive: true });
+  writeFileSync(path.join(origin, "hooks/pre-receive"), `#!/bin/sh\nunset $(git rev-parse --local-env-vars)\n"${process.execPath}" "${panel}" "${checkout}" > "${seen}"\n`, { mode: 0o755 });
+  t.after(lockWatch(checkout)!);
+  assert.deepEqual(await pass(newWatch(checkout)), []);
+  const { cards } = JSON.parse(readFileSync(seen, "utf8")) as ReturnType<typeof cardsOf>;
+  assert.deepEqual(cards.map(({ status, text }) => [status, text]), [["Finished", "merged, and its worktree and branch are being removed"]]);
+  assert.deepEqual(only(checkout), []);
+});
+
+test("the panel says which step of a card is running, since when, and whether it is at the tests",async (t: TestContext) => {
   const { checkout } = clonedRepo(t);
   const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
   const free = lockRun(folder)!;
@@ -88,7 +175,11 @@ test("the panel says which step of a card is running, since when, and whether it
     assert.deepEqual(only(folder), [["Working", "build, running the tests on mini"]]);
     reportTests(folder, { passed: 142, failed: 1 });
     assert.deepEqual(only(folder), [["Working", "build, running the tests on mini: 143 so far, 1 failed"]]);
+    const sent = [{ ...opened, note: { problem: "conflicts with main", commit: "c1", text: "" } }];
+    saveRun({ ...run, handoffs: sent });
+    assert.deepEqual(only(folder), [["Working", "pr, running the tests on mini, as its pull request conflicts with main: 143 so far, 1 failed"]]);
     done();
+    assert.deepEqual(only(folder), [["Working", "pr, as its pull request conflicts with main"]]);
     return handoff("build", "review");
   });
   free();
@@ -176,15 +267,20 @@ test("the panel says why a step's session gave no answer, until the step has run
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
 });
 
-test("the panel lists the cards that need you first, and leaves out worktrees that hold none", (t) => {
+test("the panel lists the cards that need you first, and leaves out worktrees that hold none", async (t) => {
+  const gh = fakeGh(t);
   const { checkout } = clonedRepo(t);
-  cardAt(checkout, "Ended", [handoff("pr", END)]);
+  cardAt(checkout, "Is ready", [opened]);
+  cardAt(checkout, "Ended", [opened]);
+  gh.set({ "card/is-ready": ghPull(), "card/ended": ghPull({ url: "https://gh.test/2", checks: [{ name: "tests", state: "QUEUED" }] }) });
   cardAt(checkout, "Asks", [handoff("plan", null, { needsHuman: true })]);
   cardAt(checkout, "Is stuck", [handoff("plan", null)]);
   const { folder } = cardAt(checkout, "Runs", []);
   t.after(lockRun(folder)!);
   makeWorktree(checkout, "No run");
-  assert.deepEqual(cardsOf([checkout]).cards.map(({ name }) => name), ["is-stuck", "asks", "runs", "ended"]);
+  t.after(lockWatch(checkout)!);
+  await pass(newWatch(checkout));
+  assert.deepEqual(cardsOf([checkout]).cards.map(({ name }) => name), ["is-stuck", "asks", "is-ready", "runs", "ended"]);
 });
 
 test("the panel reads the same each time of a card whose run can't be read, since it redraws when something has changed", async (t) => {
