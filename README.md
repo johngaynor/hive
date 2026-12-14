@@ -164,7 +164,11 @@ Click a card that is running to go to the tab its hive runs in, if that is in He
 
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
-**Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with no prompt from hive. It is no card, and hive doesn't watch it.
+**Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
+
+The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. This is an instruction, and doesn't block the chat from doing either.
+
+The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change. With the file empty or gone, a chat has no prompt from hive.
 
 - **Start a chat** opens the first one. `+` adds another, beside it.
 - **Each chat is called after what it is about,** once Claude Code has a name for that. An orange dot says that one needs you.
@@ -375,6 +379,30 @@ Both can also run the commands that [the repo's `hive.yaml` names](#more-command
 Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.
 Sessions load the factory and the repo's own settings, and none of yours.
+
+### Setting a step's model
+
+A step in `factory.yaml` can name the model it runs on, as `x-model`. The `x-` is there because the Open Factory Spec has no model for a step, and leaves such keys to each tool:
+
+```yaml
+plan:
+  worker: foreman
+  x-model: opus
+  prompt: { file: stages/plan.md }
+  to: build
+```
+
+It takes any name that `claude --model` does. hive doesn't check that there is such a model, so a wrong name fails when the step runs.
+The first of these that is set counts, and `hive show` prints what each step ends up with:
+
+1. The step's own `x-model`.
+2. Its agent's `model`, in the agent's `worker.md`.
+3. The factory's default, in `workerDefaults`.
+4. Claude Code's own choice.
+
+The main agent carries on its one session when the model changes between two of its steps, and remembers all it did.
+Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
+When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
 
 ### The code
 

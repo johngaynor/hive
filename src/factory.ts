@@ -31,6 +31,8 @@ export interface Agent {
 export interface Step {
   name: string;
   agent: string;
+  /** The model it runs on: its own, or else its agent's. Empty leaves the choice to Claude Code. */
+  model: string;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -100,9 +102,13 @@ export function readFactory(folder: string): Factory {
       if (step !== END && !Object.hasOwn(blueprint.stages, step)) problems.push(`${where}: it goes to ${step}, which isn't a step`);
     }
     if (stage.stages !== undefined) problems.push(`${where}: it has steps inside it, which hive can't run yet`);
+    const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
+    // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
+    if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
     steps[stageName] = {
       name: stageName,
       agent: stage.worker,
+      model: String(model),
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -193,6 +199,8 @@ interface OfsStage {
   outputs?: string;
   gates?: Record<string, { prompt: string; outputs: string; when?: string }>;
   to: OfsEdges;
+  /** hive's own key, since OFS has no model for a stage. */
+  "x-model"?: unknown;
   stages?: unknown;
 }
 

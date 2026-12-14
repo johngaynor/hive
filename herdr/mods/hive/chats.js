@@ -6,6 +6,10 @@ export const LABEL = "hive.chat";
 /** The title that a chat's terminal takes once Claude Code has ended in it, for the second that it is still there. */
 export const ENDED = "hive: chat ended";
 /**
+ * The command of a chat that starts with what the file at `prompt` holds by
+ * then, added to Claude Code's own prompt. With no such file, or nothing in it,
+ * the chat starts without.
+ *
  * By way of your shell, since an app opened from the Dock has none of what the
  * shell's own files set.
  *
@@ -14,6 +18,10 @@ export const ENDED = "hive: chat ended";
  * syntax, such as fish. The key goes in the environment and nowhere else: what
  * a command is given as arguments, any program can read.
  *
+ * That sh also reads the prompt, so that no shell takes what it says for part
+ * of a command. The file's path gets there in the environment, since not every
+ * shell has a $1.
+ *
  * There is no shell to type `fg` in after a Ctrl-Z, so the loop brings Claude
  * straight back. Only an interactive sh, hence -i, sees that it stopped.
  *
@@ -21,15 +29,18 @@ export const ENDED = "hive: chat ended";
  * it ends: Herdr would have the block show some other agent, and as you were
  * typing there, take you to that agent's space.
  */
-export const CLAUDE = ["/bin/sh", "-ic", `"\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
+export const claudeWith = (prompt) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMPT="$1" "\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
   if [ -z \\"\\$LINEAR_API_KEY\\" ]; then
     key=\\$(security find-generic-password -s hive-linear -w 2> /dev/null)
     [ -z \\"\\$key\\" ] || export LINEAR_API_KEY=\\"\\$key\\"
   fi
-  exec claude --permission-mode=auto'"
+  prompt=\\$(/bin/cat \\"\\$HIVE_CHAT_PROMPT\\" 2> /dev/null)
+  unset HIVE_CHAT_PROMPT
+  [ -z \\"\\$prompt\\" ] || set -- \\"--append-system-prompt=\\$prompt\\"
+  exec claude --permission-mode=auto \\"\\$@\\"'"
 while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
 printf '\\033]0;%s\\007' '${ENDED}'
-sleep 1`];
+sleep 1`, "sh", prompt];
 
 /** The running chats of the space in `folder`, among Herdr's terminals, the oldest first. */
 export function chatsOf(terminals, folder) {
