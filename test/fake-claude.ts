@@ -175,7 +175,12 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
 
 /** What claude prints when the session `session` ends with `answer`, having cost `cost` dollars in all. */
 export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[] }, cost = 0): string {
-  return JSON.stringify({ session_id: session, total_cost_usd: cost, result: "", structured_output: answer });
+  return JSON.stringify({ type: "result", session_id: session, total_cost_usd: cost, result: "", structured_output: answer });
+}
+
+/** What claude prints when the agent says or does something, or, as a `user`, when it is told something. */
+export function event(type: "assistant" | "user", ...content: object[]): string {
+  return `${JSON.stringify({ type, message: { content } })}\n`;
 }
 
 /** A run that nothing has happened in yet. */

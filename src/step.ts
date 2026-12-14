@@ -40,8 +40,8 @@ export interface Note {
   text: string;
 }
 
-/** Runs `step` next in `run`. The main agent carries on the session it had. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs }: Run): Promise<Handoff> {
+/** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session it had. Any other agent starts a fresh one. */
+export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs }: Run, doing?: (text: string) => void): Promise<Handoff> {
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   // Once another step has begun on the card, there is work that breaking it down would leave behind.
@@ -54,6 +54,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     message: stepMessage(step, card, handoffs, canSlice),
     answer: answerShape(step, canSlice),
     mayChange: isMain,
+    doing,
   });
   const { status, handoff, next = step.next[0]!.step, slices = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string; slices?: Slice[] };
   const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, answers: [] };

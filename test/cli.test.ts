@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
 import { git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
@@ -36,7 +36,7 @@ function tooBig(t: TestContext) {
 }
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
-  const claude = fakeClaude(t, [asks]);
+  const claude = fakeClaude(t, [event("assistant", { type: "text", text: "I'll read the code." }) + asks]);
   const { checkout } = clonedRepo(t);
   const folder = path.join(`${checkout}-worktrees`, "add-a-json-flag");
 
@@ -45,6 +45,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
   assert.equal(git(folder, "branch", "--show-current"), "card/add-a-json-flag");
   assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/add-a-json-flag.\nRunning plan`), stdout);
+  assert.ok(stdout.includes(" minutes.\n  I'll read the code.\n\n## plan\n\nText or a number?\n"), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer yes\n`), stdout);
 
   const again = hive(checkout, "run", FACTORY, "Add a --json flag");
@@ -211,19 +212,23 @@ test("the watch lists every card, those that need you first, and goes on when th
 });
 
 test("a watch that is stopped waits for its sessions to end, so that the next one never runs a second beside them", async (t) => {
+  const { PATH } = process.env;
   const claude = fakeClaude(t, [asks]);
   const [started, ended] = [path.join(claude.folder, "started"), path.join(claude.folder, "ended")];
   // This claude goes on until it is stopped, and takes a moment over it.
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\ntouch "${started}"\nwhile :; do sleep 0.1; done\n`);
+  // The watch's git is slow, so that it is always in the middle of one when it is stopped.
+  writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\nif [ -n "$SLOW_GIT" ]; then sleep 0.1; fi\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
   fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
   const { checkout } = clonedRepo(t);
   const { folder } = makeWorktree(checkout, "A card");
   saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
 
-  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: "ignore", detached: true });
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, env: { ...process.env, SLOW_GIT: "yes" }, stdio: "ignore", detached: true });
   while (!existsSync(started)) await setTimeout(20);
-  process.kill(-watching.pid!, "SIGINT"); // As Ctrl-C does, it reaches the session too.
-  await once(watching, "exit");
+  process.kill(-watching.pid!, "SIGINT"); // As Ctrl-C does, it reaches the session and that git too.
+  const [code] = await once(watching, "exit");
   assert.ok(existsSync(ended));
+  assert.equal(code, 130);
   assert.equal(isLocked(folder), false);
 });

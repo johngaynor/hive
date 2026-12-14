@@ -58,11 +58,11 @@ export function ranTooOften({ handoffs }: Run, step: string): boolean {
   return since.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
 }
 
-/** Runs the card on until it stops, and tells `on` of each step as it starts and as it hands off. */
+/** Runs the card on until it stops, and tells `on` of each step as it starts, what its agent does, and its hand-off. */
 export async function runCard(
   factory: Factory,
   run: Run,
-  on: { start?: (step: Step) => void; handoff?: (handoff: Handoff) => void } = {},
+  on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void } = {},
 ): Promise<Stop> {
   for (;;) {
     const { next, gate, slices } = position(factory, run);
@@ -72,7 +72,7 @@ export async function runCard(
 
     const step = factory.steps[next]!;
     on.start?.(step);
-    const handoff = await logStep(run, next, () => runStep(factory, step, run));
+    const handoff = await logStep(run, next, () => runStep(factory, step, run, on.doing));
     run.handoffs.push(handoff);
     saveRun(run);
     on.handoff?.(handoff);

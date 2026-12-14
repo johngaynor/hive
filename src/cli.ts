@@ -3,6 +3,7 @@
 // gives back. It decides nothing itself.
 
 import path from "node:path";
+import { styleText } from "node:util";
 import { breakDown, brokenDown, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HiveError } from "./error.ts";
@@ -97,14 +98,16 @@ async function watch(): Promise<void> {
   });
   process.chdir(own.repo); // The folder it was started in may be a card's, which goes once the card has merged.
   // Ctrl-C reaches the sessions too, and they take a few seconds to end. A second Ctrl-C doesn't wait for them.
-  process.once("SIGINT", () => void Promise.all(own.working.values()).then(() => process.exit(130)));
+  const stop = new AbortController();
+  process.once("SIGINT", () => stop.abort());
   console.log(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
   let before = "";
   await keepWatch(own, (cards) => {
     const now = list(cards);
     if (now !== before) console.log(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
     before = now;
-  });
+  }, stop.signal);
+  process.exit(130);
 }
 
 /** How the cards stand, with those that wait for the human first. */
@@ -158,6 +161,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   try {
     stop = await runCard(factory, run, {
       start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
+      doing: (text) => console.log(styleText("dim", `  ${text}`)),
       handoff: (handoff) => printHandoff(handoff),
     });
   } catch (error) {
