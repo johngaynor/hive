@@ -38,6 +38,8 @@ Stay inside the Plan. Build this Plan, not a better one you could write now:
 
 - **The code differs from the Plan in a detail** that changes nothing the card asks for, such as a helper with another name or a file that moved. Follow the code, and say so when you hand off.
 - **The Plan can't be built as written.** Following it would change what it says: a Done when item that can't be met, a different approach, or a new dependency. Ask the human before going any further: hand off as needs-human, with why, and your recommendation first.
+- **A command is refused, and a Done when item can't be shown without it.** Ask the human as soon as you meet it: hand off as needs-human, naming the command in full and each item that needs it, and say which changes aren't committed yet. Give two answers, the one you recommend first. They can allow it, by adding it to the repo's list as your instructions say, running `git fetch` and answering yes. Recommend that when the list can hold the command and it reaches nothing outside the card. Or they can have you go on with the item unshown. Once they say that they allowed it, try it, and ask again only if it is still refused.
+- **A command is refused, and you can work around it.** Go on, without asking. That is so when a test or a command you may run shows the same thing, when no Done when item needs it, such as a file you wanted to write outside the worktree, or when the human has said already to go on without it, as where the Plan has `Shown by: nobody`.
 - **Something outside the Plan.** You may find a nearby bug, a missing test or a refactor that would help. Leave it alone and say so when you hand off.
 
 ## 3. Run the tests
@@ -62,7 +64,8 @@ When the commits are made, hand off:
 - That `hive test` passes on the last commit.
 - For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither.
 - Any detail where you followed the code rather than the Plan.
-- Any Done when item you could not show to be true, and why.
+- Any Done when item you could not show to be true, and why. For one that the human agreed to leave unshown, give the refused command and what they answered.
+- For an item that a command shows, the command and what it printed.
 - Anything you found outside the Plan.
 
 In a later round, say what was done for each item the reviewer found not met and each finding it sent back, with the places each finding's class of bug was fixed.
