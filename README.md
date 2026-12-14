@@ -138,14 +138,17 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 - **Stuck:** it failed, or stopped before its step was done. The line under its title says why.
 - **Approve?** and **Asking:** it waits for what you say.
+- **See PR:** it has been through all its steps, and its pull request needs you, such as to merge it, or since it was closed without merging.
+- **No PR:** it has been through all its steps, but there is no pull request.
 - **Working:** a hive is running it.
-- **Finished:** it has been through all its steps.
+- **On PR:** it has been through all its steps, and waits on its pull request, such as for its checks.
+- **Finished:** its pull request has merged. It is listed until its worktree and branch are gone.
 
 Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words that a card shows. Escape clears it.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive answer` and `hive resume` work.
 
-The list only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
+The list only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with no prompt from hive. It is no card, and hive doesn't watch it.
 
