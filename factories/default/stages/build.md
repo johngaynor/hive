@@ -26,9 +26,11 @@ Read the guidance in the worktree: its `CLAUDE.md`, `AGENTS.md`, `README` and an
 
 Work through the Done when items in order, one at a time. In a later round, work through only the items the reviewer found not met, and each finding it sent back, and start each from what the reviewer says is missing or fails. For each item:
 
-1. Take its test from the Plan's Shown by line for that item. Write the test first where the Plan names one, and run it to see it fail for the reason you expect. Note what it said.
+1. Take its test from the Plan's Shown by line for that item. Write the test first where the Plan names one, and run it to see it fail for the reason you expect. Note what it said. If it passes already though it checks what the item says, the item was true before the change: say so when you hand off.
 2. Make the change the Plan's Changes list gives for it, in the files it names. Reuse the helpers it names.
 3. Run the test again and see it pass.
+
+**When the reviewer says that a test was not seen to fail,** take the item's change out of the code, run the test to see it fail, and put the change back. Never use `git stash` for it: the worktrees of all cards share it.
 
 **Before you add a test case, read the cases in its file.** When one takes the same path as the new case and differs only in an input, such as a step name, a command or a bad value, add the new input as a row of that case, making the case table-driven if it is not yet, rather than a case of its own. When one already checks all that the new case would, add no case. Where the Plan named a case of its own, say so when you hand off, as a detail where you followed the code rather than the Plan.
 
@@ -58,7 +60,7 @@ When the commits are made, hand off:
 
 - What was built, and how many commits.
 - That `hive test` passes on the last commit.
-- For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change.
+- For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither.
 - Any detail where you followed the code rather than the Plan.
 - Any Done when item you could not show to be true, and why.
 - Anything you found outside the Plan.

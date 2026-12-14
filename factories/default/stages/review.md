@@ -39,12 +39,13 @@ Then read the range: `git log --oneline origin/main..HEAD` lists its commits and
 Work through the Done when items in order, one at a time. For each one:
 
 1. Take its test from the Plan's Shown by line for that item, and find it in the worktree. Read it, and check that it checks what the item says, not something nearby or something weaker. A test that only checks a page loads doesn't show that the page lists the right rows.
-2. Read the code the test covers, and check that it does what the item says, so that the test would pass.
+2. Where the build step added or changed a test for the item, find in its hand-off what the test said when it failed before the change. It must have failed because the item was not true yet, such as on a wrong result, or on something that the change adds. A failure from a mistake in the test or its setup doesn't count. Where the hand-off says that the test passed already, because the item was true before the change, check that in the code the branch started from. An item shown only by tests that were there already, unchanged, needs no failure.
+3. Read the code the test covers, and check that it does what the item says, so that the test would pass.
 
 Each item is one of three:
 
-- **Met.** Its test is there and checks what the item says, and the code does it.
-- **Not met.** Its test is missing or checks less than the item says, or the code doesn't do it. Say which, in words the build step can act on.
+- **Met.** Its test is there, checks what the item says and was seen to fail where it must, and the code does it.
+- **Not met.** Its test is missing, checks less than the item says or was not seen to fail as it must, or the code doesn't do it. Say which, in words the build step can act on.
 - **For the human.** Everything you could do shows it, but part of it can only be shown by a run you may not do. Say what to run and what they should see. An item for the human doesn't send the work back.
 
 On a round after the work was sent back to the build step, check only the items the last Review found not met, and keep the others as the last Review has them: the look for defects, in section 3, shows whether the new commits broke one.
