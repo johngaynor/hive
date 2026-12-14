@@ -85,10 +85,14 @@ For each card's pull request, it does what GitHub's answer calls for:
 | It conflicts, or a check failed | Sends the card back to its last step, once for each commit |
 | Its checks passed | Lists it as ready for you to merge |
 | It was closed without merging | Lists it for you |
-| It merged | Removes the card's worktree and local branch |
+| It merged | Removes the card's worktree, and its branch here and on GitHub |
 
-- **It never merges.** You do.
+It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
+
+- **It never merges a pull request.** You do.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
+- **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
+- **Start it again after a change to hive itself.** A watch on hive's own repo brings the change in, but goes on running the code it started with.
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -195,6 +195,36 @@ test("a card that merged is cleared away, with its branch", async (t) => {
   assert.ok(existsSync(checkout));
 });
 
+/** Each row is how the card's branch stands on origin by the time the watch sees the merge. */
+const ON_ORIGIN: [what: string, meanwhile: (checkout: string) => void][] = [
+  ["is still there", () => {}],
+  ["went with the merge", (checkout) => git(checkout, "push", "--quiet", "origin", "--delete", BRANCH)],
+];
+
+for (const [what, meanwhile] of ON_ORIGIN) {
+  test(`no trace of a merged card's branch is left when the one on origin ${what}`, async (t) => {
+    const { checkout, folder, gh, watch } = watched(t, [opened]);
+    git(folder, "push", "--quiet", "origin", BRANCH);
+    const tracking = git(checkout, "rev-parse", `refs/remotes/origin/${BRANCH}`);
+    meanwhile(checkout);
+    git(checkout, "update-ref", `refs/remotes/origin/${BRANCH}`, tracking); // GitHub deletes its branch without telling this repo.
+    gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid: tracking }) });
+    assert.deepEqual(await pass(watch), []);
+    assert.equal(git(checkout, "ls-remote", "origin", BRANCH), "");
+    assert.equal(git(checkout, "branch", "--all", "--list", `*${BRANCH}`), "");
+  });
+}
+
+test("a branch that hive didn't make stays on origin", async (t) => {
+  const { checkout, folder, gh, watch } = watched(t, [opened]);
+  git(folder, "switch", "--quiet", "--create", "develop");
+  git(folder, "push", "--quiet", "origin", "develop");
+  gh.set({ develop: ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
+  assert.deepEqual(await pass(watch), []);
+  assert.equal(existsSync(folder), false);
+  assert.notEqual(git(checkout, "ls-remote", "origin", "develop"), "");
+});
+
 test("a merged card whose pull request went on from GitHub is cleared away too", async (t) => {
   const { origin, checkout, commitToOrigin } = clonedRepo(t);
   const { folder, branch } = makeWorktree(checkout, "A card");
@@ -204,10 +234,16 @@ test("a merged card whose pull request went on from GitHub is cleared away too",
   assert.ok(!existsSync(folder) && existsSync(origin));
 });
 
+/** Makes a commit on top of the one `folder` is at, on no branch, and gives back its hash. */
+function commitOn(folder: string): string {
+  return git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Mine");
+}
+
 /** Each row is work that clearing the card away would lose: how it got there, and the reason given. */
 const KEPT: [spoil: (folder: string) => void, reason: RegExp][] = [
   [(folder) => writeFileSync(path.join(folder, "notes.txt"), "Mine"), /changes that aren't committed/],
-  [(folder) => git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "--message=Mine"), /commits that aren't in the pull request/],
+  [(folder) => git(folder, "update-ref", "HEAD", commitOn(folder)), /commits that aren't in the pull request/],
+  [(folder) => git(folder, "push", "--quiet", "origin", `${commitOn(folder)}:refs/heads/${BRANCH}`), /its branch on GitHub has changed since the merge/],
 ];
 
 for (const [spoil, reason] of KEPT) {
@@ -221,5 +257,60 @@ for (const [spoil, reason] of KEPT) {
     assert.ok(status!.needsYou && existsSync(folder));
     assert.notEqual(git(checkout, "branch", "--list", BRANCH), "");
     assert.notEqual(lockRun(folder), null, "the card isn't left locked");
+  });
+}
+
+test("the checkout's main follows origin's, whoever merged what, and keeps edits that aren't in the way", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  const watch = newWatch(checkout);
+  const updated: string[] = [];
+  watch.on.updated = (branch) => updated.push(branch);
+  assert.deepEqual(await pass(watch), []);
+  assert.deepEqual(updated, [], "it has everything already");
+
+  writeFileSync(path.join(checkout, "notes.txt"), "Mine");
+  const latest = commitToOrigin("a.txt");
+  assert.deepEqual(await pass(watch), []);
+  assert.deepEqual(updated, ["main"]);
+  assert.equal(git(checkout, "rev-parse", "main"), latest);
+  assert.ok(existsSync(path.join(checkout, "a.txt")));
+  assert.equal(git(checkout, "status", "--porcelain"), "?? notes.txt");
+
+  git(checkout, "update-ref", "HEAD", commitOn(checkout));
+  assert.deepEqual(await pass(watch), [], "a commit of yours with nothing new on origin is no trouble");
+});
+
+/** Each row is a checkout whose main can't follow origin's: how it got so, and the reason given. */
+const BEHIND: [what: string, spoil: (checkout: string) => void, reason: RegExp][] = [
+  ["another branch", (checkout) => git(checkout, "switch", "--quiet", "--create", "mine"), /^main isn't up to date, since the checkout is on mine$/],
+  ["no branch", (checkout) => git(checkout, "switch", "--quiet", "--detach"), /^main isn't up to date, since the checkout is on no branch$/],
+  ["commits of its own", (checkout) => git(checkout, "update-ref", "HEAD", commitOn(checkout)), /^main isn't up to date, since it has commits that aren't on GitHub$/],
+  ["a new file in the way", (checkout) => writeFileSync(path.join(checkout, "a.txt"), "Mine"), /^main isn't up to date, since git can't pull it: [^]*a\.txt/],
+  [
+    "an ignored file in the way",
+    (checkout) => {
+      writeFileSync(path.join(checkout, ".git/info/exclude"), "a.txt");
+      writeFileSync(path.join(checkout, "a.txt"), "Mine");
+    },
+    /^main isn't up to date, since git can't pull it: [^]*a\.txt/,
+  ],
+  ["no way to reach origin", (checkout) => git(checkout, "remote", "set-url", "origin", `${checkout}-gone`), /^Couldn't fetch from origin: ./],
+];
+
+for (const [what, spoil, reason] of BEHIND) {
+  test(`a checkout with ${what} is left as it is, and the watch says why`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    spoil(checkout);
+    commitToOrigin("a.txt");
+    const file = path.join(checkout, "a.txt");
+    const state = () => [git(checkout, "rev-parse", "HEAD", "main"), git(checkout, "status", "--porcelain"), existsSync(file) && readFileSync(file, "utf8")];
+    const before = state();
+    const [status, ...others] = await pass(newWatch(checkout));
+    assert.deepEqual(others, []);
+    assert.equal(status!.card, "repo");
+    assert.equal(status!.folder, checkout);
+    assert.match(status!.text, reason);
+    assert.ok(status!.needsYou && !status!.resume);
+    assert.deepEqual(state(), before);
   });
 }

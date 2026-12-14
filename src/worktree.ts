@@ -1,9 +1,12 @@
 // Gives a card a worktree and a branch of its own, so that it touches nothing
 // in the checkout it was started from, and other cards can run beside it.
-// Takes them away again once the card has merged.
+// Takes them away again once the card has merged, and keeps the checkout's own
+// copy of the default branch up to date with what merges.
 
+import { execFile } from "node:child_process";
 import { existsSync, rmdirSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { HiveError } from "./error.ts";
 import { git } from "./store.ts";
 
@@ -12,6 +15,9 @@ export interface Worktree {
   folder: string;
   branch: string;
 }
+
+/** What each card's branch starts with, which tells the branches hive made from any others. */
+const CARD_BRANCH = "card/";
 
 /** The longest name a card gets, so that its folder and branch stay easy to read and type. */
 const LONGEST_NAME = 50;
@@ -26,7 +32,7 @@ export function cardName(card: string): string {
 /** Makes the card's worktree beside the repo that `checkout` is of, from the latest of origin's default branch. */
 export function makeWorktree(checkout: string, card: string): Worktree {
   const name = cardName(card);
-  const branch = `card/${name}`;
+  const branch = CARD_BRANCH + name;
   const { repo } = worktreesOf(checkout);
   const folder = path.join(`${repo}-worktrees`, name);
 
@@ -38,13 +44,10 @@ export function makeWorktree(checkout: string, card: string): Worktree {
   }
 
   attempt("Couldn't fetch from origin", () => git(checkout, "fetch", "--quiet", "origin"));
-  const head = "refs/remotes/origin/HEAD";
-  if (!works(checkout, "symbolic-ref", head)) {
-    throw new HiveError("Git doesn't know which branch is origin's default. Tell it with: git remote set-head origin <branch>");
-  }
+  const latest = `refs/remotes/origin/${defaultBranch(checkout)}`;
 
   // The branch is made first, on its own: once that works, the branch and the folder are this card's to clear away.
-  attempt(`Couldn't make the branch ${branch}`, () => git(checkout, "branch", "--no-track", branch, head));
+  attempt(`Couldn't make the branch ${branch}`, () => git(checkout, "branch", "--no-track", branch, latest));
   attempt(`Couldn't make a worktree at ${folder}`, () => {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
@@ -62,6 +65,15 @@ export function makeWorktree(checkout: string, card: string): Worktree {
   return { folder, branch };
 }
 
+/** The name of origin's default branch, as git last heard it. */
+function defaultBranch(checkout: string): string {
+  try {
+    return git(checkout, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").slice("origin/".length);
+  } catch {
+    throw new HiveError("Git doesn't know which branch is origin's default. Tell it with: git remote set-head origin <branch>");
+  }
+}
+
 /** The main folder of the repo that `checkout` is of, and each worktree made from it that is on a branch. */
 export function worktreesOf(checkout: string): { repo: string; worktrees: Worktree[] } {
   // Git lists the main folder first, whichever of the repo's worktrees this is.
@@ -75,9 +87,9 @@ export function worktreesOf(checkout: string): { repo: string; worktrees: Worktr
 }
 
 /**
- * Removes a card's worktree and branch, once its pull request has merged with
- * `commit` as its newest. When that would lose work, it removes nothing and
- * gives back why.
+ * Removes a card's worktree and its branch, here and on origin, once its pull
+ * request has merged with `commit` as its newest. When that would lose work,
+ * it removes nothing and gives back why.
  */
 export function removeWorktree({ folder, branch }: Worktree, commit: string): string | null {
   const { repo } = worktreesOf(folder);
@@ -85,13 +97,50 @@ export function removeWorktree({ folder, branch }: Worktree, commit: string): st
   // The pull request may have gone on from here on GitHub, so its newest commit may have to be fetched.
   const merged = () => works(folder, "merge-base", "--is-ancestor", "HEAD", commit);
   if (!merged() && !(works(folder, "fetch", "--quiet", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
+  const ours = branch.startsWith(CARD_BRANCH);
   try {
+    // The branch on origin goes first, since a card whose worktree is gone isn't looked at again. GitHub may have deleted it already.
+    const there = ours ? git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split("\t")[0]! : "";
+    if (there !== "" && there !== commit) return "its branch on GitHub has changed since the merge";
+    // The lease has origin refuse when someone pushes meanwhile. No code is pushed, so the repo's pre-push hook has nothing to check.
+    if (there !== "") git(repo, "push", "--quiet", "--no-verify", `--force-with-lease=refs/heads/${branch}:${commit}`, "origin", `:refs/heads/${branch}`);
     git(repo, "worktree", "remove", folder);
     git(repo, "branch", "--quiet", "-D", branch); // GitHub has its commits. After a squash, -d would refuse.
+    if (ours) git(repo, "update-ref", "-d", `refs/remotes/origin/${branch}`); // Git keeps this one when GitHub deleted the branch.
     return null;
   } catch (error) {
     return `git can't remove it: ${saidBy(error)}`;
   }
+}
+
+/**
+ * Brings the default branch in the repo's main folder up to date with
+ * origin's, as a pull would. Gives back its name when that moved it. When it
+ * can't be done by going straight forward, with no work there touched, it
+ * changes nothing and says why.
+ */
+export async function pullDefaultBranch(repo: string): Promise<string | null> {
+  const branch = defaultBranch(repo);
+  const [own, latest] = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
+  try {
+    // A connection that was cut, as when the computer slept, could otherwise keep the watch waiting for good.
+    await promisify(execFile)("git", ["fetch", "--quiet", "origin", branch], { cwd: repo, timeout: 60_000 });
+  } catch (error) {
+    throw new HiveError(`Couldn't fetch from origin: ${saidBy(error)}`);
+  }
+  if (works(repo, "merge-base", "--is-ancestor", latest, own)) return null;
+
+  const behind = (why: string) => new HiveError(`${branch} isn't up to date, since ${why}`);
+  const on = git(repo, "branch", "--show-current");
+  if (on !== branch) throw behind(`the checkout is on ${on || "no branch"}`);
+  if (!works(repo, "merge-base", "--is-ancestor", own, latest)) throw behind("it has commits that aren't on GitHub");
+  try {
+    // Left to itself, git overwrites an ignored file that is in the way, such as a .env, and may stash edits and fail to put them back.
+    git(repo, "merge", "--ff-only", "--quiet", "--no-overwrite-ignore", "--no-autostash", latest);
+  } catch (error) {
+    throw behind(`git can't pull it: ${saidBy(error)}`);
+  }
+  return branch;
 }
 
 /** Whether a git command succeeds. */

@@ -1,7 +1,8 @@
 // Watches every card of a repo at once. On each pass it reads where each card
 // has got to and what GitHub says of its pull request, sends a card back to
 // its last step when something went wrong there, clears away what has merged,
-// and says how each card stands. It never merges.
+// and says how each card stands. It also keeps the default branch in the repo's
+// main folder up to date. It never merges a pull request.
 //
 // What it did is kept with each card's run, so it can be stopped at any time,
 // and the next one goes on from there.
@@ -17,11 +18,12 @@ import { MOST_TIMES, position, ranTooOften, runCard } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
 import { isLocked, lockRun, readRun, savedAt, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
-import { removeWorktree, worktreesOf } from "./worktree.ts";
+import { pullDefaultBranch, removeWorktree, worktreesOf } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
-/** How a card stands. */
+/** How a card stands, or the repo's main folder when its default branch can't be kept up to date. */
 export interface Status {
+  /** The card's name, or the repo's. */
   card: string;
   folder: string;
   text: string;
@@ -38,7 +40,12 @@ export interface Watch {
   working: Map<string, Promise<void>>;
   /** The cards whose session ended with no answer, by folder, with why. They aren't tried again each minute. */
   stuck: Map<string, string>;
-  on: { handoff?: (card: string, handoff: Handoff) => void; merged?: (card: string, pull: Pull) => void };
+  on: {
+    handoff?: (card: string, handoff: Handoff) => void;
+    merged?: (card: string, pull: Pull) => void;
+    /** The default branch in the repo's main folder has moved on to origin's latest. */
+    updated?: (branch: string) => void;
+  };
 }
 
 export function newWatch(checkout: string, on: Watch["on"] = {}): Watch {
@@ -60,7 +67,21 @@ export async function keepWatch(watch: Watch, show: (cards: Status[]) => void): 
 /** Looks at every card once, does what each needs, and gives back how each stands. */
 export async function pass(watch: Watch): Promise<Status[]> {
   const cards = worktreesOf(watch.repo).worktrees.filter(({ folder }) => readRun(folder) !== null);
-  return (await Promise.all(cards.map((card) => look(watch, card)))).filter((status) => status !== null);
+  const stands = await Promise.all(cards.map((card) => look(watch, card)));
+  // This comes last, so that a card cleared away just now is in what it brings in.
+  return [...stands, await update(watch)].filter((status) => status !== null);
+}
+
+/** Keeps the default branch in the repo's main folder up to date, whoever merged what. Gives null when it is. */
+async function update({ repo, on }: Watch): Promise<Status | null> {
+  try {
+    const branch = await pullDefaultBranch(repo);
+    if (branch !== null) on.updated?.(branch);
+    return null;
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return { card: path.basename(repo), folder: repo, text: error.message, needsYou: true, resume: false };
+  }
 }
 
 /** Gives null for a card that is cleared away. */
@@ -189,7 +210,7 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, note?: Note): string 
   return running(card);
 }
 
-/** Removes the worktree and branch of a card that has merged, or gives back why they are kept. */
+/** Removes the worktree of a card that has merged, and its branch, or gives back why they are kept. */
 function clearAway(watch: Watch, card: Worktree, pull: Pull): string | null {
   const free = lockRun(card.folder);
   if (free === null) return "a hive is at work in it";

@@ -134,9 +134,10 @@ test("a card that is running already can't be carried on by a second hive", (t) 
 test("the watch lists every card, those that need you first, and goes on when the folder it was started in goes", async (t) => {
   fakeClaude(t, [asks]);
   const gh = fakeGh(t);
-  const { checkout } = clonedRepo(t);
+  const { checkout, commitToOrigin } = clonedRepo(t);
   const one = path.join(`${checkout}-worktrees`, "one");
   for (const card of ["One", "Two", "Three"]) hive(checkout, "run", FACTORY, card);
+  commitToOrigin();
   const free = lockRun(one)!;
   const three = path.join(`${checkout}-worktrees`, "three");
   gh.set({ "card/three": ghPull({ state: "MERGED", headRefOid: git(three, "rev-parse", "HEAD") }) });
@@ -150,6 +151,7 @@ test("the watch lists every card, those that need you first, and goes on when th
   }
   free();
   assert.match(printed, /\nthree has merged, so its worktree and branch are gone: https:\/\/gh\.test\/1\n/);
+  assert.ok(printed.includes(`\n${checkout} has the latest main.\n`), printed);
   const two = `- two: plan asks you: Text or a number?\n  cd "${checkout}-worktrees/two"\n  node ${CLI} resume\n`;
   assert.match(printed.slice(printed.indexOf("Needs you:")), /^Needs you:\n- two: [^]*\nIn hand:\n- one: plan is running, since \d\d:\d\d\n$/);
   assert.ok(printed.includes(`Needs you:\n${two}In hand:`), printed);

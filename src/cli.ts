@@ -93,6 +93,7 @@ async function watch(): Promise<void> {
   const own = newWatch(checkout(), {
     handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
     merged: (card, { url }) => console.log(`\n${card} has merged, so its worktree and branch are gone: ${url}`),
+    updated: (branch) => console.log(`\n${own.repo} has the latest ${branch}.`),
   });
   process.chdir(own.repo); // The folder it was started in may be a card's, which goes once the card has merged.
   // Ctrl-C reaches the sessions too, and they take a few seconds to end. A second Ctrl-C doesn't wait for them.
