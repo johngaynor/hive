@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { cardsOf } from "../herdr/mods/hive-v2/cards.ts";
+import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
@@ -104,7 +104,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const { folder } = cardAt(checkout, "A card", []);
   const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(nowhere, { recursive: true }));
-  const read = (...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive-v2/cards.ts"), ...folders], { encoding: "utf8" })) as ReturnType<typeof cardsOf>;
+  const read = (...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as ReturnType<typeof cardsOf>;
   const { repo, cards } = read(path.join(nowhere, "gone"), nowhere, folder);
   assert.equal(repo, checkout);
   assert.deepEqual(cards.map((card) => card.folder), [folder]);

@@ -116,7 +116,7 @@ Link it into Herdr from the checkout of hive that you keep, and switch to it:
 
 ```sh
 just herdr
-herdr-app do layout.switch '{"name":"hive-v2"}'
+herdr-app do layout.switch '{"name":"hive"}'
 ```
 
 It shows the cards of the repo that your terminal is in, and looks again every five seconds. Click a card to open a tab in its folder, where `hive answer` and `hive resume` work.
