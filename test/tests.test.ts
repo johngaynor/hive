@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { macs } from "../herdr/mods/hive/macs.ts";
 import type { Entry } from "../src/log.ts";
 import { readFactory } from "../src/factory.ts";
 import { runCard } from "../src/run.ts";
@@ -16,7 +17,6 @@ import { makeWorktree } from "../src/worktree.ts";
 import { answered, clonedRepo, fakeGh, newRun, setEnv } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
-delete process.env.HIVE_TESTS_ON; // Whoever runs these tests may have it set.
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
 /** Puts commands first on the PATH, each a shell script, and gives back the folder they are in. */
@@ -31,8 +31,8 @@ function commands(t: TestContext, scripts: Record<string, string>): string {
   return folder;
 }
 
-async function until(what: string, isSo: () => boolean): Promise<void> {
-  for (let tries = 0; !isSo(); tries++) {
+async function until(what: string, isSo: () => boolean | Promise<boolean>): Promise<void> {
+  for (let tries = 0; !(await isSo()); tries++) {
     if (tries === 200) assert.fail(`waited too long until ${what}`);
     await setTimeout(50);
   }
@@ -328,6 +328,40 @@ test("the watch says which machine the tests run on, or wait for", async (t) => 
   writeFileSync(path.join(homes.studio!, "go"), "");
   assert.equal((await ended)[0], 0);
   assert.match(await stands(), /^plan is running, since \d\d:\d\d$/);
+});
+
+test("the watch says which machines can't run the tests, and why, until they can", async (t) => {
+  const broken = 'case "$machine" in off) echo "a warning"; echo "Operation timed out" >&2; exit 255;; bare) printf "#!/bin/sh\\nexit 1\\n" > "$SHELL";; esac';
+  const homes = otherMachines(t, ["off", "mini"], "exit 0", broken);
+  fakeGh(t);
+  const watch = newWatch(repoWithFile(t).checkout);
+  const says = async () => (await pass(watch)).map(({ card, text, needsYou }) => [card, text, needsYou]);
+
+  assert.deepEqual(await says(), [["off", "can't run the tests: Operation timed out", true]]);
+  assert.ok(!existsSync(path.join(homes.mini!, "hive-tests")), "asking takes no place in the queue");
+  setEnv(t, "HIVE_TESTS_ON", "mini");
+  assert.deepEqual(await says(), []);
+  commands(t, { git: 'case "$machine" in mini) echo "xcrun: error: invalid active developer path" >&2; echo "More." >&2; exit 1;; esac; PATH="${PATH#*:}" exec git "$@"' });
+  assert.deepEqual(await says(), [["mini", "can't run the tests: git doesn't work: xcrun: error: invalid active developer path", true]]);
+  setEnv(t, "HIVE_TESTS_ON", "bare");
+  assert.deepEqual(await says(), [["bare", "can't run the tests: just isn't installed, or isn't on the PATH of a login shell", true]]);
+});
+
+test("the panel says which machines are running tests, idle, or can't be reached", async (t) => {
+  const homes = otherMachines(t, ["mini", "studio", "off"], 'until [ -e "$HOME/go" ]; do sleep 0.05; done', '[ "$machine" != off ] || { echo "Operation timed out" >&2; exit 255; }');
+  const says = async () => (await macs()).map(({ name, state, text }) => `${name} is ${state}: ${text}`);
+  const off = "off is unreachable: can't run the tests: Operation timed out";
+  writeFileSync(path.join(homes.studio!, "load"), "9.00");
+  const dead = path.join(homes.studio!, "hive-tests/1-1"); // As a power cut leaves a run.
+  mkdirSync(dead, { recursive: true });
+  writeFileSync(path.join(dead, "holder"), "1 some time ago\n");
+  assert.deepEqual(await says(), ["mini is idle: idle", "studio is idle: idle", off]);
+
+  const ended = once(spawn(process.execPath, [CLI, "test"], { cwd: repoWithFile(t).checkout, stdio: "ignore" }), "close");
+  await until("only mini has the run", async () => (await says()).join() === ["mini is running: running tests", "studio is idle: idle", off].join());
+  writeFileSync(path.join(homes.mini!, "go"), "");
+  assert.equal((await ended)[0], 0);
+  assert.deepEqual(await says(), ["mini is idle: idle", "studio is idle: idle", off]);
 });
 
 test("the log says which machine a step's tests ran on", (t) => {

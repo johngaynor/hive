@@ -2,7 +2,8 @@
 // has got to and what GitHub says of its pull request, sends a card back to
 // its last step when something went wrong there, clears away what has merged,
 // and says how each card stands. It also keeps the default branch in the repo's
-// main folder up to date. It never merges a pull request.
+// main folder up to date, and says when another machine can't run the tests. It
+// never merges a pull request.
 //
 // What it did is kept with each card's run, so it can be stopped at any time,
 // and the next one goes on from there.
@@ -18,12 +19,13 @@ import { MOST_TIMES, isFinished, position, ranTooOften, runCard } from "./run.ts
 import type { Handoff, Note } from "./step.ts";
 import { isLocked, lockRun, readRun, savedAt, saveRun, readTests } from "./store.ts";
 import type { Run } from "./store.ts";
+import { askMachines } from "./tests.ts";
 import { isWorktree, pullDefaultBranch, removeWorktree, saidBy, worktreesOf } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
-/** How a card stands, or the repo's main folder when its default branch can't be kept up to date. */
+/** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests. */
 export interface Status {
-  /** The card's name, or the repo's. */
+  /** The card's name, or the repo's, or the machine's. */
   card: string;
   folder: string;
   text: string;
@@ -79,11 +81,16 @@ export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, s
   }
 }
 
-/** Looks at every card once, does what each needs, and gives back how each stands. */
+/** Looks at every card once, does what each needs, and gives back how each stands, with what else needs the human. */
 export async function pass(watch: Watch): Promise<Status[]> {
+  const machines = askMachines(); // Asked meanwhile, since one that is off takes a while to find out about.
   const stands = await Promise.all(worktreesOf(watch.repo).worktrees.map((worktree) => look(watch, worktree)));
-  // This comes last, so that a card cleared away just now is in what it brings in.
-  return [...stands, await update(watch)].filter((status) => status !== null);
+  // This comes after the cards, so that one cleared away just now is in what it brings in.
+  const updated = await update(watch);
+  const down = (await machines)
+    .filter(({ why }) => why !== null)
+    .map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false }));
+  return [...stands, updated, ...down].filter((status) => status !== null);
 }
 
 /** Keeps the default branch in the repo's main folder up to date, whoever merged what. Gives null when it is. */
