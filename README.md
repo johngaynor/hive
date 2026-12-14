@@ -143,6 +143,15 @@ Below it, **Watch** says whether `hive watch` is running for that repo:
 
 The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
 
+At the bottom, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
+
+- **MEM** is the memory in use, counted as Activity Monitor does. `claude` is what hive's agents hold, and any Claude Code session of your own, but not what they run, such as tests. A bar is orange, then red, when macOS is running short of memory.
+- **CPU** is the share of all the processors in use: `user` by programs, and `sys` by macOS itself.
+
+They need a Mac, and say nothing about the machines in `HIVE_TESTS_ON`.
+
+The layout has colours of its own, which are at the top of [`herdr/layouts/hive.json`](herdr/layouts/hive.json).
+
 ### The tests
 
 Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, so hive always knows when tests are running:
