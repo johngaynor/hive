@@ -2,6 +2,7 @@
 // keyboard, says what its agent does on the way, and gives back its answer.
 
 import { execFile } from "node:child_process";
+import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { HiveError } from "./error.ts";
@@ -70,7 +71,7 @@ interface Result extends Event {
 }
 
 export async function runSession(spec: SessionSpec): Promise<Session & { answer: unknown }> {
-  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: withoutKeys(), maxBuffer: Infinity });
+  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(), maxBuffer: Infinity });
   running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
   running.child.stdin?.end(spec.message);
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
@@ -122,12 +123,29 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** This environment, less the keys that hive reads cards with, which no agent needs. */
-function withoutKeys(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. */
+function sessionEnv(): NodeJS.ProcessEnv {
+  const bin = path.join(import.meta.dirname, "../bin");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. UNLIMITED gives it to the tests.
+  };
   for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
   return env;
 }
+
+/** Claude Code gives a command 2 minutes, and stops it some time after that. This hook takes the limit off the tests, and leaves it on the rest, such as a git that waits for a lost connection. */
+const UNLIMITED = {
+  hooks: {
+    PreToolUse: [
+      {
+        matcher: "Bash",
+        hooks: [{ type: "command", if: "Bash(hive test)", command: `"${process.execPath}" "${path.join(import.meta.dirname, "no-limit.ts")}"` }],
+      },
+    ],
+  },
+};
 
 function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec): string[] {
   return [
@@ -143,9 +161,9 @@ function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec):
     "--strict-mcp-config",
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
-    // Every repo runs its tests with just test, so hive needn't know how. Nothing may follow it, as that would run another recipe.
+    // Tests run only through hive, which marks and logs them, and knows where to run them.
     ...(mayChange
-      ? ["--permission-mode=acceptEdits", "--allowedTools=Bash(just test),Bash(git:*),Bash(gh:*)"]
+      ? ["--permission-mode=acceptEdits", "--allowedTools=Bash(hive test),Bash(git:*),Bash(gh:*)", `--settings=${JSON.stringify(UNLIMITED)}`]
       : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
   ];
 }

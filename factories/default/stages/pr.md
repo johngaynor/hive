@@ -57,7 +57,7 @@ This step runs again when the watch saw something wrong with the open pull reque
 
 **A check failed.** Read the end of the failed job's log, with `gh run view <run> --log-failed`, and find in it the cases that failed. Then judge which of these the failure is:
 
-- **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `just test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks. Push nothing yet: the review step checks the fix first, so hand off with it next.
+- **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `hive test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks. Push nothing yet: the review step checks the fix first, so hand off with it next.
 - **It does not.** It is a flaky case, or one broken before the card, so change nothing and push nothing for it. Hand off as needs-human, with the pull request and the check, the case and why the change does not explain it, and leave the pull request open, as it is. A flaky case is fixed on a card of its own, never in this card's pull request.
 - **You cannot tell.** Hand off the same way, changing and pushing nothing, saying why you cannot tell, as when the job's log names no case.
 
