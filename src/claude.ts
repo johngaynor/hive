@@ -24,6 +24,8 @@ export interface SessionSpec {
   answer: object;
   /** Whether it may change files, run the tests and use git and GitHub, or only read. */
   mayChange: boolean;
+  /** More commands that it may run, each exactly as it is here. */
+  commands: string[];
   /** Told what the agent does while it does it, a short line at a time. */
   doing?: ((text: string) => void) | undefined;
 }
@@ -156,7 +158,9 @@ const UNLIMITED = {
   },
 };
 
-function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec): string[] {
+function sessionArgs({ resume, model, prompt, answer, mayChange, commands }: SessionSpec): string[] {
+  // Tests run only through hive, which marks and logs them, and knows where to run them.
+  const allowed = [...(mayChange ? ["hive test", "git:*", "gh:*"] : []), ...commands].map((command) => `Bash(${command})`);
   return [
     "--print",
     ...(resume === undefined ? [] : [`--resume=${resume}`]),
@@ -170,9 +174,7 @@ function sessionArgs({ resume, model, prompt, answer, mayChange }: SessionSpec):
     "--strict-mcp-config",
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
-    // Tests run only through hive, which marks and logs them, and knows where to run them.
-    ...(mayChange
-      ? ["--permission-mode=acceptEdits", "--allowedTools=Bash(hive test),Bash(git:*),Bash(gh:*)", `--settings=${JSON.stringify(UNLIMITED)}`]
-      : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
+    ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
+    ...(mayChange ? ["--permission-mode=acceptEdits", `--settings=${JSON.stringify(UNLIMITED)}`] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
   ];
 }

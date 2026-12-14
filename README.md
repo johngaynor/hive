@@ -197,7 +197,7 @@ The layout has colours of its own, which are at the top of [`herdr/layouts/hive.
 
 ### The tests
 
-Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, so hive always knows when tests are running:
+Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, unless [the repo's `hive.yaml`](#more-commands-for-the-agents) names it, which it shouldn't. So hive always knows when tests are running:
 
 - **The watch says so,** such as `build is running the tests, since 14:05`, and so does the Herdr panel.
 - **The log has each run,** with how long it took and whether the tests passed.
@@ -310,7 +310,7 @@ jq -rs 'map(select(.seconds)) | group_by(.step)[] | "\(.[0].step): \(length) run
 - **An `origin` on GitHub**, with `gh` signed in, for the pull request.
 - **A check on its pull requests that runs `just test`,** so that a failing test never reaches the default branch. hive's own is [`.github/workflows/tests.yml`](.github/workflows/tests.yml).
 
-That is all hive asks. The tests can also [report how far they are](#how-far-the-tests-are). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
+That is all hive asks. The tests can also [report how far they are](#how-far-the-tests-are), and the repo can [allow its agents more commands](#more-commands-for-the-agents). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
 
 Allowing only squash merges is recommended, but not needed, since hive works with any merge method.
 An agent commits as it goes and may merge the default branch into the card's, and a squash leaves one commit for each card on the default branch.
@@ -320,11 +320,34 @@ With admin rights on the repo, run this once from a checkout of it:
 gh repo edit --enable-squash-merge --enable-merge-commit=false --enable-rebase-merge=false
 ```
 
+### More commands for the agents
+
+A repo can name more commands that its cards' agents may run, in a file called `hive.yaml` at its root. Without one, they may run what is [below](#what-an-agent-can-do) and nothing else. This is hive's own:
+
+```yaml
+commands:
+  - herdr-app check herdr/mods/hive
+```
+
+**The agents of every card run these with no one asked,** in every step, the reviewer too. So trust the text of this file as you trust a card's.
+
+- **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
+- **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
+- **`commands` is all that the file holds.** When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
+- **Only the file on origin's default branch counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it.
+- **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.
+
+When a command is refused, and a Done when item can't be shown without it, the step stops and asks you. You can do either of these:
+
+- **Allow the command.** Add it to `hive.yaml` on the default branch, run `git fetch` in any checkout of the repo, and then `hive answer yes` in the card's worktree. hive reads the file again each time a step starts.
+- **Go on without it,** with `hive answer "Go on with it unshown"`. The pull request then says that nobody has shown the item, and what to run.
+
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
 The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run `hive test` and any `git` and `gh` command.
 Any other agent gets a fresh session each time and can only read.
+Both can also run the commands that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
 Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.
 Sessions load the factory and the repo's own settings, and none of yours.

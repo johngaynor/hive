@@ -51,7 +51,7 @@ for (const [what, fetch] of FETCHES) {
 }
 
 /** Each row is a repo that a worktree can't be made in: what is wrong, how it got so, and the reason given. */
-const REFUSED: [what: string, spoil: (checkout: string, origin: string) => void, reason: RegExp][] = [
+const REFUSED: [what: string, spoil: (checkout: string, origin: string, commitToOrigin: (file: string, text: string) => void) => void, reason: RegExp][] = [
   ["the branch is taken", (checkout) => git(checkout, "branch", BRANCH), /a branch card\/add-a-json-flag already/],
   ["the folder is taken", (checkout) => mkdirSync(`${checkout}-worktrees/add-a-json-flag`, { recursive: true }), /a folder .*add-a-json-flag already/],
   ["there is no origin", (checkout) => git(checkout, "remote", "remove", "origin"), /no remote called origin/],
@@ -64,13 +64,14 @@ const REFUSED: [what: string, spoil: (checkout: string, origin: string) => void,
     },
     /which branch is origin's default/,
   ],
-  ["git can't make the folder", (checkout) => writeFileSync(`${checkout}-worktrees`, "A file"), /^Couldn't make a worktree at .*: ./],
+  ["hive can't take the repo's hive.yaml", (_checkout, _origin, commitToOrigin) => commitToOrigin("hive.yaml", "commands: just lint"), /^hive\.yaml .*\n- it needs a list called commands/],
+  ["git can't make the folder",(checkout) => writeFileSync(`${checkout}-worktrees`, "A file"), /^Couldn't make a worktree at .*: ./],
 ];
 
 for (const [what, spoil, reason] of REFUSED) {
   test(`when ${what}, the card is refused and nothing is left behind`, (t) => {
-    const { checkout, origin } = clonedRepo(t);
-    spoil(checkout, origin);
+    const { checkout, origin, commitToOrigin } = clonedRepo(t);
+    spoil(checkout, origin, commitToOrigin);
     const state = () => [git(checkout, "branch", "--list"), git(checkout, "worktree", "list"), existsSync(`${checkout}-worktrees/add-a-json-flag`)];
     const before = state();
     assert.throws(() => makeWorktree(checkout, CARD), (error) => {
