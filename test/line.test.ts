@@ -54,6 +54,8 @@ test("the panel says whose tests each machine runs, and how far they are", async
   assert.deepEqual(look()[0]!.at(-1), { ended: 3, failed: 1, all: 5 });
   reportTests(folder, { passed: 6, failed: 0 });
   assert.deepEqual(look()[0]!.at(-1), { ended: 6, failed: 0, all: null }, "there are more than the last run had");
+  reportTests(folder, { passed: 6, failed: 0, total: 9 });
+  assert.deepEqual(look()[0]!.at(-1), { ended: 6, failed: 0, all: 9 }, "they said how many there are");
 
   free();
   assert.deepEqual(look()[0], ["this Mac", "idle", "idle", null, null]);

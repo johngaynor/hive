@@ -210,15 +210,20 @@ You can run it yourself, from any checkout with a `just test`. Such a run isn't 
 A repo's tests can report each one as it ends, and then the watch and the Herdr panel count them, wherever they run:
 
 ```
-build is running the tests, since 14:05: 143 of about 185, 1 failed, none since 14:12
+build is running the tests, since 14:05: 143 of 185, 1 failed, none since 14:12
 ```
 
-- **The total is "about" that many,** since it is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`.
+- **The total is what the tests report as they start.** When they don't, it says `143 of about 185`, which is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`.
 - **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs.
 
-To report them, `just test` adds a line to the file that `HIVE_TESTS_REPORT` names as each test ends, which starts with `passed` or `failed`. hive reads nothing else in the line. Several test runners can add to the same file, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
+To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` names:
 
-Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which the `test` script in [`package.json`](package.json) gives to Node's.
+- **Before the first test ends,** `total 185`, with how many there are. It can be left out.
+- **As each test ends,** a line that starts with `passed` or `failed`. hive reads nothing else in it.
+
+Several test runners can add to the same file, each with a total of its own, which hive adds up, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
+
+Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which the `test` script in [`package.json`](package.json) gives to Node's. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](test/count.ts) counts them first.
 
 ### Running the tests on other machines
 

@@ -6,8 +6,9 @@
 # then the archive. It sends one run at a time, but other computers may send
 # theirs too, so each run waits for those that came before it.
 #
-# While they run, it puts in their output how many have passed and failed, for
-# hive to take out, when they report it in the file that HIVE_TESTS_REPORT names.
+# While they run, it puts in their output how many have passed and failed, and
+# how many there are in all, for hive to take out, when they report it in the
+# file that HIVE_TESTS_REPORT names.
 # Once they have ended, it puts there how much processor time they took.
 #
 # stdin stays open for as long as hive wants the run, so the run stops when
@@ -102,12 +103,14 @@ unpack() {
     git -c user.name=hive -c user.email=hive@localhost -c commit.gpgsign=false commit -q --no-verify -m "The checkout as it stood"
 }
 
-# How many tests have passed and failed, between two marks that text doesn't have.
+# How many tests have passed and failed, and how many there are in all, or 0 when
+# they don't say, between two marks that text doesn't have.
 tests_ended() {
-  printf "\036%s %s\036" "$(grep -c "^passed" "$report")" "$(grep -c "^failed" "$report")"
+  printf "\036%s %s %s\036" "$(grep -c "^passed" "$report")" "$(grep -c "^failed" "$report")" \
+    "$(awk '/^total [0-9]+$/ { all += $2 } END { printf "%d", all }' "$report")"
 }
 
-# Says so every second that there are more.
+# Says so every second that it has changed.
 keep_counting() {
   local before= now
   while sleep 1 && kill -0 $$; do
