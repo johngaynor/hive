@@ -6,10 +6,11 @@
 //
 // This also reads that repo's cards and its watch, for the other sections.
 // cards.ts works out how each card stands, with hive's own code. The layout has
-// this mod seven times: for the word, the Agents section, which agents.js draws,
-// the two parts of the Chat section, which chat.js draws, the Watch section,
-// which watch.js draws, the Usage section, which limits.js draws, and the
-// Memory and CPU sections, which load.js draws.
+// this mod eight times: for the word, the Agents section, which agents.js draws,
+// the two parts of the Chat section, which chat.js draws, the Tests section,
+// which tests.js draws, the Watch section, which watch.js draws, the Usage
+// section, which limits.js draws, and the Memory and CPU sections, which
+// load.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -18,6 +19,7 @@ import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { LoadSection, samples as loadSamples } from "./load.js";
 import { tell } from "./seen.js";
+import { TestsSection, samples as testsSamples } from "./tests.js";
 import { WatchSection, samples as watchSamples } from "./watch.js";
 
 const READ_MS = 5000;
@@ -27,6 +29,7 @@ const NARROW = 160;
 /** The parts of the layout that other files draw. */
 const SECTIONS = {
   agents: (cx) => new AgentsSection(cx),
+  tests: (cx) => new TestsSection(cx),
   watch: () => new WatchSection(),
   limits: (cx) => new LimitsSection(cx),
   load: (cx) => new LoadSection(cx),
@@ -110,7 +113,7 @@ export default class Hive extends View {
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
     const part = this.section === null ? this.top(t, narrow) : this.section.draw(t, narrow, this.width);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t)] : [])
       .on_size_change(({ width }, cx) => {
         this.width = width / settings().zoom;
         cx.notify();

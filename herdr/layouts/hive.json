@@ -107,6 +107,19 @@
           ]
         },
         {
+          "id": "hive-tests",
+          "type": "block",
+          "size": {
+            "px": 194
+          },
+          "content": {
+            "mod": "hive",
+            "props": {
+              "part": "tests"
+            }
+          }
+        },
+        {
           "id": "hive-watch",
           "type": "block",
           "size": {
