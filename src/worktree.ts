@@ -43,7 +43,7 @@ export function makeWorktree(checkout: string, card: string): Worktree {
     throw new HiveError("A card starts from the default branch of the repo's origin, and this repo has no remote called origin.");
   }
 
-  attempt("Couldn't fetch from origin", () => git(checkout, "fetch", "--quiet", "origin"));
+  attempt("Couldn't fetch from origin", () => fetch(checkout));
   const latest = `refs/remotes/origin/${defaultBranch(checkout)}`;
 
   // The branch is made first, on its own: once that works, the branch and the folder are this card's to clear away.
@@ -63,6 +63,23 @@ export function makeWorktree(checkout: string, card: string): Worktree {
     }
   });
   return { folder, branch };
+}
+
+/** How often a fetch is tried while others keep getting there first. */
+const MOST_FETCHES = 5;
+
+function fetch(checkout: string, tries = MOST_FETCHES): void {
+  try {
+    git(checkout, "fetch", "--quiet", "origin");
+  } catch (error) {
+    if (tries === 1 || !wasOvertaken(error)) throw error;
+    fetch(checkout, tries - 1);
+  }
+}
+
+/** Whether a fetch failed only since another one moved the same branch meanwhile, such as that of a card started at the same time. Tried again, it finds the branch moved. */
+function wasOvertaken(error: unknown): boolean {
+  return saidBy(error).includes("cannot lock ref");
 }
 
 /** The name of origin's default branch, as git last heard it. */
@@ -148,13 +165,14 @@ export function dropWorktree(folder: string): string | null {
  * can't be done by going straight forward, with no work there touched, it
  * changes nothing and says why.
  */
-export async function pullDefaultBranch(repo: string): Promise<string | null> {
+export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Promise<string | null> {
   const branch = defaultBranch(repo);
   const [own, latest] = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
   try {
     // A connection that was cut, as when the computer slept, could otherwise keep the watch waiting for good.
     await promisify(execFile)("git", ["fetch", "--quiet", "origin", branch], { cwd: repo, timeout: 60_000 });
   } catch (error) {
+    if (tries > 1 && wasOvertaken(error)) return pullDefaultBranch(repo, tries - 1);
     throw new HiveError(`Couldn't fetch from origin: ${saidBy(error)}`);
   }
   if (works(repo, "merge-base", "--is-ancestor", latest, own)) return null;

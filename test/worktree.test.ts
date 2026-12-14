@@ -4,8 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { HiveError } from "../src/error.ts";
 import { git } from "../src/store.ts";
-import { cardName, dropWorktree, makeWorktree } from "../src/worktree.ts";
-import { clonedRepo } from "./fake-claude.ts";
+import { cardName, dropWorktree, makeWorktree, pullDefaultBranch } from "../src/worktree.ts";
+import { clonedRepo, setEnv } from "./fake-claude.ts";
 
 const CARD = "Add a --json flag";
 const BRANCH = "card/add-a-json-flag";
@@ -29,6 +29,26 @@ test("a card starts from the latest of origin's default branch, and leaves the c
   const beside = path.join(`${checkout}-worktrees`, "another-card");
   assert.equal(makeWorktree(folder, "Another card").folder, beside, "a card started from a card's worktree goes beside it");
 });
+
+/** Each row fetches from origin, and gives back the commit that it then has. */
+const FETCHES: [what: string, fetch: (checkout: string) => Promise<string>][] = [
+  ["a card starts from the latest", async (checkout) => git(makeWorktree(checkout, CARD).folder, "rev-parse", "HEAD")],
+  ["the default branch is brought up to date", async (checkout) => (await pullDefaultBranch(checkout), git(checkout, "rev-parse", "main"))],
+];
+
+for (const [what, fetch] of FETCHES) {
+  test(`${what} though another fetch, such as another card's, gets there first`, async (t) => {
+    const { origin, checkout, commitToOrigin } = clonedRepo(t);
+    const latest = commitToOrigin();
+    // Git runs this hook on origin's side, once the fetch has seen where its branches are and before it moves them. The first time, the hook does a whole fetch of its own.
+    const [hook, config, first] = ["hook", "gitconfig", "first"].map((name) => path.join(path.dirname(origin), name)) as [string, string, string];
+    writeFileSync(hook, `#!/bin/sh\nmkdir "${first}" 2>/dev/null && (unset GIT_DIR; git -C "${checkout}" fetch --quiet origin) >&2\nexec "$@"\n`, { mode: 0o755 });
+    writeFileSync(config, `[uploadpack]\n\tpackObjectsHook = ${hook}\n`);
+    setEnv(t, "GIT_CONFIG_GLOBAL", config);
+    assert.equal(await fetch(checkout), latest);
+    assert.ok(existsSync(first), "another fetch got there first");
+  });
+}
 
 /** Each row is a repo that a worktree can't be made in: what is wrong, how it got so, and the reason given. */
 const REFUSED: [what: string, spoil: (checkout: string, origin: string) => void, reason: RegExp][] = [
