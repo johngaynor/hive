@@ -7,7 +7,6 @@
 // What it did is kept with each card's run, so it can be stopped at any time,
 // and the next one goes on from there.
 
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -19,7 +18,7 @@ import { MOST_TIMES, isFinished, position, ranTooOften, runCard } from "./run.ts
 import type { Handoff, Note } from "./step.ts";
 import { isLocked, lockRun, readRun, savedAt, saveRun, testsSince } from "./store.ts";
 import type { Run } from "./store.ts";
-import { pullDefaultBranch, removeWorktree, worktreesOf } from "./worktree.ts";
+import { isWorktree, pullDefaultBranch, removeWorktree, saidBy, worktreesOf } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date. */
@@ -63,14 +62,17 @@ const CHECKS_START = 3 * MINUTE;
  * waits for its sessions first, so that the next watch runs none beside them.
  */
 export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<void> {
+  // Ctrl-C reaches a git that the pass is running too, and what goes wrong by that can come just before the stop is heard of here.
+  const stopIsHeard = () => setTimeout(100);
   try {
     while (!stop.aborted) {
-      show(await pass(watch));
+      const stands = await pass(watch);
+      await stopIsHeard();
+      if (!stop.aborted) show(stands);
       await Promise.race([setTimeout(MINUTE, undefined, { signal: stop }), ...watch.working.values()]);
     }
   } catch (error) {
-    // Ctrl-C reaches a git that the pass is running too, and the pass can fail by that just before the stop is heard of here.
-    await setTimeout(100);
+    await stopIsHeard();
     if (!stop.aborted) throw error;
   } finally {
     await Promise.allSettled(watch.working.values());
@@ -91,12 +93,11 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
     if (branch !== null) on.updated?.(branch);
     return null;
   } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    return { card: path.basename(repo), folder: repo, text: error.message, needsYou: true, resume: false };
+    return { card: path.basename(repo), folder: repo, text: wrongWith(error), needsYou: true, resume: false };
   }
 }
 
-/** Gives null for a card that is cleared away, and for a worktree that has no card. */
+/** Gives null for a worktree that holds no card, or whose card is cleared away. Whatever goes wrong is told as how this card stands, so that the watch goes on for the others. */
 async function look(watch: Watch, card: Worktree): Promise<Status | null> {
   const stands = (needsYou: boolean, resume: boolean, text: string) => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume });
   const inHand = (text: string) => stands(false, false, text);
@@ -117,7 +118,7 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     const last = run.handoffs.at(-1);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
     if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
-    if (ranTooOften(run, next)) return needsYou(`stopped, since ${next} has run ${MOST_TIMES} times with no answer from you in between`);
+    if (ranTooOften(run, next)) return needsResume(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
     const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
     if (last === undefined || (failed === null && next !== END)) {
       if (sentFor(run) === undefined) return needsResume(`stopped before ${next} was done`);
@@ -144,11 +145,13 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? ""].filter((text) => text !== "").join(", and ");
     return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
   } catch (error) {
-    // A hive that broke the card down has removed it meanwhile, or a human has.
-    if (!existsSync(path.join(card.folder, ".git"))) return null;
-    if (!(error instanceof HiveError)) throw error;
-    return needsYou(error.message);
+    return isWorktree(card.folder) ? needsYou(wrongWith(error)) : null; // A hive that broke the card down has removed it meanwhile, or a human has.
   }
+}
+
+/** A HiveError says all that the human needs. Anything else is a fault in hive. */
+function wrongWith(error: unknown): string {
+  return error instanceof HiveError ? error.message : `hive itself went wrong: ${firstLine(saidBy(error))}`;
 }
 
 const FAILED_CHECK = "has a failed check";
@@ -212,12 +215,9 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, note?: Note): string 
     saveRun(run);
   }
   watch.stuck.delete(card.folder);
-  const work = runCard(readFactory(run.factory), run, { handoff: (handoff) => watch.on.handoff?.(nameOf(card), handoff) })
-    .then(() => {})
-    .catch((error: unknown) => {
-      if (!(error instanceof HiveError)) throw error;
-      watch.stuck.set(card.folder, error.message);
-    })
+  const go = async () => void (await runCard(readFactory(run.factory), run, { handoff: (handoff) => watch.on.handoff?.(nameOf(card), handoff) }));
+  const work = go()
+    .catch((error: unknown) => void watch.stuck.set(card.folder, wrongWith(error)))
     .finally(() => {
       free();
       watch.working.delete(card.folder);

@@ -28,6 +28,14 @@ export function answerGate(factory: Factory, run: Run, answer: string): void {
   saveRun(run);
 }
 
+/** Records that the human has the run go on from where it stopped, so that each step has all its runs again. */
+export function resumeRun(run: Run): void {
+  const last = run.handoffs.at(-1);
+  if (last === undefined) return;
+  last.resumed = true;
+  saveRun(run);
+}
+
 /** Whether the card that was broken down into `slices` has nothing left to make. */
 export function isFinished(slices: Slice[]): boolean {
   return slices.every(({ linked }) => linked);
@@ -52,9 +60,9 @@ export function approves(answer: string): boolean {
   return /^approved?[.!]?$/i.test(answer);
 }
 
-/** Whether a step has run as often as it may since a human last answered, or the watch last sent the card back. The watch keeps its own count of that. */
+/** Whether a step has run as often as it may since a human last answered or had the run go on, or the watch last sent the card back. The watch keeps its own count of that. */
 export function ranTooOften({ handoffs }: Run, step: string): boolean {
-  const since = handoffs.slice(handoffs.findLastIndex(({ answers, note }) => answers.length > 0 || note !== undefined) + 1);
+  const since = handoffs.slice(handoffs.findLastIndex(({ answers, resumed, note }) => answers.length > 0 || resumed || note !== undefined) + 1);
   return since.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
 }
 

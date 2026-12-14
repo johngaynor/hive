@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
-import { git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
+import { MOST_TIMES } from "../src/run.ts";
+import { agentLeftIn, git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { answered, clonedRepo, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
@@ -159,15 +160,21 @@ for (const [what, link, reason] of UNREADABLE) {
 const STOPPED: [what: string, output: string, code: number][] = [
   ["its session gives no answer", "", 1],
   ["its step fails", answered("main", { status: "failed", handoff: "It can't be planned." }), 0],
+  ["it keeps going round", answered("main", { status: "done", handoff: "Built again.", next: "build" }), 0],
 ];
 
 for (const [what, output, code] of STOPPED) {
-  test(`when ${what}, a card says where to go to pick it up`, (t) => {
-    fakeClaude(t, [output], code);
+  test(`when ${what}, a card says where to go to pick it up, and that works each time`, (t) => {
+    const claude = fakeClaude(t, [output], code);
     const { checkout } = clonedRepo(t);
     const { status, stderr } = hive(checkout, "run", FACTORY, "A card");
     assert.equal(status, 1);
     assert.ok(stderr.endsWith(`:\n  cd "${checkout}-worktrees/a-card"\n  node ${CLI} resume\n`), stderr);
+    for (let times = 1; times <= MOST_TIMES; times++) {
+      const before = claude.calls().length;
+      hive(`${checkout}-worktrees/a-card`, "resume");
+      assert.ok(claude.calls().length > before, `resume ${times} starts a session`);
+    }
   });
 }
 
@@ -204,6 +211,29 @@ test("a card that is running already can't be carried on by a second hive", (t) 
   free();
   assert.equal(hive(folder, "resume").status, 0);
   assert.equal(claude.calls().length, 1);
+});
+
+test("when hive is killed, its agent goes on alone, and no second one starts beside it", async (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const agent = path.join(claude.folder, "agent");
+  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\necho $$ >> "${agent}"\nexec sleep 20\n`);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: "ignore" });
+  const noted = () => existsSync(agent) && existsSync(git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hive-agent.lock"));
+  while (!noted()) await setTimeout(20);
+  running.kill("SIGKILL");
+  await once(running, "exit");
+
+  const pid = readFileSync(agent, "utf8").trim();
+  const { status, stderr } = hive(folder, "resume");
+  assert.equal(status, 1);
+  assert.ok(stderr.endsWith(`Wait until it ends, or stop it with:\n  kill ${pid}\n`), stderr);
+  assert.equal(readFileSync(agent, "utf8").trim(), pid, "no other agent started");
+
+  process.kill(Number(pid));
+  while (agentLeftIn(folder) !== null) await setTimeout(20);
+  assert.notEqual(lockRun(folder), null);
 });
 
 test("the watch lists every card, those that need you first, and goes on when the folder it was started in goes", async (t) => {
@@ -249,11 +279,14 @@ test("a watch that is stopped waits for its sessions to end, so that the next on
   const { folder } = makeWorktree(checkout, "A card");
   saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
 
-  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, env: { ...process.env, SLOW_GIT: "yes" }, stdio: "ignore", detached: true });
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, env: { ...process.env, SLOW_GIT: "yes" }, stdio: ["ignore", "pipe", "ignore"], detached: true });
+  let printed = "";
+  watching.stdout.on("data", (text) => (printed += text));
   while (!existsSync(started)) await setTimeout(20);
   process.kill(-watching.pid!, "SIGINT"); // As Ctrl-C does, it reaches the session and that git too.
   const [code] = await once(watching, "exit");
   assert.ok(existsSync(ended));
   assert.equal(code, 130);
+  assert.doesNotMatch(printed, /went wrong|Couldn't/, "stopping it is no fault to tell of");
   assert.equal(isLocked(folder), false);
 });

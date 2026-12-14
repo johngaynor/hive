@@ -62,7 +62,7 @@ function whyStopped(run: Run, entry: Entry | undefined): string | null {
   if (gate !== undefined) return last!.needsHuman ? `${last!.step} asks: ${firstLine(last!.text)}` : `after ${last!.step}: ${gate.prompt}`;
   if (slices !== undefined) return isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished";
   if (next === END) return null;
-  if (ranTooOften(run, next)) return `stopped, since ${next} has run ${MOST_TIMES} times with no answer from you in between`;
+  if (ranTooOften(run, next)) return `stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`;
   if (entry?.event === "crashed") return `${next} stopped: ${firstLine(entry.why!)}`;
   if (last?.next === null && !last.needsHuman && last.note === undefined) return `${last.step} failed: ${firstLine(last.text)}`;
   return `stopped before ${next} was done`;

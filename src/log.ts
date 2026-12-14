@@ -76,7 +76,11 @@ function begin(run: Run, step: string) {
   const began = Date.now();
   const write = (entry: Pick<Entry, "event"> & Partial<Entry>) => {
     const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...entry };
-    appendFileSync(file, `${JSON.stringify(line)}\n`); // In one write, since several cards may be at it at once.
+    try {
+      appendFileSync(file, `${JSON.stringify(line)}\n`); // In one write, since several cards may be at it at once.
+    } catch {
+      // Such as a disk that is full. What the step did counts for more than its line here.
+    }
   };
   write({ event: "started" });
   return { file, write, seconds: () => Math.round((Date.now() - began) / 1000) };
@@ -89,7 +93,24 @@ function begin(run: Run, step: string) {
  */
 function stepCost(file: string, session: string | undefined, sessionCost: number | undefined): number | undefined {
   if (session === undefined || sessionCost === undefined) return undefined;
-  const lines = readFileSync(file, "utf8").split("\n").filter((line) => line.includes(`"session":"${session}"`));
-  const before = lines.reduce((sum, line) => sum + ((JSON.parse(line) as Entry).cost ?? 0), 0);
+  const before = linesOf(file).filter((line) => line.includes(`"session":"${session}"`)).reduce((sum, line) => sum + costIn(line), 0);
   return Math.max(0, Number((sessionCost - before).toFixed(4)));
+}
+
+/** None when the log is gone or can't be read. */
+function linesOf(file: string): string[] {
+  try {
+    return readFileSync(file, "utf8").split("\n");
+  } catch {
+    return [];
+  }
+}
+
+/** Nothing when the line is damaged, such as one that was cut off when the power went. */
+function costIn(line: string): number {
+  try {
+    return (JSON.parse(line) as Entry).cost ?? 0;
+  } catch {
+    return 0;
+  }
 }

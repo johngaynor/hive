@@ -34,7 +34,7 @@ const STANDS: [handoffs: Handoff[], state: string, text: string][] = [
   [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "needs you", "stopped before plan was done"],
   [[handoff("build", "review")], "needs you", "stopped before review was done"],
   [[handoff("build", null)], "needs you", "build failed: What build said."],
-  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "needs you", `stopped, since build has run ${MOST_TIMES} times with no answer from you in between`],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "needs you", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`],
   [[handoff("gone", "plan")], "needs you", "Default has no step gone any more, so this run can't go on. Start it again."],
   [[handoff("plan", END, { slices: [SLICE] })], "needs you", "its breakdown into sub-issues isn't finished"],
   [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "needs you", "broken down, but its worktree is still there"],
