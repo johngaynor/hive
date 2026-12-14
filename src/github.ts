@@ -22,9 +22,13 @@ export interface Pull {
   failed: string[];
 }
 
-/** The newest pull request of the card's branch, or null when it has none. */
-export async function readPull({ folder, branch }: Worktree): Promise<Pull | null> {
-  const fields = "url,state,baseRefName,headRefOid,mergeable,statusCheckRollup";
+/**
+ * The newest pull request of the card's branch, or null when it has none. One
+ * opened before `since`, when the card's run began, is of an earlier card that
+ * had the same name, so it doesn't count.
+ */
+export async function readPull({ folder, branch }: Worktree, since = ""): Promise<Pull | null> {
+  const fields = "url,createdAt,state,baseRefName,headRefOid,mergeable,statusCheckRollup";
   let stdout: string;
   try {
     ({ stdout } = await promisify(execFile)("gh", ["pr", "view", branch, `--json=${fields}`], { cwd: folder, maxBuffer: Infinity }));
@@ -33,7 +37,8 @@ export async function readPull({ folder, branch }: Worktree): Promise<Pull | nul
     if (/no pull requests found/.test(saidBy(error))) return null;
     throw new HiveError(`GitHub couldn't be asked about its pull request: ${saidBy(error)}`);
   }
-  const { url, state, baseRefName, headRefOid, mergeable, statusCheckRollup } = JSON.parse(stdout) as GhPull;
+  const { url, createdAt, state, baseRefName, headRefOid, mergeable, statusCheckRollup } = JSON.parse(stdout) as GhPull;
+  if (createdAt < since) return null;
   const checks = newest(statusCheckRollup);
   const ended = checks.map(({ status, state }) => (status === undefined ? state !== "PENDING" && state !== "EXPECTED" : status === "COMPLETED"));
   const failed = checks.filter(({ conclusion, state }) => !PASSED.includes(conclusion ?? state ?? "")).map(nameOf);
@@ -51,6 +56,8 @@ export async function readPull({ folder, branch }: Worktree): Promise<Pull | nul
 /** What gh prints of a pull request. */
 interface GhPull {
   url: string;
+  /** In UTC, such as 2026-12-13T10:00:00Z. */
+  createdAt: string;
   state: Pull["state"];
   baseRefName: string;
   headRefOid: string;

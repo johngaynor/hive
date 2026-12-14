@@ -94,7 +94,7 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
   try {
     if (isLocked(card.folder)) return inHand(running(card));
     const run = readRun(card.folder)!;
-    const pull = await readPull(card);
+    const pull = await readPull(card, run.started);
     if (pull?.state === "MERGED") {
       const kept = clearAway(watch, card, pull);
       return kept === null ? null : needsYou(`merged, but its worktree is still there, since ${kept}`);

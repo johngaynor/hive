@@ -140,7 +140,10 @@ test("the watch lists every card, those that need you first, and goes on when th
   commitToOrigin();
   const free = lockRun(one)!;
   const three = path.join(`${checkout}-worktrees`, "three");
-  gh.set({ "card/three": ghPull({ state: "MERGED", headRefOid: git(three, "rev-parse", "HEAD") }) });
+  gh.set({
+    "card/two": ghPull({ state: "MERGED", createdAt: "2025-12-13T10:00:00Z" }), // By an earlier card of the same name.
+    "card/three": ghPull({ state: "MERGED", headRefOid: git(three, "rev-parse", "HEAD") }),
+  });
 
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: three, stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => watching.kill());

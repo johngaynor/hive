@@ -126,10 +126,10 @@ if (typeof pull === "string") {
   return { set };
 }
 
-/** An open pull request that is ready to merge, as `gh pr view --json` prints it, changed by `change`. */
+/** An open pull request that is ready to merge, opened just now, as `gh pr view --json` prints it, changed by `change`. */
 export function ghPull(change: object = {}): object {
   const check = { name: "tests", workflowName: "Tests", startedAt: "2026-12-13T10:00:00Z", status: "COMPLETED", conclusion: "SUCCESS" };
-  return { url: "https://gh.test/1", state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", statusCheckRollup: [check], ...change };
+  return { url: "https://gh.test/1", createdAt: new Date().toISOString(), state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", statusCheckRollup: [check], ...change };
 }
 
 /**
@@ -171,5 +171,5 @@ export function answered(session: string, answer: { status: "done" | "needs-huma
 
 /** A run that nothing has happened in yet. */
 export function newRun(card: string, folder: string): Run {
-  return { factory: path.join(import.meta.dirname, "../factories/default"), card, folder, handoffs: [] };
+  return { factory: path.join(import.meta.dirname, "../factories/default"), card, folder, started: "2026-01-01T00:00:00.000Z", handoffs: [] };
 }
