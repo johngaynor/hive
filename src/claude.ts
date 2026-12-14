@@ -6,12 +6,13 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { HiveError } from "./error.ts";
+import { agentNote } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
   folder: string;
-  /** The session to carry on, with all it has seen. A new one starts when there is none. */
+  /** The session to carry on, with all it has seen. A new one starts when there is none, or Claude Code no longer has it. */
   resume?: string | undefined;
   /** Empty leaves the choice to Claude Code. */
   model: string;
@@ -71,18 +72,26 @@ interface Result extends Event {
 }
 
 export async function runSession(spec: SessionSpec): Promise<Session & { answer: unknown }> {
+  const note = agentNote(spec.folder);
   const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(), maxBuffer: Infinity });
-  running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
-  running.child.stdin?.end(spec.message);
-  createInterface({ input: running.child.stdout! }).on("line", (line) => {
-    for (const text of seenIn(eventIn(line), spec.folder)) spec.doing?.(text);
-  });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
-  const { stdout, stderr, code } = await running.then(
+  const ended = running.then(
     (output) => ({ ...output, code: 0 }),
     (error: { stdout?: string; stderr?: string; code?: string | number }) => ({ stdout: "", stderr: "", code: 1, ...error }),
   );
+  if (running.child.pid !== undefined) note(running.child.pid);
+  running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
+  running.child.stdin?.end(spec.message);
+  const { doing } = spec;
+  if (doing !== undefined) {
+    createInterface({ input: running.child.stdout! }).on("line", (line) => {
+      for (const text of seenIn(eventIn(line), spec.folder)) doing(text);
+    });
+  }
+  const { stdout, stderr, code } = await ended;
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
+  // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there.
+  if (code !== 0 && spec.resume !== undefined && stderr.includes("No conversation found")) return runSession({ ...spec, resume: undefined });
 
   // It isn't always the last event.
   const result = stdout.split("\n").map(eventIn).findLast((event) => event?.type === "result") as Result | undefined;

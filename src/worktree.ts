@@ -81,9 +81,14 @@ export function worktreesOf(checkout: string): { repo: string; worktrees: Worktr
   const line = (worktree: string, name: string) => worktree.split("\n").find((text) => text.startsWith(`${name} `))?.slice(name.length + 1);
   const worktrees = others.flatMap((worktree) => {
     const [folder, branch] = [line(worktree, "worktree")!, line(worktree, "branch")?.replace("refs/heads/", "")];
-    return branch === undefined || !existsSync(folder) ? [] : [{ folder, branch }];
+    return branch === undefined || !isWorktree(folder) ? [] : [{ folder, branch }];
   });
   return { repo: line(main!, "worktree")!, worktrees };
+}
+
+/** Whether the worktree is still there. Git lists one that was deleted too, and something may have made its folder again since, such as a dev server. */
+export function isWorktree(folder: string): boolean {
+  return existsSync(path.join(folder, ".git"));
 }
 
 /**

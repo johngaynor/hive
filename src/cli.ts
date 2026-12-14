@@ -9,9 +9,9 @@ import { SessionError } from "./claude.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { MOST_TIMES, answerGate, isFinished, position, runCard } from "./run.ts";
+import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { checkoutOf, lockRun, readRun, saveRun } from "./store.ts";
+import { agentLeftIn, checkoutOf, lockRun, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
 import { keepWatch, newWatch } from "./watch.ts";
@@ -90,6 +90,7 @@ async function resume(): Promise<void> {
     const run = keptRun();
     const factory = readFactory(run.factory);
     if (position(factory, run).gate !== undefined) console.log(run.handoffs.at(-1)!.text);
+    else resumeRun(run);
     await goOn(factory, run);
   });
 }
@@ -128,7 +129,11 @@ function list(cards: Status[]): string {
 /** Does `work` on the run in `folder` with no other hive, such as the watch, at it too. */
 async function alone(folder: string, work: () => Promise<void>): Promise<void> {
   const free = lockRun(folder);
-  if (free === null) throw new HiveError("This card is running already, in another terminal or in hive watch. Wait until it stops.");
+  if (free === null) {
+    const agent = agentLeftIn(folder);
+    if (agent === null) throw new HiveError("This card is running already, in another terminal or in hive watch. Wait until it stops.");
+    throw new HiveError(`The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill ${agent}`);
+  }
   try {
     await work();
   } finally {
@@ -180,7 +185,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     console.log(commands(run.folder, ...replies));
   } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`);
   else if (stop === "sliced") await makeSubIssues(run);
-  else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no answer from you in between.`);
+  else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no word from you in between. To have it go on all the same:\n${commands(run.folder, "resume")}`);
   else fail(`\nThe run stops here. To run ${next} again:\n${commands(run.folder, "resume")}`);
 }
 

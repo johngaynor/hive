@@ -28,6 +28,8 @@ export interface Handoff {
   note?: Note;
   /** Whether the watch has seen since that what the card was sent back for is put right. */
   settled?: boolean;
+  /** Whether the human had the run go on from here after it stopped. */
+  resumed?: boolean;
 }
 
 /** Something wrong with a card's pull request. */
@@ -48,7 +50,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const canSlice = issue !== undefined && handoffs.every((handoff) => handoff.step === step.name);
   const { id, cost, answer } = await runSession({
     folder,
-    resume: isMain ? handoffs.find((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
+    resume: isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
     model: agent.model,
     prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS}`,
     message: stepMessage(step, card, handoffs, canSlice),

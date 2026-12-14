@@ -5,6 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { HiveError } from "./error.ts";
 import type { Handoff } from "./step.ts";
 
 /** A card on its way through a factory. Where it has got to follows from its hand-offs. */
@@ -41,17 +42,35 @@ export function saveRun(run: Run): void {
 /** The run kept in `checkout`, or null when none was started there. */
 export function readRun(checkout: string): Run | null {
   const file = fileOf(checkout);
-  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Run) : null;
+  if (!existsSync(file)) return null;
+  try {
+    // The folder is where the run is found, since the one it was saved with may have been moved.
+    return { ...(JSON.parse(readFileSync(file, "utf8")) as Run), folder: checkout };
+  } catch (error) {
+    throw new HiveError(`The run in ${file} can't be read, so this card can't go on. Start it again once its worktree and branch are gone. ${(error as Error).message}`);
+  }
 }
 
-/** Keeps the run in `checkout` to this process until the function it gives back is called. Gives null when a hive has it already. */
+/** Keeps the run in `checkout` to this process until the function it gives back is called. Gives null when a hive has it already, or one that was killed left its agent there. */
 export function lockRun(checkout: string): (() => void) | null {
-  return lock(fileOf(checkout, RUN_LOCK));
+  return agentLeftIn(checkout) === null ? lock(fileOf(checkout, RUN_LOCK)) : null;
 }
 
-/** Whether a hive that is still going has the run in `checkout`. */
+/** Whether a hive that is still going has the run in `checkout`, or one that was killed left its agent there. */
 export function isLocked(checkout: string): boolean {
-  return isHeld(fileOf(checkout, RUN_LOCK));
+  return isHeld(fileOf(checkout, RUN_LOCK)) || agentLeftIn(checkout) !== null;
+}
+
+/** Gives a function that notes which process is the agent at work in `checkout`, since an agent goes on when its hive is killed. Get it before the agent starts, as it runs git, which Ctrl-C stops too. */
+export function agentNote(checkout: string): (pid: number) => void {
+  const file = fileOf(checkout, AGENT_LOCK);
+  return (pid) => writeFileSync(file, holder(pid));
+}
+
+/** The process of an agent that is still at work in `checkout` though its hive is gone, or null when there is none. */
+export function agentLeftIn(checkout: string): number | null {
+  const file = fileOf(checkout, AGENT_LOCK);
+  return isHeld(file) && !isHeld(fileOf(checkout, RUN_LOCK)) ? parseInt(readFileSync(file, "utf8")) : null;
 }
 
 /** Keeps the tests in `checkout` to this process, as lockRun does its run. */
@@ -66,12 +85,14 @@ export function testsSince(checkout: string): Date | null {
 }
 
 const RUN_LOCK = "hive-run.lock";
+const AGENT_LOCK = "hive-agent.lock";
 const TESTS_LOCK = "hive-tests.lock";
 
 function lock(file: string): (() => void) | null {
+  const left = read(file);
   if (isHeld(file)) return null;
   const free = () => rmSync(file, { force: true });
-  free(); // A hive that was stopped leaves its lock behind.
+  if (left !== null && read(file) === left) free(); // A hive that was stopped leaves its lock behind. Another hive may have seen so too, and have put its own there meanwhile.
   const own = `${file}.${process.pid}`;
   writeFileSync(own, holder(process.pid));
   try {
@@ -85,11 +106,14 @@ function lock(file: string): (() => void) | null {
   return free;
 }
 
-/** Whether the process that made the lock is still going. */
+/** Whether the process that the lock names is still going. */
 function isHeld(file: string): boolean {
-  if (!existsSync(file)) return false;
-  const by = readFileSync(file, "utf8");
-  return by !== "" && by === holder(parseInt(by));
+  const by = read(file);
+  return !!by && by === holder(parseInt(by));
+}
+
+function read(file: string): string | null {
+  return existsSync(file) ? readFileSync(file, "utf8") : null;
 }
 
 /** A process, by its id and when it started, since ids are used again. */

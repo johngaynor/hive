@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -16,7 +16,7 @@ import { answered, clonedRepo, fakeClaude, fakeGh, ghPull, newRun, setEnv } from
 const BRANCH = "card/a-card";
 const URL = "https://gh.test/1";
 const CONFLICT = { mergeable: "CONFLICTING" };
-const FAILED = { statusCheckRollup: [{ name: "tests", status: "COMPLETED", conclusion: "FAILURE" }] };
+const FAILED = { checks: [{ name: "tests", state: "FAILURE" }] };
 /** Opened before the card began, so by an earlier card of the same name. */
 const EARLIER = { createdAt: "2025-12-13T10:00:00Z" };
 
@@ -54,6 +54,7 @@ const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: bool
   [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], null, true, /^stopped before plan was done$/],
   [[handoff("build", "review")], null, true, /^stopped before review was done$/],
   [[handoff("build", null)], null, true, /^build failed: What build said\.$/],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), null, true, /^stopped, since build has run 5 times with no word from you in between$/],
   [[handoff("review", END)], null, true, /^ended after review, with no pull request$/],
   [[handoff("plan", END, { slices: [SLICE] })], null, true, /^its breakdown into sub-issues isn't finished$/],
   [[handoff("plan", END, { slices: [SLICE], answers: ["In one piece."] })], null, true, /^stopped before plan was done$/],
@@ -62,8 +63,8 @@ const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: bool
   [[handoff("pr", null)], ghPull(), true, /^ready to merge, .*, but pr failed: What pr said\.$/],
   [[opened], ghPull({ state: "CLOSED" }), true, /closed without merging/],
   [[opened], ghPull({ mergeable: "UNKNOWN" }), false, /^waits for GitHub to say whether it conflicts with main/],
-  [[opened], ghPull({ statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }), false, /^waits for the checks/],
-  [[opened], ghPull({ statusCheckRollup: [] }), false, /^waits for checks to start/],
+  [[opened], ghPull({ checks: [{ name: "tests", state: "QUEUED" }] }), false, /^waits for the checks/],
+  [[opened], ghPull({ checks: [] }), false, /^waits for checks to start/],
   [[opened], "error connecting to api.github.com", true, /couldn't be asked/],
   [[handoff("review", null, { needsHuman: true })], ghPull({ ...EARLIER, state: "MERGED" }), true, /^review asks you: What review said\.$/],
   [[handoff("pr", null)], ghPull({ ...EARLIER, state: "CLOSED" }), true, /^pr failed: What pr said\.$/],
@@ -88,7 +89,7 @@ test("a pull request that no check has run on after a while is the human's to ju
   const { folder, gh, watch } = watched(t, [opened]);
   const long = new Date(Date.now() - 10 * 60_000);
   utimesSync(git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hive-run.json"), long, long);
-  gh.set({ [BRANCH]: ghPull({ statusCheckRollup: [] }) });
+  gh.set({ [BRANCH]: ghPull({ checks: [] }) });
   assert.match((await pass(watch))[0]!.text, /^ready to merge, .*, but no check has run on it$/);
 });
 
@@ -123,10 +124,10 @@ test("a conflict and a failed check each send the card back once for each commit
 
 /** Each row is what a card is sent back for, and what GitHub says after each time: that it is put right, or not yet. */
 const ROUNDS: [what: string, problem: object, after: object, stops: boolean][] = [
-  ["a conflict that is settled each time", CONFLICT, { statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }, false],
+  ["a conflict that is settled each time", CONFLICT, { checks: [{ name: "tests", state: "QUEUED" }] }, false],
   ["a check that passes each time", FAILED, {}, false],
   ["a conflict that is never settled", CONFLICT, CONFLICT, true],
-  ["a check that only runs again each time", FAILED, { statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }, true],
+  ["a check that only runs again each time", FAILED, { checks: [{ name: "tests", state: "QUEUED" }] }, true],
 ];
 
 for (const [what, problem, after, stops] of ROUNDS) {
@@ -200,6 +201,53 @@ test("the watch says when a card's sub-issues are being made", async (t) => {
   const free = lockRun(folder)!;
   t.after(free);
   assert.deepEqual((await pass(watch)).map(({ text, needsYou }) => [text, needsYou]), [["its sub-issues are being made", false]]);
+});
+
+/** The file that holds the run of the card in `folder`. */
+const runFile = (folder: string) => git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hive-run.json");
+
+/** Each row is something that goes wrong with one card, and how the card stands then, or null when it is no card any more. */
+const WRONG: [what: string, spoil: (folder: string) => void, text: RegExp | null][] = [
+  ["has a damaged run", (folder) => writeFileSync(runFile(folder), '{ "factory"'), /^The run in .*hive-run\.json can't be read/],
+  ["has a run that hive trips over", (folder) => writeFileSync(runFile(folder), "{}"), /^hive itself went wrong: ./],
+  ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],
+];
+
+for (const [what, spoil, text] of WRONG) {
+  test(`a card that ${what} doesn't keep the watch from the others`, async (t) => {
+    const { checkout, folder, gh, watch } = watched(t, [opened]);
+    const other = makeWorktree(checkout, "Other");
+    saveRun({ ...newRun("Other", other.folder), handoffs: [opened] });
+    const merged = { state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") };
+    gh.set({ [BRANCH]: ghPull(text === null ? merged : {}), [other.branch]: ghPull() });
+    spoil(folder);
+    const stands = await pass(watch);
+    assert.match(stands.find(({ card }) => card === "other")!.text, /^ready to merge/);
+    const wrong = stands.find(({ card }) => card === "a-card");
+    if (text === null) assert.equal(wrong, undefined);
+    else assert.match(wrong!.text, text);
+    assert.ok(wrong?.needsYou ?? true);
+  });
+}
+
+test("a session that hive trips over waits for the human, and leaves the watch and the card's lock be", async (t) => {
+  const { folder, gh, watch } = watched(t, [opened], [`{"type":"assistant","message":{"content":[null]}}\n{"type":"result","session_id":"main","structured_output":{"status":"done"}}`]);
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  await pass(watch);
+  await idle(watch);
+  const [status] = await pass(watch);
+  assert.match(status!.text, /^pr stopped: hive itself went wrong: ./);
+  assert.ok(status!.needsYou && status!.resume);
+  assert.notEqual(lockRun(folder), null);
+});
+
+test("a card whose repo was moved goes on from where it is now", async (t) => {
+  const { folder, gh, calls, watch } = watched(t, [opened]);
+  writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, folder: `${folder}-before` }));
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
 });
 
 test("a card that another hive has is left alone", async (t) => {

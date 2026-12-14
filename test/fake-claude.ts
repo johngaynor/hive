@@ -105,8 +105,9 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
 
 /**
  * Puts a gh first on the PATH that knows the pull requests that `set` was last
- * given, by branch, as `gh pr view --json` prints them. A string in place of
- * one is an error for gh to fail with.
+ * given, by branch, as `gh pr view --json` prints them, each with its `checks`
+ * as `gh pr checks --json` does. A string in place of one is an error for gh
+ * to fail with.
  */
 export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
@@ -116,13 +117,21 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
   writeFileSync(
     path.join(folder, "gh"),
     `#!${process.execPath}
-const [pr, view, branch] = process.argv.slice(2);
-if (pr !== "pr" || view !== "view") throw new Error("this gh can only view a pull request");
-const pull = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"))[branch] ?? \`no pull requests found for branch "\${branch}"\`;
-if (typeof pull === "string") {
-  console.error(pull);
+const [pr, command, which] = process.argv.slice(2);
+const pulls = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"));
+const answers = {
+  view: () => pulls[which] ?? \`no pull requests found for branch "\${which}"\`,
+  checks: () => {
+    const { checks } = Object.values(pulls).find(({ url }) => url === which);
+    return checks.length > 0 ? checks : "no checks reported on the 'card/a' branch";
+  },
+};
+if (pr !== "pr" || !Object.hasOwn(answers, command)) throw new Error("this gh can only view a pull request and its checks");
+const answer = answers[command]();
+if (typeof answer === "string") {
+  console.error(answer);
   process.exitCode = 1;
-} else console.log(JSON.stringify(pull));
+} else console.log(JSON.stringify(answer));
 `,
   );
   chmodSync(path.join(folder, "gh"), 0o755);
@@ -135,10 +144,9 @@ if (typeof pull === "string") {
   return { set };
 }
 
-/** An open pull request that is ready to merge, opened just now, as `gh pr view --json` prints it, changed by `change`. */
+/** An open pull request that is ready to merge, opened just now, as gh prints it, changed by `change`. */
 export function ghPull(change: object = {}): object {
-  const check = { name: "tests", workflowName: "Tests", startedAt: "2026-12-13T10:00:00Z", status: "COMPLETED", conclusion: "SUCCESS" };
-  return { url: "https://gh.test/1", createdAt: new Date().toISOString(), state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", statusCheckRollup: [check], ...change };
+  return { url: "https://gh.test/1", createdAt: new Date().toISOString(), state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", checks: [{ name: "tests", state: "SUCCESS" }], ...change };
 }
 
 /**

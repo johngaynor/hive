@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { git, lockRun, lockTests, saveRun } from "../src/store.ts";
+import { lockRun, lockTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { clonedRepo, newRun } from "./fake-claude.ts";
 
@@ -34,7 +34,7 @@ const STANDS: [handoffs: Handoff[], state: string, text: string][] = [
   [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "needs you", "stopped before plan was done"],
   [[handoff("build", "review")], "needs you", "stopped before review was done"],
   [[handoff("build", null)], "needs you", "build failed: What build said."],
-  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "needs you", `stopped, since build has run ${MOST_TIMES} times with no answer from you in between`],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "needs you", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`],
   [[handoff("gone", "plan")], "needs you", "Default has no step gone any more, so this run can't go on. Start it again."],
   [[handoff("plan", END, { slices: [SLICE] })], "needs you", "its breakdown into sub-issues isn't finished"],
   [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "needs you", "broken down, but its worktree is still there"],
@@ -111,9 +111,14 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(read(nowhere), { repo: null, cards: [] });
 });
 
-test("a line of the log that is still being written does not get in the panel's way", (t) => {
-  const { checkout } = clonedRepo(t);
-  cardAt(checkout, "A card", []);
-  writeFileSync(path.join(checkout, git(checkout, "rev-parse", "--git-common-dir"), "hive-log.jsonl"), '{"time":"2026-');
-  assert.deepEqual(only(checkout), [["needs you", "stopped before plan was done"]]);
-});
+for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {
+  test(`a line of the log that ${what} does not get in the panel's way`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", []);
+    const log = path.join(checkout, ".git/hive-log.jsonl");
+    writeFileSync(log, line.endsWith("\n") ? line : "");
+    await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage."))));
+    if (!line.endsWith("\n")) appendFileSync(log, line);
+    assert.deepEqual(only(checkout), [["needs you", "plan stopped: Out of usage."]], "the other lines still count");
+  });
+}

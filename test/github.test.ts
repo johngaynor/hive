@@ -6,27 +6,21 @@ import { fakeGh, ghPull } from "./fake-claude.ts";
 
 const card = { folder: tmpdir(), branch: "card/a" };
 
-const run = (name: string, conclusion: string, startedAt = "2026-12-13T10:00:00Z") => ({
-  name,
-  workflowName: "CI",
-  startedAt,
-  status: conclusion === "" ? "IN_PROGRESS" : "COMPLETED",
-  conclusion,
-});
+const check = (name: string, state: string) => ({ name, state });
 
 /** Each row is what GitHub lists of a pull request's checks, and what that comes to. */
-const CHECKS: [what: string, checks: object[], checks: string, failed: string[]][] = [
+const CHECKS: [what: string, listed: object[], checks: string, failed: string[]][] = [
   ["no check", [], "none", []],
-  ["checks that passed or weren't needed", [run("a", "SUCCESS"), run("b", "SKIPPED"), { context: "ci/old", state: "SUCCESS" }], "passed", []],
-  ["a failure while another check runs", [run("a", "FAILURE"), run("b", "")], "running", []],
-  ["a commit status that waits", [run("a", "SUCCESS"), { context: "ci/old", state: "PENDING" }], "running", []],
-  ["failures of both kinds", [run("a", "TIMED_OUT"), run("b", "SUCCESS"), { context: "ci/old", state: "ERROR" }], "failed", ["a", "ci/old"]],
-  ["a failure that was run again and passed", [run("a", "SUCCESS", "2026-12-13T11:00:00Z"), run("a", "CANCELLED")], "passed", []],
+  ["checks that passed or weren't needed", [check("a", "SUCCESS"), check("b", "SKIPPED"), check("ci/old", "NEUTRAL")], "passed", []],
+  ["a failure while another check runs", [check("a", "FAILURE"), check("b", "IN_PROGRESS")], "running", []],
+  ["a commit status that waits", [check("a", "SUCCESS"), check("ci/old", "PENDING")], "running", []],
+  ["failures of each kind", [check("a", "TIMED_OUT"), check("b", "SUCCESS"), check("c", "CANCELLED"), check("ci/old", "ERROR")], "failed", ["a", "c", "ci/old"]],
+  ["a job that passed for the push and failed for the pull request", [check("a", "SUCCESS"), check("a", "FAILURE")], "failed", ["a"]],
 ];
 
-for (const [what, statusCheckRollup, checks, failed] of CHECKS) {
+for (const [what, listed, checks, failed] of CHECKS) {
   test(`${what}: the checks are ${checks}`, async (t) => {
-    fakeGh(t).set({ "card/a": ghPull({ statusCheckRollup }) });
+    fakeGh(t).set({ "card/a": ghPull({ checks: listed }) });
     const pull = await readPull(card);
     assert.deepEqual({ checks: pull!.checks, failed: pull!.failed }, { checks, failed });
   });
