@@ -85,8 +85,25 @@ function whatIsWrong(slices: Slice[]): string | null {
   return null;
 }
 
-const MAIN_AGENT = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git, gh and `hive test`, which runs all of the repo's tests and has no time limit. Other commands that change anything are refused.";
-const OTHER_AGENTS = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read files and run commands that only read, such as git log. Anything that changes something is refused. You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too.";
+const NO_ONE = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends.";
+
+/** What is refused to every agent, with what to do instead, and what a refusal means. */
+const REFUSED = `- A command with a substitution, \`$(…)\` or backticks: run the commands one by one.
+- A read outside this folder: go by what the repo has.
+
+A refusal is no reason to stop, unless the step's own rules say to ask the human about it: go on another way, and don't try the same again.`;
+
+// What these say an agent may do is what claude.ts allows it. A test compares the two.
+const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run \`hive test\`, \`git\` and \`gh\`, and commands that only read. \`hive test\` runs all of the repo's tests and has no time limit. Any other command that changes something is refused, unless you are told that this repo allows it. These are always refused:
+
+- A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Edit and Write tools.
+- A file written outside this folder, \`/tmp\` included: write it in this folder, or pass the text on stdin, as with \`gh pr create --body-file - <<'EOF'\`.
+${REFUSED}`;
+const OTHER_AGENTS = `${NO_ONE} You may read files in this folder, and change none. You may run commands that only read, such as git log. Any command that changes something is refused, unless you are told that this repo allows it. You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too. These are always refused:
+
+- A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Read tool, and commands that only read.
+- A file written anywhere, \`/tmp\` included: put what you have to say in your hand-off.
+${REFUSED}`;
 
 /** What an agent is told of the commands that its repo allows, and of how a human can allow another. */
 function moreCommands(commands: string[]): string {
