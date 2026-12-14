@@ -123,6 +123,28 @@ export function countTests(checkout: string): { ended: number; failed: number; l
   return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
 }
 
+/** What the watch saw when it last looked at a card, for the Herdr panel, which asks GitHub nothing itself. */
+export interface Seen {
+  /** How the card's pull request stood, or null when GitHub couldn't be asked. */
+  pull: "none" | "open" | "closed" | "merged" | null;
+  /** What the watch said of the card, and whether it waits for the human. */
+  text: string;
+  needsYou: boolean;
+  /** How many hand-offs its run had then. With another number now, the card has run since. */
+  handoffs: number;
+}
+
+export function saveSeen(checkout: string, seen: Seen): void {
+  save(fileOf(checkout, SEEN), JSON.stringify(seen));
+}
+
+/** What the watch last saw of the card in `checkout`, and when, or null when none has looked at it. */
+export function readSeen(checkout: string): (Seen & { at: Date }) | null {
+  const file = fileOf(checkout, SEEN);
+  const [at, seen] = [statSync(file, { throwIfNoEntry: false })?.mtime, read(file)];
+  return at === undefined || seen === null ? null : { ...(JSON.parse(seen) as Seen), at };
+}
+
 /** Keeps the watch over the repo that `checkout` is of to this process, as lockRun does a run. */
 export function lockWatch(checkout: string): (() => void) | null {
   return lock(watchLock(checkout));
@@ -145,6 +167,7 @@ const AGENT_LOCK = "hive-agent.lock";
 const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
+const SEEN = "hive-pull.json";
 
 /** Makes `file` name this process, until the function it gives back is called. Gives null when it names another that is still going. */
 export function lock(file: string): (() => void) | null {

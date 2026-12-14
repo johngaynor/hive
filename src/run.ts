@@ -7,7 +7,7 @@ import { END } from "./factory.ts";
 import type { Factory, Gate, Step } from "./factory.ts";
 import { logStep } from "./log.ts";
 import { runStep } from "./step.ts";
-import type { Handoff } from "./step.ts";
+import type { Handoff, Note } from "./step.ts";
 import { saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 
@@ -64,6 +64,11 @@ export function approves(answer: string): boolean {
 export function ranTooOften({ handoffs }: Run, step: string): boolean {
   const since = handoffs.slice(handoffs.findLastIndex(({ answers, resumed, note }) => answers.length > 0 || resumed || note !== undefined) + 1);
   return since.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
+}
+
+/** What the watch last sent the card back for, if it ever did. */
+export function sentFor({ handoffs }: Run): Note | undefined {
+  return handoffs.findLast(({ note }) => note !== undefined)?.note;
 }
 
 /** Runs the card on until it stops, and tells `on` of each step as it starts, what its agent does, and its hand-off. */

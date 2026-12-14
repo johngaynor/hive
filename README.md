@@ -132,14 +132,17 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 - **Stuck:** it failed, or stopped before its step was done. The line under its title says why.
 - **Approve?** and **Asking:** it waits for what you say.
+- **See PR:** it has been through all its steps, and its pull request needs you, such as to merge it, or since it was closed without merging.
+- **No PR:** it has been through all its steps, but there is no pull request.
 - **Working:** a hive is running it.
-- **Finished:** it has been through all its steps.
+- **On PR:** it has been through all its steps, and waits on its pull request, such as for its checks.
+- **Finished:** its pull request has merged. It is listed until its worktree and branch are gone.
 
 Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words that a card shows. Escape clears it.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive answer` and `hive resume` work.
 
-The list only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
+The list only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with no prompt from hive. It is no card, and hive doesn't watch it.
 
@@ -162,9 +165,9 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals** and **Hive**, switch between the two. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
 
-It never opens by itself. The × closes it, and so does going to another tab or space. Your terminals go on under it, but get nothing that you type until then.
+It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
 Further down, **Watch** says whether `hive watch` is running for that repo:
 
