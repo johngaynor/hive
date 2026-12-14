@@ -1,6 +1,6 @@
 // The Chat section: Claude Code chats of the space you are in, below its
 // terminals. Each is plain Claude Code in the space's folder, in auto mode,
-// with no prompt from hive.
+// with a short prompt from hive, chat.md, added to its own.
 //
 // The layout has this twice. The head is the row of chats, with + for another.
 // Below it, a stack shows one of two things: Herdr's agent block with the
@@ -11,8 +11,8 @@
 // you have there. So the label is also all that says which chats there are.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
-import { CLAUDE, LABEL, besideOf, chatsOf, nameOf } from "./chats.js";
+import { appHome, focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
+import { LABEL, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
 
 const PICKED = "hive-chats"; // The address of the chat that each folder shows.
 const LOOK_MS = 1000;
@@ -59,7 +59,8 @@ class Starter {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${folder}`, "--", ...CLAUDE]);
+        const claude = claudeWith(`${appHome()}/mods/hive/chat.md`);
+        const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${folder}`, "--", ...claude]);
         if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
         pick(folder, JSON.parse(stdout));
         this.problem = null;
