@@ -15,6 +15,7 @@ import { HiveError } from "./error.ts";
 import { END, readFactory } from "./factory.ts";
 import { readPull } from "./github.ts";
 import type { Pull } from "./github.ts";
+import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
 import { isLocked, lockRun, readRun, savedAt, saveRun, readTests } from "./store.ts";
@@ -251,8 +252,10 @@ function running({ folder }: Worktree): string {
   const { next, slices } = position(readFactory(run.factory), run);
   if (slices !== undefined) return "its sub-issues are being made";
   const note = sentFor(run);
-  const { doing, since } = readTests(folder) ?? { doing: "running", since: savedAt(folder) };
-  return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}`;
+  const tests = readTests(folder);
+  const { doing, since } = tests ?? { doing: "running", since: savedAt(folder) };
+  const progress = tests === null ? null : progressOf(folder);
+  return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}`;
 }
 
 function nameOf({ folder }: Worktree): string {

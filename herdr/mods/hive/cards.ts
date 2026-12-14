@@ -9,6 +9,7 @@ import path from "node:path";
 import { END, readFactory } from "../../../src/factory.ts";
 import { readLog } from "../../../src/log.ts";
 import type { Entry } from "../../../src/log.ts";
+import { progressOf } from "../../../src/progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften } from "../../../src/run.ts";
 import { checkoutOf, git, isLocked, readRun, readTests, savedAt, watchOf } from "../../../src/store.ts";
 import type { Run } from "../../../src/store.ts";
@@ -64,7 +65,9 @@ function look(folder: string, log: Entry[]): Card | null {
       const tests = readTests(folder);
       const { next, slices } = position(readFactory(run.factory), run);
       if (slices !== undefined) return card("running", "its sub-issues are being made", since);
-      return card("running", tests === null ? next : `${next}, ${tests.doing}`, since);
+      if (tests === null) return card("running", next, since);
+      const progress = progressOf(folder);
+      return card("running", `${next}, ${tests.doing}${progress === null ? "" : `: ${progress}`}`, since);
     }
     const why = whyStopped(run, entry);
     return card(why === null ? "finished" : "needs you", why ?? `ended after ${run.handoffs.at(-1)!.step}`, since);

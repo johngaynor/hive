@@ -7,6 +7,7 @@ import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
+import type { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { HiveError } from "./error.ts";
@@ -15,7 +16,7 @@ import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { position } from "./run.ts";
-import { isLocked, lockTests, noteTests, readRun } from "./store.ts";
+import { isLocked, lockTests, noteTests, readRun, reportTests, testsReport } from "./store.ts";
 import { saidBy } from "./worktree.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -37,6 +38,10 @@ const ASK_AGAIN = 10_000;
 
 /** How long a machine has to say whether it can take a run, in milliseconds. It is never a limit on a run. */
 const CHECK_LIMIT = 30_000;
+
+/** A count of the tests that have passed and failed, which take-tests.sh puts in their output, and one that has come only in part. */
+const COUNT = /\x1e(\d+) (\d+)\x1e/g;
+const COUNT_IN_PART = /\x1e[\d ]*$/;
 
 /**
  * Runs all the tests of `checkout`, with their output as it comes, and gives
@@ -88,10 +93,10 @@ async function ask(machine: string, signal?: AbortSignal): Promise<Machine> {
   }
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. */
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are in the file that HIVE_TESTS_REPORT names. */
 async function testHere(folder: string): Promise<Tested> {
   noteTests(folder, "running the tests");
-  const tests = spawn("just", ["test"], { cwd: folder, stdio: "inherit" });
+  const tests = spawn("just", ["test"], { cwd: folder, stdio: "inherit", env: { ...process.env, HIVE_TESTS_REPORT: testsReport(folder) } });
   try {
     return await end(tests, (signal) => tests.kill(signal));
   } catch (error) {
@@ -181,13 +186,35 @@ async function testOn(machine: string, folder: string): Promise<Tested | null> {
     return null;
   }
   // Detached, so that Ctrl-C doesn't reach ssh, which would end before the tests there have stopped.
-  const ssh = spawn("ssh", takeTests(machine), { stdio: ["pipe", "inherit", "inherit"], detached: true });
+  const ssh = spawn("ssh", takeTests(machine), { stdio: ["pipe", "pipe", "inherit"], detached: true });
   ssh.stdin.on("error", () => {}); // ssh may end without reading it all. How it ended says why.
+  show(ssh.stdout, folder);
   ssh.stdin.write(`${files.length}\n`);
   ssh.stdin.write(files);
   // The tests there stop when this ends, which it also does if hive is killed. A second stop doesn't wait for them.
   const tested = await end(ssh, () => (ssh.stdin.destroyed ? ssh.kill() : ssh.stdin.destroy()));
   return tested.stopped || (ssh.exitCode !== null && ssh.exitCode !== NOT_RUN) ? { ...tested, on: machine } : null;
+}
+
+/** Shows what the tests of `folder` print on another machine, as it comes, and takes out the counts, which go in their report here. */
+function show(output: Readable, folder: string): void {
+  let part = "";
+  output.on("data", (chunk: Buffer) => {
+    const text = (part + chunk.toString("latin1")).replaceAll(COUNT, (_, passed, failed) => { // latin1 keeps each byte as it is.
+      try {
+        reportTests(folder, { passed: Number(passed), failed: Number(failed) });
+      } catch {
+        // Such as a disk that is full. The tests count for more than how far they are.
+      }
+      return "";
+    });
+    part = COUNT_IN_PART.exec(text)?.[0] ?? "";
+    if (process.stdout.write(text.slice(0, text.length - part.length), "latin1")) return;
+    output.pause(); // Whoever reads this is slower than the tests.
+    process.stdout.once("drain", () => output.resume());
+  });
+  output.on("end", () => process.stdout.write(part, "latin1")); // It was the tests' own after all.
+  output.resume();
 }
 
 /** What to give ssh to run take-tests.sh on `machine`. */

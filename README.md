@@ -162,6 +162,21 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it.
 
+### How far the tests are
+
+A repo's tests can report each one as it ends, and then the watch and the Herdr panel count them, wherever they run:
+
+```
+build is running the tests, since 14:05: 143 of about 185, 1 failed, none since 14:12
+```
+
+- **The total is "about" that many,** since it is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`.
+- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs.
+
+To report them, `just test` adds a line to the file that `HIVE_TESTS_REPORT` names as each test ends, which starts with `passed` or `failed`. hive reads nothing else in the line. Several test runners can add to the same file, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
+
+Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which the `test` script in [`package.json`](package.json) gives to Node's.
+
 ### Running the tests on other machines
 
 Your own machine runs the tests. Set `HIVE_TESTS_ON` to other machines that can, with a space between them, and they take the runs that yours has no room for, whether an agent or you started them:
@@ -205,7 +220,7 @@ Each line has the time, the card, when its run began, the step and what happened
 | `failed` | It said it couldn't be done |
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said |
 
-Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too.
+Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were.
 
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
@@ -222,7 +237,7 @@ jq -rs 'map(select(.seconds)) | group_by(.step)[] | "\(.[0].step): \(length) run
 - **An `origin` on GitHub**, with `gh` signed in, for the pull request.
 - **A check on its pull requests that runs `just test`,** so that a failing test never reaches the default branch. hive's own is [`.github/workflows/tests.yml`](.github/workflows/tests.yml).
 
-That is all hive asks. How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
+That is all hive asks. The tests can also [report how far they are](#how-far-the-tests-are). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
 
 Allowing only squash merges is recommended, but not needed, since hive works with any merge method.
 An agent commits as it goes and may merge the default branch into the card's, and a squash leaves one commit for each card on the default branch.
