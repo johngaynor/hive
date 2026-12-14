@@ -132,7 +132,28 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it.
-How the tests are run is all in [`src/tests.ts`](src/tests.ts), so that a run can go to another machine one day with no change to a factory or a repo.
+
+### Running the tests on another machine
+
+Set `HIVE_TESTS_ON` to a machine that you can reach with `ssh`, and every `hive test` sends its run there, whether an agent or you started it:
+
+```sh
+export HIVE_TESTS_ON=mini
+```
+
+Its value is whatever you give `ssh`, such as a name from `~/.ssh/config` or `you@mini.local`. Set it in the terminal that `hive run` or `hive watch` runs in.
+
+hive sends the checkout as it stands, with what isn't committed and without what git ignores. The output comes back as it is printed, and `hive test` ends as the tests did.
+
+- **The machine needs** `git`, `tar`, `bash` and `just`, and whatever else the repo's `just test` doesn't install by itself. Nothing of hive goes on it. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
+- **`ssh` has to get in without asking for anything,** so use a key, and connect once by hand first so that it knows the machine.
+- **It runs one at a time,** in the order the runs came, and the others wait, with no time limit on either.
+- **When it can't run them, they run here,** such as when the machine is off or the connection is lost partway. hive says why, and the tests start from the beginning.
+- **Stopping `hive test` stops them there too.**
+- **The log says where they ran,** with `on` in the line for how they ended. A line without it is for tests that ran here.
+
+The tests get a fresh git repo with one commit, in a folder in `~/hive-tests` that goes when they end. They get none of this machine's environment variables, nor files that git ignores, such as a `.env`.
+A test can do anything on that machine that your account there can.
 
 ### The log
 

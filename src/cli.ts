@@ -28,7 +28,8 @@ const USAGE = `Usage:
                               The card is its text, or a link to the issue that holds it
   hive answer <text>          In a card's worktree, answer what its run asks you
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
-  hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do
+  hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
+                              They run on the machine that HIVE_TESTS_ON names, over SSH, if it is set
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
 
 const [command, ...args] = process.argv.slice(2);

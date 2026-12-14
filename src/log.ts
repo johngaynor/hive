@@ -32,6 +32,8 @@ export interface Entry {
   session?: string | undefined;
   /** Why it crashed. */
   why?: string;
+  /** The other machine that the tests ran on. With none, they ran here. */
+  on?: string | undefined;
 }
 
 /** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
@@ -56,13 +58,15 @@ export interface Tested {
   code: number;
   /** Whether it was stopped before it ended, so that it says nothing about the tests. */
   stopped: boolean;
+  /** The machine they ran on, when it wasn't this one. */
+  on?: string;
 }
 
 /** Does `work`, which runs the tests for `step` of `run`, and logs when it starts and how it ends. */
 export async function logTests(run: Run, step: string, work: () => Promise<Tested>): Promise<Tested> {
   const { write, seconds } = begin(run, `${step}/tests`);
   const tested = await work();
-  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds() });
+  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on });
   return tested;
 }
 
