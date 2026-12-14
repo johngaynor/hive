@@ -56,11 +56,23 @@ const MINUTE = 60_000;
 /** How long after a step GitHub may take to start the checks on what it pushed. Until then, having none means nothing. */
 const CHECKS_START = 3 * MINUTE;
 
-/** Makes a pass each minute, and at once when a card it sent back stops, and shows how the cards stand. It goes on until the process ends. */
-export async function keepWatch(watch: Watch, show: (cards: Status[]) => void): Promise<never> {
-  for (;;) {
-    show(await pass(watch));
-    await Promise.race([setTimeout(MINUTE), ...watch.working.values()]);
+/**
+ * Makes a pass each minute, and at once when a card it sent back stops, and
+ * shows how the cards stand. It goes on until `stop`. However it ends, it
+ * waits for its sessions first, so that the next watch runs none beside them.
+ */
+export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<void> {
+  try {
+    while (!stop.aborted) {
+      show(await pass(watch));
+      await Promise.race([setTimeout(MINUTE, undefined, { signal: stop }), ...watch.working.values()]);
+    }
+  } catch (error) {
+    // Ctrl-C reaches a git that the pass is running too, and the pass can fail by that just before the stop is heard of here.
+    await setTimeout(100);
+    if (!stop.aborted) throw error;
+  } finally {
+    await Promise.allSettled(watch.working.values());
   }
 }
 
