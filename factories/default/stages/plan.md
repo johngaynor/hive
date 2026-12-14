@@ -96,7 +96,9 @@ Go back to the Done when list and add one line under each item, saying how it wi
 
 - Prefer a test, and say what level it works at and which file it goes in.
 - Where a test can't prove the item, say what will: a screenshot, or the output of a command.
+- Where a line needs a command, check that the agents may run it. They may run those that your instructions name, and those that only read. When you can't tell and running it now does no harm, try it. If it is refused, section 9 says when to ask.
 - Every Done when item gets a line. An item with no line is an item nobody will check.
+- An item that the human agreed to leave unshown has `Shown by: nobody`, with the command that is refused and what they answered, so that no later step asks again.
 - For a fix, the first test reproduces the bug and fails before the change.
 - For a change that shouldn't alter behaviour, name the existing tests that cover it. No new ones are needed.
 - Cases that take the same path and differ only in an input, such as a step name, a command or a bad value, are one table-driven case with a row for each input, not a case for each. Where a case already takes that path, they are new rows of that case.
@@ -180,8 +182,26 @@ With no doubt to raise, don't ask: the card goes straight on to the build step, 
 - An item depends on a product decision or a fact only they have, such as a limit, a wording, or which users.
 - There are two readings that would give different Done when lists.
 - Section 7 or section 8 says to.
+- A command is refused, or would be, and a Done when item can't be shown without it.
 
 Never fill a gap with a guess you didn't ask about. A made-up criterion reads exactly like a real one, and it will be built.
+
+### When a command is refused
+
+Nobody can approve a command while a step runs, so one that is refused now is refused in every later step too. Noting it for the human and going on isn't enough: they would pay for every step before they hear that an item was never shown.
+
+Ask, naming the command in full and each item that can't be shown without it, with the one of these that you recommend first:
+
+- **Allow it.** The human adds the command to the repo's list, as your instructions say, runs `git fetch`, and answers yes. Recommend this when the list can hold the command and it reaches nothing outside the card, such as a check or a build.
+- **Go on with the item unshown.** The pull request then says that nobody has shown it, and what to run. Recommend this otherwise.
+
+Once they say that they allowed it, try the command, and ask again only if it is still refused. If they say to go on, take that into the Plan, as section 6 says.
+
+Don't ask about a refusal that you can work around:
+
+- A test, or a command that you may run, shows the same thing.
+- No Done when item needs it, such as a file you wanted to write outside the worktree, or docs outside it that you wanted to read.
+- The human has said already to go on without it.
 
 ## 10. Hand off
 

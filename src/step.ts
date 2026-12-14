@@ -3,6 +3,7 @@
 
 import type { Slice } from "./card.ts";
 import { runSession } from "./claude.ts";
+import { COMMANDS_FILE, readCommands } from "./commands.ts";
 import { END } from "./factory.ts";
 import type { Factory, Step } from "./factory.ts";
 import type { Run } from "./store.ts";
@@ -48,14 +49,16 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const isMain = step.agent === factory.mainAgent;
   // Once another step has begun on the card, there is work that breaking it down would leave behind.
   const canSlice = issue !== undefined && handoffs.every((handoff) => handoff.step === step.name);
+  const commands = readCommands(folder);
   const { id, cost, answer } = await runSession({
     folder,
     resume: isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
     model: agent.model,
-    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS}`,
+    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${moreCommands(commands)}`,
     message: stepMessage(step, card, handoffs, canSlice),
     answer: answerShape(step, canSlice),
     mayChange: isMain,
+    commands,
     doing,
   });
   const { status, handoff, next = step.next[0]!.step, slices = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string; slices?: Slice[] };
@@ -98,6 +101,12 @@ const OTHER_AGENTS = `${NO_ONE} You may read files in this folder, and change no
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Read tool, and commands that only read.
 - A file written anywhere, \`/tmp\` included: put what you have to say in your hand-off.
 ${REFUSED}`;
+
+/** What an agent is told of the commands that its repo allows, and of how a human can allow another. */
+function moreCommands(commands: string[]): string {
+  const own = commands.length === 0 ? "" : `This repo also lets you run these, each on its own and exactly as it is here: ${commands.map((command) => `\`${command}\``).join(", ")}. `;
+  return `${own}Only a human can allow ${own === "" ? "more" : "others"}: the list \`commands\` in \`${COMMANDS_FILE}\`, at the repo's root on origin's default branch, holds exact commands, with no wildcard or anything else that means something to the shell. A change to it in this folder allows nothing. One that they merge counts from the next time a step starts, once \`git fetch\` has run.`;
+}
 
 /** What a step is told when it may break the card down. */
 const SLICES = `Leave this out, unless the card is to be broken down into smaller ones. The card then ends with this step: each slice is made at once, word for word, as a sub-issue of the card's issue, and is later run as a card of its own. When you have a doubt that the human should settle first, ask them, and leave this out until they have. Unless the step is done, it isn't used. Give every slice, in the order to build them. Each has:

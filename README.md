@@ -44,7 +44,13 @@ An issue that is part of another has its parent's title, link and description in
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in.
-- **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`, one that may write if cards are to be broken down. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. Set it only in the terminal you start cards from to avoid that.
+- **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`, one that may write if cards are to be broken down. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, set it only in the terminal you start cards from, or for [chats in Herdr](#your-cards-in-herdr), save it in the macOS keychain:
+
+  ```sh
+  security add-generic-password -s hive-linear -a "$USER" -w
+  ```
+
+  It asks for the key. Each new chat then has it in `LINEAR_API_KEY`, unless your shell's profile sets one, so `hive run LAB-123` works there. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key. Only chats look in the keychain: anywhere else, hive goes by `LINEAR_API_KEY` alone.
 
 An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both.
 
@@ -59,7 +65,7 @@ hive doesn't close an issue when its card merges. Unless your tracker does, clos
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
 It stops for you only when a step needs you, with a question and the answer it recommends.
-Answer from the card's worktree, and the step runs again with what you wrote:
+Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
 ```sh
 hive answer yes
@@ -138,17 +144,27 @@ herdr-app do layout.switch '{"name":"hive"}'
 - **On PR:** it has been through all its steps, and waits on its pull request, such as for its checks.
 - **Finished:** its pull request has merged. It is listed until its worktree and branch are gone.
 
-Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words that a card shows. Escape clears it.
+Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
 
-Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive answer` and `hive resume` work.
+Click a card that waits for you to go to it in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
 
-The list only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
+- **Yes** takes what the step recommends, and **Approve** has the card go on.
+- **Send** answers with what you typed, such as what to change.
+- **Open a terminal** goes to a tab in its folder, where `hive answer` works too.
+
+An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the Dashboard says why, and keeps what you typed.
+The Dashboard's tab says how many cards wait for an answer. Another space shows the questions of its own repo there, and going to another tab of the same space shows your terminals again.
+
+Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive resume` works.
+
+The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with no prompt from hive. It is no card, and hive doesn't watch it.
 
 - **Start a chat** opens the first one. `+` adds another, beside it.
 - **Each chat is called after what it is about,** once Claude Code has a name for that. An orange dot says that one needs you.
 - **× ends a chat,** and so does `/exit` in it.
+- **To start Linear cards from a chat,** save your key in the keychain first, as it says above about Linear.
 
 Each space has its own chats, and shows the one you picked there last. They go on when you close Herdr's window, but not after a restart of the computer: `/resume` in a new chat gets an old one back. Claude Code asks once whether you trust a folder that it hasn't been in before. A space on another computer has no chats.
 
@@ -165,7 +181,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals** and **Hive**, switch between the two. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard** and **Hive**, switch between the three. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
@@ -200,7 +216,7 @@ The layout has colours of its own, which are at the top of [`herdr/layouts/hive.
 
 ### The tests
 
-Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, so hive always knows when tests are running:
+Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, unless [the repo's `hive.yaml`](#more-commands-for-the-agents) names it, which it shouldn't. So hive always knows when tests are running:
 
 - **The watch says so,** such as `build is running the tests, since 14:05`, and so does the Herdr panel.
 - **The log has each run,** with how long it took and whether the tests passed.
@@ -313,7 +329,7 @@ jq -rs 'map(select(.seconds)) | group_by(.step)[] | "\(.[0].step): \(length) run
 - **An `origin` on GitHub**, with `gh` signed in, for the pull request.
 - **A check on its pull requests that runs `just test`,** so that a failing test never reaches the default branch. hive's own is [`.github/workflows/tests.yml`](.github/workflows/tests.yml).
 
-That is all hive asks. The tests can also [report how far they are](#how-far-the-tests-are). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
+That is all hive asks. The tests can also [report how far they are](#how-far-the-tests-are), and the repo can [allow its agents more commands](#more-commands-for-the-agents). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
 
 Allowing only squash merges is recommended, but not needed, since hive works with any merge method.
 An agent commits as it goes and may merge the default branch into the card's, and a squash leaves one commit for each card on the default branch.
@@ -323,11 +339,34 @@ With admin rights on the repo, run this once from a checkout of it:
 gh repo edit --enable-squash-merge --enable-merge-commit=false --enable-rebase-merge=false
 ```
 
+### More commands for the agents
+
+A repo can name more commands that its cards' agents may run, in a file called `hive.yaml` at its root. Without one, they may run what is [below](#what-an-agent-can-do) and nothing else. This is hive's own:
+
+```yaml
+commands:
+  - herdr-app check herdr/mods/hive
+```
+
+**The agents of every card run these with no one asked,** in every step, the reviewer too. So trust the text of this file as you trust a card's.
+
+- **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
+- **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
+- **`commands` is all that the file holds.** When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
+- **Only the file on origin's default branch counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it.
+- **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.
+
+When a command is refused, and a Done when item can't be shown without it, the step stops and asks you. You can do either of these:
+
+- **Allow the command.** Add it to `hive.yaml` on the default branch, run `git fetch` in any checkout of the repo, and then `hive answer yes` in the card's worktree. hive reads the file again each time a step starts.
+- **Go on without it,** with `hive answer "Go on with it unshown"`. The pull request then says that nobody has shown the item, and what to run.
+
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
 The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run `hive test` and any `git` and `gh` command.
 Any other agent gets a fresh session each time and can only read.
+Both can also run the commands that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
 Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.
 Sessions load the factory and the repo's own settings, and none of yours.
