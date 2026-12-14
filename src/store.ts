@@ -102,24 +102,25 @@ export function readTests(checkout: string): { doing: string; since: Date } | nu
   return since === undefined ? null : { doing: readFileSync(file, "utf8"), since };
 }
 
-/** The file where the tests that run in `checkout` can add a line as each one ends, which starts with `passed` or `failed`. */
+/** The file where the tests that run in `checkout` can add a line such as `total 185` before the first one ends, and one as each ends, which starts with `passed` or `failed`. */
 export function testsReport(checkout: string): string {
   return fileOf(checkout, TESTS_REPORT);
 }
 
-/** Has the report say how many tests have ended, when they can't add to it themselves. */
-export function reportTests(checkout: string, { passed, failed }: { passed: number; failed: number }): void {
-  save(testsReport(checkout), "passed\n".repeat(passed) + "failed\n".repeat(failed));
+/** Has the report say how many tests have ended, and how many there are in all when that is known, when they can't add to it themselves. */
+export function reportTests(checkout: string, { passed, failed, total = 0 }: { passed: number; failed: number; total?: number }): void {
+  save(testsReport(checkout), (total > 0 ? `total ${total}\n` : "") + "passed\n".repeat(passed) + "failed\n".repeat(failed));
 }
 
-/** How many tests have ended in `checkout` by their report, how many of those failed, and when the last one ended. */
-export function countTests(checkout: string): { ended: number; failed: number; last: Date } {
+/** How many tests have ended in `checkout` by their report, how many of those failed, when the last one ended, and how many there are in all, or null when it doesn't say. */
+export function countTests(checkout: string): { ended: number; failed: number; last: Date; total: number | null } {
   const file = testsReport(checkout);
   const report = read(file);
-  if (report === null) return { ended: 0, failed: 0, last: new Date() };
+  if (report === null) return { ended: 0, failed: 0, last: new Date(), total: null };
   const lines = report.split("\n");
   const failed = lines.filter((line) => line.startsWith("failed")).length;
-  return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime };
+  const total = lines.reduce((sum, line) => sum + Number(/^total (\d+)$/.exec(line)?.[1] ?? 0), 0); // Each test runner may add its own.
+  return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
 }
 
 /** Keeps the watch over the repo that `checkout` is of to this process, as lockRun does a run. */

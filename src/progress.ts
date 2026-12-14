@@ -7,18 +7,23 @@ import { countTests } from "./store.ts";
 /** How long no test has to have ended for it to be worth saying, in milliseconds. It may be a slow test, or one that hangs. */
 const QUIET = 60_000;
 
-/** How many of the tests that run in `checkout` have ended and failed, when the last one ended, and about how many there are, or null when no run has passed yet or there are more than it had. */
-export function countOf(checkout: string): { ended: number; failed: number; last: Date; all: number | null } {
-  const count = countTests(checkout);
-  const all = testsBefore(checkout);
-  return { ...count, all: all === undefined || all < count.ended ? null : all };
+/**
+ * How many of the tests that run in `checkout` have ended and failed, when the
+ * last one ended, and how many there are. When they don't report that, it is
+ * about as many as the last run that passed had. It is null when there was no
+ * such run, or when more have ended than that.
+ */
+export function countOf(checkout: string): { ended: number; failed: number; last: Date; all: number | null; about: boolean } {
+  const { total, ...count } = countTests(checkout);
+  const all = total ?? testsBefore(checkout);
+  return { ...count, all: all === undefined || all < count.ended ? null : all, about: total === null };
 }
 
-/** Such as `143 of about 185, 1 failed, none since 14:12`, or null when none has ended yet, or the tests don't report it. */
+/** Such as `143 of 185, 1 failed, none since 14:12`, or null when none has ended yet, or the tests don't report it. */
 export function progressOf(checkout: string): string | null {
-  const { ended, failed, last, all } = countOf(checkout);
+  const { ended, failed, last, all, about } = countOf(checkout);
   if (ended === 0) return null;
-  const parts = [all === null ? `${ended} so far` : `${ended} of about ${all}`];
+  const parts = [all === null ? `${ended} so far` : `${ended} of ${about ? "about " : ""}${all}`];
   if (failed > 0) parts.push(`${failed} failed`);
   if (Date.now() - last.getTime() >= QUIET) parts.push(`none since ${last.toTimeString().slice(0, 5)}`);
   return parts.join(", ");

@@ -423,15 +423,15 @@ test("the watch says where the tests run, or that they wait", async (t) => {
   assert.match(await stands(), /^plan is running, since \d\d:\d\d$/);
 });
 
-/** Each row is where the tests run, and what puts them there. It gives back the PATH's folder or the machine's home, where `just` waits for a file "go". */
+/** Each row is where the tests run, and what puts them there. It gives back the PATH's folder or the machine's home, where `just` reads a file "totals" and waits for a file "go". */
 const WHERE: [where: string, set: (t: TestContext, just: string) => string][] = [
   ["here", (t, just) => commands(t, { just: `HOME=$(dirname "$0"); ${just}` })],
   ["on another machine", otherMachine],
 ];
 
 for (const [where, set] of WHERE) {
-  test(`the watch says how many tests have ended ${where}, of how many the last run that passed had`, async (t) => {
-    const home = set(t, 'printf "passed one\\nfailed two\\npassed three\\n" >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; echo passed >> "$HIVE_TESTS_REPORT"; exit "$(cat "$HOME/go")"');
+  test(`the watch says how many tests have ended ${where}, of how many they report, or else the last run that passed had`, async (t) => {
+    const home = set(t, 'cat "$HOME/totals" >> "$HIVE_TESTS_REPORT"; printf "passed one\\nfailed two\\npassed three\\n" >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; echo passed >> "$HIVE_TESTS_REPORT"; exit "$(cat "$HOME/go")"');
     fakeGh(t);
     const { checkout } = repoWithFile(t);
     const card = makeWorktree(checkout, "A card");
@@ -442,12 +442,14 @@ for (const [where, set] of WHERE) {
     const stands = async () => (await pass(watch))[0]!.text.replace(/ on mini|, since \d\d:\d\d/g, "");
 
     // The run that failed doesn't count, since it may have ended early.
-    for (const [code, says] of [["0", "3 so far, 1 failed"], ["1", "3 of about 4, 1 failed"], ["0", "3 of about 4, 1 failed"]] as const) {
+    const runs = [["0", "", "3 so far, 1 failed"], ["1", "", "3 of about 4, 1 failed"], ["0", "", "3 of about 4, 1 failed"], ["0", "total 5\ntotal 2\n", "3 of 7, 1 failed"], ["0", "total 2\n", "3 so far, 1 failed"]] as const;
+    for (const [code, totals, says] of runs) {
       rmSync(path.join(home, "go"), { force: true });
+      writeFileSync(path.join(home, "totals"), totals);
       const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
       t.after(() => tests.kill());
       const ended = once(tests, "close");
-      await until("three have ended", () => existsSync(report) && readFileSync(report, "utf8").split("\n").length === 4);
+      await until("three have ended", () => existsSync(report) && readFileSync(report, "utf8").match(/^(passed|failed)/gm)?.length === 3);
       assert.equal(await stands(), `plan is running the tests: ${says}`);
       utimesSync(report, new Date(), new Date(2026, 0, 5, 14, 2));
       assert.equal(await stands(), `plan is running the tests: ${says}, none since 14:02`);
@@ -455,7 +457,7 @@ for (const [where, set] of WHERE) {
       assert.equal((await ended)[0], Number(code));
     }
     assert.equal(await stands(), "plan is running");
-    assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), ["passed", "failed", "passed"].flatMap((event) => [["started", undefined], [event, 4]]));
+    assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), ["passed", "failed", "passed", "passed", "passed"].flatMap((event) => [["started", undefined], [event, 4]]));
   });
 }
 

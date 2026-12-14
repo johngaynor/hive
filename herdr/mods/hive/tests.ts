@@ -26,7 +26,7 @@ export interface Row {
   more: string | null;
   /** Since when, in milliseconds since 1970, or null when no one knows. */
   since: number | null;
-  /** How many of its tests have ended and failed, and about how many there are, or null when that isn't known. */
+  /** How many of its tests have ended and failed, and how many there are, or null when that isn't known. */
   tests: { ended: number; failed: number; all: number | null } | null;
 }
 

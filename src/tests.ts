@@ -40,8 +40,8 @@ const ASK_AGAIN = 10_000;
 /** How long a machine has to say whether it can take a run, in milliseconds. It is never a limit on a run. */
 const CHECK_LIMIT = 30_000;
 
-/** What take-tests.sh puts in the output of the tests: a count of those that have passed and failed, or at the end the processor time they took, as a shell says it. The other is one that has come only in part. */
-const MARK = /\x1e(?:(\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s))\x1e/g;
+/** What take-tests.sh puts in the output of the tests: a count of those that have passed and failed, and of all there are, or at the end the processor time they took, as a shell says it. The other is one that has come only in part. */
+const MARK = /\x1e(?:(\d+) (\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s))\x1e/g;
 const MARK_IN_PART = /\x1e[\dms., ]*$/;
 
 /**
@@ -233,10 +233,10 @@ async function testOn(machine: string, folder: string): Promise<Tested | null> {
 function show(output: Readable, folder: string, took: (times: string) => void): void {
   let part = "";
   output.on("data", (chunk: Buffer) => {
-    const text = (part + chunk.toString("latin1")).replaceAll(MARK, (_, passed, failed, times) => { // latin1 keeps each byte as it is.
+    const text = (part + chunk.toString("latin1")).replaceAll(MARK, (_, passed, failed, total, times) => { // latin1 keeps each byte as it is.
       try {
         if (times !== undefined) took(times);
-        else reportTests(folder, { passed: Number(passed), failed: Number(failed) });
+        else reportTests(folder, { passed: Number(passed), failed: Number(failed), total: Number(total) });
       } catch {
         // Such as a disk that is full. The tests count for more than how far they are.
       }

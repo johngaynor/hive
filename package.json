@@ -12,7 +12,7 @@
   },
   "scripts": {
     "typecheck": "tsc",
-    "test": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/report.ts --test-reporter-destination=stdout \"test/**/*.test.ts\""
+    "test": "node test/count.ts && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/report.ts --test-reporter-destination=stdout \"test/**/*.test.ts\""
   },
   "dependencies": {
     "ajv": "^8.20.0",
