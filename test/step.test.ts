@@ -16,7 +16,9 @@ test("the main agent is told the step, the card and how to end, and may change f
   const { args, message, cwd } = claude.calls()[0]!;
   assert.equal(cwd, claude.folder);
   assert.ok(args.includes("--permission-mode=acceptEdits"));
-  assert.ok(args.includes("--allowedTools=Bash(just test),Bash(git:*),Bash(gh:*)"));
+  assert.ok(args.includes("--allowedTools=Bash(hive test),Bash(git:*),Bash(gh:*)"));
+  const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
+  assert.equal(settings.hooks.PreToolUse[0].hooks[0].if, "Bash(hive test)", "only the tests have no time limit");
   assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes(factory.agents.foreman!.prompt)));
   for (const text of [factory.steps.plan!.prompt, "Add a --json flag", "needs-human when you can't go on without an answer"]) {
     assert.ok(message.includes(text), `the message says: ${text.slice(0, 60)}`);
@@ -30,7 +32,7 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(message.includes("- build: Something must be fixed."));
   assert.ok(args.includes("--permission-mode=manual"));
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
-  assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
+  assert.ok(!args.some((arg) => arg.startsWith("--allowedTools") || arg.startsWith("--settings")));
 });
 
 test("a step with one way on takes it without asking, and a step that isn't done goes nowhere", async (t) => {

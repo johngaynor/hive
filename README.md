@@ -109,9 +109,20 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
+### The tests
+
+Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, so hive always knows when tests are running:
+
+- **The watch says so,** such as `build is running the tests, since 14:05`.
+- **The log has each run,** with how long it took and whether the tests passed.
+- **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
+
+You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it.
+How the tests are run is all in [`src/tests.ts`](src/tests.ts), so that a run can go to another machine one day with no change to a factory or a repo.
+
 ### The log
 
-hive adds a line to a log each time a step starts or ends. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
+hive adds a line to a log each time a step starts or ends, and each time a step's tests do. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
 Each line has the time, the card, when its run began, the step and what happened:
 
 | Event | Meaning |
@@ -121,6 +132,8 @@ Each line has the time, the card, when its run began, the step and what happened
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said |
+
+Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too.
 
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
@@ -150,7 +163,7 @@ gh repo edit --enable-squash-merge --enable-merge-commit=false --enable-rebase-m
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent keeps one session for the whole card, can change files in the card's worktree, and can run `just test` and any `git` and `gh` command.
+The main agent keeps one session for the whole card, can change files in the card's worktree, and can run `hive test` and any `git` and `gh` command.
 Any other agent gets a fresh session each time and can only read.
 Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.

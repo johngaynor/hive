@@ -77,7 +77,7 @@ function whatIsWrong(slices: Slice[]): string | null {
   return null;
 }
 
-const MAIN_AGENT = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git, gh and `just test`. Other commands that change anything are refused.";
+const MAIN_AGENT = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git, gh and `hive test`, which runs all of the repo's tests and has no time limit. Other commands that change anything are refused.";
 const OTHER_AGENTS = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read files and run commands that only read, such as git log. Anything that changes something is refused. You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too.";
 
 /** What a step is told when it may break the card down. */

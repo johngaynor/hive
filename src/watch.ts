@@ -17,7 +17,7 @@ import { readPull } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
-import { isLocked, lockRun, readRun, savedAt, saveRun } from "./store.ts";
+import { isLocked, lockRun, readRun, savedAt, saveRun, testsSince } from "./store.ts";
 import type { Run } from "./store.ts";
 import { pullDefaultBranch, removeWorktree, worktreesOf } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
@@ -244,7 +244,9 @@ function running({ folder }: Worktree): string {
   const { next, slices } = position(readFactory(run.factory), run);
   if (slices !== undefined) return "its sub-issues are being made";
   const note = sentFor(run);
-  return `${next} is running, since ${savedAt(folder).toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}`;
+  const tests = testsSince(folder);
+  const since = (tests ?? savedAt(folder)).toTimeString().slice(0, 5);
+  return `${next} is running${tests === null ? "" : " the tests"}, since ${since}${note === undefined ? "" : `, as its pull request ${note.problem}`}`;
 }
 
 function nameOf({ folder }: Worktree): string {
