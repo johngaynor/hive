@@ -243,9 +243,9 @@ export function ghPull(change: object = {}): object {
 /**
  * A checkout on main, cloned from an origin that is a folder too.
  * `commitToOrigin` puts a commit on origin's main that the checkout hasn't
- * seen, with a new file in it when it is given a name, and gives back its hash.
+ * seen, with a file in it when it is given a name, and gives back its hash.
  */
-export function clonedRepo(t: TestContext): { origin: string; checkout: string; commitToOrigin: (file?: string) => string } {
+export function clonedRepo(t: TestContext): { origin: string; checkout: string; commitToOrigin: (file?: string, text?: string) => string } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(folder, { recursive: true }));
   const origin = path.join(folder, "origin.git");
@@ -260,9 +260,9 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
   commit();
   git(folder, "clone", "--quiet", "--bare", other, origin);
   git(folder, "clone", "--quiet", origin, checkout);
-  const commitToOrigin = (file?: string) => {
+  const commitToOrigin = (file?: string, text = "From origin") => {
     if (file !== undefined) {
-      writeFileSync(path.join(other, file), "From origin");
+      writeFileSync(path.join(other, file), text);
       git(other, "add", file);
     }
     const hash = commit();

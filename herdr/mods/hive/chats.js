@@ -1,10 +1,35 @@
-// Which chats a space has, and what each is called. It imports nothing of
-// Herdr's, so that the tests can run it.
+// Which chats a space has, what each is called, and the command that each runs.
+// It imports nothing of Herdr's, so that the tests can run it.
 
 /** The label on a chat's terminal. Its value is the folder of the space that the chat is in. */
 export const LABEL = "hive.chat";
 /** The title that a chat's terminal takes once Claude Code has ended in it, for the second that it is still there. */
 export const ENDED = "hive: chat ended";
+/**
+ * By way of your shell, since an app opened from the Dock has none of what the
+ * shell's own files set.
+ *
+ * Only after those files is the keychain asked for your Linear key, since they
+ * may have set one. That is in an sh, as your shell may be one with another
+ * syntax, such as fish. The key goes in the environment and nowhere else: what
+ * a command is given as arguments, any program can read.
+ *
+ * There is no shell to type `fg` in after a Ctrl-Z, so the loop brings Claude
+ * straight back. Only an interactive sh, hence -i, sees that it stopped.
+ *
+ * The terminal outlives Claude for a second, so that the block is off it before
+ * it ends: Herdr would have the block show some other agent, and as you were
+ * typing there, take you to that agent's space.
+ */
+export const CLAUDE = ["/bin/sh", "-ic", `"\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
+  if [ -z \\"\\$LINEAR_API_KEY\\" ]; then
+    key=\\$(security find-generic-password -s hive-linear -w 2> /dev/null)
+    [ -z \\"\\$key\\" ] || export LINEAR_API_KEY=\\"\\$key\\"
+  fi
+  exec claude --permission-mode=auto'"
+while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
+printf '\\033]0;%s\\007' '${ENDED}'
+sleep 1`];
 
 /** The running chats of the space in `folder`, among Herdr's terminals, the oldest first. */
 export function chatsOf(terminals, folder) {

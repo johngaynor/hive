@@ -6,8 +6,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run } from "herdr";
-import { closePixel } from "./pixel.js";
 import { seen, tabOf } from "./seen.js";
+import { show } from "./views.js";
 
 /** How long Start reads Starting… at most. The panel sees a new watch within five seconds. */
 const STARTS_MS = 10_000;
@@ -57,7 +57,7 @@ function look(t, at, start) {
     const since = `${name}, since ${new Date(at.running.since).toTimeString().slice(0, 5)}`;
     if (at.tab === null) return { color: t.ansi2, word: "Running", line: `${since}, outside Herdr` };
     return { color: t.ansi2, word: "Running", line: since, button: ["Show", "Show the tab it runs in. Ctrl-C there stops it.", () => {
-      closePixel();
+      show("work");
       run("tab.select", { id: at.tab });
     }] };
   }
@@ -77,12 +77,12 @@ function section(t, narrow, at, start) {
       .child(div().size(6).rounded_full().bg(color))
       .child(div().text_color(at?.running ? t.foreground : t.dim).child(word)))
     .child(div().id("watch-line").min_w(0).truncate().text_color(at?.problem ? t.ansi1 : t.muted).tooltip(line).child(line))
-    .when(button !== undefined, (el) => el.child(h_flex().flex_none().child(small(t, ...button))));
+    .when(button !== undefined, (el) => el.child(h_flex().flex_none().child(small(t, "watch-button", ...button))));
 }
 
 /** With nothing to do on a click, it is dimmed. */
-function small(t, label, tip, click) {
-  const button = h_flex().id("watch-button").h(18).px(8).items_center().rounded(5).border_1().border_color(t.input).bg(t.raised).child(label);
+export function small(t, id, label, tip, click) {
+  const button = h_flex().id(id).h(18).px(8).items_center().rounded(5).border_1().border_color(t.input).bg(t.raised).child(label);
   if (click === undefined) return button.text_color(t.muted).opacity(0.6);
   return button.text_color(t.foreground).cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover)).on_click(click);
 }
