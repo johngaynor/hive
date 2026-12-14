@@ -1,0 +1,234 @@
+// The Chat section: Claude Code chats of the space you are in, below its
+// terminals. Each is plain Claude Code in the space's folder, in auto mode,
+// with no prompt from hive.
+//
+// The layout has this twice. The head is the row of chats, with + for another.
+// Below it, a stack shows one of two things: Herdr's agent block with the
+// picked chat, or, with no chat to show, the page here that starts one.
+//
+// A chat is a terminal with a label of ours and none of Herdr's, so that it is
+// in no tab. Herdr would show the tab of one that is, above, in place of what
+// you have there. So the label is also all that says which chats there are.
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
+import { ENDED, LABEL, besideOf, chatsOf, nameOf } from "./chats.js";
+
+const PICKED = "hive-chats"; // The address of the chat that each folder shows.
+const LOOK_MS = 1000;
+/** How long Herdr has to show a chat, before it is asked for the same again. */
+const ASK_MS = 200;
+/** How long the block is away for the keyboard to go back. Herdr takes about 60 ms. */
+const AWAY_MS = 150;
+/** How long Herdr has to end a chat that you closed, before it is in the row again. */
+const CLOSE_MS = 3000;
+/**
+ * By way of your shell, since an app opened from the Dock has none of what the
+ * shell's own files set.
+ *
+ * There is no shell to type `fg` in after a Ctrl-Z, so the loop brings Claude
+ * straight back. Only an interactive sh, hence -i, sees that it stopped.
+ *
+ * The terminal outlives Claude for a second, so that the block is off it before
+ * it ends: Herdr would have the block show some other agent, and as you were
+ * typing there, take you to that agent's space.
+ */
+const CLAUDE = ["/bin/sh", "-ic", `"\${SHELL:-/bin/zsh}" -lic "exec claude --permission-mode=auto"
+while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
+printf '\\033]0;%s\\007' '${ENDED}'
+sleep 1`];
+const ELSEWHERE = "Chats run only on this computer, and this space is on another one.";
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
+const CHATS = [
+  { address: "t1", title: "✳ Export orders as CSV" },
+  { address: "t2", title: "⠂ Which cards need me", status: "blocked" },
+  { address: "t3", title: "Claude Code" },
+];
+
+/** The chats that you closed and Herdr has yet to end. */
+const closed = new Set();
+
+/** The chats of the space you are in, and the one that shows. */
+function here() {
+  const space = spaces().find((space) => space.active);
+  if (space === undefined || space.machine) return { folder: null, away: space !== undefined, chats: [], chat: undefined };
+  const folder = space.folder || home();
+  const chats = chatsOf(terminals(), folder).filter(({ address }) => !closed.has(address));
+  const picked = shared(PICKED)?.[folder];
+  return { folder, away: false, chats, chat: chats.find(({ address }) => address === picked) ?? chats.at(-1) };
+}
+
+function pick(folder, chat) {
+  setShared(PICKED, { ...shared(PICKED), [folder]: chat?.address });
+}
+
+/** Starts chats, for the + in the head and the button on the page. */
+class Starter {
+  busy = false;
+  problem = null;
+
+  start(folder, cx) {
+    if (this.busy) return;
+    this.busy = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${folder}`, "--", ...CLAUDE]);
+        if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
+        pick(folder, JSON.parse(stdout));
+        this.problem = null;
+      } catch (error) {
+        this.problem = `Couldn't start a chat: ${error.message}`;
+      }
+      this.busy = false;
+      cx.notify();
+    });
+  }
+}
+
+export class ChatHead {
+  starter = new Starter();
+  /** The chat that the block showed when last looked, if any, and the pane that was picked above it. */
+  shown = undefined;
+  pane = undefined;
+  /** Whether the keyboard is to go back to that pane, and whether the block is away for that. */
+  givesBack = false;
+  away = false;
+  /** What was last asked of Herdr, and when. */
+  asked = "";
+  askedAt = 0;
+
+  constructor(cx) {
+    this.cx = cx;
+    cx.timer.every(LOOK_MS, () => this.show(here().chat)); // For what Herdr didn't do when first asked.
+  }
+
+  draw(t) {
+    const at = here();
+    this.show(at.chat);
+    return head(t, at, this.starter.problem, {
+      pick: (chat) => pick(at.folder, chat),
+      close: (chat) => {
+        if (chat.address === at.chat.address) pick(at.folder, besideOf(at.chats, chat));
+        closed.add(chat.address);
+        this.cx.timer.after(CLOSE_MS, () => closed.delete(chat.address));
+        this.cx.notify();
+        run("terminal.kill", { terminal: chat.address });
+      },
+      add: (cx) => this.starter.start(at.folder, cx),
+    });
+  }
+
+  /**
+   * Has the agent block show this chat, and nothing else.
+   *
+   * Herdr gives the keyboard to an agent block whenever you go to another tab,
+   * pane or space, and may have the block show the agent you went to. So once
+   * the block shows the chat again, the page takes its place for a moment,
+   * which gives the keyboard back to where you went.
+   */
+  show(chat) {
+    const body = find(layout(), "chat-body");
+    if (body === null) return;
+    const { agent, pane } = focused() ?? {};
+    const shows = chat !== undefined && agent === chat.address;
+    const movedOff = !shows && chat !== undefined && this.shown === chat.address;
+    // With no chat, the block isn't there to have the keyboard.
+    this.givesBack = chat !== undefined && (this.givesBack || movedOff || pane !== this.pane);
+    this.shown = shows ? agent : undefined;
+    this.pane = pane;
+    if (shows && this.givesBack && !this.away) this.giveBack();
+
+    const child = chat === undefined || (shows && this.away) ? "chat-none" : "chat-pane";
+    if (body.active !== child) {
+      run("layout.select", { stack: "chat-body", child });
+      this.asked = "";
+    }
+    if (chat !== undefined && !shows) this.ask(chat, `${chat.address} ${agent} ${pane}`); // The block only takes a chat while it is there.
+  }
+
+  giveBack() {
+    this.givesBack = false;
+    this.away = true;
+    this.cx.timer.after(AWAY_MS, () => {
+      this.away = false;
+      this.show(here().chat);
+    });
+  }
+
+  /**
+   * Herdr draws this again before it has done what it was asked, so it isn't
+   * asked every time. But it is at once when something changed, or the block
+   * comes: one that shows an agent of another space takes you to that space.
+   */
+  ask(chat, state) {
+    if (state === this.asked && Date.now() - this.askedAt < ASK_MS) return;
+    this.asked = state;
+    this.askedAt = Date.now();
+    run("agent.focus", { terminal: chat.address });
+  }
+}
+
+/** What is there while no chat shows. With a chat, that is only for a moment, so it is blank. */
+export class NoChat {
+  starter = new Starter();
+
+  draw(t) {
+    const at = here();
+    return page(t, at, this.starter, (cx) => this.starter.start(at.folder, cx));
+  }
+}
+
+export function samples(t) {
+  const at = { folder: "/code/api", away: false, chats: CHATS, chat: CHATS[0] };
+  const none = { ...at, chats: [], chat: undefined };
+  const away = { ...none, folder: null, away: true };
+  const problem = "Couldn't start a chat: no room";
+  return [
+    ...[[at, null], [at, problem], [none, null], [away, null]].map(([at, problem]) => head(t, at, problem, {})),
+    ...[[none, {}], [none, { busy: true }], [none, { problem }], [at, {}], [away, {}], [{ ...away, away: false }, {}]].map(([at, starter]) => page(t, at, starter)),
+  ].map((sample, i) => div().id(`chat-sample-${i}`).h(120).flex_none().child(sample));
+}
+
+function head(t, { folder, chats, chat }, problem, on) {
+  return h_flex().size_full().px(12).gap(14).items_center().bg(t.background).border_b(1).border_color(t.border).text_size(12)
+    .child(div().flex_none().px(10).py(3).rounded(6).bg(t.foreground).font_semibold().text_color(t.background).child("Chat"))
+    .child(h_flex().id("chats").min_w(0).h_full().gap(16).items_center().overflow_x_scroll().children(chats.map((each) => tab(t, each, each === chat, on))))
+    .when(folder !== null && chats.length > 0, (el) => el.child(div().id("chat-add").flex_none().px(4).text_size(16).text_color(t.dim).cursor_pointer()
+      .hover((s) => s.text_color(t.foreground)).tooltip("New chat").on_click((_event, cx) => on.add(cx)).child("+")))
+    .when(problem !== null && chats.length > 0, (el) => el.child(div().id("chat-problem").flex_1().min_w(0).truncate().text_color(t.ansi1).tooltip(problem).child(problem)));
+}
+
+function tab(t, chat, shows, on) {
+  const name = nameOf(chat);
+  return h_flex().id(`chat-${chat.address}`).flex_none().h_full().gap(7).items_center().cursor_pointer().font_medium()
+    .pt(2).border_b(2).border_color(shows ? t.foreground : "#00000000").text_color(shows ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground))
+    .on_click(() => on.pick(chat))
+    .when(chat.status === "blocked", (el) => el.child(div().id(`chat-asks-${chat.address}`).flex_none().size(7).rounded_full().bg(t.blocked).tooltip("Needs you")))
+    .child(div().max_w(200).truncate().child(name))
+    .child(div().id(`chat-close-${chat.address}`).flex_none().px(2).text_color(t.dim).hover((s) => s.text_color(t.foreground)).tooltip("End this chat")
+      .on_click((_event, cx) => {
+        cx.stop_propagation();
+        on.close(chat);
+      })
+      .child("×"));
+}
+
+function page(t, { folder, away, chat }, { busy = false, problem = null }, start) {
+  const line = chat !== undefined ? "" : busy ? "Starting…" : away ? ELSEWHERE : folder === null ? "Open a space to chat in it." : problem ?? "No chat in this space yet.";
+  return v_flex().size_full().items_center().justify_center().gap(10).bg(t.background).text_size(12)
+    .child(div().px(16).text_color(line === problem ? t.ansi1 : t.muted).child(line))
+    .when(folder !== null && chat === undefined && !busy, (el) => el.child(h_flex().id("chat-start").h(26).px(12).items_center().rounded(6).border_1().border_color(t.input).bg(t.raised)
+      .text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Claude Code in auto mode, in this space's folder").on_click((_event, cx) => start(cx)).child("Start a chat")));
+}
+
+/** The part of the layout with this id, in `node` or what is in it, or null. */
+export function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = find(child, id);
+    if (found !== null) return found;
+  }
+  return null;
+}

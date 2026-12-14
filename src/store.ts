@@ -65,6 +65,12 @@ export function isLocked(checkout: string): boolean {
   return isHeld(fileOf(checkout, RUN_LOCK)) || agentLeftIn(checkout) !== null;
 }
 
+/** The hive that has the run in `checkout`, by its process, or null when none has. */
+export function runnerOf(checkout: string): number | null {
+  const file = fileOf(checkout, RUN_LOCK);
+  return isHeld(file) ? parseInt(read(file) ?? "") || null : null;
+}
+
 /** Gives a function that notes which process is the agent at work in `checkout`, since an agent goes on when its hive is killed. Get it before the agent starts, as it runs git, which Ctrl-C stops too. */
 export function agentNote(checkout: string): (pid: number) => void {
   const file = fileOf(checkout, AGENT_LOCK);

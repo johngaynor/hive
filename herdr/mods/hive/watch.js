@@ -2,13 +2,12 @@
 // with a button that starts it in a tab of its own, or shows the tab it runs
 // in. Ctrl-C in that tab stops it.
 //
-// The cards' part of the panel reads this along with the cards, and shares it,
-// so that the two don't each ask for it all the time. This only draws it.
+// main.js reads this along with the cards. This only draws it.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { panes, run, setShared, shared, terminals } from "herdr";
+import { run } from "herdr";
+import { seen, tabOf } from "./seen.js";
 
-const KEY = "hive-watch";
 /** How long Start reads Starting… at most. The panel sees a new watch within five seconds. */
 const STARTS_MS = 10_000;
 
@@ -24,16 +23,11 @@ const SAMPLES = [
   { repo: API, problem: "this space is on another computer" },
 ];
 
-/** Tells the section what was read: the repo, its watch, or why that couldn't be read. */
-export function tellWatch(repo, watch, problem) {
-  setShared(KEY, { repo, watch, problem });
-}
-
 export class WatchSection {
   starting = null; // The repo whose watch Start has just started.
 
   draw(t, narrow) {
-    const { repo, watch, problem } = shared(KEY) ?? {};
+    const { repo, watch, problem } = seen();
     if (repo === undefined) return section(t, narrow, null);
     const running = watch?.running;
     return section(t, narrow, { repo, problem, running, tab: running && tabOf(running.pid), starting: this.starting === repo }, (cx) => {
@@ -50,13 +44,6 @@ export class WatchSection {
 
 export function samples(t) {
   return [false, true].flatMap((narrow) => SAMPLES.map((sample, i) => div().id(`sample-${narrow}-${i}`).h(64).flex_none().child(section(t, narrow, sample))));
-}
-
-/** The tab that the process runs in, or null when that is no tab of this Herdr. */
-function tabOf(pid) {
-  // Another computer's terminals have its name and a / in their address. The same id is another process there.
-  const terminal = terminals().find(({ address, foreground }) => !address.includes("/") && foreground?.pid === pid);
-  return panes().find((pane) => pane.terminal === terminal?.address)?.tab ?? null;
 }
 
 /** The dot's colour, the word beside it, the line below, and the button, if any. */
