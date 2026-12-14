@@ -2,8 +2,7 @@
 // and gives back what it handed off. Nothing here knows what a step is for.
 
 import type { Slice } from "./card.ts";
-import { SessionError, runSession } from "./claude.ts";
-import type { Session } from "./claude.ts";
+import { runSession } from "./claude.ts";
 import { END } from "./factory.ts";
 import type { Factory, Step } from "./factory.ts";
 import type { Run } from "./store.ts";
@@ -58,27 +57,30 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   });
   const { status, handoff, next = step.next[0]!.step, slices = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string; slices?: Slice[] };
   const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, answers: [] };
-  return status === "done" && slices.length > 0 ? { ...ended, next: END, slices: checkSlices(slices, { id, cost }) } : ended;
+  if (status !== "done" || slices.length === 0) return ended;
+
+  const tidied = slices.map(({ title, text, needs }) => ({ title: title.trim(), text: text.trim(), needs: [...new Set(needs)] }));
+  const wrong = whatIsWrong(tidied);
+  // The step runs again after that, and its agent sees what it handed off, so this tells it.
+  if (wrong !== null) return { ...ended, next: null, text: `${ended.text}\n\nhive can't make these slices: ${wrong}.` };
+  return { ...ended, next: END, slices: tidied };
 }
 
-/** The slices that `session` gave, with their titles tidied, as long as each can be made a sub-issue of its own, after those it needs. */
-function checkSlices(slices: Slice[], session: Session): Slice[] {
-  const refuse = (why: string) => new SessionError(`the session gave slices that can't be made: ${why}`, session);
-  const checked = slices.map(({ title, text, needs }) => ({ title: title.trim(), text: text.trim(), needs: [...new Set(needs)] }));
-  for (const [i, { title, needs }] of checked.entries()) {
+/** Why the slices can't each be made a sub-issue of its own, after those it needs, or null when they can. */
+function whatIsWrong(slices: Slice[]): string | null {
+  for (const [i, { title, needs }] of slices.entries()) {
     const wrong = needs.find((number) => number < 1 || number > i);
-    if (wrong !== undefined) throw refuse(`slice ${i + 1} needs ${wrong}, which isn't before it`);
-    // A slice that is made already is known by its title.
-    if (checked.findIndex((slice) => slice.title === title) < i) throw refuse(`two slices are called ${title}`);
+    if (wrong !== undefined) return `slice ${i + 1} needs ${wrong}, which isn't before it`;
+    if (slices.findIndex((slice) => slice.title === title) < i) return `two slices are called ${title}`;
   }
-  return checked;
+  return null;
 }
 
 const MAIN_AGENT = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git, gh and `just test`. Other commands that change anything are refused.";
 const OTHER_AGENTS = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read files and run commands that only read, such as git log. Anything that changes something is refused. You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too.";
 
 /** What a step is told when it may break the card down. */
-const SLICES = `Leave this out, unless the card is to be broken down into smaller ones. The card then ends with this step: each slice is made at once, word for word, as a sub-issue of the card's issue, and is later run as a card of its own. The human isn't asked first, so ask them yourself when you have a doubt, and leave this out until it is settled. Unless the step is done, it isn't used. Give every slice, in the order to build them. Each has:
+const SLICES = `Leave this out, unless the card is to be broken down into smaller ones. The card then ends with this step: each slice is made at once, word for word, as a sub-issue of the card's issue, and is later run as a card of its own. When you have a doubt that the human should settle first, ask them, and leave this out until they have. Unless the step is done, it isn't used. Give every slice, in the order to build them. Each has:
   - title: a short name for what it does, on one line.
   - text: its description.
   - needs: the numbers of the slices before it that have to be merged first, such as [1], or [] when there are none.`;
@@ -94,7 +96,8 @@ function choices(step: Step): string[] {
 function answerShape(step: Step, canSlice: boolean): object {
   const next = choices(step).length > 1 ? { next: { enum: choices(step) } } : {};
   const always = { status: { enum: STATUSES }, handoff: { type: "string" }, ...next };
-  const slice = { title: { type: "string" }, text: { type: "string" }, needs: { type: "array", items: { type: "integer" } } };
+  // GitHub takes titles of up to 256 characters.
+  const slice = { title: { type: "string", pattern: "\\S", maxLength: 200 }, text: { type: "string" }, needs: { type: "array", items: { type: "integer" } } };
   const slices = { type: "array", items: { type: "object", properties: slice, required: Object.keys(slice), additionalProperties: false } };
   return { type: "object", properties: canSlice ? { ...always, slices } : always, required: Object.keys(always), additionalProperties: false };
 }

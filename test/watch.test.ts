@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -10,7 +11,7 @@ import { git, lockRun, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeClaude, fakeGh, ghPull, newRun } from "./fake-claude.ts";
+import { answered, clonedRepo, fakeClaude, fakeGh, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const BRANCH = "card/a-card";
 const URL = "https://gh.test/1";
@@ -44,6 +45,8 @@ function watched(t: TestContext, handoffs: Handoff[], claude: string[] = [fixed]
 
 const idle = (watch: Watch) => Promise.all(watch.working.values());
 
+const SLICE = { title: "Download a CSV", text: "A button.", needs: [] };
+
 /** Each row is where a card has got to, what GitHub says of its pull request, and how it stands. None of them starts a session. */
 const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: boolean, text: RegExp][] = [
   [[], null, true, /^stopped before plan was done$/],
@@ -52,7 +55,9 @@ const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: bool
   [[handoff("build", "review")], null, true, /^stopped before review was done$/],
   [[handoff("build", null)], null, true, /^build failed: What build said\.$/],
   [[handoff("review", END)], null, true, /^ended after review, with no pull request$/],
-  [[handoff("plan", END, { slices: [] })], null, true, /^its breakdown into sub-issues isn't finished$/],
+  [[handoff("plan", END, { slices: [SLICE] })], null, true, /^its breakdown into sub-issues isn't finished$/],
+  [[handoff("plan", END, { slices: [SLICE], answers: ["In one piece."] })], null, true, /^stopped before plan was done$/],
+  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], null, true, /^broken down, but its worktree is still there$/],
   [[opened], ghPull(), true, /^ready to merge, https:\/\/gh\.test\/1$/],
   [[handoff("pr", null)], ghPull(), true, /^ready to merge, .*, but pr failed: What pr said\.$/],
   [[opened], ghPull({ state: "CLOSED" }), true, /closed without merging/],
@@ -176,6 +181,25 @@ test("a session that gives no answer waits for the human, and a watch started si
   await pass(next);
   await idle(next);
   assert.equal(calls().length, 2);
+});
+
+test("a card whose worktree goes as the watch looks at it is no longer listed", async (t) => {
+  const { folder, calls, watch } = watched(t, []);
+  // This git removes the worktree once it has been asked where the run is, as a hive that breaks the card down can.
+  const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const bin = path.join(path.dirname(folder), "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\n"${git}" "$@" || exit\nif [ "$3" = "--git-path" ]; then rm -rf "${folder}"; fi\n`, { mode: 0o755 });
+  setEnv(t, "PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+  assert.deepEqual(await pass(watch), []);
+  assert.equal(calls().length, 0);
+});
+
+test("the watch says when a card's sub-issues are being made", async (t) => {
+  const { folder, watch } = watched(t, [handoff("plan", END, { slices: [SLICE] })]);
+  const free = lockRun(folder)!;
+  t.after(free);
+  assert.deepEqual((await pass(watch)).map(({ text, needsYou }) => [text, needsYou]), [["its sub-issues are being made", false]]);
 });
 
 test("a card that another hive has is left alone", async (t) => {

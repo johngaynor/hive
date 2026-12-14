@@ -15,7 +15,7 @@ import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
 import { keepWatch, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
-import { makeWorktree, removeWorktree, worktreesOf } from "./worktree.ts";
+import { dropWorktree, makeWorktree, worktreesOf } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -177,16 +177,23 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
 }
 
 /** Breaks the run's card down into the slices its last step gave. The card itself is then never built, so its worktree goes. */
-async function makeSubIssues({ factory, issue, folder, handoffs }: Run): Promise<void> {
+async function makeSubIssues(run: Run): Promise<void> {
+  const { factory, issue, folder, handoffs } = run;
+  const { step, slices } = handoffs.at(-1)!;
   try {
-    console.log(`\n${brokenDown(await breakDown(issue!, handoffs.at(-1)!.slices!))}\n`);
+    console.log(`\n${brokenDown(await breakDown(issue!, slices!, () => saveRun(run)))}\n`);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    return fail(`${error.message}\n\nSo not every sub-issue is made yet. Once that is put right, make the rest with:\n${commands(folder, "resume")}`);
+    const made = slices!.flatMap(({ made }) => (made === undefined ? [] : [`${made.name} ${made.title}`]));
+    return fail(`${error.message}
+
+The breakdown isn't finished.${made.length === 0 ? "" : `\nMade so far: ${made.join(", ")}.`}
+Once that is put right, resume makes the rest. An answer sends the card back to ${step} instead, and leaves what was made for you to close:
+${commands(folder, "resume", 'answer "<what to do instead>"')}`);
   }
-  const { repo, worktrees } = worktreesOf(folder);
+  const { repo } = worktreesOf(folder);
   process.chdir(repo); // This may be in the folder that goes.
-  const kept = removeWorktree(worktrees.find((worktree) => worktree.folder === folder)!, "refs/remotes/origin/HEAD");
-  console.log(kept === null ? "This card's own worktree and branch are gone. Start the others from the repo:" : `This card's own worktree is still there, since ${kept}. Start the others from the repo:`);
+  const kept = dropWorktree(folder);
+  console.log(`This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}. Start the others from the repo:`);
   console.log(`  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`);
 }

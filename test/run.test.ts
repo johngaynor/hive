@@ -64,6 +64,26 @@ test("a gate in the spec asks after its step every time, and only approving goes
   assert.ok(messages[1]!.includes("hand off the whole of it again"));
 });
 
+test("a card is broken down only after the gates of its step, and until that is finished an answer sends it back", async (t) => {
+  const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
+  const gated: Factory = { ...factory, steps: { ...factory.steps, plan: { ...factory.steps.plan!, gates: [gate] } } };
+  const slice = { title: "Download a CSV", text: "A button.", needs: [] };
+  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is too big.", slices: [slice] })]);
+  const run = { ...newRun("A card", claude.folder), issue: "https://github.com/acme/api/issues/12" };
+
+  assert.equal(await runCard(gated, run), "gate");
+  answerGate(gated, run, "approve");
+  assert.equal(await runCard(gated, run), "sliced");
+  answerGate(gated, run, "Do it in one piece.");
+  assert.equal(position(gated, run).next, "plan");
+
+  assert.equal(await runCard(gated, run), "gate");
+  answerGate(gated, run, "approve");
+  run.handoffs.at(-1)!.slices![0]!.linked = true;
+  assert.throws(() => answerGate(gated, run, "Do it in one piece."), /isn't waiting for an answer/);
+  assert.equal(claude.calls().length, 2);
+});
+
 test("only a plain approval approves", () => {
   for (const answer of ["approve", "Approved.", "APPROVE"]) assert.ok(approves(answer), answer);
   for (const answer of ["approve, but print a bare number", "don't approve", "looks good", "no"]) assert.ok(!approves(answer), answer);

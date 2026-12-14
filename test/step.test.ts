@@ -47,7 +47,7 @@ test("a step with one way on takes it without asking, and a step that isn't done
 
 const csv = { title: "Download a CSV", text: "Done when: there is a button.", needs: [] };
 const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
-const sliced = (status: string, ...slices: object[]) => JSON.stringify({ session_id: "s1", total_cost_usd: 0.25, structured_output: { status, handoff: "It is too big.", slices } });
+const sliced = (status: string, ...slices: object[]) => JSON.stringify({ session_id: "s1", structured_output: { status, handoff: "It is too big.", slices } });
 
 test("the first step can break an issue down, which is where its card ends", async (t) => {
   const claude = fakeClaude(t, [sliced("done", csv, filters), sliced("needs-human", csv), sliced("done")]);
@@ -62,30 +62,32 @@ test("the first step can break an issue down, which is where its card ends", asy
     assert.deepEqual([slices, went], [undefined, next]);
   }
 
+  // It still can once the human has answered what it asked.
+  const asked = { ...handoff, next: null, needsHuman: true, slices: undefined, answers: ["yes"] };
+  assert.equal((await runStep(factory, factory.steps.plan!, { ...run, handoffs: [asked] })).next, "build");
+
   // Where it can't, no step is told that it could: a card that is only text, and one whose work has begun.
   await runStep(factory, factory.steps.plan!, { ...run, issue: undefined });
   await runStep(factory, factory.steps.build!, { ...run, handoffs: [{ ...handoff, next: "build" }] });
   const told = claude.calls().map(({ args, message }) => [args.some((arg) => arg.startsWith("--json-schema=") && arg.includes('"slices"')), message.includes("**slices:**")]);
-  assert.deepEqual(told, [[true, true], [true, true], [true, true], [false, false], [false, false]]);
+  assert.deepEqual(told, [[true, true], [true, true], [true, true], [true, true], [false, false], [false, false]]);
 });
 
 /** Each row is a set of slices that can't be made into sub-issues, and the reason given. */
-const UNMAKEABLE: [what: string, slices: object[], reason: RegExp][] = [
-  ["needs a later one", [{ ...csv, needs: [2] }, filters], /slice 1 needs 2, which isn't before it/],
-  ["needs itself", [csv, { ...filters, needs: [2] }], /slice 2 needs 2, which isn't before it/],
-  ["has the title of another", [csv, { ...filters, title: csv.title }], /two slices are called Download a CSV/],
+const UNMAKEABLE: [what: string, slices: object[], reason: string][] = [
+  ["needs a later one", [{ ...csv, needs: [2] }, filters], "slice 1 needs 2, which isn't before it"],
+  ["needs itself", [csv, { ...filters, needs: [2] }], "slice 2 needs 2, which isn't before it"],
+  ["has the title of another", [csv, { ...filters, title: csv.title }], "two slices are called Download a CSV"],
 ];
 
 for (const [what, slices, reason] of UNMAKEABLE) {
-  test(`a slice that ${what} is an error, not a hand-off`, async (t) => {
+  test(`a step whose slice ${what} has failed, and is told why when it runs again`, async (t) => {
     const claude = fakeClaude(t, [sliced("done", ...slices)]);
     const run = { ...newRun("#12 Export orders", claude.folder), issue: "https://github.com/acme/api/issues/12" };
-    await assert.rejects(runStep(factory, factory.steps.plan!, run), (error) => {
-      assert.ok(error instanceof SessionError);
-      assert.deepEqual(error.session, { id: "s1", cost: 0.25 }, "what it cost is still logged");
-      assert.match(error.message, reason);
-      return true;
-    });
+    const handoff = await runStep(factory, factory.steps.plan!, run);
+    assert.deepEqual([handoff.next, handoff.needsHuman, handoff.slices], [null, false, undefined]);
+    await runStep(factory, factory.steps.plan!, { ...run, handoffs: [handoff] });
+    assert.ok(claude.calls()[1]!.message.includes(`(could not be done)\n\nIt is too big.\n\nhive can't make these slices: ${reason}.`));
   });
 }
 

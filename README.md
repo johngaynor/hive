@@ -34,7 +34,7 @@ hive run <hive>/factories/default https://github.com/acme/api/issues/12
 hive run <hive>/factories/default https://linear.app/acme/issue/LAB-123/export-orders
 ```
 
-The card is then the issue's title, link and description, without its comments. hive reads it once, when the run starts, and writes back only when it breaks the card down, as below.
+The card is then the issue's title, link and description, without its comments. hive reads it when the run starts, and goes back to it only to break the card down, as below.
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
@@ -75,7 +75,7 @@ hive then makes each part a sub-issue of the card's issue, blocked by the parts 
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
-- **If making them fails partway,** `hive resume` in the card's worktree makes only those that are missing.
+- **If making them fails partway,** `hive resume` in the card's worktree makes the rest. It leaves alone what you have renamed, closed or deleted meanwhile. When they can't be made, `hive answer "<what to do instead>"` sends the card back to the step, and what was made is yours to close.
 - **It goes one level deep.** A sub-issue isn't broken down again.
 - **A card that is only text** has no issue to break down, so the step asks you instead, with the parts for you to make cards of. It does the same for an issue in a GitHub repo where you can't manage issues.
 
@@ -119,7 +119,7 @@ Each line has the time, the card, when its run began, the step and what happened
 | `done` | It handed off, and `next` is where the card went |
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
-| `crashed` | Its session gave no answer that hive can use, and `why` says what went wrong |
+| `crashed` | Its session gave no answer, and `why` says what Claude Code said |
 
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.

@@ -114,6 +114,30 @@ export function removeWorktree({ folder, branch }: Worktree, commit: string): st
 }
 
 /**
+ * Removes the worktree of a card that nothing was built in, and its branch.
+ * Origin never got that, so a branch of the same name there isn't this card's.
+ * When this would lose work, it removes nothing and gives back why.
+ */
+export function dropWorktree(folder: string): string | null {
+  const { repo } = worktreesOf(folder);
+  const main = defaultBranch(repo);
+  const branch = CARD_BRANCH + path.basename(folder);
+  const tip = git(repo, "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`);
+  if (git(folder, "status", "--porcelain") !== "") return "it has changes that aren't committed";
+  // The worktree may have gone off its branch, so what each is at has to be there.
+  for (const commit of tip === "" ? ["HEAD"] : ["HEAD", tip]) {
+    if (!works(folder, "merge-base", "--is-ancestor", commit, `refs/remotes/origin/${main}`)) return `it has commits that aren't on ${main}`;
+  }
+  try {
+    git(repo, "worktree", "remove", folder);
+    if (tip !== "") git(repo, "branch", "--quiet", "-D", branch);
+    return null;
+  } catch (error) {
+    return `git can't remove it: ${saidBy(error)}`;
+  }
+}
+
+/**
  * Brings the default branch in the repo's main folder up to date with
  * origin's, as a pull would. Gives back its name when that moved it. When it
  * can't be done by going straight forward, with no work there touched, it

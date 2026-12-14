@@ -7,6 +7,7 @@
 // What it did is kept with each card's run, so it can be stopped at any time,
 // and the next one goes on from there.
 
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -14,7 +15,7 @@ import { HiveError } from "./error.ts";
 import { END, readFactory } from "./factory.ts";
 import { readPull } from "./github.ts";
 import type { Pull } from "./github.ts";
-import { MOST_TIMES, position, ranTooOften, runCard } from "./run.ts";
+import { MOST_TIMES, isFinished, position, ranTooOften, runCard } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
 import { isLocked, lockRun, readRun, savedAt, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
@@ -66,8 +67,7 @@ export async function keepWatch(watch: Watch, show: (cards: Status[]) => void): 
 
 /** Looks at every card once, does what each needs, and gives back how each stands. */
 export async function pass(watch: Watch): Promise<Status[]> {
-  const cards = worktreesOf(watch.repo).worktrees.filter(({ folder }) => readRun(folder) !== null);
-  const stands = await Promise.all(cards.map((card) => look(watch, card)));
+  const stands = await Promise.all(worktreesOf(watch.repo).worktrees.map((worktree) => look(watch, worktree)));
   // This comes last, so that a card cleared away just now is in what it brings in.
   return [...stands, await update(watch)].filter((status) => status !== null);
 }
@@ -84,7 +84,7 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
   }
 }
 
-/** Gives null for a card that is cleared away. */
+/** Gives null for a card that is cleared away, and for a worktree that has no card. */
 async function look(watch: Watch, card: Worktree): Promise<Status | null> {
   const stands = (needsYou: boolean, resume: boolean, text: string) => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume });
   const inHand = (text: string) => stands(false, false, text);
@@ -92,6 +92,7 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
   const needsResume = (text: string) => stands(true, true, text);
 
   try {
+    if (readRun(card.folder) === null) return null;
     if (isLocked(card.folder)) return inHand(running(card));
     const run = readRun(card.folder)!;
     const pull = await readPull(card, run.started);
@@ -100,10 +101,10 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
       return kept === null ? null : needsYou(`merged, but its worktree is still there, since ${kept}`);
     }
 
-    const { next, gate } = position(readFactory(run.factory), run);
+    const { next, gate, slices } = position(readFactory(run.factory), run);
     const last = run.handoffs.at(-1);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
-    if (last?.slices !== undefined) return needsResume("its breakdown into sub-issues isn't finished");
+    if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
     if (ranTooOften(run, next)) return needsYou(`stopped, since ${next} has run ${MOST_TIMES} times with no answer from you in between`);
     const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
     if (last === undefined || (failed === null && next !== END)) {
@@ -131,6 +132,8 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? ""].filter((text) => text !== "").join(", and ");
     return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
   } catch (error) {
+    // A hive that broke the card down has removed it meanwhile, or a human has.
+    if (!existsSync(path.join(card.folder, ".git"))) return null;
     if (!(error instanceof HiveError)) throw error;
     return needsYou(error.message);
   }
@@ -226,7 +229,8 @@ function clearAway(watch: Watch, card: Worktree, pull: Pull): string | null {
 
 function running({ folder }: Worktree): string {
   const run = readRun(folder)!;
-  const { next } = position(readFactory(run.factory), run);
+  const { next, slices } = position(readFactory(run.factory), run);
+  if (slices !== undefined) return "its sub-issues are being made";
   const note = sentFor(run);
   return `${next} is running, since ${savedAt(folder).toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}`;
 }

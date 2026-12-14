@@ -18,12 +18,16 @@ export interface Slice {
   text: string;
   /** The slices that have to be merged before it, by their numbers, where the first is 1. */
   needs: number[];
+  /** The sub-issue it was made, once it is. */
+  made?: IssueName;
+  /** Whether that is marked as blocked by those it needs too, so that nothing is left to do. */
+  linked?: boolean;
 }
 
 /**
  * The card that `text` is, or that it leads to when it is a link and nothing
- * else. An issue that was broken down into others, or
- * that is blocked, isn't a card to start, and the error says what to do.
+ * else. An issue that was broken down into others, or that is blocked, isn't a
+ * card to start, and the error says what to do.
  */
 export async function readCard(text: string): Promise<Card> {
   const link = text.trim();
@@ -39,24 +43,32 @@ export async function readCard(text: string): Promise<Card> {
 
 /**
  * Makes each slice a sub-issue of the issue at `link`, blocked by those it
- * needs, and gives back the issue with them. One that is there already is
- * kept, so that a second try makes only what the first one didn't get to.
+ * needs, and gives back the issue with them. It notes in each slice how far it
+ * got and calls `save`, so that the next try goes on from there, and never
+ * makes one again that a human has renamed, closed or deleted since.
  */
-export async function breakDown(link: string, slices: Slice[]): Promise<Issue> {
+export async function breakDown(link: string, slices: Slice[], save: () => void): Promise<Issue> {
   const { tracker, issue } = await findIssue(link);
-  const made: Issue["subIssues"] = [];
-  for (const { title, text, needs } of slices) {
-    let sub = issue.subIssues.find((sub) => sub.title === title);
-    if (sub === undefined) {
-      sub = { ...(await tracker.addSubIssue(issue, title, text)), closed: false, blockers: [] };
-      issue.subIssues.push(sub);
+  const open = ({ made }: Slice) => issue.subIssues.find((sub) => sub.id === made?.id && !sub.closed);
+  for (const slice of slices.filter(({ linked }) => !linked)) {
+    if (slice.made === undefined) {
+      // When hive was stopped before it noted one that it made, the title tells.
+      let sub = issue.subIssues.find(({ title }) => title === slice.title);
+      if (sub === undefined) {
+        sub = { ...(await tracker.addSubIssue(issue, slice.title, slice.text)), closed: false, blockers: [] };
+        issue.subIssues.push(sub);
+      }
+      slice.made = { id: sub.id, name: sub.name, title: sub.title, link: sub.link };
+      save();
     }
-    for (const blocker of needs.map((number) => made[number - 1]!)) {
-      if (sub.blockers.some(({ link }) => link === blocker.link)) continue;
+    const sub = open(slice);
+    for (const blocker of slice.needs.map((number) => open(slices[number - 1]!))) {
+      if (sub === undefined || blocker === undefined || sub.blockers.some(({ id }) => id === blocker.id)) continue;
       await tracker.block(sub, blocker);
       sub.blockers.push(blocker);
     }
-    made.push(sub);
+    slice.linked = true;
+    save();
   }
   return issue;
 }

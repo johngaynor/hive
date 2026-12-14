@@ -1,6 +1,7 @@
 // Takes a card through a factory, from wherever it has got to, to wherever the
 // steps' hand-offs and the human's answers lead.
 
+import type { Slice } from "./card.ts";
 import { HiveError } from "./error.ts";
 import { END } from "./factory.ts";
 import type { Factory, Gate, Step } from "./factory.ts";
@@ -19,15 +20,21 @@ export const MOST_TIMES = 5;
 /** What a step that needs the human waits at, as if the spec had a gate there. */
 const QUESTION: Gate = { name: "needs-human", prompt: "Answer it, or say yes to what it recommends.", outputs: "An answer." };
 
-/** Records what the human says at the gate the run waits at. */
+/** Records what the human says at the gate the run waits at, or of a breakdown that isn't finished, since it may not be possible. */
 export function answerGate(factory: Factory, run: Run, answer: string): void {
-  if (position(factory, run).gate === undefined) throw new HiveError("The run isn't waiting for an answer.");
+  const { gate, slices } = position(factory, run);
+  if (gate === undefined && (slices === undefined || isFinished(slices))) throw new HiveError("The run isn't waiting for an answer.");
   run.handoffs.at(-1)!.answers.push(answer.trim());
   saveRun(run);
 }
 
-/** Where a card goes next, and the gate it waits at first, if any. */
-export function position(factory: Factory, { handoffs }: Run): { next: string; gate?: Gate | undefined } {
+/** Whether the card that was broken down into `slices` has nothing left to make. */
+export function isFinished(slices: Slice[]): boolean {
+  return slices.every(({ linked }) => linked);
+}
+
+/** Where a card goes next, the gate it waits at first, if any, and what it is broken down into at its end, if it is. */
+export function position(factory: Factory, { handoffs }: Run): { next: string; gate?: Gate | undefined; slices?: Slice[] | undefined } {
   const named = handoffs.flatMap(({ step, next }) => [step, next ?? step]);
   const gone = named.find((name) => name !== END && !Object.hasOwn(factory.steps, name));
   if (gone !== undefined) throw new HiveError(`${factory.name} has no step ${gone} any more, so this run can't go on. Start it again.`);
@@ -37,7 +44,7 @@ export function position(factory: Factory, { handoffs }: Run): { next: string; g
   if (last.needsHuman && last.answers.length === 0) return { next: last.step, gate: QUESTION };
   // A step that failed runs again, and so does one the human has answered or wants changed, or the watch has a note on.
   if (last.next === null || last.note !== undefined || !last.answers.every(approves)) return { next: last.step };
-  return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length] };
+  return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length], slices: last.slices };
 }
 
 /** OFS leaves open what a human can say at a gate. Here, approving goes on, and anything else is what to change. */
@@ -58,9 +65,9 @@ export async function runCard(
   on: { start?: (step: Step) => void; handoff?: (handoff: Handoff) => void } = {},
 ): Promise<Stop> {
   for (;;) {
-    const { next, gate } = position(factory, run);
+    const { next, gate, slices } = position(factory, run);
     if (gate !== undefined) return "gate";
-    if (next === END) return run.handoffs.at(-1)!.slices === undefined ? "end" : "sliced";
+    if (next === END) return slices === undefined ? "end" : "sliced";
     if (ranTooOften(run, next)) return "looping";
 
     const step = factory.steps[next]!;

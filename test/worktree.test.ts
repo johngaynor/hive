@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { HiveError } from "../src/error.ts";
 import { git } from "../src/store.ts";
-import { cardName, makeWorktree } from "../src/worktree.ts";
+import { cardName, dropWorktree, makeWorktree } from "../src/worktree.ts";
 import { clonedRepo } from "./fake-claude.ts";
 
 const CARD = "Add a --json flag";
@@ -59,6 +59,33 @@ for (const [what, spoil, reason] of REFUSED) {
       return true;
     });
     assert.deepEqual(state(), before);
+  });
+}
+
+const commit = (folder: string) => git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--message=Work");
+
+/** Each row is what was done in the worktree of a card that nothing was built in, and why that keeps it, or null when it doesn't. */
+const DROPPED: [what: string, change: (folder: string) => void, kept: RegExp | null][] = [
+  ["nothing", () => {}, null],
+  ["that it went off its branch", (folder) => git(folder, "checkout", "--quiet", "--detach"), null],
+  ["a push of its branch", (folder) => git(folder, "push", "--quiet", "origin", "HEAD"), null],
+  ["a new file", (folder) => writeFileSync(path.join(folder, "notes.txt"), "Mine"), /^it has changes that aren't committed$/],
+  ["a commit", commit, /^it has commits that aren't on main$/],
+  ["a commit that it then left", (folder) => (commit(folder), git(folder, "checkout", "--quiet", "--detach", "HEAD~1")), /^it has commits that aren't on main$/],
+];
+
+for (const [what, change, kept] of DROPPED) {
+  test(`a card's unused worktree after ${what} ${kept === null ? "goes, with its branch" : "is kept"}`, (t) => {
+    const { origin, checkout } = clonedRepo(t);
+    const { folder, branch } = makeWorktree(checkout, CARD);
+    change(folder);
+    const there = git(origin, "branch", "--format=%(refname:short)");
+    const why = dropWorktree(folder);
+    if (kept === null) assert.equal(why, null);
+    else assert.match(why!, kept);
+    assert.equal(existsSync(folder), kept !== null);
+    assert.equal(git(checkout, "branch", "--list", branch) !== "", kept !== null);
+    assert.equal(git(origin, "branch", "--format=%(refname:short)"), there, "what is on origin is left alone");
   });
 }
 
