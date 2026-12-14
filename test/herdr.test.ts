@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync, lutimesSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -142,3 +142,23 @@ for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was 
     assert.deepEqual(only(checkout), [["needs you", "plan stopped: Out of usage."]], "the other lines still count");
   });
 }
+
+test("a panel that is newer than its link has Herdr load it again, once", (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), "hive-herdr-"));
+  t.after(() => rmSync(home, { recursive: true }));
+  const panel = path.join(import.meta.dirname, "../herdr/mods/hive");
+  const link = path.join(home, "hive");
+  symlinkSync(panel, link);
+  const look = () => {
+    execFileSync("node", [path.join(link, "cards.ts"), home]);
+    return lstatSync(link).mtimeMs;
+  };
+
+  const linked = lstatSync(link).mtimeMs;
+  assert.equal(look(), linked);
+
+  lutimesSync(link, 1, 1);
+  const loaded = look();
+  assert.ok(loaded >= statSync(path.join(panel, "main.js")).mtimeMs);
+  assert.equal(look(), loaded);
+});
