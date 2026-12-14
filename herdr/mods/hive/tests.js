@@ -11,6 +11,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
 
 const KEY = "hive-macs";
+const STANDS = "hive-machines";
 const READ_MS = 2000;
 const ASK_MS = 5000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
@@ -41,6 +42,16 @@ function keep(macs) {
   const since = (mac) => before.find(({ name, state }) => name === mac.name && state === mac.state)?.since ?? Date.now();
   const now = macs === null ? { macs: before, problem: "Couldn't ask the machines" } : { macs: macs.map((mac) => ({ ...mac, since: since(mac) })) };
   if (JSON.stringify(now) !== JSON.stringify(shared(KEY))) setShared(KEY, now); // It has every part of Herdr drawn again.
+}
+
+/** The machines and how each stands, this computer first, for the pixel hive. None until they have been asked. */
+export function machines() {
+  return shared(STANDS) ?? [];
+}
+
+function tell(rows = []) {
+  const now = rows.map(({ name, state }) => ({ name, state }));
+  if (JSON.stringify(now) !== JSON.stringify(machines())) setShared(STANDS, now);
 }
 
 export class TestsSection {
@@ -82,6 +93,7 @@ export class TestsSection {
         this.at = { problem: error.message };
       }
       this.busy = false;
+      tell(this.at?.rows);
       const now = JSON.stringify([this.at, this.at?.rows?.map(({ since }) => age(since))]);
       if (now === this.drawn) return;
       this.drawn = now;
