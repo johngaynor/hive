@@ -1,9 +1,9 @@
 // Watches every card of a repo at once. On each pass it reads where each card
 // has got to and what GitHub says of its pull request, sends a card back to
-// its last step when something went wrong there, clears away what has merged,
-// and says how each card stands. It also keeps the default branch in the repo's
-// main folder up to date, and says when another machine can't run the tests. It
-// never merges a pull request.
+// its last step when something went wrong there, closes the issue of what has
+// merged and clears that away, and says how each card stands. It also keeps the
+// default branch in the repo's main folder up to date, and says when another
+// machine can't run the tests. It never merges a pull request.
 //
 // What it did is kept with each card's run, so it can be stopped at any time,
 // and the next one goes on from there.
@@ -11,7 +11,8 @@
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { HiveError } from "./error.ts";
+import { closeIssue } from "./card.ts";
+import type { Closing } from "./card.ts";
 import { END, readFactory } from "./factory.ts";
 import { readPull } from "./github.ts";
 import type { Pull } from "./github.ts";
@@ -21,7 +22,7 @@ import type { Handoff, Note } from "./step.ts";
 import { isLocked, lockRun, readRun, savedAt, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
-import { isWorktree, pullDefaultBranch, removeWorktree, saidBy, worktreesOf } from "./worktree.ts";
+import { isWorktree, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests. */
@@ -45,7 +46,8 @@ export interface Watch {
   stuck: Map<string, string>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
-    merged?: (card: string, pull: Pull) => void;
+    /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
+    merged?: (card: string, pull: Pull, closing: Closing | null) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
   };
@@ -135,7 +137,7 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     }
     if (pull?.state === "MERGED") {
       saw("merged", inHand("merged, and its worktree and branch are being removed"));
-      const kept = clearAway(watch, card, pull);
+      const kept = await clearAway(watch, card, pull);
       return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`));
     }
     return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", seeTo(watch, card, run, pull));
@@ -177,11 +179,6 @@ function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Statu
   if (pull.checks === "running") return inHand(`waits for the checks on ${pull.url}`);
   const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? ""].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
-}
-
-/** A HiveError says all that the human needs. Anything else is a fault in hive. */
-function wrongWith(error: unknown): string {
-  return error instanceof HiveError ? error.message : `hive itself went wrong: ${firstLine(saidBy(error))}`;
 }
 
 const FAILED_CHECK = "has a failed check";
@@ -251,17 +248,35 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, note?: Note): string 
   return running(card);
 }
 
-/** Removes the worktree of a card that has merged, and its branch, or gives back why they are kept. */
-function clearAway(watch: Watch, card: Worktree, pull: Pull): string | null {
+/**
+ * Closes the issue of a card that has merged, and removes its worktree and its
+ * branch, or gives back why those are kept, with what became of the issue. The
+ * issue goes first, since a card whose worktree is gone isn't looked at again.
+ */
+async function clearAway(watch: Watch, card: Worktree, pull: Pull): Promise<string | null> {
   const free = lockRun(card.folder);
   if (free === null) return "a hive is at work in it";
   try {
+    const run = readRun(card.folder)!;
+    const closing = run.closing ?? (await closeIssue(run.card));
     const kept = removeWorktree(card, pull.commit);
-    if (kept === null) watch.on.merged?.(nameOf(card), pull);
-    return kept;
+    if (kept === null) {
+      const told = run.closing?.closed === null; // By how the card stood until now.
+      watch.on.merged?.(nameOf(card), pull, told ? null : closing);
+      return null;
+    }
+    if (closing === null) return kept;
+    if (run.closing === undefined) saveRun({ ...run, closing });
+    if (closing.closed === null) return `${kept}. ${leftOpen(closing)}`;
+    return closing.closed === "now" ? `${kept}. ${closing.name} is closed` : kept;
   } finally {
     free();
   }
+}
+
+/** Says that an issue couldn't be closed, and why. */
+export function leftOpen({ name, link, why }: Closing): string {
+  return `hive couldn't close ${name}, so close it yourself: ${link}\n${why}`;
 }
 
 function running({ folder }: Worktree): string {

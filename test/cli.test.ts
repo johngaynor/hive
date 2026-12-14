@@ -238,16 +238,19 @@ test("when hive is killed, its agent goes on alone, and no second one starts bes
 
 test("the watch lists every card, those that need you first, and goes on when the folder it was started in goes", async (t) => {
   fakeClaude(t, [asks]);
-  const gh = fakeGh(t);
+  const gh = fakeGh(t, ghIssue({ number: 12, title: "Three" }));
+  setEnv(t, "LINEAR_API_KEY", undefined);
   const { checkout, commitToOrigin } = clonedRepo(t);
-  const one = path.join(`${checkout}-worktrees`, "one");
-  for (const card of ["One", "Two", "Three"]) hive(checkout, "run", FACTORY, card);
+  const [one, three, four] = ["one", "three", "four"].map((name) => path.join(`${checkout}-worktrees`, name)) as [string, string, string];
+  for (const card of ["One", "Two", "Three", "Four"]) hive(checkout, "run", FACTORY, card);
+  saveRun({ ...readRun(three)!, card: "#12 Three\n\nLink: https://github.com/acme/api/issues/12" });
+  saveRun({ ...readRun(four)!, card: "LAB-4 Four\n\nLink: https://linear.app/acme/issue/LAB-4" });
   commitToOrigin();
   const free = lockRun(one)!;
-  const three = path.join(`${checkout}-worktrees`, "three");
   gh.set({
     "card/two": ghPull({ state: "MERGED", createdAt: "2025-12-13T10:00:00Z" }), // By an earlier card of the same name.
     "card/three": ghPull({ state: "MERGED", headRefOid: git(three, "rev-parse", "HEAD") }),
+    "card/four": ghPull({ state: "MERGED", headRefOid: git(four, "rev-parse", "HEAD") }),
   });
 
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: three, stdio: ["ignore", "pipe", "inherit"] });
@@ -258,7 +261,8 @@ test("the watch lists every card, those that need you first, and goes on when th
     if (printed.includes("In hand:\n- one")) break;
   }
   free();
-  assert.match(printed, /\nthree has merged, so its worktree and branch are gone: https:\/\/gh\.test\/1\n/);
+  assert.match(printed, /\nthree has merged, so its worktree and branch are gone, and #12 is closed: https:\/\/gh\.test\/1\n/);
+  assert.match(printed, /\nfour has merged, so its worktree and branch are gone: https:\/\/gh\.test\/1\nhive couldn't close LAB-4, so close it yourself: https:\/\/linear\.app\/acme\/issue\/LAB-4\nLINEAR_API_KEY isn't set/);
   assert.ok(printed.includes(`\n${checkout} has the latest main.\n`), printed);
   const two = `- two: plan asks you: Text or a number?\n  cd "${checkout}-worktrees/two"\n  node ${CLI} resume\n`;
   assert.match(printed.slice(printed.indexOf("Needs you:")), /^Needs you:\n- two: [^]*\nIn hand:\n- one: plan is running, since \d\d:\d\d\n$/);

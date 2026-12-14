@@ -209,6 +209,11 @@ function attempt(failure: string, run: () => void): void {
   }
 }
 
+/** What to tell the human of an error. A HiveError says all that they need. Anything else is a fault in hive. */
+export function wrongWith(error: unknown): string {
+  return error instanceof HiveError ? error.message : `hive itself went wrong: ${saidBy(error).split("\n")[0]}`;
+}
+
 /** What a command that failed said, or how it failed when it said nothing. */
 export function saidBy(error: unknown): string {
   const { stderr, message } = error as Error & { stderr?: string };

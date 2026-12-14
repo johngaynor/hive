@@ -1,4 +1,4 @@
-// GitHub Issues, read and added to with gh and its sign-in.
+// GitHub Issues, read, added to and closed with gh and its sign-in.
 
 import { execFileSync } from "node:child_process";
 import { HiveError } from "../error.ts";
@@ -23,6 +23,9 @@ export const github: Tracker = {
   },
   async block(issue, blocker) {
     gh(`mark ${issue.name} as blocked by ${blocker.name}`, CAN_CHANGE, ...graphql(BLOCK, { issue: issue.id, blocker: blocker.id }));
+  },
+  async close(issue) {
+    gh(`close ${issue.name}`, CAN_CHANGE, ...graphql(CLOSE, { issue: issue.id }));
   },
 };
 
@@ -53,6 +56,9 @@ const ADD = `mutation ($home: ID!, $parent: ID!, $title: String!, $text: String!
 }`;
 const BLOCK = `mutation ($issue: ID!, $blocker: ID!) {
   addBlockedBy(input: { issueId: $issue, blockingIssueId: $blocker }) { issue { id } }
+}`;
+const CLOSE = `mutation ($issue: ID!) {
+  closeIssue(input: { issueId: $issue, stateReason: COMPLETED }) { issue { id } }
 }`;
 
 const CAN_SEE = "Check the link or the name, and that the account gh is signed in as can see the issue: gh auth status";

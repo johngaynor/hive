@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { readCard } from "../src/card.ts";
 import { SessionError } from "../src/claude.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
-import { answered, clonedRepo, event, fakeClaude, newRun, setEnv } from "./fake-claude.ts";
+import { KEY, answered, clonedRepo, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -150,10 +151,14 @@ test("what the agent says and does is told as it goes, a short line at a time", 
 });
 
 test("a session isn't given the key that hive reads cards with", async (t) => {
-  setEnv(t, "LINEAR_API_KEY", "lin_api_secret");
+  setEnv(t, "LINEAR_API_KEY", KEY);
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
   for (const step of ["plan", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
-  assert.deepEqual(claude.calls().map(({ hadKey }) => hadKey), [false, false]);
+  fakeLinear(t, { data: { issue: linearIssue({ number: 12, title: "Keep the filters" }) } }, 200, null);
+  fakeKeychain(t, KEY);
+  await readCard("LAB-12"); // So that hive has had the key from the keychain.
+  await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
+  assert.deepEqual(claude.calls().map(({ hadKey }) => hadKey), [false, false, false]);
 });
 
 /** Each row is a session that gives no answer: what it prints, how it exits, and the reason given. */
