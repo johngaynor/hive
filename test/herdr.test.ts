@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { cardsOf } from "../herdr/mods/hive-v2/cards.ts";
+import { END } from "../src/factory.ts";
+import { logStep } from "../src/log.ts";
+import { MOST_TIMES } from "../src/run.ts";
+import type { Handoff } from "../src/step.ts";
+import { git, lockRun, lockTests, saveRun } from "../src/store.ts";
+import { makeWorktree } from "../src/worktree.ts";
+import { clonedRepo, newRun } from "./fake-claude.ts";
+
+const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
+
+/** A card in a worktree of its own that has got as far as `handoffs`. */
+function cardAt(checkout: string, name: string, handoffs: Handoff[]) {
+  const { folder } = makeWorktree(checkout, name);
+  const run = { ...newRun(name, folder), handoffs };
+  saveRun(run);
+  return { folder, run };
+}
+
+const only = (folder: string) => cardsOf([folder]).cards.map(({ state, text }) => [state, text]);
+
+const SLICE = { title: "First part", text: "Do it.", needs: [] };
+
+const STANDS: [handoffs: Handoff[], state: string, text: string][] = [
+  [[], "needs you", "stopped before plan was done"],
+  [[handoff("plan", null, { needsHuman: true })], "needs you", "plan asks: What plan said."],
+  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "needs you", "stopped before plan was done"],
+  [[handoff("build", "review")], "needs you", "stopped before review was done"],
+  [[handoff("build", null)], "needs you", "build failed: What build said."],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "needs you", `stopped, since build has run ${MOST_TIMES} times with no answer from you in between`],
+  [[handoff("gone", "plan")], "needs you", "Default has no step gone any more, so this run can't go on. Start it again."],
+  [[handoff("plan", END, { slices: [SLICE] })], "needs you", "its breakdown into sub-issues isn't finished"],
+  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "needs you", "broken down, but its worktree is still there"],
+  [[handoff("pr", END)], "finished", "ended after pr"],
+];
+for (const [handoffs, state, text] of STANDS) {
+  test(`the panel says of a card that ${text}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", handoffs);
+    assert.deepEqual(only(checkout), [[state, text]]);
+  });
+}
+
+test("the panel says which step of a card is running, since when, and whether it is at the tests", async (t: TestContext) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+  const free = lockRun(folder)!;
+  const before = Date.now();
+  await logStep(run, "build", async () => {
+    const [card] = cardsOf([folder]).cards;
+    assert.deepEqual([card!.name, card!.state, card!.text], ["a-card", "running", "build"]);
+    assert.ok(card!.since >= before && card!.since <= Date.now());
+    const done = lockTests(folder)!;
+    assert.deepEqual(only(folder), [["running", "build, running the tests"]]);
+    done();
+    return handoff("build", "review");
+  });
+  free();
+});
+
+test("the panel says when a card's sub-issues are being made", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", [handoff("plan", END, { slices: [SLICE] })]);
+  t.after(lockRun(folder)!);
+  assert.deepEqual(only(folder), [["running", "its sub-issues are being made"]]);
+});
+
+test("the panel says why a step's session gave no answer, until the step has run again", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", []);
+  await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage.\nMore."))));
+  assert.deepEqual(only(checkout), [["needs you", "plan stopped: Out of usage."]]);
+  await logStep(run, "plan", async () => handoff("plan", "build"));
+  saveRun({ ...run, handoffs: [handoff("plan", "build")] });
+  assert.deepEqual(only(checkout), [["needs you", "stopped before build was done"]]);
+});
+
+test("the panel lists the cards that need you first, and leaves out worktrees that hold none", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "Ended", [handoff("pr", END)]);
+  cardAt(checkout, "Asks", [handoff("plan", null, { needsHuman: true })]);
+  const { folder } = cardAt(checkout, "Runs", []);
+  t.after(lockRun(folder)!);
+  makeWorktree(checkout, "No run");
+  assert.deepEqual(cardsOf([checkout]).cards.map(({ name }) => name), ["asks", "runs", "ended"]);
+});
+
+test("the panel leaves out a card whose worktree is being removed", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  rmSync(path.join(folder, ".git")); // Git may remove this before the rest of the folder.
+  assert.deepEqual(only(checkout), []);
+});
+
+test("the panel takes the first folder that is in a repo, and prints what it finds as JSON", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(nowhere, { recursive: true }));
+  const read = (...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive-v2/cards.ts"), ...folders], { encoding: "utf8" })) as ReturnType<typeof cardsOf>;
+  const { repo, cards } = read(path.join(nowhere, "gone"), nowhere, folder);
+  assert.equal(repo, checkout);
+  assert.deepEqual(cards.map((card) => card.folder), [folder]);
+  assert.deepEqual(read(nowhere), { repo: null, cards: [] });
+});
+
+test("a line of the log that is still being written does not get in the panel's way", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  writeFileSync(path.join(checkout, git(checkout, "rev-parse", "--git-common-dir"), "hive-log.jsonl"), '{"time":"2026-');
+  assert.deepEqual(only(checkout), [["needs you", "stopped before plan was done"]]);
+});
