@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { FactoryError, readFactory } from "../src/factory.ts";
-import { copyOfDefault, swap } from "./fake-claude.ts";
+import { copyOfDefault, copyWithNoModels, swap } from "./fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../factories/default");
 
@@ -21,11 +21,11 @@ test("the default factory reads as plan, build, review, pr", () => {
     ],
   );
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
-  assert.deepEqual(steps.map(({ model }) => model), ["", "", "", ""], "Claude Code chooses the model");
+  assert.deepEqual(steps.map(({ model }) => model), ["fable", "sonnet", "opus", "sonnet"], "pr runs on the model that build does");
 });
 
 test("a step runs on its own model, or else its agent's, or else the factory's", (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyWithNoModels(t);
   swap(folder, "factory.yaml", 'model: ""', "model: opus");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: null\n");
@@ -45,8 +45,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["a first step that isn't there", "factory.yaml", "start: { to: plan }", "start: { to: end }", "factory.yaml start: it goes to end, which isn't a step"],
   ["a prompt that isn't there", "factory.yaml", "stages/pr.md", "stages/ship.md", "factory.yaml pr: its prompt stages/ship.md doesn't exist"],
   ["a prompt outside the factory", "factory.yaml", "stages/pr.md", "../../README.md", "factory.yaml pr: its prompt ../../README.md is outside the factory"],
-  ["a list for a step's model", "factory.yaml", "to: build\n", "to: build\n      x-model: [opus]\n", "factory.yaml plan: its x-model must be the name of a model"],
-  ["an empty name for a step's model", "factory.yaml", "to: build\n", 'to: build\n      x-model: ""\n', "factory.yaml plan: its x-model must be the name of a model"],
+  ["a list for a step's model", "factory.yaml", "x-model: fable", "x-model: [opus]", "factory.yaml plan: its x-model must be the name of a model"],
+  ["an empty name for a step's model", "factory.yaml", "x-model: fable", 'x-model: ""', "factory.yaml plan: its x-model must be the name of a model"],
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];

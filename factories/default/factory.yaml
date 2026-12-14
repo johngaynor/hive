@@ -9,16 +9,19 @@ blueprint:
   stages:
     plan:
       worker: foreman
+      x-model: fable
       prompt: { file: stages/plan.md }
       outputs: The plan, on one page.
       to: build
     build:
       worker: foreman
+      x-model: sonnet
       prompt: { file: stages/build.md }
       outputs: What changed, and how each Done when item is met.
       to: review
     review:
       worker: reviewer          # a separate agent
+      x-model: opus
       prompt: { file: stages/review.md }
       inputs: The plan and the change, not the chat.
       outputs: Each Done when item, met or not, and any defects.
@@ -27,6 +30,7 @@ blueprint:
         - { stage: build, when: Something must be fixed. }
     pr:
       worker: foreman
+      x-model: sonnet
       prompt: { file: stages/pr.md }
       outputs: The link to the pull request, or a fix for the reviewer to check.
       to:
