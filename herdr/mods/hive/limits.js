@@ -1,33 +1,38 @@
 // The Usage section: how much of the Claude subscription's five-hour and
 // weekly limits is used, and when each starts again. A bar turns orange, then
-// red, as little is left. limits.ts reads them. This only draws them.
+// red, as little is left. With several accounts, each has a section of its own,
+// and their place in the layout grows with them. limits.ts reads them. This
+// only draws them.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, window } from "herdr";
+import { appHome, checking, exec, run, window } from "herdr";
 
 const MINUTE = 60_000;
 const READ_MS = 2 * MINUTE;
-/** Figures older than this say how old they are. Claude Code keeps them for some minutes, and for longer with no connection. */
+/** How high one section is, as the layout has it. */
+const HEIGHT = 64;
+/** Figures older than this say how old they are. With no connection, Claude Code gives the last ones it got. */
 const OLD_MS = 15 * MINUTE;
 /** From how much used a bar is in each colour, in percent. */
 const WARNING = 75;
 const CRITICAL = 90;
-const NO_LIMITS = "None: Claude Code has no subscription.";
+const NO_LIMITS = "None: signed out, or on an API key.";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const limit = (used, resets, resetsAt = Infinity) => ({ used, resets, resetsAt });
+const account = (limits, problem = null, name = "you@example.com") => ({ name, limits, problem });
 const SAMPLES = [
-  [undefined, null],
-  [null, null],
-  [{ asOf: Infinity, fiveHour: null, weekly: limit(56, "Mon 6am") }, null],
-  [{ asOf: Infinity, fiveHour: limit(76, "3:40pm"), weekly: limit(100, "Dec 21 12:30pm") }, null],
-  [{ asOf: 0, fiveHour: limit(40, "3pm", 0), weekly: limit(2, "Sun 9am") }, null],
-  [undefined, "claude isn't installed, or isn't on your PATH"],
+  undefined,
+  account(null, null, null),
+  account({ asOf: Infinity, fiveHour: null, weekly: limit(56, "Mon 6am") }),
+  account({ asOf: Infinity, fiveHour: limit(76, "3:40pm"), weekly: limit(100, "Dec 21 12:30pm") }, null, "someone.with.a.long.name@a-long-company-name.example.com"),
+  account({ asOf: 0, fiveHour: limit(40, "3pm", 0), weekly: limit(2, "Sun 9am") }),
+  account(null, "claude isn't installed, or isn't on your PATH", "second"),
 ];
 
 export class LimitsSection {
-  limits = undefined; // Null once it is known that there are none.
-  problem = null;
+  accounts = [undefined]; // One that isn't known yet.
+  height = null;
   busy = false;
 
   constructor(cx) {
@@ -37,47 +42,51 @@ export class LimitsSection {
   }
 
   read(cx) {
-    const first = this.limits === undefined && this.problem === null; // The first look is never put off.
+    const first = this.height === null; // The first look is never put off.
     if (this.busy || (!first && window()?.visible === false)) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/limits.ts`]);
         if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
-        this.limits = JSON.parse(stdout);
-        this.problem = null;
+        this.accounts = JSON.parse(stdout);
       } catch (error) {
-        this.limits = undefined; // Old figures would pass for the ones now.
-        this.problem = error.message;
+        this.accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
       }
       this.busy = false;
+      const height = HEIGHT * this.accounts.length;
+      if (height !== this.height) run("layout.resize", { id: "hive-limits", px: height });
+      this.height = height;
       cx.notify();
     });
   }
 
   draw(t, narrow) {
-    return section(t, narrow, this.limits, this.problem);
+    return v_flex().size_full().overflow_hidden().children(this.accounts.map((account, i) => section(t, narrow, account, i)));
   }
 }
 
 export function samples(t) {
-  return [false, true].flatMap((narrow) => SAMPLES.map(([limits, problem], i) => div().id(`limits-sample-${narrow}-${i}`).h(64).flex_none().child(section(t, narrow, limits, problem))));
+  return [false, true].flatMap((narrow) => SAMPLES.map((account, i) => section(t, narrow, account, `sample-${narrow}-${i}`)));
 }
 
-function section(t, narrow, limits, problem) {
+function section(t, narrow, account, id) {
+  const { name = null, limits, problem = null } = account ?? {};
   const rows = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
   const note = problem ?? (limits === null ? NO_LIMITS : null);
-  const box = v_flex().id("limits").size_full().overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
+  const box = v_flex().id(`limits-${id}`).flex_none().w_full().h(HEIGHT).overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   if (narrow) {
-    return box.items_center().tooltip(`Usage. ${note ?? rows.map(({ name, figure, resets }) => `${name}: ${figure}${resets && `, resets ${resets}`}`).join(". ")}`)
+    return box.items_center().tooltip(`Usage${name === null ? "" : ` of ${name}`}. ${note ?? rows.map(({ name, figure, resets }) => `${name}: ${figure}${resets && `, resets ${resets}`}`).join(". ")}`)
       .child("Usage").children(rows.map(({ figure, ink }) => div().text_color(ink).child(figure)));
   }
   const age = limits ? Date.now() - limits.asOf : 0;
   return box.px(16).py(6).gap(2)
-    .child(h_flex().flex_none().justify_between()
-      .child("Usage")
-      .when(age > OLD_MS, (el) => el.child(div().text_color(t.dim).child(`from ${ago(age)} ago`))))
-    .child(note === null ? meters(t, rows) : div().id("limits-note").h(32).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(note).child(note));
+    .child(h_flex().flex_none().gap(8)
+      .child(div().flex_none().child("Usage"))
+      .child(h_flex().flex_1().min_w(0).justify_end().text_color(t.dim)
+        .when(name !== null, (el) => el.child(div().id(`limits-name-${id}`).min_w(0).truncate().tooltip(name).child(name))))
+      .when(age > OLD_MS, (el) => el.child(div().flex_none().text_color(t.dim).child(`${ago(age)} ago`))))
+    .child(note === null ? meters(t, rows) : div().id(`limits-note-${id}`).h(32).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(note).child(note));
 }
 
 /** What to draw of a limit. One that has started again since has no figure, as one that isn't known. */
