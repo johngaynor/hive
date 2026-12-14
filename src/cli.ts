@@ -63,7 +63,7 @@ async function start(folder: string, text: string): Promise<void> {
   const from = checkout();
   const card = await readCard(text);
   const worktree = makeWorktree(from, card);
-  const run: Run = { factory: path.resolve(folder), card, folder: worktree.folder, handoffs: [] };
+  const run: Run = { factory: path.resolve(folder), card, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
   await alone(run.folder, async () => {
     saveRun(run);
     console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);

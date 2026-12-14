@@ -16,6 +16,8 @@ const BRANCH = "card/a-card";
 const URL = "https://gh.test/1";
 const CONFLICT = { mergeable: "CONFLICTING" };
 const FAILED = { statusCheckRollup: [{ name: "tests", status: "COMPLETED", conclusion: "FAILURE" }] };
+/** Opened before the card began, so by an earlier card of the same name. */
+const EARLIER = { createdAt: "2025-12-13T10:00:00Z" };
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
 const opened = handoff("pr", END);
@@ -57,6 +59,8 @@ const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: bool
   [[opened], ghPull({ statusCheckRollup: [{ name: "tests", status: "QUEUED" }] }), false, /^waits for the checks/],
   [[opened], ghPull({ statusCheckRollup: [] }), false, /^waits for checks to start/],
   [[opened], "error connecting to api.github.com", true, /couldn't be asked/],
+  [[handoff("review", null, { needsHuman: true })], ghPull({ ...EARLIER, state: "MERGED" }), true, /^review asks you: What review said\.$/],
+  [[handoff("pr", null)], ghPull({ ...EARLIER, state: "CLOSED" }), true, /^pr failed: What pr said\.$/],
   [[...sentBack(MOST_TIMES), opened], ghPull(CONFLICT), true, /conflicts with main, .*, and 5 tries haven't put it right$/],
 ];
 
@@ -181,6 +185,13 @@ test("a card that another hive has is left alone", async (t) => {
   free();
   assert.equal(status!.needsYou, false);
   assert.equal(calls().length, 0);
+});
+
+test("a merged card whose run was saved before hive kept when it began is cleared away", async (t) => {
+  const { folder, gh, watch } = watched(t, [opened]);
+  saveRun({ ...readRun(folder)!, started: undefined });
+  gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
+  assert.deepEqual(await pass(watch), []);
 });
 
 test("a card that merged is cleared away, with its branch", async (t) => {

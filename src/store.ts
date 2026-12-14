@@ -15,6 +15,8 @@ export interface Run {
   card: string;
   /** The checkout it works in. */
   folder: string;
+  /** When it began, in UTC. A run saved before hive kept this has none. */
+  started?: string;
   handoffs: Handoff[];
 }
 
