@@ -1,57 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { breakDown, brokenDown, readCard } from "../src/card.ts";
+import { breakDown, brokenDown, closeIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { cardName } from "../src/worktree.ts";
-import { fakeGhIssue, fakeGhIssues, ghIssue, setEnv } from "./fake-claude.ts";
+import { KEY, OTHER, all, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, linearIssue, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
-const KEY = "lin_api_secret";
 const GITHUB = "https://github.com/acme/api/issues/12";
 const LINEAR = "https://linear.app/acme/issue/LAB-123";
 
-/** An open issue that others name. */
-const OTHER = { id: "id-999", identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
-
 /** What Linear says of the issue that LINEAR leads to. */
 const ISSUE = { ...linearIssue({ number: 123, title: "Export orders", text: "As a CSV." }), url: `${LINEAR}/export-orders` };
-
-/** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. */
-function linearIssue({ number, title, text = "", closed = false, blockers = [], parent, subIssues = [] }: Told): object {
-  const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
-  return {
-    id: `id-${number}`,
-    team: { id: "home" },
-    identifier: `LAB-${number}`,
-    title,
-    url: `https://linear.app/acme/issue/LAB-${number}`,
-    description: text,
-    trashed: null,
-    state: { type: closed ? "completed" : "started" },
-    inverseRelations: all(relations),
-    parent: parent === undefined ? null : linearIssue(parent),
-    children: all(subIssues.map(linearIssue)),
-  };
-}
-
-/** A list in Linear's answer that has all there is. */
-function all(nodes: object[]): object {
-  return { nodes, pageInfo: { hasNextPage: false } };
-}
-
-/** Stands in for Linear, which answers each request with `body`. Gives back the requests it got. A `key` of null is none. */
-function fakeLinear(t: TestContext, body: unknown, status = 200, key: string | null = KEY): { url: string; init: RequestInit }[] {
-  setEnv(t, "LINEAR_API_KEY", key ?? undefined);
-  const requests: { url: string; init: RequestInit }[] = [];
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    new Headers(init.headers); // As the real one, it refuses a header that can't be sent, and quotes it.
-    requests.push({ url, init });
-    return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
-  });
-  return requests;
-}
 
 /** Each row is a way to give a Linear issue, what differs in the issue, and the description its card gets. */
 const LINKS: [what: string, given: string, issue: object, description: string][] = [
@@ -334,6 +295,77 @@ test("an issue in a repo that isn't yours to change is never broken down", async
   assert.equal((await readCard(GITHUB)).issue, undefined);
 });
 
+/** Each tracker: what it calls an issue, the issue's link, how it is made to tell of one and then close it, and the one change it is asked for. `changes` is all those it was asked for. */
+const CLOSERS: [tracker: string, name: string, link: string, tell: (t: TestContext, told: Told) => { changes: () => object[] }, change: object][] = [
+  [
+    "GitHub",
+    "#12",
+    GITHUB,
+    (t, told) => {
+      const gh = fakeGhIssues(t, [ghIssue(told), "{}"]);
+      const given = (args: string[], name: string) => args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? "";
+      const changes = () => gh.calls().map(({ args }) => args).filter((args) => given(args, "query").startsWith("mutation"));
+      return { changes: () => changes().map((args) => inputOf(given(args, "query"), { issue: given(args, "issue") })) };
+    },
+    { issueId: "id-12", stateReason: "COMPLETED" },
+  ],
+  ["Linear", "LAB-12", "https://linear.app/acme/issue/LAB-12", closingLinear, { issue: "id-12", state: "done" }],
+];
+
+for (const [tracker, name, link, tell, change] of CLOSERS) {
+  const told: Told = { number: 12, title: "Keep the filters", text: "The ones on screen.", parent: { number: 10, title: "Export orders" } };
+
+  test(`a ${tracker} issue is closed as done by its card, and the one it is part of is left open`, async (t) => {
+    tell(t, told);
+    const { card } = await readCard(link);
+    const { changes } = tell(t, told);
+    assert.deepEqual(await closeIssue(card), { name, link, closed: "now" });
+    assert.deepEqual(changes(), [change]);
+  });
+
+  test(`a ${tracker} issue that is closed already is left as it is`, async (t) => {
+    const { changes } = tell(t, { ...told, closed: true });
+    assert.deepEqual(await closeIssue(`${name} Keep the filters\n\nLink: ${link}`), { name, link, closed: "before" });
+    assert.deepEqual(changes(), []);
+  });
+}
+
+/** Each row is a card that came from no issue, though it may look like it. */
+const NO_ISSUE: [what: string, card: string][] = [
+  ["is only text", "Add a --json flag"],
+  ["has a link but not the issue's name", `Fix the filters\n\nLink: ${GITHUB}`],
+  ["has the link of another issue than it names", `#13 Keep the filters\n\nLink: ${GITHUB}`],
+  ["has a link further down", `#12 is wrong\n\nIt fails.\n\nLink: ${GITHUB}`],
+  ["says more after the link", `#12 is wrong\n\nLink: ${GITHUB} and others`],
+  ["has a link to what hive can't read", "#12 Keep the filters\n\nLink: https://example.com/issues/12"],
+];
+
+for (const [what, card] of NO_ISSUE) {
+  test(`a card that ${what} closes nothing`, async (t) => {
+    const gh = fakeGhIssue(t, "{}");
+    const requests = fakeLinear(t, {});
+    assert.equal(await closeIssue(card), null);
+    assert.deepEqual([gh.calls(), requests], [[], []]);
+  });
+}
+
+/** Each row is what LINEAR_API_KEY is, the key that Linear gets, and what the keychain is asked. */
+const KEYS: [what: string, set: string | null, key: string, asked: string[]][] = [
+  ["isn't set", null, "lin_api_keychain", ["find-generic-password -s hive-linear -w"]],
+  ["is blank", " ", "lin_api_keychain", ["find-generic-password -s hive-linear -w"]],
+  ["is set", KEY, KEY, []],
+];
+
+for (const [what, set, key, asked] of KEYS) {
+  test(`when LINEAR_API_KEY ${what}, the keychain is asked ${asked.length === 0 ? "nothing" : "for the key"}`, async (t) => {
+    const requests = fakeLinear(t, { data: { issue: ISSUE } }, 200, set);
+    const keychain = fakeKeychain(t, "lin_api_keychain");
+    await readCard(LINEAR);
+    assert.deepEqual(requests.map(({ init }) => new Headers(init.headers).get("Authorization")), [key]);
+    assert.deepEqual(keychain(), asked);
+  });
+}
+
 /** Each row is what else in Linear counts as closed, beside an issue that is completed. */
 const CLOSED: [what: string, issue: object][] = [
   ["canceled", { state: { type: "canceled" } }],
@@ -369,11 +401,12 @@ const UNREADABLE: [what: string, link: string, spoil: (t: TestContext) => void, 
   ["a number is given outside a GitHub repo", "#12", (t) => fakeGhIssue(t, "", 1, "unable to expand placeholder in query: no git remotes found"), /no git remotes found\nCheck the link or the name/],
   ["a name is given and there is no Linear key", "LAB-123", (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set.*Create a key/],
   ["a text is taken for a Linear name", "utf-8", (t) => fakeLinear(t, missing), /give UTF-8: Entity not found[^]*\nIf utf-8 isn't an issue but what you want done, say it in a few more words\.$/],
-  ["there is no Linear key", LINEAR, (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set.*Create a key/],
+  ["there is no Linear key, and none in the keychain", LINEAR, (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set, .*keychain.*hive-linear.*Create a key/],
+  ["Linear refuses the key in the keychain", LINEAR, (t) => (fakeLinear(t, refused, 400, null), fakeKeychain(t, KEY)), /refused the key in the keychain item hive-linear.*Create a new one/],
   ["the Linear key is empty", LINEAR, (t) => fakeLinear(t, {}, 200, " "), /LINEAR_API_KEY isn't set/],
   ["Linear refuses the key", LINEAR, (t) => fakeLinear(t, refused, 400), /refused the key in LINEAR_API_KEY.*Create a new one/],
   ["Linear refuses the key with no reason", LINEAR, (t) => fakeLinear(t, "", 401), /refused the key in LINEAR_API_KEY/],
-  ["the Linear key can't be sent", LINEAR, (t) => fakeLinear(t, {}, 200, `${KEY}\n${KEY}`), /LINEAR_API_KEY doesn't hold a key.*Create a new one/],
+  ["the Linear key can't be sent", LINEAR, (t) => fakeLinear(t, {}, 200, `${KEY}\n${KEY}`), /in LINEAR_API_KEY isn't a key.*Create a new one/],
   ["Linear has no such issue", LINEAR, (t) => fakeLinear(t, missing), /Entity not found: Issue\nCheck the link/],
   ["Linear quotes the key", LINEAR, (t) => fakeLinear(t, { errors: [{ message: `No access for ${KEY}` }] }), /No access for/],
   ["Linear is down", LINEAR, (t) => fakeLinear(t, "<html>", 503), /HTTP 503/],

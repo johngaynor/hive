@@ -1,9 +1,11 @@
 // Gives a card's text, from what the person wrote: the text itself, or the
-// link or the name of the issue that holds it.
+// link or the name of the issue that holds it. Breaks that issue down when the
+// card is too big, and closes it once the card has merged.
 
 import { HiveError } from "./error.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { Issue, IssueName, Tracker } from "./trackers/tracker.ts";
+import { wrongWith } from "./worktree.ts";
 
 export interface Card {
   /** What the human wants done. Its first line names it. */
@@ -22,6 +24,17 @@ export interface Slice {
   made?: IssueName;
   /** Whether that is marked as blocked by those it needs too, so that nothing is left to do. */
   linked?: boolean;
+}
+
+/** What became of the issue that a card came from, once the card had merged. */
+export interface Closing {
+  /** What its tracker calls it, such as `#12`. */
+  name: string;
+  link: string;
+  /** Whether hive closed it just then, or it was closed before that. Null when it is still open. */
+  closed: "now" | "before" | null;
+  /** Why hive couldn't close it, when it couldn't. */
+  why?: string;
 }
 
 /**
@@ -78,19 +91,49 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
   return issue;
 }
 
+/**
+ * Closes the issue that a card came from, as done, unless it is closed already.
+ * Gives null for a card that came from none. That goes by the card's text, as
+ * cardOf writes it, since a run keeps the issue's link only when that can be
+ * broken down. It never throws, since the rest of what a merge calls for goes
+ * on without it.
+ */
+export async function closeIssue(card: string): Promise<Closing | null> {
+  const [, name, link] = /^(\S+) .*\n\nLink: (\S+)(?:\n\n|$)/.exec(card) ?? [];
+  // Someone can write such a line in a card of their own, about an issue that isn't the card.
+  if (name === undefined || link === undefined || !link.split("/").includes(name.replace("#", ""))) return null;
+  try {
+    const found = await lookUp(link);
+    if (found === null) return null;
+    const { tracker, issue } = found;
+    if (!issue.closed) await tracker.close(issue);
+    return { name, link, closed: issue.closed ? "before" : "now" };
+  } catch (error) {
+    return { name, link, closed: null, why: wrongWith(error) };
+  }
+}
+
 /** Whether the sub-issue with the id `id` is what hive made of one of `slices`. */
 function isMadeOf(slices: Slice[], id: string): boolean {
   return slices.some(({ made }) => made?.id === id);
 }
 
-/** The issue that has `given` as its link or its name, or null when `given` is neither. */
-async function findIssue(given: string): Promise<{ tracker: Tracker; issue: Issue } | null> {
-  const isLink = /^https?:\/\/\S+$/i.test(given);
+const LINK = /^https?:\/\/\S+$/i;
+
+/** The issue that has `given` as its link or its name, or null when no tracker knows `given` as either. */
+async function lookUp(given: string): Promise<{ tracker: Tracker; issue: Issue } | null> {
+  const isLink = LINK.test(given);
   for (const tracker of isLink && !URL.canParse(given) ? [] : TRACKERS) {
     const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given));
     if (issue !== null) return { tracker, issue };
   }
-  if (!isLink) return null;
+  return null;
+}
+
+/** As lookUp, but a link that isn't an issue's is an error, since no card is only that. */
+async function findIssue(given: string): Promise<{ tracker: Tracker; issue: Issue } | null> {
+  const found = await lookUp(given);
+  if (found !== null || !LINK.test(given)) return found;
   const examples = TRACKERS.map(({ example }) => `  ${example}`).join("\n");
   throw new HiveError(`hive can't read a card from ${given}. It can from a link to an issue, such as:\n${examples}\nFor anything else, paste the card's text in place of the link.`);
 }
@@ -132,7 +175,7 @@ function whyBlocked({ blockers, parent, ...issue }: Issue): string | null {
   return `${title(issue)} is blocked, so hive doesn't start it yet. It waits for:
 ${lines.join("\n")}
 
-hive doesn't close issues, so close each one once its work has merged. If one doesn't hold this up after all, take the blocker off the issue. Then start this again.`;
+hive watch closes an issue once the pull request of its own card has merged. Close any other yourself once its work is done. If one doesn't hold this up after all, take the blocker off the issue. Then start this again.`;
 }
 
 /** Both lists as one, with each issue once. */

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync 
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import type { Closing } from "../src/card.ts";
 import { END } from "../src/factory.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
@@ -11,7 +12,7 @@ import { git, lockRun, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeClaude, fakeGh, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, closing, closingLinear, fakeClaude, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const BRANCH = "card/a-card";
 const URL = "https://gh.test/1";
@@ -278,6 +279,81 @@ test("a card that merged is cleared away, with its branch", async (t) => {
   assert.equal(git(checkout, "branch", "--list", BRANCH), "");
   assert.ok(existsSync(checkout));
 });
+
+const ISSUE = { number: 12, title: "A card", parent: { number: 10, title: "Export orders" } };
+const LAB = { name: "LAB-12", link: "https://linear.app/acme/issue/LAB-12" };
+
+/** A card from the issue LAB whose pull request is in `state`. Only its text says where it came from, as in the run of a sub-issue. `told` is what the watch says of the issue each time the card goes. */
+function fromIssue(t: TestContext, state: "MERGED" | "CLOSED") {
+  const card = watched(t, [opened]);
+  saveRun({ ...readRun(card.folder)!, card: `LAB-12 A card\n\nLink: ${LAB.link}` });
+  card.gh.set({ [BRANCH]: ghPull({ state, headRefOid: git(card.folder, "rev-parse", "HEAD") }) });
+  const told: (Closing | null)[] = [];
+  card.watch.on.merged = (_, __, closing) => told.push(closing);
+  return { ...card, told };
+}
+
+test("the issue of a card that merged is closed, and no other", async (t) => {
+  const { folder, watch, told } = fromIssue(t, "MERGED");
+  const { changes } = closingLinear(t, ISSUE);
+  assert.deepEqual(await pass(watch), []);
+  assert.deepEqual(changes(), [{ issue: "id-12", state: "done" }]);
+  assert.deepEqual(told, [{ ...LAB, closed: "now" }]);
+  assert.equal(existsSync(folder), false);
+});
+
+test("the issue of a card whose pull request was closed without merging is left alone", async (t) => {
+  const { watch, told } = fromIssue(t, "CLOSED");
+  const { requests } = closingLinear(t, ISSUE);
+  assert.match((await pass(watch))[0]!.text, /closed without merging/);
+  assert.deepEqual([requests, told], [[], []]);
+});
+
+/** What Linear answers as it closes ISSUE, but with `answer` to the queries that `query` finds. */
+const closingBut = (query: RegExp, answer: object) => (asked: string) => (query.test(asked) ? answer : closing(ISSUE)(asked));
+
+/** Each row is why a card's issue can't be closed: how that comes about, and the reason given. */
+const LEFT_OPEN: [what: string, spoil: (t: TestContext) => void, reason: RegExp][] = [
+  ["there is no key", (t) => fakeLinear(t, {}, 200, null), /^LINEAR_API_KEY isn't set/],
+  ["the key may not write", (t) => fakeLinear(t, closingBut(/^mutation/, { errors: [{ message: "Invalid scope" }] })), /^Linear couldn't close LAB-12: Invalid scope\n.*may write/],
+  ["Linear doesn't do it", (t) => fakeLinear(t, closingBut(/^mutation/, { data: { issueUpdate: { success: false } } })), /^Linear couldn't close LAB-12: /],
+  ["its team has no status for done", (t) => fakeLinear(t, closingBut(/team\(/, { data: { team: { states: { nodes: [] } } } })), /^Linear couldn't close LAB-12: its team has no status/],
+  ["there is no network", (t) => (fakeLinear(t, {}), t.mock.method(globalThis, "fetch", () => Promise.reject(new TypeError("fetch failed")))), /^Couldn't reach Linear/],
+];
+
+for (const [what, spoil, reason] of LEFT_OPEN) {
+  test(`when ${what}, a merged card is cleared away all the same, and the watch says once why its issue is still open`, async (t) => {
+    const { checkout, folder, watch, told } = fromIssue(t, "MERGED");
+    spoil(t);
+    assert.deepEqual([await pass(watch), await pass(watch)], [[], []]);
+    assert.equal(existsSync(folder), false);
+    assert.equal(git(checkout, "branch", "--list", BRANCH), "");
+    assert.deepEqual(told.map((closing) => closing && { ...closing, why: "" }), [{ ...LAB, closed: null, why: "" }]);
+    assert.match(told[0]!.why!, reason);
+  });
+}
+
+/** Each row is an issue whose card's worktree is kept: what Linear answers, how the card stands, and what is said of the issue once the card goes. */
+const WHILE_KEPT: [what: string, answer: (query: string) => object, text: RegExp, last: Closing | null][] = [
+  ["closed", closing(ISSUE), /aren't committed\. LAB-12 is closed$/, { ...LAB, closed: "now" }],
+  ["not closed", () => ({ errors: [{ message: "It is down." }] }), /aren't committed\. hive couldn't close LAB-12, so close it yourself: \S+LAB-12\nLinear couldn't give LAB-12: It is down\./, null],
+];
+
+for (const [what, answer, text, last] of WHILE_KEPT) {
+  test(`the issue of a merged card whose worktree is kept is seen to only once when it is ${what}`, async (t) => {
+    const { checkout, folder, watch, told } = fromIssue(t, "MERGED");
+    const requests = fakeLinear(t, answer);
+    const notes = path.join(folder, "notes.txt");
+    writeFileSync(notes, "Mine");
+    assert.match((await pass(watch))[0]!.text, text);
+    const asked = requests.length;
+    assert.match((await pass(newWatch(checkout)))[0]!.text, text, "a watch that was started since knows too");
+    rmSync(notes);
+    assert.deepEqual(await pass(watch), []);
+    assert.equal(requests.length, asked);
+    assert.deepEqual(told, [last]);
+  });
+}
 
 /** Each row is how the card's branch stands on origin by the time the watch sees the merge. */
 const ON_ORIGIN: [what: string, meanwhile: (checkout: string) => void][] = [

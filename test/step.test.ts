@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { readCard } from "../src/card.ts";
 import { SessionError } from "../src/claude.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { answered, clonedRepo, copyWithNoModels, event, fakeClaude, newRun, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -37,6 +38,34 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools") || arg.startsWith("--settings")));
 });
 
+/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. */
+const TOLD: [step: string, instead: RegExp[]][] = [
+  ["plan", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
+  ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
+];
+
+for (const [step, instead] of TOLD) {
+  test(`the agent of ${step} is told what it may run, as Claude Code is, and what to do instead of what is refused`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+    await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
+    const { args } = claude.calls()[0]!;
+    const given = (flag: string) => args.find((arg) => arg.startsWith(`--${flag}=`))?.slice(flag.length + 3) ?? "";
+    const prompt = given("append-system-prompt");
+
+    const told = /You may run [^.]*\./.exec(prompt);
+    assert.ok(told, "it says what the agent may run");
+    const named = [...told[0].matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+    const allowed = [...given("allowedTools").matchAll(/Bash\(([^)]+?)(:\*)?\)/g)].map((match) => match[1]);
+    assert.deepEqual(named.sort(), allowed.sort(), "it names the commands that are allowed, and no others");
+
+    const mayEdit = given("permission-mode") === "acceptEdits" && !/Edit|Write/.test(given("disallowedTools"));
+    assert.equal(prompt.includes("You may read and change files in this folder"), mayEdit);
+    assert.equal(/\b(Edit|Write)\b/.test(prompt), mayEdit, "only an agent that has the edit tools is told to use them");
+
+    for (const text of [...instead, /refused, unless you are told that this repo allows it/, /A refusal is no reason to stop, unless the step's own rules say to ask the human about it/]) assert.match(prompt, text);
+  });
+}
+
 /** Each row is a step, and what its agent may run in a repo that names the command `just lint`. */
 const ALLOWED: [step: string, tools: string][] = [
   ["plan", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
@@ -58,7 +87,7 @@ for (const [step, tools] of ALLOWED) {
   });
 }
 
-test("a step with one way on takes it without asking,and a step that isn't done goes nowhere", async (t) => {
+test("a step with one way on takes it without asking, and a step that isn't done goes nowhere", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
   assert.equal((await runStep(factory, factory.steps.build!, newRun("A card", claude.folder))).next, "review");
   assert.doesNotMatch(claude.calls()[0]!.message, /\*\*next:\*\*/);
@@ -191,10 +220,14 @@ test("what the agent says and does is told as it goes, a short line at a time", 
 });
 
 test("a session isn't given the key that hive reads cards with", async (t) => {
-  setEnv(t, "LINEAR_API_KEY", "lin_api_secret");
+  setEnv(t, "LINEAR_API_KEY", KEY);
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
   for (const step of ["plan", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
-  assert.deepEqual(claude.calls().map(({ hadKey }) => hadKey), [false, false]);
+  fakeLinear(t, { data: { issue: linearIssue({ number: 12, title: "Keep the filters" }) } }, 200, null);
+  fakeKeychain(t, KEY);
+  await readCard("LAB-12"); // So that hive has had the key from the keychain.
+  await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
+  assert.deepEqual(claude.calls().map(({ hadKey }) => hadKey), [false, false, false]);
 });
 
 /** Each row is a session that gives no answer: what it prints, how it exits, and the reason given. */
