@@ -44,7 +44,13 @@ An issue that is part of another has its parent's title, link and description in
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in.
-- **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`, one that may write if cards are to be broken down. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. Set it only in the terminal you start cards from to avoid that.
+- **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`, one that may write if cards are to be broken down. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, set it only in the terminal you start cards from, or for [chats in Herdr](#your-cards-in-herdr), save it in the macOS keychain:
+
+  ```sh
+  security add-generic-password -s hive-linear -a "$USER" -w
+  ```
+
+  It asks for the key. Each new chat then has it in `LINEAR_API_KEY`, unless your shell's profile sets one, so `hive run LAB-123` works there. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key. Only chats look in the keychain: anywhere else, hive goes by `LINEAR_API_KEY` alone.
 
 An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both.
 
@@ -146,6 +152,7 @@ The list only reads. It starts and answers nothing, and it doesn't ask GitHub ab
 - **Start a chat** opens the first one. `+` adds another, beside it.
 - **Each chat is called after what it is about,** once Claude Code has a name for that. An orange dot says that one needs you.
 - **× ends a chat,** and so does `/exit` in it.
+- **To start Linear cards from a chat,** save your key in the keychain first, as it says above about Linear.
 
 Each space has its own chats, and shows the one you picked there last. They go on when you close Herdr's window, but not after a restart of the computer: `/resume` in a new chat gets an old one back. Claude Code asks once whether you trust a folder that it hasn't been in before. A space on another computer has no chats.
 
