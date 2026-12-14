@@ -178,6 +178,29 @@ for (const [what, output, code] of STOPPED) {
   });
 }
 
+test("an answer isn't taken while hive can't take the repo's hive.yaml, and is once it can", (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  hive(checkout, "run", FACTORY, "A card");
+  const change = (text: string) => {
+    commitToOrigin("hive.yaml", text);
+    git(checkout, "fetch", "--quiet", "origin");
+  };
+  const answers = () => readRun(folder)!.handoffs.map((handoff) => handoff.answers);
+
+  change("commands: just lint");
+  const { status, stderr } = hive(folder, "answer", "yes");
+  assert.equal(status, 1);
+  assert.match(stderr, /^hive\.yaml .*\n- it needs a list called commands/);
+  assert.equal(claude.calls().length, 1, "no session starts");
+  assert.deepEqual(answers(), [[]]);
+
+  change("commands: [just lint]");
+  assert.equal(hive(folder, "answer", "yes").status, 0);
+  assert.deepEqual(answers(), [["yes"], []]);
+});
+
 test("two cards started from one checkout are carried on apart", (t) => {
   const claude = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
