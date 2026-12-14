@@ -109,6 +109,20 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
+### Your cards in Herdr
+
+[Herdr](https://herdr.dev) is an app for terminals. hive has a panel for it, which lists your cards beside them: those that need you first, then those that are running, then those that have finished.
+Link it into Herdr from the checkout of hive that you keep, and switch to it:
+
+```sh
+just herdr
+herdr-app do layout.switch '{"name":"hive-v2"}'
+```
+
+It shows the cards of the repo that your terminal is in, and looks again every five seconds. Click a card to open a tab in its folder, where `hive answer` and `hive resume` work.
+
+The panel only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
+
 ### The tests
 
 Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, so hive always knows when tests are running:

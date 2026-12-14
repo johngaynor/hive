@@ -1,1 +1,5 @@
 node_modules/
+
+# Herdr writes these beside a panel, for editors.
+herdr/mods/*/*.d.ts
+herdr/mods/*/jsconfig.json
