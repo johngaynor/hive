@@ -419,5 +419,8 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
 
+Each step [names its model](#setting-a-steps-model): plan runs on Fable, build and pr on Sonnet, and review on Opus.
+pr has the same model as build, so the session changes its model only once, from plan to build.
+
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
 Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. Once it is built, all the tests run twice: at the end of the build step, and as a check on the pull request.

@@ -291,6 +291,14 @@ export function copyOfDefault(t: TestContext): string {
   return folder;
 }
 
+/** A copy of the default factory with no model on any step, for a test to set its own. */
+export function copyWithNoModels(t: TestContext): string {
+  const folder = copyOfDefault(t);
+  const file = path.join(folder, "factory.yaml");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^ +x-model: .*\n/gm, ""));
+  return folder;
+}
+
 /** Puts `to` in place of the first `from` in one of the folder's files. */
 export function swap(folder: string, file: string, from: string, to: string): void {
   const text = readFileSync(path.join(folder, file), "utf8");

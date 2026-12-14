@@ -7,7 +7,7 @@ import { SessionError } from "../src/claude.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { KEY, answered, clonedRepo, copyOfDefault, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -176,7 +176,7 @@ echo '${answered("new", { status: "done", handoff: "Done." })}'
 });
 
 test("each step runs on its own model, and the main agent carries on one session when that changes", async (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-model: sonnet\n");
   const mixed = readFactory(folder);
