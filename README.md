@@ -162,9 +162,9 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals** and **Hive**, switch between the two. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
 
-It never opens by itself. The × closes it, and so does going to another tab or space. Your terminals go on under it, but get nothing that you type until then.
+It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
 Further down, **Watch** says whether `hive watch` is running for that repo:
 
