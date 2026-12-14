@@ -38,7 +38,7 @@ const BLOCK = `mutation ($issue: String!, $blocker: String!) {
 const PATIENCE = 30_000;
 
 const NEW_KEY = `in Linear's settings, under Security & access, and put it in ${KEY}.`;
-const CAN_SEE = `Check the link, and that the account the key in ${KEY} belongs to can see the issue.`;
+const CAN_SEE = `Check the link or the name, and that the account the key in ${KEY} belongs to can see the issue.`;
 const CAN_CHANGE = `Check that the key in ${KEY} may write, and that the account it belongs to can change the team's issues.`;
 
 export const linear: Tracker = {
@@ -47,7 +47,14 @@ export const linear: Tracker = {
   read({ hostname, pathname }) {
     const [, workspace, id] = /^\/([^/]+)\/issue\/(\w+-\d+)(?:\/[^/]*)?\/?$/.exec(pathname) ?? [];
     if (hostname !== "linear.app" || workspace === undefined || id === undefined) return null;
-    return readIssue(workspace, id);
+    return readIssue(id, workspace);
+  },
+  readNamed(name) {
+    if (!/^[a-z]\w*-\d+$/i.test(name)) return null;
+    return readIssue(name.toUpperCase()).catch((error) => {
+      // Not all that looks like a name is one, such as UTF-8.
+      throw error instanceof HiveError ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
+    });
   },
   async addSubIssue({ id, home }, title, text) {
     const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the sub-issue ${title}`, CAN_CHANGE, ADD, { home, parent: id, title, text });
@@ -88,11 +95,12 @@ interface Answer {
   errors?: { message?: string; extensions?: { code?: string } }[];
 }
 
-async function readIssue(workspace: string, id: string): Promise<Issue> {
+/** Reads the issue `id`, which a link to it says is in `workspace`. With no link, it is in the key's own. */
+async function readIssue(id: string, workspace?: string): Promise<Issue> {
   const { issue } = await ask<{ issue: Whole }>(`give ${id}`, CAN_SEE, QUERY, { id });
   // Another workspace can have an issue of the same name, and a key reads only its own workspace.
   const found = new URL(issue.url).pathname.split("/")[1]!;
-  if (found.toLowerCase() !== workspace.toLowerCase()) {
+  if (workspace !== undefined && found.toLowerCase() !== workspace.toLowerCase()) {
     throw new HiveError(`The key in ${KEY} is for the workspace ${found}, and the link is to ${workspace}. Use a key made in ${workspace}.`);
   }
   const { parent } = issue;
@@ -100,6 +108,7 @@ async function readIssue(workspace: string, id: string): Promise<Issue> {
     ...nameOf(issue),
     home: issue.team.id,
     canAdd: true, // A key reads only its own workspace, and Linear says whether it may write when it is asked to.
+    closed: isClosed(issue),
     description: issue.description ?? "",
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },
