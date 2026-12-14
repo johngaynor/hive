@@ -4,6 +4,7 @@
 import { HiveError } from "./error.ts";
 import { END } from "./factory.ts";
 import type { Factory, Gate, Step } from "./factory.ts";
+import { logStep } from "./log.ts";
 import { runStep } from "./step.ts";
 import type { Handoff } from "./step.ts";
 import { saveRun } from "./store.ts";
@@ -64,7 +65,7 @@ export async function runCard(
 
     const step = factory.steps[next]!;
     on.start?.(step);
-    const handoff = await runStep(factory, step, run);
+    const handoff = await logStep(run, next, () => runStep(factory, step, run));
     run.handoffs.push(handoff);
     saveRun(run);
     on.handoff?.(handoff);

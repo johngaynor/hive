@@ -3,6 +3,7 @@
 
 import type { Slice } from "./card.ts";
 import { SessionError, runSession } from "./claude.ts";
+import type { Session } from "./claude.ts";
 import { END } from "./factory.ts";
 import type { Factory, Step } from "./factory.ts";
 import type { Run } from "./store.ts";
@@ -20,6 +21,8 @@ export interface Handoff {
   slices?: Slice[];
   /** The Claude Code session that ran it. */
   session: string;
+  /** What that session had cost by then, in US dollars, with the steps it ran before. */
+  sessionCost?: number;
   /** What the human said to what it asked, or at each of the step's gates, in turn. */
   answers: string[];
   /** What the watch saw go wrong since, which sends the card back to this step. */
@@ -44,7 +47,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const isMain = step.agent === factory.mainAgent;
   // Once another step has begun on the card, there is work that breaking it down would leave behind.
   const canSlice = issue !== undefined && handoffs.every((handoff) => handoff.step === step.name);
-  const { id, answer } = await runSession({
+  const { id, cost, answer } = await runSession({
     folder,
     resume: isMain ? handoffs.find((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
     model: agent.model,
@@ -54,18 +57,19 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     mayChange: isMain,
   });
   const { status, handoff, next = step.next[0]!.step, slices = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string; slices?: Slice[] };
-  const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, answers: [] };
-  return status === "done" && slices.length > 0 ? { ...ended, next: END, slices: checkSlices(slices) } : ended;
+  const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, answers: [] };
+  return status === "done" && slices.length > 0 ? { ...ended, next: END, slices: checkSlices(slices, { id, cost }) } : ended;
 }
 
-/** The slices with their titles tidied, as long as each can be made a sub-issue of its own, after those it needs. */
-function checkSlices(slices: Slice[]): Slice[] {
+/** The slices that `session` gave, with their titles tidied, as long as each can be made a sub-issue of its own, after those it needs. */
+function checkSlices(slices: Slice[], session: Session): Slice[] {
+  const refuse = (why: string) => new SessionError(`the session gave slices that can't be made: ${why}`, session);
   const checked = slices.map(({ title, text, needs }) => ({ title: title.trim(), text: text.trim(), needs: [...new Set(needs)] }));
   for (const [i, { title, needs }] of checked.entries()) {
     const wrong = needs.find((number) => number < 1 || number > i);
-    if (wrong !== undefined) throw new SessionError(`the session gave slices that can't be made: slice ${i + 1} needs ${wrong}, which isn't before it`);
+    if (wrong !== undefined) throw refuse(`slice ${i + 1} needs ${wrong}, which isn't before it`);
     // A slice that is made already is known by its title.
-    if (checked.findIndex((slice) => slice.title === title) < i) throw new SessionError(`the session gave slices that can't be made: two slices are called ${title}`);
+    if (checked.findIndex((slice) => slice.title === title) < i) throw refuse(`two slices are called ${title}`);
   }
   return checked;
 }

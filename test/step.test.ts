@@ -9,9 +9,9 @@ import { answered, fakeClaude, newRun, setEnv } from "./fake-claude.ts";
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
 test("the main agent is told the step, the card and how to end, and may change files", async (t) => {
-  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." }, 0.25)]);
   const handoff = await runStep(factory, factory.steps.plan!, newRun("Add a --json flag", claude.folder));
-  assert.deepEqual(handoff, { step: "plan", text: "The plan.", next: "build", needsHuman: false, session: "s1", answers: [] });
+  assert.deepEqual(handoff, { step: "plan", text: "The plan.", next: "build", needsHuman: false, session: "s1", sessionCost: 0.25, answers: [] });
 
   const { args, message, cwd } = claude.calls()[0]!;
   assert.equal(cwd, claude.folder);
@@ -47,7 +47,7 @@ test("a step with one way on takes it without asking, and a step that isn't done
 
 const csv = { title: "Download a CSV", text: "Done when: there is a button.", needs: [] };
 const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
-const sliced = (status: string, ...slices: object[]) => JSON.stringify({ session_id: "s1", structured_output: { status, handoff: "It is too big.", slices } });
+const sliced = (status: string, ...slices: object[]) => JSON.stringify({ session_id: "s1", total_cost_usd: 0.25, structured_output: { status, handoff: "It is too big.", slices } });
 
 test("the first step can break an issue down, which is where its card ends", async (t) => {
   const claude = fakeClaude(t, [sliced("done", csv, filters), sliced("needs-human", csv), sliced("done")]);
@@ -82,6 +82,7 @@ for (const [what, slices, reason] of UNMAKEABLE) {
     const run = { ...newRun("#12 Export orders", claude.folder), issue: "https://github.com/acme/api/issues/12" };
     await assert.rejects(runStep(factory, factory.steps.plan!, run), (error) => {
       assert.ok(error instanceof SessionError);
+      assert.deepEqual(error.session, { id: "s1", cost: 0.25 }, "what it cost is still logged");
       assert.match(error.message, reason);
       return true;
     });

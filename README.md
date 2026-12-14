@@ -108,6 +108,28 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
+### The log
+
+hive adds a line to a log each time a step starts or ends. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
+Each line has the time, the card, when its run began, the step and what happened:
+
+| Event | Meaning |
+|---|---|
+| `started` | The step began. With no other line after it, it is still running, or hive was stopped |
+| `done` | It handed off, and `next` is where the card went |
+| `needs-human` | It asked you something |
+| `failed` | It said it couldn't be done |
+| `crashed` | Its session gave no answer that hive can use, and `why` says what went wrong |
+
+A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
+The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
+
+To see how often each step ran, how long it took and what it cost, run this from any checkout of the repo:
+
+```sh
+jq -rs 'map(select(.seconds)) | group_by(.step)[] | "\(.[0].step): \(length) runs, \(map(.seconds) | add / 60 | round) minutes, $\(map(.cost // 0) | add * 100 | round / 100)"' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
+```
+
 ### What a repo needs
 
 - **A `just test`:** a `justfile` whose `test` recipe runs all of the repo's tests. A card's worktree starts with nothing installed, so the recipe sets up what the tests need first.
