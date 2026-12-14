@@ -71,6 +71,7 @@ const DROPPED: [what: string, change: (folder: string) => void, kept: RegExp | n
   ["a push of its branch", (folder) => git(folder, "push", "--quiet", "origin", "HEAD"), null],
   ["a new file", (folder) => writeFileSync(path.join(folder, "notes.txt"), "Mine"), /^it has changes that aren't committed$/],
   ["a commit", commit, /^it has commits that aren't on main$/],
+  ["a commit off its branch", (folder) => (git(folder, "checkout", "--quiet", "--detach"), commit(folder)), /^it has commits that aren't on main$/],
   ["a commit that it then left", (folder) => (commit(folder), git(folder, "checkout", "--quiet", "--detach", "HEAD~1")), /^it has commits that aren't on main$/],
 ];
 

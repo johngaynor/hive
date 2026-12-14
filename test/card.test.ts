@@ -226,7 +226,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
       { title: "Pick the dates", text: "@home, from a calendar.", needs: [1, 2] },
     ].map((slice, i) => (i < done ? { ...slice, made: { id: `id-${11 + i}`, name: "", title: slice.title, link: link(11 + i) }, linked: true } : slice));
   const makeDates = make("Pick the dates", "@home, from a calendar.");
-  const breakDownTo = async (own: Slice[]) => (await breakDown(link(10), own, () => {})).subIssues.map((sub) => [sub.link, sub.blockers.map((blocker) => blocker.link)]);
+  const breakDownTo = async (own: Slice[], before: Slice[] = []) => (await breakDown(link(10), own, before, () => {})).subIssues.map((sub) => [sub.link, sub.blockers.map((blocker) => blocker.link)]);
 
   test(`a ${tracker} issue is broken down into a sub-issue for each slice, blocked by those it needs`, async (t) => {
     const asked = tell(t, [orders, csv, filters, "blocked", dates, "blocked", "blocked"]);
@@ -246,7 +246,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
     const saved: string[][] = [];
     const save = () => saved.push(own.map(({ made, linked }) => `${made?.id ?? "none"}${linked ? " linked" : ""}`));
     tell(t, [orders, csv, filters, new Error("It is down.")]);
-    await assert.rejects(breakDown(link(10), own, save), (error) => {
+    await assert.rejects(breakDown(link(10), own, [], save), (error) => {
       assert.ok(error instanceof HiveError, String(error));
       assert.match(error.message, /couldn't mark \S+ as blocked by \S+: It is down\./);
       assert.ok(!error.message.includes(KEY), "the key is never shown");
@@ -254,8 +254,8 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
     });
     assert.deepEqual(saved, [["id-11", "none", "none"], ["id-11 linked", "none", "none"], ["id-11 linked", "id-12", "none"]]);
 
-    const asked = tell(t, [{ ...orders, subIssues: [csv, filters] }, "blocked", dates, "blocked", "blocked"]);
-    await breakDown(link(10), own, save);
+    const asked = tell(t, [{ ...orders, subIssues: [csv, { ...filters, title: "Renamed" }] }, "blocked", dates, "blocked", "blocked"]);
+    await breakDown(link(10), own, [], save);
     assert.deepEqual(asked(), [block("id-12", "id-11"), makeDates, block("id-13", "id-11"), block("id-13", "id-12")]);
     assert.ok(own.every(({ linked }) => linked));
   });
@@ -273,7 +273,20 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
     asked = tell(t, [{ ...orders, subIssues: [renamed] }]);
     assert.deepEqual(await breakDownTo(slices(3)), [[link(11), []]]);
     assert.deepEqual(asked(), [], "once all are made, nothing is made again");
+
+    asked = tell(t, [{ ...orders, subIssues: [{ ...csv, title: filters.title }] }, filters, "blocked"]);
+    await breakDownTo(slices(1).slice(0, 2));
+    assert.deepEqual(asked(), [make("Keep the filters", "The ones on screen."), block("id-12", "id-11")], "one renamed to what a later slice is called isn't taken for it");
   });
+
+  for (const closed of [true, false]) {
+    test(`a ${tracker} sub-issue that slices before these were made, ${closed ? "closed" : "still open"}, is never taken for one of these`, async (t) => {
+      const asked = tell(t, [{ ...orders, subIssues: [{ ...csv, closed }] }, { ...csv, number: 14 }, filters, "blocked"]);
+      const [again, next] = await breakDownTo(slices().slice(0, 2), slices(1).slice(0, 1)).then((all) => all.slice(-2));
+      assert.deepEqual([again, next], [[link(14), []], [link(12), [link(14)]]]);
+      assert.deepEqual(asked(), [make("Download a CSV", "A button."), make("Keep the filters", "The ones on screen."), block("id-12", "id-14")]);
+    });
+  }
 
   test(`a ${tracker} sub-issue that was made just as hive stopped is known by its title, and by what blocks it`, async (t) => {
     const asked = tell(t, [{ ...orders, subIssues: [csv, { ...filters, blockers: [csv] }, dates] }, "blocked", "blocked"]);

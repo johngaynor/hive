@@ -62,8 +62,8 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
 
   const tidied = slices.map(({ title, text, needs }) => ({ title: title.trim(), text: text.trim(), needs: [...new Set(needs)] }));
   const wrong = whatIsWrong(tidied);
-  // The step runs again after that, and its agent sees what it handed off, so this tells it.
-  if (wrong !== null) return { ...ended, next: null, text: `${ended.text}\n\nhive can't make these slices: ${wrong}.` };
+  // The step runs again after that, and its agent sees what it handed off, so this tells it. The first line is what the watch shows.
+  if (wrong !== null) return { ...ended, next: null, text: `hive can't make the slices that ${step.name} gave: ${wrong}.\n\n${ended.text}` };
   return { ...ended, next: END, slices: tidied };
 }
 

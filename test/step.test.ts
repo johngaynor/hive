@@ -64,6 +64,9 @@ test("the first step can break an issue down, which is where its card ends", asy
     assert.deepEqual([slices, went], [undefined, next]);
   }
 
+  const schema = JSON.parse(claude.calls()[0]!.args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+  assert.deepEqual(schema.properties.slices.items.properties.title, { type: "string", pattern: "\\S", maxLength: 200 }, "no title is one that a tracker refuses");
+
   // It still can once the human has answered what it asked.
   const asked = { ...handoff, next: null, needsHuman: true, slices: undefined, answers: ["yes"] };
   assert.equal((await runStep(factory, factory.steps.plan!, { ...run, handoffs: [asked] })).next, "build");
@@ -88,8 +91,10 @@ for (const [what, slices, reason] of UNMAKEABLE) {
     const run = { ...newRun("#12 Export orders", claude.folder), issue: "https://github.com/acme/api/issues/12" };
     const handoff = await runStep(factory, factory.steps.plan!, run);
     assert.deepEqual([handoff.next, handoff.needsHuman, handoff.slices], [null, false, undefined]);
+    // It comes first, as the watch shows only the first line of why a step failed.
+    assert.equal(handoff.text, `hive can't make the slices that plan gave: ${reason}.\n\nIt is too big.`);
     await runStep(factory, factory.steps.plan!, { ...run, handoffs: [handoff] });
-    assert.ok(claude.calls()[1]!.message.includes(`(could not be done)\n\nIt is too big.\n\nhive can't make these slices: ${reason}.`));
+    assert.ok(claude.calls()[1]!.message.includes(`(could not be done)\n\n${handoff.text}`));
   });
 }
 

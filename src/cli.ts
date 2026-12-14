@@ -4,12 +4,12 @@
 
 import path from "node:path";
 import { styleText } from "node:util";
-import { breakDown, brokenDown, readCard } from "./card.ts";
+import { breakDown, brokenDown, linked, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { MOST_TIMES, answerGate, position, runCard } from "./run.ts";
+import { MOST_TIMES, answerGate, isFinished, position, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { checkoutOf, lockRun, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
@@ -187,14 +187,17 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
 async function makeSubIssues(run: Run): Promise<void> {
   const { factory, issue, folder, handoffs } = run;
   const { step, slices } = handoffs.at(-1)!;
+  const before = handoffs.slice(0, -1).flatMap(({ slices = [] }) => slices);
+  const made = () => slices!.flatMap(({ made }) => (made === undefined ? [] : [`\n- ${linked(made)}`])).join("");
   try {
-    console.log(`\n${brokenDown(await breakDown(issue!, slices!, () => saveRun(run)))}\n`);
+    // Once all are made, only the worktree is left to see to, which needs nothing from the tracker.
+    const stands = isFinished(slices!) ? `Every sub-issue is made:${made()}` : brokenDown(await breakDown(issue!, slices!, before, () => saveRun(run)));
+    console.log(`\n${stands}\n`);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    const made = slices!.flatMap(({ made }) => (made === undefined ? [] : [`${made.name} ${made.title}`]));
     return fail(`${error.message}
 
-The breakdown isn't finished.${made.length === 0 ? "" : `\nMade so far: ${made.join(", ")}.`}
+The breakdown isn't finished.${made() === "" ? "" : ` Made so far:${made()}\n`}
 Once that is put right, resume makes the rest. An answer sends the card back to ${step} instead, and leaves what was made for you to close:
 ${commands(folder, "resume", 'answer "<what to do instead>"')}`);
   }

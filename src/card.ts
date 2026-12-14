@@ -45,15 +45,18 @@ export async function readCard(text: string): Promise<Card> {
  * Makes each slice a sub-issue of the issue at `link`, blocked by those it
  * needs, and gives back the issue with them. It notes in each slice how far it
  * got and calls `save`, so that the next try goes on from there, and never
- * makes one again that a human has renamed, closed or deleted since.
+ * makes one again that a human has renamed, closed or deleted since. `before`
+ * are the slices the card was to be broken down into at first, if a human sent
+ * it back. What was made of those is never taken for one of these.
  */
-export async function breakDown(link: string, slices: Slice[], save: () => void): Promise<Issue> {
+export async function breakDown(link: string, slices: Slice[], before: Slice[], save: () => void): Promise<Issue> {
   const { tracker, issue } = await findIssue(link);
+  const isNoted = (id: string) => [...before, ...slices].some(({ made }) => made?.id === id);
   const open = ({ made }: Slice) => issue.subIssues.find((sub) => sub.id === made?.id && !sub.closed);
   for (const slice of slices.filter(({ linked }) => !linked)) {
     if (slice.made === undefined) {
       // When hive was stopped before it noted one that it made, the title tells.
-      let sub = issue.subIssues.find(({ title }) => title === slice.title);
+      let sub = issue.subIssues.find(({ id, title }) => title === slice.title && !isNoted(id));
       if (sub === undefined) {
         sub = { ...(await tracker.addSubIssue(issue, slice.title, slice.text)), closed: false, blockers: [] };
         issue.subIssues.push(sub);
@@ -124,6 +127,6 @@ function title({ name, title }: IssueName): string {
   return `${name} ${title}`;
 }
 
-function linked(issue: IssueName): string {
+export function linked(issue: IssueName): string {
   return `${title(issue)}, ${issue.link}`;
 }

@@ -77,11 +77,12 @@ test("a link to an issue starts its card, and the issue is read only once", (t) 
 
 test("a card too big for one pull request is broken down without asking, and goes once all its sub-issues are made", (t) => {
   const { gh, claude, checkout, folder, orders, csv, filters, link, made } = tooBig(t);
-  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", ghIssue(orders)];
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", new Error("It is down.")];
   const failed = hive(checkout, "run", FACTORY, link(12));
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /It is too big\./);
-  assert.match(failed.stderr, /couldn't make the sub-issue Keep the filters: No access\.[^]*\nMade so far: #13 Download a CSV\./);
+  assert.match(failed.stderr, /couldn't make the sub-issue Keep the filters: No access\./);
+  assert.ok(failed.stderr.includes(`Made so far:\n- #13 Download a CSV, ${link(13)}\n`), failed.stderr);
   assert.ok(failed.stderr.endsWith(`:\n  cd "${folder}"\n  node ${CLI} resume\n  node ${CLI} answer "<what to do instead>"\n`), failed.stderr);
 
   writeFileSync(path.join(folder, "notes.txt"), "Mine");
@@ -94,11 +95,12 @@ test("a card too big for one pull request is broken down without asking, and goe
   rmSync(path.join(folder, "notes.txt"));
   const { status, stdout, stderr } = hive(folder, "resume");
   assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes(`Every sub-issue is made:\n- #13 Download a CSV, ${link(13)}\n- #14 Keep the filters, ${link(14)}\n`), stdout);
   assert.match(stdout, /worktree and branch are gone\./);
   assert.ok(stdout.endsWith(`\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), stdout);
   assert.equal(existsSync(folder), false);
   assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
-  assert.deepEqual([claude.calls().length, gh.calls().length], [1, 8], "no step runs again, and nothing is made twice");
+  assert.deepEqual([claude.calls().length, gh.calls().length], [1, 7], "no step runs again, nothing is made twice, and once all are made the tracker isn't asked");
 });
 
 test("a card that can't be broken down goes back to its step with an answer", (t) => {
@@ -107,6 +109,15 @@ test("a card that can't be broken down goes back to its step with an answer", (t
   assert.doesNotMatch(hive(checkout, "run", FACTORY, link(12)).stderr, /Made so far/);
   hive(folder, "answer", "Do it in one piece.");
   assert.match(claude.calls()[1]!.message, /\*\*The human answered:\*\* Do it in one piece\./);
+});
+
+test("a card that goes back to its step after a breakdown that failed gets each of its new slices made", (t) => {
+  const { gh, checkout, folder, orders, csv, filters, link, made } = tooBig(t);
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [{ ...csv, closed: true }] }), made({ ...csv, number: 15 }), made(filters), "{}"];
+  hive(checkout, "run", FACTORY, link(12));
+  const { status, stdout, stderr } = hive(folder, "answer", "Cut it in another way.");
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes(`Nothing blocks:\n- #15 Download a CSV, ${link(15)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #15 Download a CSV.`), stdout);
 });
 
 /** Each row is a link that no card can be read from, and the reason given. */
