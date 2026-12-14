@@ -10,7 +10,7 @@ import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { lockRun, lockTests, lockWatch, saveRun } from "../src/store.ts";
+import { lockRun, lockTests, lockWatch, noteTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { clonedRepo, fakeGh, newRun } from "./fake-claude.ts";
 
@@ -58,7 +58,8 @@ test("the panel says which step of a card is running, since when, and whether it
     assert.deepEqual([card!.name, card!.state, card!.text], ["a-card", "running", "build"]);
     assert.ok(card!.since >= before && card!.since <= Date.now());
     const done = lockTests(folder)!;
-    assert.deepEqual(only(folder), [["running", "build, running the tests"]]);
+    noteTests(folder, "running the tests on mini");
+    assert.deepEqual(only(folder), [["running", "build, running the tests on mini"]]);
     done();
     return handoff("build", "review");
   });

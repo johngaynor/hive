@@ -3,16 +3,18 @@
 // or chooses where.
 
 import { execFileSync, spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, ChildProcessByStdio } from "node:child_process";
 import { once } from "node:events";
 import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { position } from "./run.ts";
-import { isLocked, lockTests, readRun } from "./store.ts";
+import { isLocked, lockTests, noteTests, readRun } from "./store.ts";
 import { saidBy } from "./worktree.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -23,20 +25,23 @@ const SSH = ["-T", ...["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterva
 /** How ssh ends when it can't connect or loses the connection, and how take-tests.sh does when it can't run the tests. */
 const NOT_RUN = 255;
 
+/** How long the other machines get to answer once one is free, in milliseconds, so that the least busy can be chosen. */
+const GRACE = 500;
+
 /**
  * Runs all the tests of `checkout`, with their output as it comes, and gives
- * back the exit code. They run on the machine that HIVE_TESTS_ON names, if it
- * does, and otherwise here. There is no time limit, since a busy machine can
- * make any run a long one. While a step of a card is running there, the run is
- * logged as that step's.
+ * back the exit code. They run on one of the machines that HIVE_TESTS_ON names,
+ * with a space between them, and without any they run here. There is no time
+ * limit, since a busy machine can make any run a long one. While a step of a
+ * card is running there, the run is logged as that step's.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   try {
     const run = readRun(checkout);
-    const machine = process.env.HIVE_TESTS_ON;
-    const test = async () => (machine ? await testThere(checkout, machine) : null) ?? (await testHere(checkout));
+    const machines = (process.env.HIVE_TESTS_ON ?? "").split(/\s+/).filter((machine) => machine !== "");
+    const test = async () => (machines.length > 0 ? await testAway(checkout, machines) : null) ?? (await testHere(checkout));
     const inStep = run !== null && isLocked(checkout);
     const { code } = inStep ? await logTests(run, position(readFactory(run.factory), run).next, test) : await test();
     return code;
@@ -47,6 +52,7 @@ export async function runTests(checkout: string): Promise<number> {
 
 /** Every repo runs its tests with just test, so hive needn't know how. */
 async function testHere(folder: string): Promise<Tested> {
+  noteTests(folder, "running the tests");
   const tests = spawn("just", ["test"], { cwd: folder, stdio: "inherit" });
   try {
     return await end(tests, (signal) => tests.kill(signal));
@@ -56,25 +62,87 @@ async function testHere(folder: string): Promise<Tested> {
   }
 }
 
-/** Runs them on `machine`, over SSH. When they can't run there, or the connection is lost before they end, it says so and gives back null. */
-async function testThere(folder: string, machine: string): Promise<Tested | null> {
-  console.error(`Running the tests on ${machine}.`);
+/** Runs them on whichever of `machines` is free first. When one can't run them to their end, the others are asked again. Gives back null when none could, having said so. */
+async function testAway(folder: string, machines: string[]): Promise<Tested | null> {
   try {
     const files = pack(folder);
-    const script = readFileSync(path.join(import.meta.dirname, "take-tests.sh"), "utf8");
-    const command = `exec bash -c '${script.replaceAll("'", "'\\''")}' hive ${files.length}`;
-    // Detached, so that Ctrl-C doesn't reach ssh, which would end before the tests there have stopped.
-    const ssh = spawn("ssh", [...SSH, "--", machine, command], { stdio: ["pipe", "inherit", "inherit"], detached: true });
-    ssh.stdin.on("error", () => {}); // ssh may end without reading it all. How it ended says why.
-    ssh.stdin.write(files);
-    // The tests there stop when this ends, which it also does if hive is killed. A second stop doesn't wait for them.
-    const tested = await end(ssh, () => (ssh.stdin.destroyed ? ssh.kill() : ssh.stdin.destroy()));
-    if (tested.stopped || (ssh.exitCode !== null && ssh.exitCode !== NOT_RUN)) return { ...tested, on: machine };
+    for (let left = machines; left.length > 0; ) {
+      noteTests(folder, `waiting to run the tests on ${left.join(" or ")}`);
+      const asked = left.map(ask);
+      const free = await firstFree(asked);
+      for (const { ssh } of asked) {
+        if (ssh === free?.ssh) continue;
+        ssh.kill(); // This gives up the run's place in the queue there.
+        ssh.stdout.destroy(); // It may hold an answer that no one reads, which would keep hive from ending.
+      }
+      if (free === null) break;
+
+      const { machine, ssh } = free;
+      noteTests(folder, `running the tests on ${machine}`);
+      console.error(`Running the tests on ${machine}.`);
+      ssh.stdout.pipe(process.stdout);
+      ssh.stdin.write(`${files.length}\n`);
+      ssh.stdin.write(files);
+      // The tests there stop when this ends, which it also does if hive is killed. A second stop doesn't wait for them.
+      const tested = await end(ssh, () => (ssh.stdin.destroyed ? ssh.kill() : ssh.stdin.destroy()));
+      if (tested.stopped || (ssh.exitCode !== null && ssh.exitCode !== NOT_RUN)) return { ...tested, on: machine };
+      console.error(`The tests didn't run to their end on ${machine}.`);
+      left = left.filter((other) => other !== machine);
+    }
   } catch (error) {
     console.error(saidBy(error));
   }
-  console.error(`The tests didn't run to their end on ${machine}, so they run here, from the start.`);
+  console.error("No other machine could run the tests, so they run here, from the start.");
   return null;
+}
+
+/** A machine that was asked to run the tests. */
+interface Asked {
+  machine: string;
+  ssh: ChildProcessByStdio<Writable, Readable, null>;
+  /** How busy it is for each processor it has, once it is its turn there. It fails when the machine can't run them. */
+  free: Promise<number>;
+}
+
+/** Asks `machine`, over SSH, to run the tests as soon as it is free. */
+function ask(machine: string): Asked {
+  const script = readFileSync(path.join(import.meta.dirname, "take-tests.sh"), "utf8");
+  const command = `exec bash -c ${quoted(script)} hive ${quoted(machine)}`;
+  // Detached, so that Ctrl-C doesn't reach ssh, which would end before the tests there have stopped.
+  const ssh = spawn("ssh", [...SSH, "--", machine, command], { stdio: ["pipe", "pipe", "inherit"], detached: true });
+  ssh.stdin.on("error", () => {}); // ssh may end without reading it all. How it ended says why.
+  const free = new Promise<number>((resolve, reject) => {
+    let said = "";
+    const listen = (chunk: Buffer) => {
+      said += chunk;
+      const [, load, processors] = /^hive ready (\S*) (\S*)\n/m.exec(said) ?? [];
+      if (load === undefined) return;
+      ssh.stdout.off("data", listen).pause(); // The rest is the tests' own.
+      resolve(Number(load) / Number(processors));
+    };
+    ssh.stdout.on("data", listen);
+    ssh.once("close", reject);
+    ssh.once("error", ({ message }) => {
+      console.error(`${machine}: ${message}`);
+      reject();
+    });
+  });
+  return { machine, ssh, free };
+}
+
+/** Waits until one of them is free, and gives back the least busy of those that are by then. Gives null when none can run the tests. */
+async function firstFree(asked: Asked[]): Promise<Asked | null> {
+  const free: { asked: Asked; load: number }[] = [];
+  const answers = asked.map(async (one) => free.push({ asked: one, load: await one.free }));
+  const all = Promise.allSettled(answers);
+  await Promise.any(answers).catch(() => {});
+  await Promise.race([all, setTimeout(GRACE, undefined, { ref: false })]);
+  return free.sort((a, b) => a.load - b.load)[0]?.asked ?? null;
+}
+
+/** Quotes it for any shell that the other machine may have. */
+function quoted(text: string): string {
+  return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 /** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */
@@ -97,7 +165,7 @@ async function end(tests: ChildProcess, stop: (signal: NodeJS.Signals) => void):
   };
   for (const signal of STOPS) process.on(signal, onStop);
   try {
-    const [code] = (await once(tests, "exit")) as [number | null];
+    const [code] = (await once(tests, "close")) as [number | null]; // Unlike exit, it comes once all their output has.
     return { code: stopped ? code || 1 : (code ?? 1), stopped };
   } finally {
     for (const signal of STOPS) process.off(signal, onStop);

@@ -143,33 +143,38 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 
 Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, so hive always knows when tests are running:
 
-- **The watch says so,** such as `build is running the tests, since 14:05`.
+- **The watch says so,** such as `build is running the tests, since 14:05`, and so does the Herdr panel.
 - **The log has each run,** with how long it took and whether the tests passed.
 - **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it.
 
-### Running the tests on another machine
+### Running the tests on other machines
 
-Set `HIVE_TESTS_ON` to a machine that you can reach with `ssh`, and every `hive test` sends its run there, whether an agent or you started it:
+Set `HIVE_TESTS_ON` to the machines that can run tests, with a space between them, and every `hive test` sends its run to one of them, whether an agent or you started it:
 
 ```sh
-export HIVE_TESTS_ON=mini
+export HIVE_TESTS_ON="mini studio"
 ```
 
-Its value is whatever you give `ssh`, such as a name from `~/.ssh/config` or `you@mini.local`. Set it in the terminal that `hive run` or `hive watch` runs in.
+Each is whatever you give `ssh`, such as a name from `~/.ssh/config` or `you@mini.local`. One is enough. Set it in the terminal that `hive run` or `hive watch` runs in.
 
 hive sends the checkout as it stands, with what isn't committed and without what git ignores. The output comes back as it is printed, and `hive test` ends as the tests did.
 
-- **The machine needs** `git`, `tar`, `bash` and `just`, and whatever else the repo's `just test` doesn't install by itself. Nothing of hive goes on it. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
-- **`ssh` has to get in without asking for anything,** so use a key, and connect once by hand first so that it knows the machine.
-- **It runs one at a time,** in the order the runs came, and the others wait, with no time limit on either.
-- **When it can't run them, they run here,** such as when the machine is off or the connection is lost partway. hive says why, and the tests start from the beginning.
+- **The least busy one that is free gets the run,** by its load for each processor it has.
+- **Each runs one at a time.** When all are busy, the run waits in the queue of each, and goes to the one where its turn comes first. There is no time limit on a run or on its wait.
+- **When one can't run them, another does,** such as when it is off or the connection is lost partway, which starts the tests from the beginning. When none can, they run here. hive says so each time.
 - **Stopping `hive test` stops them there too.**
+- **The watch and the Herdr panel say where they run,** such as `build is running the tests on mini`, or `build is waiting to run the tests on mini or studio`.
 - **The log says where they ran,** with `on` in the line for how they ended. A line without it is for tests that ran here.
 
-The tests get a fresh git repo with one commit, in a folder in `~/hive-tests` that goes when they end. They get none of this machine's environment variables, nor files that git ignores, such as a `.env`.
-A test can do anything on that machine that your account there can.
+Each machine needs:
+
+- **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. Nothing of hive goes on it. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
+- **`ssh` to get in without asking for anything,** so use a key, and connect once by hand first so that it knows the machine.
+
+The tests get a fresh git repo with one commit, in a folder in `~/hive-tests` that goes when they end. They get none of your own machine's environment variables, nor files that git ignores, such as a `.env`.
+A test can do anything on each machine that your account there can.
 
 ### The log
 
