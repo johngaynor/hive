@@ -50,10 +50,13 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   // Once another step has begun on the card, there is work that breaking it down would leave behind.
   const canSlice = issue !== undefined && handoffs.every((handoff) => handoff.step === step.name);
   const commands = readCommands(folder);
+  const before = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
+  // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
+  const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const { id, cost, answer } = await runSession({
     folder,
-    resume: isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
-    model: agent.model,
+    resume: before?.session,
+    model: step.model === "" && hadModel ? "default" : step.model,
     prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${moreCommands(commands)}`,
     message: stepMessage(step, card, handoffs, canSlice),
     answer: answerShape(step, canSlice),

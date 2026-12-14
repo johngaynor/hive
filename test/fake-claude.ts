@@ -1,7 +1,8 @@
 // Stand-ins for claude and gh, so that the tests start no real session, and ask GitHub and other machines nothing.
 
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -202,6 +203,21 @@ export function answered(session: string, answer: { status: "done" | "needs-huma
 /** What claude prints when the agent says or does something, or, as a `user`, when it is told something. */
 export function event(type: "assistant" | "user", ...content: object[]): string {
   return `${JSON.stringify({ type, message: { content } })}\n`;
+}
+
+/** A copy of the default factory, for a test to change. */
+export function copyOfDefault(t: TestContext): string {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  cpSync(path.join(import.meta.dirname, "../factories/default"), folder, { recursive: true });
+  return folder;
+}
+
+/** Puts `to` in place of the first `from` in one of the folder's files. */
+export function swap(folder: string, file: string, from: string, to: string): void {
+  const text = readFileSync(path.join(folder, file), "utf8");
+  assert.ok(text.includes(from), `${file} has ${from} to swap`);
+  writeFileSync(path.join(folder, file), text.replace(from, to));
 }
 
 /** A run that nothing has happened in yet. */
