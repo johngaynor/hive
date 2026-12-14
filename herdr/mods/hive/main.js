@@ -48,13 +48,10 @@ const SAMPLE_MACS = [
 /** The drawing is in pieces, so that each machine can be drawn as it stands. Its own pixels are four to each of the panel's. */
 const px = (n) => n / 4;
 const MAC = { left: 335, top: 60, width: 250, height: 110, apart: 120 };
-/** A picture of a running machine has its bee's flight too, so it starts at the left. The first one's bee flies lower, to pass below the letters. */
-const PICTURES = {
-  first: { file: "running-first", left: 0, width: 585, height: 180 },
-  running: { file: "running", left: 0, width: 585, height: 120 },
-  idle: { file: "idle", left: MAC.left, width: MAC.width, height: MAC.height },
-  unreachable: { file: "unreachable", left: MAC.left, width: MAC.width, height: MAC.height },
-};
+/** Each machine going down is a shade darker, and its bee comes in at its own time. After the third they all look like the third. */
+const SHADES = 3;
+/** A picture of a running machine has its bee's flight too, so it starts at the left, and may start above its machine. */
+const RUNNING = { left: 0, width: 585, above: [0, 0, 40], height: [180, 120, 150] };
 
 function picture(file, left, top, width, height) {
   return image(`mods/hive/macs/${file}.gif`).absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height));
@@ -184,12 +181,16 @@ export default class HiveCards extends View {
 
   drawing() {
     const top = (i) => MAC.top + i * MAC.apart;
+    const shade = (i) => Math.min(i, SHADES - 1);
     return div().flex_none().relative().mx(8).mt(8).w(px(MAC.left + MAC.width)).h(px(top(this.macs.length)))
       .child(picture("hive", 0, 0, 285, 115))
-      .children(this.macs.map(({ state }, i) => {
-        const { file, left, width, height } = PICTURES[state === "running" && i === 0 ? "first" : state];
-        return picture(file, left, top(i), width, height);
-      }))
+      // Every machine's bee flies all the time, and is hidden until the machine runs tests. A picture starts over
+      // when it is first drawn, so bees drawn only as each run starts could come in together.
+      .children(this.macs.map(({ state }, i) =>
+        picture(`running-${shade(i) + 1}`, RUNNING.left, top(i) - RUNNING.above[shade(i)], RUNNING.width, RUNNING.height[shade(i)])
+          .when(state !== "running", (el) => el.invisible())))
+      .children(this.macs.flatMap(({ state }, i) =>
+        state === "running" ? [] : [picture(state === "idle" ? `idle-${shade(i) + 1}` : state, MAC.left, top(i), MAC.width, MAC.height)]))
       .children(this.macs.map(({ name, text }, i) =>
         div().id(`mac-${name}`).absolute().left(px(MAC.left)).top(px(top(i))).w(px(MAC.width)).h(px(MAC.height)).tooltip(`${name}: ${text}`)));
   }
