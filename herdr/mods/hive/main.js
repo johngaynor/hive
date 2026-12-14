@@ -4,9 +4,13 @@
 // The repo is that of the terminal you are in, or else of another one in the
 // space. A space's own folder comes last, since it may be no checkout at all.
 //
-// cards.ts works out how each card stands, with hive's own code. This only
-// draws what it prints.
-import { View, div } from "gpui-kit";
+// Above them is hive with the machines that run its tests: one that is running
+// some is honey, and a bee flies to it. One that is idle is grey, and one that
+// can't be reached is dark, with a red light. Point at one for its name.
+//
+// cards.ts and macs.ts work out how each card and machine stands, with hive's
+// own code. This only draws what they print.
+import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, run, spaces, theme, window } from "herdr";
 
@@ -29,6 +33,28 @@ const SAMPLE = {
     { name: "fix-the-login-link", folder: "/code/api-worktrees/fix-the-login-link", state: "finished", text: "ended after pr", since: 0 },
   ],
 };
+
+const SAMPLE_MACS = [
+  { name: "mini-1", state: "running", text: "running tests" },
+  { name: "mini-2", state: "idle", text: "idle" },
+  { name: "mini-3", state: "unreachable", text: "can't run the tests: Operation timed out" },
+  { name: "mini-4", state: "running", text: "running tests" },
+];
+
+/** The drawing is in pieces, so that each machine can be drawn as it stands. Its own pixels are four to each of the panel's. */
+const px = (n) => n / 4;
+const MAC = { left: 335, top: 60, width: 250, height: 110, apart: 120 };
+/** A picture of a running machine has its bee's flight too, so it starts at the left. The first one's bee flies lower, to pass below the letters. */
+const PICTURES = {
+  first: { file: "running-first", left: 0, width: 585, height: 180 },
+  running: { file: "running", left: 0, width: 585, height: 120 },
+  idle: { file: "idle", left: MAC.left, width: MAC.width, height: MAC.height },
+  unreachable: { file: "unreachable", left: MAC.left, width: MAC.width, height: MAC.height },
+};
+
+function picture(file, left, top, width, height) {
+  return image(`mods/hive/macs/${file}.gif`).absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height));
+}
 
 function age(since) {
   const minutes = Math.max(0, Math.floor((Date.now() - since) / 60_000));
@@ -56,13 +82,34 @@ export default class HiveCards extends View {
   init(_props, cx) {
     this.repo = null;
     this.cards = [];
+    this.macs = [];
     this.note = "Looking for cards.";
     this.width = Infinity;
     this.drawn = "";
     this.busy = false;
-    if (checking()) return this.take(SAMPLE);
+    this.asking = false;
+    if (checking()) {
+      this.macs = SAMPLE_MACS;
+      return this.take(SAMPLE);
+    }
     cx.timer.every(READ_MS, (cx) => this.read(cx));
+    cx.timer.every(READ_MS, (cx) => this.ask(cx));
     this.read(cx);
+    this.ask(cx);
+  }
+
+  /** Asks the machines that run the tests how they stand. */
+  ask(cx) {
+    if (this.asking || window()?.visible === false) return;
+    this.asking = true;
+    cx.spawn(async (cx) => {
+      const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
+      this.asking = false;
+      const macs = code === 0 ? JSON.parse(stdout) : [];
+      if (JSON.stringify(macs) === JSON.stringify(this.macs)) return;
+      this.macs = macs;
+      cx.notify();
+    });
   }
 
   read(cx) {
@@ -109,12 +156,25 @@ export default class HiveCards extends View {
         cx.notify();
       })
       .px(narrow ? 0 : 8).pb(8).gap(narrow ? 6 : 2)
+      .when(!narrow && this.macs.length > 0, (el) => el.child(this.drawing()))
       .when(!narrow, (el) => el.child(this.heading(t)))
       .when(!narrow && this.note !== null, (el) => el.child(div().px(8).py(4).text_color(t.muted).child(this.note)))
       .children(parts.flatMap((part) => [
         ...(narrow ? [] : [div().px(8).pt(8).pb(2).text_size(11).text_color(t.dim).child(`${part.title} ${part.cards.length}`)]),
         ...part.cards.map((card) => this.row(t, card, t[part.color], narrow)),
       ]));
+  }
+
+  drawing() {
+    const top = (i) => MAC.top + i * MAC.apart;
+    return div().flex_none().relative().mx(8).mt(8).w(px(MAC.left + MAC.width)).h(px(top(this.macs.length)))
+      .child(picture("hive", 0, 0, 285, 115))
+      .children(this.macs.map(({ state }, i) => {
+        const { file, left, width, height } = PICTURES[state === "running" && i === 0 ? "first" : state];
+        return picture(file, left, top(i), width, height);
+      }))
+      .children(this.macs.map(({ name, text }, i) =>
+        div().id(`mac-${name}`).absolute().left(px(MAC.left)).top(px(top(i))).w(px(MAC.width)).h(px(MAC.height)).tooltip(`${name}: ${text}`)));
   }
 
   heading(t) {

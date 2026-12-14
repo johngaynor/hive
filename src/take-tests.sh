@@ -11,6 +11,9 @@
 # stdin ends. sshd tells a command in no other way that its caller has gone.
 #
 # It exits as the tests did. 255 says they didn't run, as it does from ssh.
+#
+# With check as $2, it only says whether this machine can take a run, and how
+# many it has already.
 
 set -u
 exec 3<&0 < /dev/null
@@ -99,6 +102,12 @@ just_test() {
 }
 
 "${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
+said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
+if [ "${2-}" = check ]; then
+  echo "hive has $(ahead) runs"
+  exit 0
+fi
+
 trap finish EXIT
 trap "exit 143" TERM INT HUP
 mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && cd "$own/repo" || fail "couldn't make a folder in $runs"

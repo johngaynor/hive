@@ -1,4 +1,4 @@
-// Stand-ins for claude and gh, so that the tests start no real session and ask GitHub nothing.
+// Stand-ins for claude and gh, so that the tests start no real session, and ask GitHub and other machines nothing.
 
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -8,6 +8,8 @@ import type { TestContext } from "node:test";
 import type { Slice } from "../src/card.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
+
+delete process.env.HIVE_TESTS_ON; // Whoever runs the tests may have it set, and no test should reach a real machine.
 
 /** What one call to a stand-in was given. */
 interface Call {
