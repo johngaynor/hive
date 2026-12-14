@@ -59,7 +59,7 @@ hive doesn't close an issue when its card merges. Unless your tracker does, clos
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
 It stops for you only when a step needs you, with a question and the answer it recommends.
-Answer from the card's worktree, and the step runs again with what you wrote:
+Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
 ```sh
 hive answer yes
@@ -135,11 +135,19 @@ herdr-app do layout.switch '{"name":"hive"}'
 - **Working:** a hive is running it.
 - **Finished:** it has been through all its steps.
 
-Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words that a card shows. Escape clears it.
+Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
 
-Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive answer` and `hive resume` work.
+Click a card that waits for you to see all of what it asks, and answer it there:
 
-The list only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
+- **Yes** takes what the step recommends, and **Approve** has the card go on.
+- **Send** answers with what you typed, such as what to change.
+- **Open a terminal** goes to a tab in its folder, where `hive answer` works too.
+
+An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the list says why, and keeps what you typed.
+
+Click a card that is running to go to the tab its hive runs in, if that is in Herdr. One that is stuck or has finished opens a tab in its folder, where `hive resume` works.
+
+The list starts no cards, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with no prompt from hive. It is no card, and hive doesn't watch it.
 

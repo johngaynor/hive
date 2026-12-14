@@ -46,8 +46,33 @@ for (const [handoffs, status, text] of STANDS) {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", handoffs);
     assert.deepEqual(only(checkout), [[status, text]]);
+    const { asks } = cardsOf([checkout]).cards[0]!;
+    assert.deepEqual(asks && [asks.text, asks.quick], status === "Asking" ? ["What plan said.\nMore.", "yes"] : null);
   });
 }
+
+test("the panel tells what a card asks from what it asked before", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", [handoff("plan", null, { needsHuman: true })]);
+  const key = () => cardsOf([folder]).cards[0]!.asks!.key;
+  const first = key();
+  assert.equal(key(), first);
+  saveRun({ ...run, handoffs: [handoff("plan", null, { needsHuman: true, answers: ["yes"] }), handoff("plan", null, { needsHuman: true })] });
+  assert.notEqual(key(), first, "the step asks again in the same words");
+});
+
+test("the panel has the command that answers a card, and none while the card runs", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", [handoff("plan", null, { needsHuman: true })]);
+  const [file, ...args] = cardsOf([folder]).cards[0]!.asks!.command;
+  t.after(lockRun(folder)!);
+  assert.equal(cardsOf([folder]).cards[0]!.asks, null);
+
+  // It is the one for an answer, since this one is turned away and not told how hive is used.
+  const { status, stderr } = spawnSync(file!, [...args, "yes"], { cwd: folder, encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.match(stderr, /^This card is running already/);
+});
 
 test("the panel says which step of a card is running, since when, and whether it is at the tests", async (t: TestContext) => {
   const { checkout } = clonedRepo(t);
@@ -113,6 +138,7 @@ test("the panel has a card that waits for your approval on the step you are to a
   saveRun({ ...run, factory });
   const [card] = cardsOf([folder]).cards;
   assert.deepEqual([card!.status, card!.text, card!.at], ["Approve?", "after plan: Approve the plan.", 0]);
+  assert.deepEqual([card!.asks!.text, card!.asks!.quick], ["What plan said.\nMore.\n\nApprove the plan.", "approve"]);
 });
 
 test("the panel adds up what a card's steps have cost, and says which hive runs it", async (t) => {
