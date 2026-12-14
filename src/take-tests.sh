@@ -30,12 +30,19 @@ fail() {
   exit 255
 }
 
-# Runs a command as a process group, which can be stopped whole, and waits for
-# it. A signal cuts the wait short, as it would not for a plain command.
-run() {
+# Starts a command as a process group, which can be stopped whole. bash and the
+# command's own process both make the group, and on a Mac the second of them may
+# complain, though the group is there. So that is kept out of what hive shows.
+start() {
   set -m
-  "$@" &
+  { "$@" 2>&5 5>&- & } 5>&2 2> /dev/null
   set +m
+}
+
+# Waits for the command too. A signal cuts the wait short, as it would not for a
+# plain command.
+run() {
+  start "$@"
   wait $!
 }
 
@@ -99,10 +106,12 @@ mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && cd "$ow
 # Passes stdin on, so that its end is seen while nothing reads it. The pipe is
 # opened to write too, or this would wait until something does read it.
 exec 4<> "$own/in"
-set -m
-{ cat <&3 >&4; kill -TERM $$; } > /dev/null 2>&1 &
+pass_on() {
+  cat <&3 >&4
+  kill -TERM $$
+}
+start pass_on > /dev/null 2>&1
 watcher=$!
-set +m
 command -v caffeinate > /dev/null && caffeinate -i -w $$ > /dev/null 2>&1 & # A Mac could fall asleep partway.
 
 # One run at a time, in the order they came, however long that takes.
