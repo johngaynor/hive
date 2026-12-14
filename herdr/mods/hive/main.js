@@ -4,14 +4,12 @@
 // The repo is that of the terminal you are in, or else of another one in the
 // space. A space's own folder comes last, since it may be no checkout at all.
 //
-// Above them is hive with the machines that run its tests: one that is running
-// some is honey, and a bee flies to it. One that is idle is grey, and one that
-// can't be reached is dark, with a red light. Point at one for its name.
+// Above them is the word hive, as wide as the sidebar.
 //
-// cards.ts and macs.ts work out how each card and machine stands, with hive's
-// own code. This only draws what they print. The layout has it three times:
-// the cards, the Watch section, which watch.js draws, and the Memory and CPU
-// sections, which load.js draws.
+// cards.ts works out how each card stands, with hive's own code. This only
+// draws what it prints. The layout has it three times: the cards, the Watch
+// section, which watch.js draws, and the Memory and CPU sections, which
+// load.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, run, spaces, theme, window } from "herdr";
@@ -38,24 +36,9 @@ const SAMPLE = {
   ],
 };
 
-const SAMPLE_MACS = [
-  { name: "mini-1", state: "running", text: "running tests" },
-  { name: "mini-2", state: "idle", text: "idle" },
-  { name: "mini-3", state: "unreachable", text: "can't run the tests: Operation timed out" },
-  { name: "mini-4", state: "running", text: "running tests" },
-];
-
-/** The drawing is in pieces, so that each machine can be drawn as it stands. Its own pixels are four to each of the panel's. */
-const px = (n) => n / 4;
-const MAC = { left: 335, top: 60, width: 250, height: 110, apart: 120 };
-/** Each machine going down is a shade darker, and its bee comes in at its own time. After the third they all look like the third. */
-const SHADES = 3;
-/** A picture of a running machine has its bee's flight too, so it starts at the left, and may start above its machine. */
-const RUNNING = { left: 0, width: 585, above: [0, 0, 40], height: [180, 120, 150] };
-
-function picture(file, left, top, width, height) {
-  return image(`mods/hive/macs/${file}.gif`).absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height));
-}
+/** The size of hive.svg, which fills the sidebar's own width of 320, with SIDE free on each side. */
+const WORD = { width: 288, height: 112 };
+const SIDE = 16;
 
 function age(since) {
   const minutes = Math.max(0, Math.floor((Date.now() - since) / 60_000));
@@ -87,35 +70,14 @@ export default class HiveCards extends View {
     if (this.section !== null) return;
     this.repo = null;
     this.cards = [];
-    this.macs = [];
     this.watch = null;
     this.problem = null;
     this.note = "Looking for cards.";
     this.drawn = "";
     this.busy = false;
-    this.asking = false;
-    if (checking()) {
-      this.macs = SAMPLE_MACS;
-      return this.take(SAMPLE);
-    }
+    if (checking()) return this.take(SAMPLE);
     cx.timer.every(READ_MS, (cx) => this.read(cx));
-    cx.timer.every(READ_MS, (cx) => this.ask(cx));
     this.read(cx);
-    this.ask(cx);
-  }
-
-  /** Asks the machines that run the tests how they stand. */
-  ask(cx) {
-    if (this.asking || window()?.visible === false) return;
-    this.asking = true;
-    cx.spawn(async (cx) => {
-      const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
-      this.asking = false;
-      const macs = code === 0 ? JSON.parse(stdout) : [];
-      if (JSON.stringify(macs) === JSON.stringify(this.macs)) return;
-      this.macs = macs;
-      cx.notify();
-    });
   }
 
   read(cx) {
@@ -170,8 +132,8 @@ export default class HiveCards extends View {
     const parts = PARTS.map((part) => ({ ...part, cards: this.cards.filter((card) => card.state === part.state) })).filter((part) => part.cards.length > 0);
     return v_flex().id("cards").size_full().text_size(13).overflow_y_scrollbar()
       .px(narrow ? 0 : 8).pb(8).gap(narrow ? 6 : 2)
-      .when(!narrow && this.macs.length > 0, (el) => el.child(this.drawing()))
-      .when(!narrow, (el) => el.child(this.heading(t)))
+      .when(!narrow, (el) => el.child(this.word()))
+      .when(!narrow && this.repo !== null, (el) => el.child(div().px(8).pt(6).truncate().text_color(t.dim).child(this.repo.split("/").at(-1))))
       .when(!narrow && this.note !== null, (el) => el.child(div().px(8).py(4).text_color(t.muted).child(this.note)))
       .children(parts.flatMap((part) => [
         ...(narrow ? [] : [div().px(8).pt(8).pb(2).text_size(11).text_color(t.dim).child(`${part.title} ${part.cards.length}`)]),
@@ -179,26 +141,10 @@ export default class HiveCards extends View {
       ]));
   }
 
-  drawing() {
-    const top = (i) => MAC.top + i * MAC.apart;
-    const shade = (i) => Math.min(i, SHADES - 1);
-    return div().flex_none().relative().mx(8).mt(8).w(px(MAC.left + MAC.width)).h(px(top(this.macs.length)))
-      .child(picture("hive", 0, 0, 285, 115))
-      // Every machine's bee flies all the time, and is hidden until the machine runs tests. A picture starts over
-      // when it is first drawn, so bees drawn only as each run starts could come in together.
-      .children(this.macs.map(({ state }, i) =>
-        picture(`running-${shade(i) + 1}`, RUNNING.left, top(i) - RUNNING.above[shade(i)], RUNNING.width, RUNNING.height[shade(i)])
-          .when(state !== "running", (el) => el.invisible())))
-      .children(this.macs.flatMap(({ state }, i) =>
-        state === "running" ? [] : [picture(state === "idle" ? `idle-${shade(i) + 1}` : state, MAC.left, top(i), MAC.width, MAC.height)]))
-      .children(this.macs.map(({ name, text }, i) =>
-        div().id(`mac-${name}`).absolute().left(px(MAC.left)).top(px(top(i))).w(px(MAC.width)).h(px(MAC.height)).tooltip(`${name}: ${text}`)));
-  }
-
-  heading(t) {
-    return h_flex().px(8).pt(6).gap(6).items_center()
-      .child(div().flex_none().font_semibold().text_color(t.foreground).child("hive"))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.repo?.split("/").at(-1) ?? ""));
+  /** Smaller in a sidebar that has been made narrower, so that its E is never cut off. */
+  word() {
+    const width = Math.min(WORD.width, this.width - 2 * SIDE);
+    return image("mods/hive/hive.svg").flex_none().mx(8).mt(8).w(width).h(width * WORD.height / WORD.width);
   }
 
   row(t, card, color, narrow) {
