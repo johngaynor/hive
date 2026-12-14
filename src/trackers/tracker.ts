@@ -8,10 +8,16 @@ export interface Tracker {
   keys: string[];
   /** Reads the issue that `link` leads to, or gives null when it isn't a link to one of this tracker's. Throws a HiveError that says what to do when the issue can't be read. */
   read(link: URL): Promise<Issue> | null;
+  /** Makes a sub-issue of `parent`. */
+  addSubIssue(parent: Issue, title: string, text: string): Promise<IssueName>;
+  /** Marks `issue` as blocked by `blocker`. */
+  block(issue: IssueName, blocker: IssueName): Promise<void>;
 }
 
 /** An issue, as far as another one names it. */
 export interface IssueName {
+  /** What its tracker's API knows it by. */
+  id: string;
   /** What its tracker calls it, such as `#12`. */
   name: string;
   title: string;
@@ -19,6 +25,10 @@ export interface IssueName {
 }
 
 export interface Issue extends IssueName {
+  /** The repo or the team it is in, by its id. Its sub-issues are made there too. */
+  home: string;
+  /** Whether sub-issues can be made of it, as far as the tracker says. */
+  canAdd: boolean;
   /** Empty when it has none. */
   description: string;
   /** The open issues that have to be closed before it can start. */

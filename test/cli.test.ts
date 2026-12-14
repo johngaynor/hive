@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
 import { git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, event, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import type { Told } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const FACTORY = path.join(import.meta.dirname, "../factories/default");
@@ -18,6 +20,19 @@ const asks = answered("main", { status: "needs-human", handoff: "Text or a numbe
 /** Runs hive in `cwd`, as a person would. */
 function hive(cwd: string, ...args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: "utf8" });
+}
+
+/** A card from an issue that its first step breaks down into two. Set what gh answers, in turn, as `gh.answers`. */
+function tooBig(t: TestContext) {
+  const link = (number: number) => `https://github.com/acme/api/issues/${number}`;
+  const made = ({ number, title }: Told) => JSON.stringify({ data: { createIssue: { issue: { id: `id-${number}`, number, title, url: link(number), state: "OPEN" } } } });
+  const [orders, csv, filters] = [{ number: 12, title: "Export orders" }, { number: 13, title: "Download a CSV" }, { number: 14, title: "Keep the filters" }];
+  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: filters.title, text: "The ones on screen.", needs: [1] }];
+  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is too big.", slices })]);
+  const { checkout } = clonedRepo(t);
+  let calls = () => [] as object[];
+  const gh = { set answers(answers: (string | Error)[]) { calls = fakeGhIssues(t, answers).calls; }, calls: () => calls() };
+  return { gh, claude, checkout, folder: path.join(`${checkout}-worktrees`, "12-export-orders"), orders, csv, filters, link, made };
 }
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
@@ -58,6 +73,51 @@ test("a link to an issue starts its card, and the issue is read only once", (t) 
   assert.equal(asked.length, 1, "it is read once");
   for (const arg of ["--hostname=github.com", "owner=acme", "repo=api", "number=12"]) assert.ok(asked[0]!.includes(arg), arg);
   assert.doesNotMatch(asked[0]!.join(" "), /comment/);
+});
+
+test("a card too big for one pull request is broken down without asking, and goes once all its sub-issues are made", (t) => {
+  const { gh, claude, checkout, folder, orders, csv, filters, link, made } = tooBig(t);
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", new Error("It is down.")];
+  const failed = hive(checkout, "run", FACTORY, link(12));
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /It is too big\./);
+  assert.match(failed.stderr, /couldn't make the sub-issue Keep the filters: No access\./);
+  assert.ok(failed.stderr.includes(`Made so far:\n- #13 Download a CSV, ${link(13)}\n`), failed.stderr);
+  assert.ok(failed.stderr.endsWith(`:\n  cd "${folder}"\n  node ${CLI} resume\n  node ${CLI} answer "<what to do instead>"\n`), failed.stderr);
+
+  writeFileSync(path.join(folder, "notes.txt"), "Mine");
+  const kept = hive(folder, "resume");
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.ok(kept.stdout.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.`), kept.stdout);
+  assert.match(kept.stdout, /worktree is still there, since it has changes that aren't committed\./);
+  assert.ok(existsSync(folder));
+
+  rmSync(path.join(folder, "notes.txt"));
+  const { status, stdout, stderr } = hive(folder, "resume");
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes(`Every sub-issue is made:\n- #13 Download a CSV, ${link(13)}\n- #14 Keep the filters, ${link(14)}\n`), stdout);
+  assert.match(stdout, /worktree and branch are gone\./);
+  assert.ok(stdout.endsWith(`\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), stdout);
+  assert.equal(existsSync(folder), false);
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.deepEqual([claude.calls().length, gh.calls().length], [1, 7], "no step runs again, nothing is made twice, and once all are made the tracker isn't asked");
+});
+
+test("a card that can't be broken down goes back to its step with an answer", (t) => {
+  const { gh, claude, checkout, folder, orders, link } = tooBig(t);
+  gh.answers = [ghIssue(orders), ghIssue(orders), new Error("No access.")];
+  assert.doesNotMatch(hive(checkout, "run", FACTORY, link(12)).stderr, /Made so far/);
+  hive(folder, "answer", "Do it in one piece.");
+  assert.match(claude.calls()[1]!.message, /\*\*The human answered:\*\* Do it in one piece\./);
+});
+
+test("a card that goes back to its step after a breakdown that failed gets each of its new slices made", (t) => {
+  const { gh, checkout, folder, orders, csv, filters, link, made } = tooBig(t);
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [{ ...csv, closed: true }] }), made({ ...csv, number: 15 }), made(filters), "{}"];
+  hive(checkout, "run", FACTORY, link(12));
+  const { status, stdout, stderr } = hive(folder, "answer", "Cut it in another way.");
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes(`Nothing blocks:\n- #15 Download a CSV, ${link(15)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #15 Download a CSV.`), stdout);
 });
 
 /** Each row is a link that no card can be read from, and the reason given. */

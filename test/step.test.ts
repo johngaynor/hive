@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { SessionError } from "../src/claude.ts";
-import { readFactory } from "../src/factory.ts";
+import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
 import { answered, clonedRepo, event, fakeClaude, newRun, setEnv } from "./fake-claude.ts";
 
@@ -46,6 +46,57 @@ test("a step with one way on takes it without asking, and a step that isn't done
     assert.deepEqual([next, needsHuman], [null, status === "needs-human"]);
   }
 });
+
+const csv = { title: "Download a CSV", text: "Done when: there is a button.", needs: [] };
+const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
+const sliced = (status: string, ...slices: object[]) => JSON.stringify({ type: "result", session_id: "s1", structured_output: { status, handoff: "It is too big.", slices } });
+
+test("the first step can break an issue down, which is where its card ends", async (t) => {
+  const claude = fakeClaude(t, [sliced("done", csv, filters), sliced("needs-human", csv), sliced("done")]);
+  const run = { ...newRun("#12 Export orders", claude.folder), issue: "https://github.com/acme/api/issues/12" };
+  const handoff = await runStep(factory, factory.steps.plan!, run);
+  assert.deepEqual(handoff.slices, [csv, { ...filters, title: "Keep the filters" }]);
+  assert.equal(handoff.next, END);
+
+  // Slices count only when the step is done and there are some.
+  for (const next of [null, "build"]) {
+    const { slices, next: went } = await runStep(factory, factory.steps.plan!, run);
+    assert.deepEqual([slices, went], [undefined, next]);
+  }
+
+  const schema = JSON.parse(claude.calls()[0]!.args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+  assert.deepEqual(schema.properties.slices.items.properties.title, { type: "string", pattern: "\\S", maxLength: 200 }, "no title is one that a tracker refuses");
+
+  // It still can once the human has answered what it asked.
+  const asked = { ...handoff, next: null, needsHuman: true, slices: undefined, answers: ["yes"] };
+  assert.equal((await runStep(factory, factory.steps.plan!, { ...run, handoffs: [asked] })).next, "build");
+
+  // Where it can't, no step is told that it could: a card that is only text, and one whose work has begun.
+  await runStep(factory, factory.steps.plan!, { ...run, issue: undefined });
+  await runStep(factory, factory.steps.build!, { ...run, handoffs: [{ ...handoff, next: "build" }] });
+  const told = claude.calls().map(({ args, message }) => [args.some((arg) => arg.startsWith("--json-schema=") && arg.includes('"slices"')), message.includes("**slices:**")]);
+  assert.deepEqual(told, [[true, true], [true, true], [true, true], [true, true], [false, false], [false, false]]);
+});
+
+/** Each row is a set of slices that can't be made into sub-issues, and the reason given. */
+const UNMAKEABLE: [what: string, slices: object[], reason: string][] = [
+  ["needs a later one", [{ ...csv, needs: [2] }, filters], "slice 1 needs 2, which isn't before it"],
+  ["needs itself", [csv, { ...filters, needs: [2] }], "slice 2 needs 2, which isn't before it"],
+  ["has the title of another", [csv, { ...filters, title: csv.title }], "two slices are called Download a CSV"],
+];
+
+for (const [what, slices, reason] of UNMAKEABLE) {
+  test(`a step whose slice ${what} has failed, and is told why when it runs again`, async (t) => {
+    const claude = fakeClaude(t, [sliced("done", ...slices)]);
+    const run = { ...newRun("#12 Export orders", claude.folder), issue: "https://github.com/acme/api/issues/12" };
+    const handoff = await runStep(factory, factory.steps.plan!, run);
+    assert.deepEqual([handoff.next, handoff.needsHuman, handoff.slices], [null, false, undefined]);
+    // It comes first, as the watch shows only the first line of why a step failed.
+    assert.equal(handoff.text, `hive can't make the slices that plan gave: ${reason}.\n\nIt is too big.`);
+    await runStep(factory, factory.steps.plan!, { ...run, handoffs: [handoff] });
+    assert.ok(claude.calls()[1]!.message.includes(`(could not be done)\n\n${handoff.text}`));
+  });
+}
 
 test("what the agent says and does is told as it goes, a short line at a time", async (t) => {
   const { checkout } = clonedRepo(t);

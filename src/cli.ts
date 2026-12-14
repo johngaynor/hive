@@ -4,12 +4,12 @@
 
 import path from "node:path";
 import { styleText } from "node:util";
-import { readCard } from "./card.ts";
+import { breakDown, brokenDown, linked, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { MOST_TIMES, answerGate, position, runCard } from "./run.ts";
+import { MOST_TIMES, answerGate, isFinished, position, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { checkoutOf, lockRun, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
@@ -17,7 +17,7 @@ import type { Handoff } from "./step.ts";
 import { keepWatch, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
-import { makeWorktree } from "./worktree.ts";
+import { dropWorktree, makeWorktree, worktreesOf } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -65,9 +65,9 @@ function show(factory: Factory): string {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
-  const card = await readCard(text);
+  const { card, issue } = await readCard(text);
   const worktree = makeWorktree(from, card);
-  const run: Run = { factory: path.resolve(folder), card, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
+  const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
   await alone(run.folder, async () => {
     saveRun(run);
     console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
@@ -178,6 +178,32 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
     console.log(commands(run.folder, ...replies));
   } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`);
+  else if (stop === "sliced") await makeSubIssues(run);
   else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no answer from you in between.`);
   else fail(`\nThe run stops here. To run ${next} again:\n${commands(run.folder, "resume")}`);
+}
+
+/** Breaks the run's card down into the slices its last step gave. The card itself is then never built, so its worktree goes. */
+async function makeSubIssues(run: Run): Promise<void> {
+  const { factory, issue, folder, handoffs } = run;
+  const { step, slices } = handoffs.at(-1)!;
+  const before = handoffs.slice(0, -1).flatMap(({ slices = [] }) => slices);
+  const made = () => slices!.flatMap(({ made }) => (made === undefined ? [] : [`\n- ${linked(made)}`])).join("");
+  try {
+    // Once all are made, only the worktree is left to see to, which needs nothing from the tracker.
+    const stands = isFinished(slices!) ? `Every sub-issue is made:${made()}` : brokenDown(await breakDown(issue!, slices!, before, () => saveRun(run)));
+    console.log(`\n${stands}\n`);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return fail(`${error.message}
+
+The breakdown isn't finished.${made() === "" ? "" : ` Made so far:${made()}\n`}
+Once that is put right, resume makes the rest. An answer sends the card back to ${step} instead, and leaves what was made for you to close:
+${commands(folder, "resume", 'answer "<what to do instead>"')}`);
+  }
+  const { repo } = worktreesOf(folder);
+  process.chdir(repo); // This may be in the folder that goes.
+  const kept = dropWorktree(folder);
+  console.log(`This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}. Start the others from the repo:`);
+  console.log(`  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`);
 }
