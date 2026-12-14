@@ -8,7 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
 import { git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, event, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const FACTORY = path.join(import.meta.dirname, "../factories/default");
@@ -21,7 +21,7 @@ function hive(cwd: string, ...args: string[]) {
 }
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
-  const claude = fakeClaude(t, [asks]);
+  const claude = fakeClaude(t, [event("assistant", { type: "text", text: "I'll read the code." }) + asks]);
   const { checkout } = clonedRepo(t);
   const folder = path.join(`${checkout}-worktrees`, "add-a-json-flag");
 
@@ -30,6 +30,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
   assert.equal(git(folder, "branch", "--show-current"), "card/add-a-json-flag");
   assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/add-a-json-flag.\nRunning plan`), stdout);
+  assert.ok(stdout.includes(" minutes.\n  I'll read the code.\n\n## plan\n\nText or a number?\n"), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer yes\n`), stdout);
 
   const again = hive(checkout, "run", FACTORY, "Add a --json flag");

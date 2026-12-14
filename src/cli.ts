@@ -3,6 +3,7 @@
 // gives back. It decides nothing itself.
 
 import path from "node:path";
+import { styleText } from "node:util";
 import { readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HiveError } from "./error.ts";
@@ -158,6 +159,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   try {
     stop = await runCard(factory, run, {
       start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
+      doing: (text) => console.log(styleText("dim", `  ${text}`)),
       handoff: (handoff) => printHandoff(handoff),
     });
   } catch (error) {
