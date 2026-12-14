@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { SessionError } from "../src/claude.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
-import { answered, clonedRepo, event, fakeClaude, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, copyOfDefault, event, fakeClaude, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -122,6 +122,25 @@ echo '${answered("new", { status: "done", handoff: "Done." })}'
     run.handoffs.push(handoff);
   }
   assert.equal(readFileSync(resumed, "utf8"), "old\nnone\nnew\n");
+});
+
+test("each step runs on its own model, and the main agent carries on one session when that changes", async (t) => {
+  const folder = copyOfDefault(t);
+  swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n");
+  swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-model: sonnet\n");
+  const mixed = readFactory(folder);
+  const claude = fakeClaude(t, ["main", "main", "other", "main", "main"].map((session) => answered(session, { status: "done", handoff: "Done." })));
+  const run = newRun("A card", claude.folder);
+  for (const step of ["plan", "build", "review", "pr", "pr"]) run.handoffs.push(await runStep(mixed, mixed.steps[step]!, run));
+
+  const flags = claude.calls().map(({ args }) => args.filter((arg) => /^--(resume|model)=/.test(arg)));
+  assert.deepEqual(flags, [
+    ["--model=opus"],
+    ["--resume=main", "--model=sonnet"],
+    [],
+    ["--resume=main", "--model=default"], // Claude Code would go on with sonnet if it were told nothing.
+    ["--resume=main"],
+  ]);
 });
 
 test("what the agent says and does is told as it goes, a short line at a time", async (t) => {

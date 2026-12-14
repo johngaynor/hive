@@ -1,25 +1,10 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
 import { FactoryError, readFactory } from "../src/factory.ts";
+import { copyOfDefault, swap } from "./fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../factories/default");
-
-function copyOfDefault(t: TestContext): string {
-  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
-  t.after(() => rmSync(folder, { recursive: true }));
-  cpSync(DEFAULT, folder, { recursive: true });
-  return folder;
-}
-
-function swap(folder: string, file: string, from: string, to: string): void {
-  const text = readFileSync(path.join(folder, file), "utf8");
-  assert.ok(text.includes(from), `${file} has ${from} to swap`);
-  writeFileSync(path.join(folder, file), text.replace(from, to));
-}
 
 test("the default factory reads as plan, build, review, pr", () => {
   const factory = readFactory(DEFAULT);
@@ -36,14 +21,20 @@ test("the default factory reads as plan, build, review, pr", () => {
     ],
   );
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
+  assert.deepEqual(steps.map(({ model }) => model), ["", "", "", ""], "Claude Code chooses the model");
 });
 
-test("an agent runs on its own model, or else the factory's", (t) => {
+test("a step runs on its own model, or else its agent's, or else the factory's", (t) => {
   const folder = copyOfDefault(t);
   swap(folder, "factory.yaml", 'model: ""', "model: opus");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
-  const { agents } = readFactory(folder);
-  assert.deepEqual([agents.foreman!.model, agents.reviewer!.model], ["opus", "sonnet"]);
+  swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: null\n");
+  const models = () => Object.values(readFactory(folder).steps).map(({ model }) => model);
+  assert.deepEqual(models(), ["opus", "opus", "sonnet", "opus"]);
+
+  swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-model: haiku\n");
+  swap(folder, "factory.yaml", "worker: reviewer ", "x-model: fable\n      worker: reviewer ");
+  assert.deepEqual(models(), ["opus", "haiku", "fable", "opus"]);
 });
 
 /** Each row breaks a copy of the default factory one way: the file, what to swap for what, and the problem it gives. */
@@ -54,6 +45,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["a first step that isn't there", "factory.yaml", "start: { to: plan }", "start: { to: end }", "factory.yaml start: it goes to end, which isn't a step"],
   ["a prompt that isn't there", "factory.yaml", "stages/pr.md", "stages/ship.md", "factory.yaml pr: its prompt stages/ship.md doesn't exist"],
   ["a prompt outside the factory", "factory.yaml", "stages/pr.md", "../../README.md", "factory.yaml pr: its prompt ../../README.md is outside the factory"],
+  ["a list for a step's model", "factory.yaml", "to: build\n", "to: build\n      x-model: [opus]\n", "factory.yaml plan: its x-model must be the name of a model"],
+  ["an empty name for a step's model", "factory.yaml", "to: build\n", 'to: build\n      x-model: ""\n', "factory.yaml plan: its x-model must be the name of a model"],
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];

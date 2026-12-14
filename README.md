@@ -332,6 +332,30 @@ Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.
 Sessions load the factory and the repo's own settings, and none of yours.
 
+### Setting a step's model
+
+A step in `factory.yaml` can name the model it runs on, as `x-model`. The `x-` is there because the Open Factory Spec has no model for a step, and leaves such keys to each tool:
+
+```yaml
+plan:
+  worker: foreman
+  x-model: opus
+  prompt: { file: stages/plan.md }
+  to: build
+```
+
+It takes any name that `claude --model` does. hive doesn't check that there is such a model, so a wrong name fails when the step runs.
+The first of these that is set counts, and `hive show` prints what each step ends up with:
+
+1. The step's own `x-model`.
+2. Its agent's `model`, in the agent's `worker.md`.
+3. The factory's default, in `workerDefaults`.
+4. Claude Code's own choice.
+
+The main agent carries on its one session when the model changes between two of its steps, and remembers all it did.
+Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
+When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
+
 ### The code
 
 It needs Node 24 or newer, and there is nothing to build.

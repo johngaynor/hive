@@ -10,7 +10,7 @@ import { END } from "../src/factory.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import { agentLeftIn, git, isLocked, lockRun, readRun, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, copyOfDefault, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
@@ -35,6 +35,17 @@ function tooBig(t: TestContext) {
   const gh = { set answers(answers: (string | Error)[]) { calls = fakeGhIssues(t, answers).calls; }, calls: () => calls() };
   return { gh, claude, checkout, folder: path.join(`${checkout}-worktrees`, "12-export-orders"), orders, csv, filters, link, made };
 }
+
+test("show prints the model of each step that has one, its own or its agent's", (t) => {
+  const folder = copyOfDefault(t);
+  swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n");
+  swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  then build\n"), stdout);
+  assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  then review\n"), stdout);
+  assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n"), stdout);
+});
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
   const claude = fakeClaude(t, [event("assistant", { type: "text", text: "I'll read the code." }) + asks]);
