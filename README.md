@@ -141,6 +141,12 @@ Below it, **Watch** says whether `hive watch` is running for that repo:
 
 The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
 
+**Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
+
+- **It is for the account that `claude` is signed in to,** which hive's agents work on, and counts all that you use Claude for. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
+- **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
+- **Claude Code keeps the figures for some minutes,** and for longer with no connection. Once they are over 15 minutes old, the section says how old.
+
 At the bottom, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
 
 - **MEM** is the memory in use, counted as Activity Monitor does. `claude` is what hive's agents hold, and any Claude Code session of your own, but not what they run, such as tests. A bar is orange, then red, when macOS is running short of memory.
