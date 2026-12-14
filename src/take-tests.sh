@@ -7,6 +7,9 @@
 # them the checkout on stdin, as a line with the size of the archive and then
 # the archive, and the tests run there. It leaves the others.
 #
+# While they run, it puts in their output how many have passed and failed, for
+# hive to take out, when they report it in the file that HIVE_TESTS_REPORT names.
+#
 # stdin stays open for as long as hive wants the run, so the run stops when
 # stdin ends. sshd tells a command in no other way that its caller has gone.
 #
@@ -22,6 +25,7 @@ runs=$HOME/hive-tests
 own=$runs/$(date +%s)-$$
 name=$1
 watcher=
+counter=
 testing=
 
 say() {
@@ -55,6 +59,7 @@ finish() {
   local job=$! # Kept by the shell itself, as a signal can come before this script could note it.
   exec > /dev/null 2>&1 # There may be no one left to write to.
   [ -z "$watcher" ] || kill -KILL -- "-$watcher"
+  [ -z "$counter" ] || kill -KILL -- "-$counter"
   if [ -n "$testing" ]; then
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
     kill -TERM -- "-$job"
@@ -97,7 +102,23 @@ unpack() {
     git -c user.name=hive -c user.email=hive@localhost -c commit.gpgsign=false commit -q --no-verify -m "The checkout as it stood"
 }
 
+# How many tests have passed and failed, between two marks that text doesn't have.
+tests_ended() {
+  printf "\036%s %s\036" "$(grep -c "^passed" "$report")" "$(grep -c "^failed" "$report")"
+}
+
+# Says so every second that there are more.
+keep_counting() {
+  local before= now
+  while sleep 1 && kill -0 $$; do
+    now=$(tests_ended)
+    [ "$now" = "$before" ] || printf %s "$now"
+    before=$now
+  done 2> /dev/null
+}
+
 just_test() {
+  export HIVE_TESTS_REPORT=$report
   exec "${SHELL:-bash}" -lc "exec just test" 3<&- 4<&-
 }
 
@@ -133,8 +154,16 @@ done
 
 echo "hive ready $(busy)"
 run unpack > "$own/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$own/said")"
+report=$own/report
+: > "$report"
+start keep_counting
+counter=$!
+disown "$counter" # Or a newer bash says that it was killed, in what hive shows.
 testing=yes
 run just_test
 code=$?
+{ kill -KILL -- "-$counter"; while kill -0 "$counter"; do sleep 0.1; done; } 2> /dev/null # So that the last count is the one below.
+counter=
+tests_ended
 [ "$code" != 255 ] || code=1
 exit "$code"

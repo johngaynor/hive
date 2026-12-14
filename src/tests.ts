@@ -15,7 +15,7 @@ import { readFactory } from "./factory.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { position } from "./run.ts";
-import { isLocked, lockTests, noteTests, readRun } from "./store.ts";
+import { isLocked, lockTests, noteTests, readRun, reportTests, testsReport } from "./store.ts";
 import { saidBy } from "./worktree.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -31,6 +31,10 @@ const GRACE = 500;
 
 /** How long a machine has to say whether it can take a run, in milliseconds. It is never a limit on a run. */
 const CHECK_LIMIT = 30_000;
+
+/** A count of the tests that have passed and failed, which take-tests.sh puts in their output, and one that has come only in part. */
+const COUNT = /\x1e(\d+) (\d+)\x1e/g;
+const COUNT_IN_PART = /\x1e[\d ]*$/;
 
 /**
  * Runs all the tests of `checkout`, with their output as it comes, and gives
@@ -79,10 +83,10 @@ export async function askMachines(): Promise<Machine[]> {
   return Promise.all(asked);
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. */
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are in the file that HIVE_TESTS_REPORT names. */
 async function testHere(folder: string): Promise<Tested> {
   noteTests(folder, "running the tests");
-  const tests = spawn("just", ["test"], { cwd: folder, stdio: "inherit" });
+  const tests = spawn("just", ["test"], { cwd: folder, stdio: "inherit", env: { ...process.env, HIVE_TESTS_REPORT: testsReport(folder) } });
   try {
     return await end(tests, (signal) => tests.kill(signal));
   } catch (error) {
@@ -94,9 +98,10 @@ async function testHere(folder: string): Promise<Tested> {
 /** Runs them on whichever of `machines` is free first. When one can't run them to their end, the others are asked again. Gives back null when none could, having said so. */
 async function testAway(folder: string, machines: string[]): Promise<Tested | null> {
   try {
-    const files = pack(folder);
+    let files: Buffer | undefined;
     for (let left = machines; left.length > 0; ) {
       noteTests(folder, `waiting to run the tests on ${left.join(" or ")}`);
+      files ??= pack(folder);
       const asked = left.map(ask);
       const free = await firstFree(asked);
       for (const { ssh } of asked) {
@@ -109,7 +114,7 @@ async function testAway(folder: string, machines: string[]): Promise<Tested | nu
       const { machine, ssh } = free;
       noteTests(folder, `running the tests on ${machine}`);
       console.error(`Running the tests on ${machine}.`);
-      ssh.stdout.pipe(process.stdout);
+      show(ssh.stdout, folder);
       ssh.stdin.write(`${files.length}\n`);
       ssh.stdin.write(files);
       // The tests there stop when this ends, which it also does if hive is killed. A second stop doesn't wait for them.
@@ -155,6 +160,27 @@ function ask(machine: string): Asked {
     });
   });
   return { machine, ssh, free };
+}
+
+/** Shows what the tests of `folder` print on another machine, as it comes, and takes out the counts, which go in their report here. */
+function show(output: Readable, folder: string): void {
+  let part = "";
+  output.on("data", (chunk: Buffer) => {
+    const text = (part + chunk.toString("latin1")).replaceAll(COUNT, (_, passed, failed) => { // latin1 keeps each byte as it is.
+      try {
+        reportTests(folder, { passed: Number(passed), failed: Number(failed) });
+      } catch {
+        // Such as a disk that is full. The tests count for more than how far they are.
+      }
+      return "";
+    });
+    part = COUNT_IN_PART.exec(text)?.[0] ?? "";
+    if (process.stdout.write(text.slice(0, text.length - part.length), "latin1")) return;
+    output.pause(); // Whoever reads this is slower than the tests.
+    process.stdout.once("drain", () => output.resume());
+  });
+  output.on("end", () => process.stdout.write(part, "latin1")); // It was the tests' own after all.
+  output.resume();
 }
 
 /** Waits until one of them is free, and gives back the least busy of those that are by then. Gives null when none can run the tests. */

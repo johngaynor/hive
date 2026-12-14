@@ -10,7 +10,7 @@ import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { lockRun, lockTests, lockWatch, noteTests, saveRun } from "../src/store.ts";
+import { lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { clonedRepo, fakeGh, newRun } from "./fake-claude.ts";
 
@@ -60,6 +60,8 @@ test("the panel says which step of a card is running, since when, and whether it
     const done = lockTests(folder)!;
     noteTests(folder, "running the tests on mini");
     assert.deepEqual(only(folder), [["running", "build, running the tests on mini"]]);
+    reportTests(folder, { passed: 142, failed: 1 });
+    assert.deepEqual(only(folder), [["running", "build, running the tests on mini: 143 so far, 1 failed"]]);
     done();
     return handoff("build", "review");
   });

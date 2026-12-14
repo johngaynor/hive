@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -328,6 +328,74 @@ test("the watch says which machine the tests run on, or wait for", async (t) => 
   writeFileSync(path.join(homes.studio!, "go"), "");
   assert.equal((await ended)[0], 0);
   assert.match(await stands(), /^plan is running, since \d\d:\d\d$/);
+});
+
+/** Each row is where the tests run, and what puts them there. It gives back the PATH's folder or the machine's home, where `just` waits for a file "go". */
+const WHERE: [where: string, set: (t: TestContext, just: string) => string][] = [
+  ["here", (t, just) => commands(t, { just: `HOME=$(dirname "$0"); ${just}` })],
+  ["on another machine", otherMachine],
+];
+
+for (const [where, set] of WHERE) {
+  test(`the watch says how many tests have ended ${where}, of how many the last run that passed had`, async (t) => {
+    const home = set(t, 'printf "passed one\\nfailed two\\npassed three\\n" >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; echo passed >> "$HIVE_TESTS_REPORT"; exit "$(cat "$HOME/go")"');
+    fakeGh(t);
+    const { checkout } = repoWithFile(t);
+    const card = makeWorktree(checkout, "A card");
+    saveRun(newRun("A card", card.folder));
+    t.after(lockRun(card.folder)!);
+    const report = path.join(checkout, ".git/worktrees/a-card/hive-tests-report.txt");
+    const watch = newWatch(checkout);
+    const stands = async () => (await pass(watch))[0]!.text.replace(/ on mini|, since \d\d:\d\d/g, "");
+
+    // The run that failed doesn't count, since it may have ended early.
+    for (const [code, says] of [["0", "3 so far, 1 failed"], ["1", "3 of about 4, 1 failed"], ["0", "3 of about 4, 1 failed"]] as const) {
+      rmSync(path.join(home, "go"), { force: true });
+      const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
+      t.after(() => tests.kill());
+      const ended = once(tests, "close");
+      await until("three have ended", () => existsSync(report) && readFileSync(report, "utf8").split("\n").length === 4);
+      assert.equal(await stands(), `plan is running the tests: ${says}`);
+      utimesSync(report, new Date(), new Date(2026, 0, 5, 14, 2));
+      assert.equal(await stands(), `plan is running the tests: ${says}, none since 14:02`);
+      writeFileSync(path.join(home, "go"), code);
+      assert.equal((await ended)[0], Number(code));
+    }
+    assert.equal(await stands(), "plan is running");
+    assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), ["passed", "failed", "passed"].flatMap((event) => [["started", undefined], [event, 4]]));
+  });
+}
+
+test("what the tests print on another machine comes back byte for byte, without the counts", (t) => {
+  // It prints for long enough that counts come in between, with a byte that is no text and marks like those of a count.
+  const just = 'for n in 1 2 3 4 5 6; do echo passed >> "$HIVE_TESTS_REPORT"; printf "%s\\377\\036 7 \\0363" $n; sleep 0.4; done; printf "\\0369"';
+  otherMachine(t, just);
+  const { checkout } = repoWithFile(t);
+  const { stdout } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "latin1" });
+  assert.equal(stdout, `test on mini\n${[1, 2, 3, 4, 5, 6].map((n) => `${n}\xff\x1e 7 \x1e3`).join("")}\x1e9`);
+  assert.equal(readFileSync(path.join(checkout, ".git/hive-tests-report.txt"), "utf8"), "passed\n".repeat(6));
+});
+
+test("a count that can't be saved here doesn't end the tests on the other machine", (t) => {
+  const { checkout } = repoWithFile(t);
+  otherMachine(t, `mkdir "${checkout}/.git/hive-tests-report.txt.new"; echo passed >> "$HIVE_TESTS_REPORT"; sleep 1.5; echo "to the end"`);
+  const { status, stdout } = hiveTest(checkout);
+  assert.deepEqual([status, stdout], [0, "test on mini\nto the end\n"]);
+});
+
+test("the count of an earlier run is gone before the checkout is packed for the next one", async (t) => {
+  otherMachine(t, 'echo passed >> "$HIVE_TESTS_REPORT"');
+  fakeGh(t);
+  const { checkout } = repoWithFile(t);
+  const card = makeWorktree(checkout, "A card");
+  saveRun(newRun("A card", card.folder));
+  t.after(lockRun(card.folder)!);
+  assert.equal(hiveTest(card.folder).status, 0);
+  const folder = commands(t, { tar: 'touch "$(dirname "$0")/packs"; exec sleep 1000' });
+  const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore", detached: true });
+  t.after(() => process.kill(-tests.pid!, "SIGKILL"));
+  await until("it packs", () => existsSync(path.join(folder, "packs")));
+  assert.match((await pass(newWatch(checkout)))[0]!.text, /^plan is waiting to run the tests on mini, since \d\d:\d\d$/);
 });
 
 test("the watch says which machines can't run the tests, and why, until they can", async (t) => {

@@ -7,7 +7,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "./claude.ts";
 import type { Handoff } from "./step.ts";
-import { git } from "./store.ts";
+import { countTests, git } from "./store.ts";
 import type { Run } from "./store.ts";
 
 /** One line of the log. */
@@ -34,6 +34,8 @@ export interface Entry {
   why?: string;
   /** The other machine that the tests ran on. With none, they ran here. */
   on?: string | undefined;
+  /** How many tests there were, when they report it. */
+  tests?: number | undefined;
 }
 
 /** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
@@ -66,13 +68,23 @@ export interface Tested {
 export async function logTests(run: Run, step: string, work: () => Promise<Tested>): Promise<Tested> {
   const { write, seconds } = begin(run, `${step}/tests`);
   const tested = await work();
-  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on });
+  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on, tests: countTests(run.folder).ended || undefined });
   return tested;
+}
+
+/** How many tests the last run of them that passed had, for any card of the repo that `checkout` is of, or undefined when the log doesn't say. One that failed may have ended early. */
+export function testsBefore(checkout: string): number | undefined {
+  return readLog(logOf(checkout)).findLast(({ event, tests }) => event === "passed" && tests !== undefined)?.tests;
+}
+
+/** The log of the repo that `checkout` is of. */
+function logOf(checkout: string): string {
+  return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
 }
 
 /** Logs that `step` of `run` starts, and gives back what it takes to log how it ends. */
 function begin(run: Run, step: string) {
-  const file = path.join(git(run.folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
+  const file = logOf(run.folder);
   const began = Date.now();
   const write = (entry: Pick<Entry, "event"> & Partial<Entry>) => {
     const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...entry };

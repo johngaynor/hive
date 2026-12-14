@@ -33,7 +33,7 @@ const SAMPLE = {
   repo: "/code/api",
   cards: [
     { name: "export-orders", folder: "/code/api-worktrees/export-orders", state: "needs you", text: "plan asks: Should the file have a header line?", since: 0 },
-    { name: "add-a-json-flag", folder: "/code/api-worktrees/add-a-json-flag", state: "running", text: "build, running the tests", since: 0 },
+    { name: "add-a-json-flag", folder: "/code/api-worktrees/add-a-json-flag", state: "running", text: "build, running the tests: 143 of about 185, 1 failed", since: 0 },
     { name: "fix-the-login-link", folder: "/code/api-worktrees/fix-the-login-link", state: "finished", text: "ended after pr", since: 0 },
   ],
 };
