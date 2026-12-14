@@ -47,14 +47,14 @@
           },
           "children": [
             {
-              "id": "hive-v2",
+              "id": "hive",
               "type": "block",
               "size": {
                 "weight": 2
               },
               "min": 90,
               "content": {
-                "mod": "hive-v2"
+                "mod": "hive"
               }
             },
             {

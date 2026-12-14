@@ -88,7 +88,7 @@ export default class HiveCards extends View {
     const space = spaces().find((space) => space.active);
     if (!space) return { repo: null, cards: [] };
     if (space.machine) throw new Error("this space is on another computer");
-    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive-v2/cards.ts`, ...folders(space)]);
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, ...folders(space)]);
     if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
     return JSON.parse(stdout);
   }
