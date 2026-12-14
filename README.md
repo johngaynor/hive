@@ -204,4 +204,4 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
-Each change is built test first. All the tests run twice: at the end of the build step, and as a check on the pull request.
+Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. Once it is built, all the tests run twice: at the end of the build step, and as a check on the pull request.
