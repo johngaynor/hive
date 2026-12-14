@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { SessionError } from "../src/claude.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
+import { git } from "../src/store.ts";
 import { answered, clonedRepo, copyOfDefault, event, fakeClaude, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
@@ -36,7 +37,28 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools") || arg.startsWith("--settings")));
 });
 
-test("a step with one way on takes it without asking, and a step that isn't done goes nowhere", async (t) => {
+/** Each row is a step, and what its agent may run in a repo that names the command `just lint`. */
+const ALLOWED: [step: string, tools: string][] = [
+  ["plan", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
+  ["build", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
+  ["review", "Bash(just lint)"],
+  ["pr", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
+];
+
+for (const [step, tools] of ALLOWED) {
+  test(`the agent of ${step} may run the commands that the repo names, and is told so`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", "commands: [just lint]");
+    git(checkout, "fetch", "--quiet", "origin");
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
+    const { args } = claude.calls()[0]!;
+    assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), [`--allowedTools=${tools}`]);
+    assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("`just lint`")));
+  });
+}
+
+test("a step with one way on takes it without asking,and a step that isn't done goes nowhere", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
   assert.equal((await runStep(factory, factory.steps.build!, newRun("A card", claude.folder))).next, "review");
   assert.doesNotMatch(claude.calls()[0]!.message, /\*\*next:\*\*/);

@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { existsSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { readCommands } from "./commands.ts";
 import { HiveError } from "./error.ts";
 import { git } from "./store.ts";
 
@@ -45,6 +46,7 @@ export function makeWorktree(checkout: string, card: string): Worktree {
 
   attempt("Couldn't fetch from origin", () => fetch(checkout));
   const latest = `refs/remotes/origin/${defaultBranch(checkout)}`;
+  readCommands(checkout); // No step could start with ones that hive can't take, so nothing is made then.
 
   // The branch is made first, on its own: once that works, the branch and the folder are this card's to clear away.
   attempt(`Couldn't make the branch ${branch}`, () => git(checkout, "branch", "--no-track", branch, latest));

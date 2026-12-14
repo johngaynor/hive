@@ -1,0 +1,5 @@
+# What a card's agents may run in this repo with no one asked, beside what hive
+# always allows. Each is one exact command. See "More commands for the agents"
+# in README.md. Only this file on the default branch counts.
+commands:
+  - herdr-app check herdr/mods/hive

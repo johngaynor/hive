@@ -6,14 +6,15 @@ The human is not watching while it runs. They read the Review afterwards, so the
 
 The review step changes no code. Push nothing and open no pull request. What falls short goes back to the build step, and pushing and the pull request come after this step.
 
-Run no tests: check by reading. The build step ended with `hive test` passing on these commits, and the pull request's checks run it again.
+Run no tests: check by reading. The build step ended with `hive test` passing on these commits, and the pull request's checks run it again. Where a Done when item is shown by another command, and your instructions say that this repo lets you run it, run it yourself.
 
 ## Before you check anything
 
 1. Read the Plan: it is what you check the work against.
 2. Run `git status`. The build step leaves nothing uncommitted. If the worktree has changes, the build step did not finish: change nothing, and hand off as failed, naming the changed files.
 3. If the last thing the human said answers whether to build again, as section 5 asks them, don't check the work again. Hand off the same Review: to the build step if they want it built again, or as failed, with the items and findings still open, if they want it stopped.
-4. Find what was built. The card's branch started from the repo's default branch, so the build step's commits are the ones the default branch doesn't have: `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main`. If there is no commit there, nothing was built. Hand off as failed, saying so.
+4. If the last hand-off is the review step's own, and the human has answered what it asked about a refused command, look only at the items it was about. When it also asked whether to build again, do this before what 3 says. Where they allowed it, run it, and judge each of those items by what it prints. If it is still refused, ask again. Where they said to go on, the items are **For the human.** Keep the rest of the Review, and its round, as they were, and choose what comes next, as section 5 says.
+5. Find what was built. The card's branch started from the repo's default branch, so the build step's commits are the ones the default branch doesn't have: `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main`. If there is no commit there, nothing was built. Hand off as failed, saying so.
 
 ### When the pr step sent a fix
 
@@ -42,11 +43,17 @@ Work through the Done when items in order, one at a time. For each one:
 2. Where the build step added or changed a test for the item, find in its hand-off what the test said when it failed before the change. It must have failed because the item was not true yet, such as on a wrong result, or on something that the change adds. A failure from a mistake in the test or its setup doesn't count. Where the hand-off says that the test passed already, because the item was true before the change, check that in the code the branch started from. An item shown only by tests that were there already, unchanged, needs no failure.
 3. Read the code the test covers, and check that it does what the item says, so that the test would pass.
 
+An item that no test can show has another Shown by line, such as a command's output. Run the command where you may, or find in the build step's hand-off what it printed. Reading shows an item only when the item is about what a text or the code says, never how a thing looks or what a command does.
+
 Each item is one of three:
 
-- **Met.** Its test is there, checks what the item says and was seen to fail where it must, and the code does it.
+- **Met.** It has been shown. Its test is there, checks what the item says and was seen to fail where it must, and the code does it. Or, where no test can show it, the command's output or the text does. An item that nobody has shown is never met, however right the code reads.
 - **Not met.** Its test is missing, checks less than the item says or was not seen to fail as it must, or the code doesn't do it. Say which, in words the build step can act on.
-- **For the human.** Everything you could do shows it, but part of it can only be shown by a run you may not do. Say what to run and what they should see. An item for the human doesn't send the work back.
+- **For the human.** Nothing you could read or run speaks against it, but nobody has shown all of it, and either only a person can, such as by looking at a screen, or the human has agreed to leave it unshown. Say that nobody has shown it, what to run and what they should see. An item for the human doesn't send the work back.
+
+**When a command is refused and an item can't be shown without it,** and the human hasn't agreed to that yet, the item is none of the three. Finish the rest of the Review, then ask them, as section 5 says. They have agreed where the Plan has `Shown by: nobody`, or where an answer in the hand-offs says to go on without it.
+
+Don't ask about a refusal that you can work around: when a test, the build step's output or a command you may run shows the same thing, or when no item needs the command.
 
 On a round after the work was sent back to the build step, check only the items the last Review found not met, and keep the others as the last Review has them: the look for defects, in section 3, shows whether the new commits broke one.
 
@@ -100,7 +107,8 @@ Round <n>, on <the commit the worktree was at>.
 
 - **Met.** <Done when item, in a few words>: <how it was shown>
 - **Not met.** <Done when item>: <what is missing or fails>
-- **For the human.** <Done when item>: <what to run, and what they should see>
+- **For the human.** <Done when item>: <that nobody has shown it, what to run, and what they should see>
+- **Not shown yet.** <Done when item>: <the command that is refused>
 
 **Findings:**
 - **<Grade>** `<path>:<line>` <class of bug>: <scenario> Round <n>, sent back.
@@ -113,8 +121,9 @@ List the findings most severe first, each ending with the round that found it, a
 
 The round is 1 the first time, and one more each time the work has been sent back to the build step before.
 
-Then choose what comes next:
+Then choose what comes next. The first of these comes before the others, and **Not shown yet.** is only for a Review that asks it:
 
+- **A refused command leaves an item unshown.** Hand off as needs-human, with the Review and the question. Name the command in full and each item that needs it, and give two answers, the one you recommend first. They can allow it, by adding it to the repo's list as your instructions say, running `git fetch` and answering yes. Recommend that when the list can hold the command and it reaches nothing outside the card. Or they can have the run go on with the item unshown, and the pull request then says that nobody has shown it. When this is also the second failed review, ask both at once.
 - **Nothing must be fixed.** Every Done when item is met or for the human, no finding of this round is Critical or Important, and no finding sent back is still not fixed. The work is ready for its pull request.
 - **Something must be fixed.** A Done when item is not met, a finding of this round is Critical or Important, or one an earlier round sent back is not fixed. The work goes back to the build step. A Minor finding is listed in the Review and sends nothing back.
 - **This is the second failed review.** Something must still be fixed, and the work has been sent back once before. Ask the human whether it should go round again, so the build step and the review step don't go back and forth with no one watching: hand off as needs-human, with the Review, what the last round changed, and the question, which is to build again or stop here.
