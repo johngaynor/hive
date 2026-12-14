@@ -162,9 +162,16 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
-- **It is for the account that `claude` is signed in to,** which hive's agents work on, and counts all that you use Claude for. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
+- **It has the email of the account that `claude` is signed in to,** which hive's agents work on, and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
-- **Claude Code keeps the figures for some minutes,** and for longer with no connection. Once they are over 15 minutes old, the section says how old.
+- **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
+- **A second account gets a section of its own** once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and hive's agents go on with it:
+
+  ```sh
+  CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
+  ```
+
+  The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
 
 Below that, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
 
