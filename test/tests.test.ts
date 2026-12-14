@@ -10,6 +10,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { macs } from "../herdr/mods/hive/macs.ts";
 import { lineOf } from "../herdr/mods/hive/tests.ts";
+import type { Use } from "../src/compute.ts";
 import type { Entry } from "../src/log.ts";
 import { readFactory } from "../src/factory.ts";
 import { takeMachine } from "../src/line.ts";
@@ -46,10 +47,17 @@ const logOf = (checkout: string) => {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Entry) : [];
 };
 
+/** The runs that hive has counted for this home folder. */
+const uses = () => {
+  const file = path.join(process.env.HOME!, ".hive/compute.jsonl");
+  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Use) : [];
+};
+
 /** Each row is how just test ends, and how hive test does then. */
 const ENDS: [what: string, script: string, status: number][] = [
   ["pass", 'echo "$@ in $PWD"; echo "a warning" >&2', 0],
   ["fail", 'echo "$@ in $PWD"; echo "a warning" >&2; exit 3', 3],
+  ["can't find a command", 'echo "$@ in $PWD"; echo "a warning" >&2; exit 127', 127],
 ];
 
 for (const [what, script, expected] of ENDS) {
@@ -111,11 +119,13 @@ test("stopping hive test stops the tests, and a run that was stopped neither pas
   const card = makeWorktree(checkout, "A card");
   saveRun(newRun("A card", card.folder));
   const free = lockRun(card.folder)!;
+  const before = uses().length;
   const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
   await until("the tests run", () => existsSync(path.join(folder, "began")));
   tests.kill("SIGTERM");
   const [code] = await once(tests, "exit");
   free();
+  assert.equal(uses().length, before, "nor is it counted");
   assert.ok(existsSync(path.join(folder, "stopped")));
   assert.notEqual(code, 0);
   assert.deepEqual(logOf(checkout).map(({ step, event }) => [step, event]), [["plan/tests", "started"]]);
@@ -513,6 +523,46 @@ test("the panel says which machines are running tests, idle, or can't be reached
   writeFileSync(path.join(homes.mini!, "go"), "");
   assert.equal((await ended)[0], 0);
   assert.deepEqual(await says(), ["mini is idle: idle", "studio is idle: idle", off]);
+});
+
+/** A command that keeps a processor busy for half a second, in a process that another one waits for. */
+const BUSY = `sh -c '"${process.execPath}" -e "while (Object.values(process.cpuUsage()).reduce((a, b) => a + b) < 500_000);"; true'`;
+
+test("hive counts the processor time of each run, with all that it started, and where it ran", (t) => {
+  otherMachine(t, `${BUSY}; sleep 1`);
+  const { checkout } = repoWithFile(t);
+  const card = makeWorktree(checkout, "A card");
+  assert.equal(hiveTest(card.folder).status, 0);
+  freeHere();
+  commands(t, { just: `${BUSY}; sleep 1; exit 1` });
+  assert.equal(hiveTest(checkout).status, 1);
+
+  assert.deepEqual(uses().map(({ repo, on }) => [repo, on]), [["repo", "mini"], ["repo", undefined]]);
+  for (const { time, seconds, cpu } of uses()) {
+    assert.equal(new Date(time).toISOString(), time);
+    assert.ok(cpu > 0.45, `${cpu} seconds of processor time`); // Linux's sh rounds down, which can make it less than the half a second.
+    assert.ok(seconds > cpu, `${seconds} seconds, for ${cpu} of processor time`);
+  }
+});
+
+test("Ctrl-C stops the tests here, and hive waits for them to end", async (t) => {
+  const folder = commands(t, { just: 'here=$(dirname "$0"); trap \'sleep 0.5; touch "$here/stopped"; exit 1\' INT; touch "$here/began"; while :; do sleep 0.05; done' });
+  const { checkout } = clonedRepo(t);
+  const tests = spawn(process.execPath, [CLI, "test"], { cwd: checkout, stdio: "ignore", detached: true });
+  await until("the tests run", () => existsSync(path.join(folder, "began")));
+  process.kill(-tests.pid!, "SIGINT"); // As Ctrl-C does, it reaches all of them.
+  const [code] = await once(tests, "exit");
+  assert.ok(existsSync(path.join(folder, "stopped")));
+  assert.notEqual(code, 0);
+});
+
+test("tests whose use can't be saved end as they would", (t) => {
+  commands(t, { just: "exit 3" });
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(home, { recursive: true }));
+  setEnv(t, "HOME", home);
+  mkdirSync(path.join(home, ".hive/compute.jsonl"), { recursive: true });
+  assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: "" });
 });
 
 test("the log says which machine a step's tests ran on", (t) => {

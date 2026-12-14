@@ -48,7 +48,7 @@ test("the panel says whose tests each machine runs, and how far they are", async
 
   await logTests(run, "plan", async () => {
     reportTests(folder, { passed: 5, failed: 0 });
-    return { code: 0, stopped: false };
+    return { code: 0, stopped: false, seconds: 1 };
   });
   reportTests(folder, { passed: 2, failed: 1 });
   assert.deepEqual(look()[0]!.at(-1), { ended: 3, failed: 1, all: 5 });

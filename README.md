@@ -199,7 +199,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **The log has each run,** with how long it took and whether the tests passed.
 - **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
 
-You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it.
+You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 
 ### How far the tests are
 
@@ -245,6 +245,31 @@ Each of the others needs:
 
 The tests get a fresh git repo with one commit, in a folder in `~/hive-tests` that goes when they end. They get none of your own machine's environment variables, nor files that git ignores, such as a `.env`.
 A test can do anything on each machine that your account there can.
+
+### What the tests use
+
+`hive compute` says how much processor time the tests took, and what as much would cost on rented machines:
+
+```
+vCPU-hours that the tests used
+
+            today    7 days   30 days
+here         3.10     21.40     80.25
+mini-1       1.85      9.02     31.70
+
+api          4.10     24.22     90.45
+web          0.85      6.20     21.50
+
+All          4.95     30.42    111.95
+Runs           31       212       840
+Rent        $0.20     $1.22     $4.48
+```
+
+- **A vCPU-hour is one processor kept busy for an hour.** A run that keeps four busy for 15 minutes is one too. It is what the system measured for `just test` and all that it started, and not how long the run took.
+- **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. A run that was stopped isn't counted, and neither is what the agents themselves use.
+- **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
+
+Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It stays on the computer that started the run.
 
 ### The log
 

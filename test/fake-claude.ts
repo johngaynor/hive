@@ -11,6 +11,11 @@ import type { Run } from "../src/store.ts";
 
 delete process.env.HIVE_TESTS_ON; // Whoever runs the tests may have it set, and no test should reach a real machine.
 
+// hive counts every run of the tests in the home folder, and those that a test makes aren't real ones.
+const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
+process.env.HOME = home;
+process.on("exit", () => rmSync(home, { recursive: true }));
+
 /** What one call to a stand-in was given. */
 interface Call {
   args: string[];
@@ -94,6 +99,9 @@ process.exitCode = output.error === undefined ? ${code} : 1;
   return { folder, calls };
 }
 
+/** The variables that each test has set. */
+const changed = new WeakMap<TestContext, Set<string>>();
+
 /** Sets an environment variable for one test, or takes it away when `value` is undefined. */
 export function setEnv(t: TestContext, name: string, value: string | undefined): void {
   const set = (to: string | undefined) => {
@@ -102,6 +110,9 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
   };
   const before = process.env[name];
   set(value);
+  const names = changed.get(t) ?? new Set();
+  if (names.has(name)) return; // What it was before the test is put back already.
+  changed.set(t, names.add(name));
   t.after(() => set(before));
 }
 
