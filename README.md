@@ -130,6 +130,8 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 It shows the cards of the repo that your terminal is in, and looks again every five seconds. Click a card to open a tab in its folder, where `hive answer` and `hive resume` work.
 
+A new version of the panel shows by itself within seconds of a pull in that checkout, which `hive watch` does for you while it runs for hive's own repo.
+
 When `HIVE_TESTS_ON` is set, the panel also draws [the machines that run your tests](#running-the-tests-on-other-machines), stacked beside the hive. A bee flies to each one that is running tests, one that is idle is grey, and one that can't be reached is dark, with a red light. Point at one for its name.
 
 The list of cards only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests, so a card that has finished may still wait for its checks, or for you to merge it. `hive watch` says which.
