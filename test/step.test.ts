@@ -36,6 +36,34 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools") || arg.startsWith("--settings")));
 });
 
+/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. */
+const TOLD: [step: string, instead: RegExp[]][] = [
+  ["plan", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
+  ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
+];
+
+for (const [step, instead] of TOLD) {
+  test(`the agent of ${step} is told what it may run, as Claude Code is, and what to do instead of what is refused`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+    await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
+    const { args } = claude.calls()[0]!;
+    const given = (flag: string) => args.find((arg) => arg.startsWith(`--${flag}=`))?.slice(flag.length + 3) ?? "";
+    const prompt = given("append-system-prompt");
+
+    const told = /You may run [^.]*\./.exec(prompt);
+    assert.ok(told, "it says what the agent may run");
+    const named = [...told[0].matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+    const allowed = [...given("allowedTools").matchAll(/Bash\(([^)]+?)(:\*)?\)/g)].map((match) => match[1]);
+    assert.deepEqual(named.sort(), allowed.sort(), "it names the commands that are allowed, and no others");
+
+    const mayEdit = given("permission-mode") === "acceptEdits" && !/Edit|Write/.test(given("disallowedTools"));
+    assert.equal(prompt.includes("You may read and change files in this folder"), mayEdit);
+    assert.equal(/\b(Edit|Write)\b/.test(prompt), mayEdit, "only an agent that has the edit tools is told to use them");
+
+    for (const text of [...instead, /refused, unless you are told that this repo allows it/, /A refusal is no reason to stop, unless the step's own rules say to ask the human about it/]) assert.match(prompt, text);
+  });
+}
+
 test("a step with one way on takes it without asking, and a step that isn't done goes nowhere", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
   assert.equal((await runStep(factory, factory.steps.build!, newRun("A card", claude.folder))).next, "review");
