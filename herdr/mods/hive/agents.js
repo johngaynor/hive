@@ -8,6 +8,7 @@ import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { checking, layout, run, settings, spaces, window } from "herdr";
 import { find } from "./chat.js";
 import { found } from "./find.js";
+import { closePixel } from "./pixel.js";
 import { seen, tabOf } from "./seen.js";
 
 /** How often a card's time is drawn again, which counts in minutes. */
@@ -108,7 +109,11 @@ function row(t, card, withIds, withSteps) {
   const color = t[COLORS[status]];
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
-    .on_click(() => (tab === null ? run("tab.new", { name: tabName(name), folder }) : run("tab.select", { id: tab.id })))
+    .on_click(() => {
+      closePixel();
+      if (tab === null) run("tab.new", { name: tabName(name), folder });
+      else run("tab.select", { id: tab.id });
+    })
     .when(withIds, (el) => el.child(div().flex_none().w(54).truncate().text_color(t.dim).child(id ?? "")))
     .child(v_flex().flex_1().min_w(0)
       .child(div().id(`title-${folder}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title))

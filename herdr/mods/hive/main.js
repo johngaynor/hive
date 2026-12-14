@@ -6,11 +6,11 @@
 //
 // This also reads that repo's cards and its watch, for the other sections.
 // cards.ts works out how each card stands, with hive's own code. The layout has
-// this mod eight times: for the word, the Agents section, which agents.js draws,
+// this mod nine times: for the word, the Agents section, which agents.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Usage
-// section, which limits.js draws, and the Memory and CPU sections, which
-// load.js draws.
+// section, which limits.js draws, the Memory and CPU sections, which load.js
+// draws, and the pixel hive, which pixel.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -18,6 +18,7 @@ import { AgentsSection } from "./agents.js";
 import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { LoadSection, samples as loadSamples } from "./load.js";
+import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
 import { tell } from "./seen.js";
 import { TestsSection, samples as testsSamples } from "./tests.js";
 import { WatchSection, samples as watchSamples } from "./watch.js";
@@ -35,6 +36,7 @@ const SECTIONS = {
   load: (cx) => new LoadSection(cx),
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
+  pixel: () => new PixelHive(),
 };
 
 /** The size of hive.svg, which fills the sidebar's own width of 320, with SIDE free on each side. */
@@ -66,6 +68,7 @@ async function readCards(space) {
 export default class Hive extends View {
   init(_props, cx) {
     this.width = Infinity;
+    this.height = Infinity;
     this.section = SECTIONS[props()?.part]?.(cx) ?? null;
     if (this.section !== null) return;
     this.read = {};
@@ -112,10 +115,11 @@ export default class Hive extends View {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
-    const part = this.section === null ? this.top(t, narrow) : this.section.draw(t, narrow, this.width);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t)] : [])
-      .on_size_change(({ width }, cx) => {
+    const part = this.section === null ? this.top(t, narrow) : this.section.draw(t, narrow, this.width, this.height);
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t), ...pixelSamples(t)] : [])
+      .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
+        this.height = height / settings().zoom;
         cx.notify();
       });
   }
@@ -127,9 +131,10 @@ export default class Hive extends View {
         .when(Boolean(repo), (el) => el.child(div().px(8).pt(8).truncate().text_color(t.dim).child(repo.split("/").at(-1)))));
   }
 
-  /** Smaller in a sidebar that has been made narrower, so that its E is never cut off. */
+  /** A click shows the pixel hive, or puts it away. Smaller in a sidebar that has been made narrower, so that its E is never cut off. */
   word() {
     const width = Math.min(WORD.width, this.width - 2 * SIDE);
-    return image("mods/hive/hive.svg").flex_none().mx(8).mt(8).w(width).h(width * WORD.height / WORD.width);
+    return div().id("word").flex_none().mx(8).mt(8).cursor_pointer().tooltip("Watch the bees at work on your tests").on_click(togglePixel)
+      .child(image("mods/hive/hive.svg").w(width).h(width * WORD.height / WORD.width));
   }
 }
