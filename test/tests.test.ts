@@ -535,7 +535,7 @@ test("hive counts the processor time of each run, with all that it started, and 
   assert.deepEqual(uses().map(({ repo, on }) => [repo, on]), [["repo", "mini"], ["repo", undefined]]);
   for (const { time, seconds, cpu } of uses()) {
     assert.equal(new Date(time).toISOString(), time);
-    assert.ok(cpu >= 0.5, `${cpu} seconds of processor time`);
+    assert.ok(cpu > 0.45, `${cpu} seconds of processor time`); // Linux's sh rounds down, which can make it less than the half a second.
     assert.ok(seconds > cpu, `${seconds} seconds, for ${cpu} of processor time`);
   }
 });
