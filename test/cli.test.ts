@@ -8,7 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
 import { git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeClaude, fakeGh, fakeGhIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const FACTORY = path.join(import.meta.dirname, "../factories/default");
@@ -40,7 +40,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
 
 test("a link to an issue starts its card, and the issue is read only once", (t) => {
   const link = "https://github.com/acme/api/issues/12";
-  const gh = fakeGhIssue(t, JSON.stringify({ number: 12, title: "Export orders", body: "As a CSV.\n", url: link }));
+  const gh = fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders", text: "As a CSV.\n" }));
   const claude = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
   const folder = path.join(`${checkout}-worktrees`, "12-export-orders");
@@ -53,8 +53,10 @@ test("a link to an issue starts its card, and the issue is read only once", (t) 
   const messages = claude.calls().map(({ message }) => message);
   assert.equal(messages.length, 2);
   for (const message of messages) assert.ok(message.includes(`\n\n#12 Export orders\n\nLink: ${link}\n\nAs a CSV.\n\n# `), message);
-  const asked = ["issue", "view", "12", "--repo=github.com/acme/api", "--json=number,title,body,url"];
-  assert.deepEqual(gh.calls().map(({ args }) => args), [asked], "it is read once, with no comments");
+  const asked = gh.calls().map(({ args }) => args);
+  assert.equal(asked.length, 1, "it is read once");
+  for (const arg of ["--hostname=github.com", "owner=acme", "repo=api", "number=12"]) assert.ok(asked[0]!.includes(arg), arg);
+  assert.doesNotMatch(asked[0]!.join(" "), /comment/);
 });
 
 /** Each row is a link that no card can be read from, and the reason given. */
