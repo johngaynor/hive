@@ -6,7 +6,7 @@ The human is not watching while it runs. They read the commits and the hand-off 
 
 The build step ends with commits on the card's branch. Push nothing and open no pull request. The review step, pushing and the pull request come after this step.
 
-`just test` runs all of the repo's tests, and it is the one command that does: any other is refused. It sets up what they need first, so install nothing yourself.
+`hive test` runs all of the repo's tests, and it is the one command that does: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. It has no time limit, so wait for it, however long it takes.
 
 ## Before you change anything
 
@@ -40,7 +40,7 @@ Stay inside the Plan. Build this Plan, not a better one you could write now:
 
 ## 3. Run the tests
 
-When every Done when item has its change, run `just test`. The build step is done only when the tests pass. Make every change before your last run, so that it tests what you commit.
+When every Done when item has its change, run `hive test`. The build step is done only when the tests pass. Make every change before your last run, so that it tests what you commit.
 
 If a test fails, find out why and fix it. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
 
@@ -57,7 +57,7 @@ Commit on the card's branch, by the repo's own rules for commits. Where the repo
 When the commits are made, hand off:
 
 - What was built, and how many commits.
-- That `just test` passes on the last commit.
+- That `hive test` passes on the last commit.
 - For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change.
 - Any detail where you followed the code rather than the Plan.
 - Any Done when item you could not show to be true, and why.
@@ -72,7 +72,7 @@ In a later round, say what was done for each item the reviewer found not met and
 | A path in the Plan doesn't exist | Find the real one. If there isn't one, and the file isn't marked as new, hand off as failed, naming it |
 | A commit hook refuses the commit | Fix what it names and commit again. Never skip the hook |
 | The repo has no `just test`, and adding it isn't in the Plan | Hand off as failed, saying so |
-| `just test` can't run, because something it needs isn't there | Hand off as failed, saying what is missing |
+| `hive test` can't run, because something it needs isn't there | Hand off as failed, saying what is missing |
 | Tests still fail after you have tried what you can | Hand off as failed, with the failing tests and what you tried. Leave the work uncommitted |
 
 If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried, and leave the work as it is for the human. Don't work around it.

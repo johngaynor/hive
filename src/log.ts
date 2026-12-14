@@ -1,6 +1,7 @@
-// Keeps a log of the steps that the repo's cards run, with a line as each one
-// starts and as it ends. It is one file for the whole repo, inside git's own
-// folder, so it stays when a card's worktree goes. hive decides nothing by it.
+// Keeps a log of the steps that the repo's cards run, and of each time a step
+// runs the tests, with a line as each one starts and as it ends. It is one file
+// for the whole repo, inside git's own folder, so it stays when a card's
+// worktree goes. hive decides nothing by it.
 
 import { appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -17,12 +18,13 @@ export interface Entry {
   card: string;
   /** When the card's run began, which tells it from another card of the same name. */
   run?: string | undefined;
+  /** The step's name, with /tests after it when the line is about the tests it ran. No step has a / in its own name. */
   step: string;
-  /** A step crashed when its session gave no answer. One that only started was stopped together with hive, or is still running. */
-  event: "started" | "done" | "needs-human" | "failed" | "crashed";
+  /** A step crashed when its session gave no answer. One that only started was stopped, or is still running. Tests pass or fail. */
+  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "passed";
   /** Where the card goes next, when the step is done. */
   next?: string | undefined;
-  /** How long the step took. */
+  /** How long it took. */
   seconds?: number;
   /** What the step cost, in US dollars, as Claude Code works it out. */
   cost?: number | undefined;
@@ -34,15 +36,7 @@ export interface Entry {
 
 /** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
 export async function logStep(run: Run, step: string, work: () => Promise<Handoff>): Promise<Handoff> {
-  const file = path.join(git(run.folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
-  const began = Date.now();
-  const write = (entry: Pick<Entry, "event"> & Partial<Entry>) => {
-    const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...entry };
-    appendFileSync(file, `${JSON.stringify(line)}\n`); // In one write, since several cards may be at it at once.
-  };
-  const seconds = () => Math.round((Date.now() - began) / 1000);
-
-  write({ event: "started" });
+  const { file, write, seconds } = begin(run, step);
   try {
     const handoff = await work();
     const { next, needsHuman, session, sessionCost } = handoff;
@@ -54,6 +48,34 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
     write({ event: "crashed", seconds: seconds(), cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message });
     throw error;
   }
+}
+
+/** How a run of the tests ended. */
+export interface Tested {
+  /** Its exit code, which is 0 when they passed. */
+  code: number;
+  /** Whether it was stopped before it ended, so that it says nothing about the tests. */
+  stopped: boolean;
+}
+
+/** Does `work`, which runs the tests for `step` of `run`, and logs when it starts and how it ends. */
+export async function logTests(run: Run, step: string, work: () => Promise<Tested>): Promise<Tested> {
+  const { write, seconds } = begin(run, `${step}/tests`);
+  const tested = await work();
+  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds() });
+  return tested;
+}
+
+/** Logs that `step` of `run` starts, and gives back what it takes to log how it ends. */
+function begin(run: Run, step: string) {
+  const file = path.join(git(run.folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
+  const began = Date.now();
+  const write = (entry: Pick<Entry, "event"> & Partial<Entry>) => {
+    const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...entry };
+    appendFileSync(file, `${JSON.stringify(line)}\n`); // In one write, since several cards may be at it at once.
+  };
+  write({ event: "started" });
+  return { file, write, seconds: () => Math.round((Date.now() - began) / 1000) };
 }
 
 /**

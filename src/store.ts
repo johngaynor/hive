@@ -44,8 +44,30 @@ export function readRun(checkout: string): Run | null {
 
 /** Keeps the run in `checkout` to this process until the function it gives back is called. Gives null when a hive has it already. */
 export function lockRun(checkout: string): (() => void) | null {
-  if (isLocked(checkout)) return null;
-  const file = fileOf(checkout, "hive-run.lock");
+  return lock(fileOf(checkout, RUN_LOCK));
+}
+
+/** Whether a hive that is still going has the run in `checkout`. */
+export function isLocked(checkout: string): boolean {
+  return isHeld(fileOf(checkout, RUN_LOCK));
+}
+
+/** Keeps the tests in `checkout` to this process, as lockRun does its run. */
+export function lockTests(checkout: string): (() => void) | null {
+  return lock(fileOf(checkout, TESTS_LOCK));
+}
+
+/** When the tests that are running in `checkout` started, or null when none are. */
+export function testsSince(checkout: string): Date | null {
+  const file = fileOf(checkout, TESTS_LOCK);
+  return isHeld(file) ? (statSync(file, { throwIfNoEntry: false })?.mtime ?? null) : null;
+}
+
+const RUN_LOCK = "hive-run.lock";
+const TESTS_LOCK = "hive-tests.lock";
+
+function lock(file: string): (() => void) | null {
+  if (isHeld(file)) return null;
   const free = () => rmSync(file, { force: true });
   free(); // A hive that was stopped leaves its lock behind.
   const own = `${file}.${process.pid}`;
@@ -61,12 +83,11 @@ export function lockRun(checkout: string): (() => void) | null {
   return free;
 }
 
-/** Whether a hive that is still going has the run in `checkout`. */
-export function isLocked(checkout: string): boolean {
-  const file = fileOf(checkout, "hive-run.lock");
+/** Whether the process that made the lock is still going. */
+function isHeld(file: string): boolean {
   if (!existsSync(file)) return false;
-  const lock = readFileSync(file, "utf8");
-  return lock !== "" && lock === holder(parseInt(lock));
+  const by = readFileSync(file, "utf8");
+  return by !== "" && by === holder(parseInt(by));
 }
 
 /** A process, by its id and when it started, since ids are used again. */

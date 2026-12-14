@@ -16,6 +16,7 @@ import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
 import { keepWatch, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
+import { runTests } from "./tests.ts";
 import { makeWorktree } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -27,6 +28,7 @@ const USAGE = `Usage:
                               The card is its text, or a link to the issue that holds it
   hive answer <text>          In a card's worktree, answer what its run asks you
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
+  hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
 
 const [command, ...args] = process.argv.slice(2);
@@ -36,6 +38,7 @@ try {
   else if (command === "run" && args.length === 2) await start(args[0]!, args[1]!);
   else if (command === "answer" && args.length > 0) await answer(args.join(" "));
   else if (command === "resume" && args.length === 0) await resume();
+  else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
   else if (command === "watch" && args.length === 0) await watch();
   else fail(USAGE, 2);
 } catch (error) {
