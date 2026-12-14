@@ -163,19 +163,23 @@ test("the watch lists every card, those that need you first, and goes on when th
 });
 
 test("a watch that is stopped waits for its sessions to end, so that the next one never runs a second beside them", async (t) => {
+  const { PATH } = process.env;
   const claude = fakeClaude(t, [asks]);
   const [started, ended] = [path.join(claude.folder, "started"), path.join(claude.folder, "ended")];
   // This claude goes on until it is stopped, and takes a moment over it.
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\ntouch "${started}"\nwhile :; do sleep 0.1; done\n`);
+  // The watch's git is slow, so that it is always in the middle of one when it is stopped.
+  writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\nif [ -n "$SLOW_GIT" ]; then sleep 0.1; fi\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
   fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
   const { checkout } = clonedRepo(t);
   const { folder } = makeWorktree(checkout, "A card");
   saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
 
-  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: "ignore", detached: true });
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, env: { ...process.env, SLOW_GIT: "yes" }, stdio: "ignore", detached: true });
   while (!existsSync(started)) await setTimeout(20);
-  process.kill(-watching.pid!, "SIGINT"); // As Ctrl-C does, it reaches the session too.
-  await once(watching, "exit");
+  process.kill(-watching.pid!, "SIGINT"); // As Ctrl-C does, it reaches the session and that git too.
+  const [code] = await once(watching, "exit");
   assert.ok(existsSync(ended));
+  assert.equal(code, 130);
   assert.equal(isLocked(folder), false);
 });
