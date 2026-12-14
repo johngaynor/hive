@@ -25,7 +25,7 @@ const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${proce
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
   hive run <factory> <card>   Run a card of the repo you are in through a factory, in a new worktree.
-                              The card is its text, or a link to the issue that holds it
+                              The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive answer <text>          In a card's worktree, answer what its run asks you
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do
@@ -191,7 +191,7 @@ async function makeSubIssues(run: Run): Promise<void> {
   const made = () => slices!.flatMap(({ made }) => (made === undefined ? [] : [`\n- ${linked(made)}`])).join("");
   try {
     // Once all are made, only the worktree is left to see to, which needs nothing from the tracker.
-    const stands = isFinished(slices!) ? `Every sub-issue is made:${made()}` : brokenDown(await breakDown(issue!, slices!, before, () => saveRun(run)));
+    const stands = isFinished(slices!) ? `Every sub-issue is made:${made()}` : brokenDown(await breakDown(issue!, slices!, before, () => saveRun(run)), before);
     console.log(`\n${stands}\n`);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;

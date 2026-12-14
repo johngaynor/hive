@@ -27,12 +27,17 @@ The card gets a worktree and a branch of its own, named after its first line.
 This one gets the folder `<repo>-worktrees/add-a-json-flag`, beside the repo, and the branch `card/add-a-json-flag`.
 It starts from the latest commit on origin's default branch, and leaves your own checkout as it is.
 
-A card can also be a link to the issue that holds it:
+A card can also be the issue that holds it, given by its link or its name:
 
 ```sh
 hive run <hive>/factories/default https://github.com/acme/api/issues/12
 hive run <hive>/factories/default https://linear.app/acme/issue/LAB-123/export-orders
+hive run <hive>/factories/default "#12"
+hive run <hive>/factories/default LAB-123
 ```
+
+`#12` is the issue of that number in the GitHub repo you run hive from, so one in another repo needs its link. Keep the quotes, since some shells drop whatever comes after a bare `#`.
+`LAB-123` is an issue in the Linear workspace that your key is for.
 
 The card is then the issue's title, link and description, without its comments. hive reads it when the run starts, and goes back to it only to break the card down, as below.
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
@@ -76,7 +81,7 @@ hive then makes each part a sub-issue of the card's issue, blocked by the parts 
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
-- **If making them fails partway,** `hive resume` in the card's worktree makes the rest. It leaves alone what you have renamed, closed or deleted meanwhile. When they can't be made, `hive answer "<what to do instead>"` sends the card back to the step. What was made is then yours to close, since hive makes any new slices afresh.
+- **If making them fails partway,** `hive resume` in the card's worktree makes the rest. It leaves alone what you have renamed, closed or deleted meanwhile. When they can't be made, `hive answer "<what to do instead>"` sends the card back to the step. What was made is then yours to close, since hive makes any new slices afresh, and it names those that are still open.
 - **It goes one level deep.** A sub-issue isn't broken down again.
 - **A card that is only text** has no issue to break down, so the step asks you instead, with the parts for you to make cards of. It does the same for an issue in a GitHub repo where you can't manage issues.
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { breakDown, readCard } from "../src/card.ts";
+import { breakDown, brokenDown, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { cardName } from "../src/worktree.ts";
@@ -53,18 +53,20 @@ function fakeLinear(t: TestContext, body: unknown, status = 200, key: string | n
   return requests;
 }
 
-/** Each row is a link to a Linear issue, what differs in the issue, and the description its card gets. */
-const LINKS: [what: string, link: string, issue: object, description: string][] = [
-  ["with the title", `${LINEAR}/export-orders`, {}, "\n\nAs a CSV."],
-  ["without the title", LINEAR, {}, "\n\nAs a CSV."],
-  ["to a comment", `${LINEAR}/export-orders?from=inbox#comment-1a2b`, {}, "\n\nAs a CSV."],
-  ["to an issue with no description", ` ${LINEAR}/\n`, { description: null }, ""],
+/** Each row is a way to give a Linear issue, what differs in the issue, and the description its card gets. */
+const LINKS: [what: string, given: string, issue: object, description: string][] = [
+  ["link with the title", `${LINEAR}/export-orders`, {}, "\n\nAs a CSV."],
+  ["link without the title", LINEAR, {}, "\n\nAs a CSV."],
+  ["link to a comment", `${LINEAR}/export-orders?from=inbox#comment-1a2b`, {}, "\n\nAs a CSV."],
+  ["link to an issue with no description", ` ${LINEAR}/\n`, { description: null }, ""],
+  ["name", "LAB-123", {}, "\n\nAs a CSV."],
+  ["name in small letters", " lab-123\n", {}, "\n\nAs a CSV."],
 ];
 
-for (const [what, link, differs, description] of LINKS) {
-  test(`a Linear link ${what} gives the issue's card`, async (t) => {
+for (const [what, given, differs, description] of LINKS) {
+  test(`a Linear ${what} gives the issue's card`, async (t) => {
     const requests = fakeLinear(t, { data: { issue: { ...ISSUE, ...differs } } });
-    const { card, issue } = await readCard(link);
+    const { card, issue } = await readCard(given);
     assert.equal(issue, `${LINEAR}/export-orders`, "it can be broken down");
     assert.equal(card, `LAB-123 Export orders\n\nLink: ${LINEAR}/export-orders${description}`);
     assert.equal(cardName(card), "lab-123-export-orders");
@@ -79,10 +81,21 @@ for (const [what, link, differs, description] of LINKS) {
   });
 }
 
-test("typed text is the card as it is, even with a link in it", async (t) => {
+test("a GitHub issue's number gives the card of that issue in the repo hive is run from", async (t) => {
+  const gh = fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders", text: "As a CSV." }));
+  const byLink = await readCard(GITHUB);
+  assert.deepEqual(await readCard(" #12\n"), byLink);
+  assert.equal(byLink.issue, GITHUB, "what is kept is the link, which is good from any folder");
+  const given = gh.calls().map(({ args }) => args.filter((arg) => /^(owner|repo|number)=/.test(arg)));
+  assert.deepEqual(given, [["owner=acme", "repo=api", "number=12"], ["owner={owner}", "repo={repo}", "number=12"]]);
+  const { args } = gh.calls()[1]!;
+  assert.deepEqual(["owner={owner}", "repo={repo}"].map((arg) => args[args.indexOf(arg) - 1]), ["-F", "-F"], "gh fills them in only after -F");
+});
+
+test("typed text is the card as it is, even with a link or a name in it", async (t) => {
   const gh = fakeGhIssue(t, "{}");
   const requests = fakeLinear(t, {}, 200, null);
-  for (const text of ["  Add a --json flag\n", `Do what ${GITHUB} says`, `${LINEAR}\n\nOnly the first part.`]) {
+  for (const text of ["  Add a --json flag\n", `Do what ${GITHUB} says`, `${LINEAR}\n\nOnly the first part.`, "Fix #12", "LAB-123: only the first part", "12", "#12 #13", "add-json"]) {
     assert.deepEqual(await readCard(text), { card: text });
   }
   assert.deepEqual([gh.calls(), requests], [[], []]);
@@ -226,7 +239,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
       { title: "Pick the dates", text: "@home, from a calendar.", needs: [1, 2] },
     ].map((slice, i) => (i < done ? { ...slice, made: { id: `id-${11 + i}`, name: "", title: slice.title, link: link(11 + i) }, linked: true } : slice));
   const makeDates = make("Pick the dates", "@home, from a calendar.");
-  const breakDownTo = async (own: Slice[], before: Slice[] = []) => (await breakDown(link(10), own, before, () => {})).subIssues.map((sub) => [sub.link, sub.blockers.map((blocker) => blocker.link)]);
+  const breakDownTo = async (own: Slice[]) => (await breakDown(link(10), own, [], () => {})).subIssues.map((sub) => [sub.link, sub.blockers.map((blocker) => blocker.link)]);
 
   test(`a ${tracker} issue is broken down into a sub-issue for each slice, blocked by those it needs`, async (t) => {
     const asked = tell(t, [orders, csv, filters, "blocked", dates, "blocked", "blocked"]);
@@ -282,9 +295,13 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
   for (const closed of [true, false]) {
     test(`a ${tracker} sub-issue that slices before these were made, ${closed ? "closed" : "still open"}, is never taken for one of these`, async (t) => {
       const asked = tell(t, [{ ...orders, subIssues: [{ ...csv, closed }] }, { ...csv, number: 14 }, filters, "blocked"]);
-      const [again, next] = await breakDownTo(slices().slice(0, 2), slices(1).slice(0, 1)).then((all) => all.slice(-2));
-      assert.deepEqual([again, next], [[link(14), []], [link(12), [link(14)]]]);
+      const before = slices(1).slice(0, 1);
+      const issue = await breakDown(link(10), slices().slice(0, 2), before, () => {});
       assert.deepEqual(asked(), [make("Download a CSV", "A button."), make("Keep the filters", "The ones on screen."), block("id-12", "id-14")]);
+      const [now, left] = brokenDown(issue, before).split("Left from before");
+      assert.match(now!, /Closed so far: 0 of 2\./);
+      assert.deepEqual([now!.includes(link(14)), now!.includes(link(12)), now!.includes(link(11))], [true, true, false]);
+      assert.equal(left?.includes(link(11)) ?? false, !closed, "only one that is still open is named");
     });
   }
 
@@ -313,12 +330,15 @@ const refused = { errors: [{ message: "Authentication required", extensions: { c
 const pull = JSON.stringify({ data: { repository: { issueOrPullRequest: { __typename: "PullRequest" } } } });
 const unread = { nodes: [], pageInfo: { hasNextPage: true } };
 
-/** Each row is a card that can't be read: what is wrong, its link, how that comes about, and what hive says. */
+/** Each row is a card that can't be read: what is wrong, the link or name given, how that comes about, and what hive says. */
 const UNREADABLE: [what: string, link: string, spoil: (t: TestContext) => void, reason: RegExp][] = [
   ["gh is missing", GITHUB, (t) => setEnv(t, "PATH", "/nowhere"), /gh isn't installed.*cli\.github\.com/],
   ["gh is signed out", GITHUB, (t) => fakeGhIssue(t, "", 4, "To get started"), /isn't signed in.*gh auth login/],
   ["GitHub has no such issue", GITHUB, (t) => fakeGhIssue(t, "", 1, "Could not resolve to an issue"), /Could not resolve to an issue\nCheck the link.*gh auth status/],
   ["GitHub's issue is a pull request", GITHUB, (t) => fakeGhIssue(t, pull), /is a pull request/],
+  ["a number is a pull request's", "#12", (t) => fakeGhIssue(t, pull), /^#12 is a pull request, not an issue/],
+  ["a number is given outside a GitHub repo", "#12", (t) => fakeGhIssue(t, "", 1, "unable to expand placeholder in query: no git remotes found"), /no git remotes found\nCheck the link or the name/],
+  ["a name is given and there is no Linear key", "LAB-123", (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set.*Create a key/],
   ["there is no Linear key", LINEAR, (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set.*Create a key/],
   ["the Linear key is empty", LINEAR, (t) => fakeLinear(t, {}, 200, " "), /LINEAR_API_KEY isn't set/],
   ["Linear refuses the key", LINEAR, (t) => fakeLinear(t, refused, 400), /refused the key in LINEAR_API_KEY.*Create a new one/],

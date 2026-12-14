@@ -111,13 +111,27 @@ test("a card that can't be broken down goes back to its step with an answer", (t
   assert.match(claude.calls()[1]!.message, /\*\*The human answered:\*\* Do it in one piece\./);
 });
 
-test("a card that goes back to its step after a breakdown that failed gets each of its new slices made", (t) => {
+test("a card that goes back to its step after a breakdown that failed gets each of its new slices made, and hive says which old ones to close", (t) => {
   const { gh, checkout, folder, orders, csv, filters, link, made } = tooBig(t);
-  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [{ ...csv, closed: true }] }), made({ ...csv, number: 15 }), made(filters), "{}"];
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made({ ...csv, number: 15 }), made(filters), "{}"];
   hive(checkout, "run", FACTORY, link(12));
   const { status, stdout, stderr } = hive(folder, "answer", "Cut it in another way.");
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.includes(`Nothing blocks:\n- #15 Download a CSV, ${link(15)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #15 Download a CSV.`), stdout);
+  assert.ok(
+    stdout.includes(`Closed so far: 0 of 2.
+
+Nothing blocks:
+- #15 Download a CSV, ${link(15)}
+
+Blocked:
+- #14 Keep the filters, ${link(14)}
+  It waits for #15 Download a CSV.
+
+Left from before the card was sent back, and still open. Close each one, or it looks like a card to start:
+- #13 Download a CSV, ${link(13)}
+`),
+    stdout,
+  );
 });
 
 /** Each row is a link that no card can be read from, and the reason given. */

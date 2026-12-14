@@ -1,5 +1,5 @@
-// Gives a card's text, from what the person wrote: the text itself, or a link
-// to the issue that holds it.
+// Gives a card's text, from what the person wrote: the text itself, or the
+// link or the name of the issue that holds it.
 
 import { HiveError } from "./error.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -25,15 +25,16 @@ export interface Slice {
 }
 
 /**
- * The card that `text` is, or that it leads to when it is a link and nothing
- * else. An issue that was broken down into others, or that is blocked, isn't a
- * card to start, and the error says what to do.
+ * The card that `text` is, or that it leads to when it is an issue's link or
+ * name, such as `#12`, and nothing else. An issue that was broken down into
+ * others, or that is blocked, isn't a card to start, and the error says what to
+ * do.
  */
 export async function readCard(text: string): Promise<Card> {
-  const link = text.trim();
-  if (!/^https?:\/\/\S+$/i.test(link)) return { card: text };
+  const found = await findIssue(text.trim());
+  if (found === null) return { card: text };
 
-  const { issue } = await findIssue(link);
+  const { issue } = found;
   if (issue.subIssues.length > 0) throw new HiveError(brokenDown(issue));
   const blocked = whyBlocked(issue);
   if (blocked !== null) throw new HiveError(blocked);
@@ -50,13 +51,12 @@ export async function readCard(text: string): Promise<Card> {
  * it back. What was made of those is never taken for one of these.
  */
 export async function breakDown(link: string, slices: Slice[], before: Slice[], save: () => void): Promise<Issue> {
-  const { tracker, issue } = await findIssue(link);
-  const isNoted = (id: string) => [...before, ...slices].some(({ made }) => made?.id === id);
+  const { tracker, issue } = (await findIssue(link))!;
   const open = ({ made }: Slice) => issue.subIssues.find((sub) => sub.id === made?.id && !sub.closed);
   for (const slice of slices.filter(({ linked }) => !linked)) {
     if (slice.made === undefined) {
       // When hive was stopped before it noted one that it made, the title tells.
-      let sub = issue.subIssues.find(({ id, title }) => title === slice.title && !isNoted(id));
+      let sub = issue.subIssues.find(({ id, title }) => title === slice.title && !isMadeOf([...before, ...slices], id));
       if (sub === undefined) {
         sub = { ...(await tracker.addSubIssue(issue, slice.title, slice.text)), closed: false, blockers: [] };
         issue.subIssues.push(sub);
@@ -76,13 +76,21 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
   return issue;
 }
 
-async function findIssue(link: string): Promise<{ tracker: Tracker; issue: Issue }> {
-  for (const tracker of URL.canParse(link) ? TRACKERS : []) {
-    const issue = await tracker.read(new URL(link));
+/** Whether the sub-issue with the id `id` is what hive made of one of `slices`. */
+function isMadeOf(slices: Slice[], id: string): boolean {
+  return slices.some(({ made }) => made?.id === id);
+}
+
+/** The issue that has `given` as its link or its name, or null when `given` is neither. */
+async function findIssue(given: string): Promise<{ tracker: Tracker; issue: Issue } | null> {
+  const isLink = /^https?:\/\/\S+$/i.test(given);
+  for (const tracker of isLink && !URL.canParse(given) ? [] : TRACKERS) {
+    const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given));
     if (issue !== null) return { tracker, issue };
   }
+  if (!isLink) return null;
   const examples = TRACKERS.map(({ example }) => `  ${example}`).join("\n");
-  throw new HiveError(`hive can't read a card from ${link}. It can from a link to an issue, such as:\n${examples}\nFor anything else, paste the card's text in place of the link.`);
+  throw new HiveError(`hive can't read a card from ${given}. It can from a link to an issue, such as:\n${examples}\nFor anything else, paste the card's text in place of the link.`);
 }
 
 function cardOf({ name, title, link, description, parent }: Issue): string {
@@ -93,16 +101,23 @@ function cardOf({ name, title, link, description, parent }: Issue): string {
   return `${card}\n\n## The issue this card is a part of\n\n${about}${context}`.trim();
 }
 
-/** How the sub-issues of an issue stand. They are what gets built, so the issue itself is only the record of the whole. */
-export function brokenDown({ blockers, subIssues, ...issue }: Issue): string {
+/**
+ * How the sub-issues of an issue stand. They are what gets built, so the issue
+ * itself is only the record of the whole. What was made of the slices `before`,
+ * as in breakDown, doesn't count, and is for the human to close.
+ */
+export function brokenDown({ blockers, subIssues: all, ...issue }: Issue, before: Slice[] = []): string {
+  const subIssues = all.filter(({ id }) => !isMadeOf(before, id));
+  const left = all.filter(({ id, closed }) => isMadeOf(before, id) && !closed);
   // Whatever blocks the issue blocks every part of it.
   const open = subIssues.filter(({ closed }) => !closed).map((sub) => ({ ...sub, blockers: joined(sub.blockers, blockers) }));
   const [free, blocked] = [open.filter((sub) => sub.blockers.length === 0), open.filter((sub) => sub.blockers.length > 0)];
-  const left = open.length === 0 ? ", so there is nothing left to start" : "";
-  const closed = `Closed so far: ${subIssues.length - open.length} of ${subIssues.length}${left}.`;
+  const none = open.length === 0 ? ", so there is nothing left to start" : "";
+  const closed = `Closed so far: ${subIssues.length - open.length} of ${subIssues.length}${none}.`;
   const parts = [`${title(issue)} is broken down into sub-issues, so hive runs those as cards, and never the issue itself. ${closed}`];
   if (free.length > 0) parts.push(`Nothing blocks:\n${free.map((sub) => `- ${linked(sub)}`).join("\n")}`);
   if (blocked.length > 0) parts.push(`Blocked:\n${blocked.map((sub) => `- ${linked(sub)}\n  It waits for ${sub.blockers.map(title).join(" and ")}.`).join("\n")}`);
+  if (left.length > 0) parts.push(`Left from before the card was sent back, and still open. Close each one, or it looks like a card to start:\n${left.map((sub) => `- ${linked(sub)}`).join("\n")}`);
   if (free.length > 0) parts.push("To start one that nothing blocks, give hive its link in place of this one.");
   return parts.join("\n\n");
 }

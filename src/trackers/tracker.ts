@@ -8,6 +8,8 @@ export interface Tracker {
   keys: string[];
   /** Reads the issue that `link` leads to, or gives null when it isn't a link to one of this tracker's. Throws a HiveError that says what to do when the issue can't be read. */
   read(link: URL): Promise<Issue> | null;
+  /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. */
+  readNamed(name: string): Promise<Issue> | null;
   /** Makes a sub-issue of `parent`. */
   addSubIssue(parent: Issue, title: string, text: string): Promise<IssueName>;
   /** Marks `issue` as blocked by `blocker`. */

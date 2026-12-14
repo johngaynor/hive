@@ -8,9 +8,14 @@ export const github: Tracker = {
   example: "https://github.com/acme/api/issues/12",
   keys: [],
   read({ hostname, pathname }) {
-    const [, repo, number] = /^\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)\/?$/.exec(pathname) ?? [];
-    if (!/^(www\.)?github\.com$/.test(hostname) || repo === undefined || number === undefined) return null;
-    return readIssue(repo, number);
+    const [, owner, repo, number] = /^\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)\/?$/.exec(pathname) ?? [];
+    if (!/^(www\.)?github\.com$/.test(hostname) || number === undefined) return null;
+    return readIssue(number, "-f", `owner=${owner}`, "-f", `repo=${repo}`);
+  },
+  readNamed(name) {
+    const [, number] = /^#(\d+)$/.exec(name) ?? [];
+    // gh fills these in with the repo that hive is run from.
+    return number === undefined ? null : readIssue(number, "-F", "owner={owner}", "-F", "repo={repo}");
   },
   async addSubIssue({ id, home }, title, text) {
     const answer = gh(`make the sub-issue ${title}`, CAN_CHANGE, ...graphql(ADD, { home, parent: id, title, text }));
@@ -49,7 +54,7 @@ const BLOCK = `mutation ($issue: ID!, $blocker: ID!) {
   addBlockedBy(input: { issueId: $issue, blockingIssueId: $blocker }) { issue { id } }
 }`;
 
-const CAN_SEE = "Check the link, and that the account gh is signed in as can see the issue: gh auth status";
+const CAN_SEE = "Check the link or the name, and that the account gh is signed in as can see the issue: gh auth status";
 const CAN_CHANGE = "Check that the account gh is signed in as can change the repo's issues: gh auth status";
 
 /** The parts of GitHub's answer that are read. */
@@ -71,13 +76,13 @@ interface Whole extends Blocked {
   subIssues: { nodes: Blocked[] };
 }
 
-async function readIssue(path: string, number: string): Promise<Issue> {
-  const [owner, repo] = path.split("/");
-  const answer = gh("read the issue", CAN_SEE, ...graphql(QUERY, { owner: owner!, repo: repo! }), "-F", `number=${number}`);
+/** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */
+async function readIssue(number: string, ...repo: string[]): Promise<Issue> {
+  const answer = gh("read the issue", CAN_SEE, ...graphql(QUERY), ...repo, "-F", `number=${number}`);
   const { data } = JSON.parse(answer) as { data: { repository: { issueOrPullRequest: Whole | { __typename: "PullRequest" } } } };
   const issue = data.repository.issueOrPullRequest;
   // GitHub numbers issues and pull requests together.
-  if (issue.__typename === "PullRequest") throw new HiveError(`${path}#${number} is a pull request, not an issue. Give a link to an issue.`);
+  if (issue.__typename === "PullRequest") throw new HiveError(`#${number} is a pull request, not an issue. Give an issue, or the card's text.`);
   const { parent } = issue;
   return {
     ...nameOf(issue),
@@ -100,7 +105,7 @@ function blockersOf({ blockedBy }: Blocked): IssueName[] {
 }
 
 /** What gh is given to ask GitHub's API `query`, with variables that are all text. */
-function graphql(query: string, variables: Record<string, string>): string[] {
+function graphql(query: string, variables: Record<string, string> = {}): string[] {
   return ["api", "graphql", "--hostname=github.com", ...Object.entries({ query, ...variables }).flatMap(([name, value]) => ["-f", `${name}=${value}`])];
 }
 
