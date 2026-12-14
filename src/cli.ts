@@ -11,7 +11,7 @@ import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { agentLeftIn, checkoutOf, lockRun, readRun, saveRun } from "./store.ts";
+import { agentLeftIn, checkoutOf, lockRun, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
 import { keepWatch, newWatch } from "./watch.ts";
@@ -101,17 +101,23 @@ async function watch(): Promise<void> {
     merged: (card, { url }) => console.log(`\n${card} has merged, so its worktree and branch are gone: ${url}`),
     updated: (branch) => console.log(`\n${own.repo} has the latest ${branch}.`),
   });
+  const free = lockWatch(own.repo);
+  if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
   process.chdir(own.repo); // The folder it was started in may be a card's, which goes once the card has merged.
   // Ctrl-C reaches the sessions too, and they take a few seconds to end. A second Ctrl-C doesn't wait for them.
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort());
   console.log(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
   let before = "";
-  await keepWatch(own, (cards) => {
-    const now = list(cards);
-    if (now !== before) console.log(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
-    before = now;
-  }, stop.signal);
+  try {
+    await keepWatch(own, (cards) => {
+      const now = list(cards);
+      if (now !== before) console.log(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
+      before = now;
+    }, stop.signal);
+  } finally {
+    free();
+  }
   process.exit(130);
 }
 

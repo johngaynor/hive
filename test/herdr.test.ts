@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,9 +10,9 @@ import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { lockRun, lockTests, noteTests, saveRun } from "../src/store.ts";
+import { lockRun, lockTests, lockWatch, noteTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, newRun } from "./fake-claude.ts";
+import { clonedRepo, fakeGh, newRun } from "./fake-claude.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
 
@@ -106,10 +106,29 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(nowhere, { recursive: true }));
   const read = (...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as ReturnType<typeof cardsOf>;
-  const { repo, cards } = read(path.join(nowhere, "gone"), nowhere, folder);
+  const { repo, cards, watch } = read(path.join(nowhere, "gone"), nowhere, folder);
   assert.equal(repo, checkout);
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
-  assert.deepEqual(read(nowhere), { repo: null, cards: [] });
+  assert.equal(watch!.running, null);
+  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null });
+});
+
+test("the panel says whether the repo has a watch, and how to start one", (t) => {
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  const { running, start } = cardsOf([folder]).watch!;
+  assert.equal(running, null);
+  const free = lockWatch(checkout)!;
+  const now = cardsOf([folder]).watch!.running!;
+  assert.equal(now.pid, process.pid);
+  assert.ok(Math.abs(Date.now() - now.since) < 10_000);
+
+  // The command is the one for a watch, since this one is turned away.
+  const { status, stderr } = spawnSync(start[0]!, start.slice(1), { cwd: checkout, encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.match(stderr, /^A hive watch is running already for /);
+  free();
 });
 
 for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {

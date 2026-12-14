@@ -4,7 +4,8 @@ import { once } from "node:events";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { agentLeftIn, agentNote, git, isLocked, lockRun } from "../src/store.ts";
+import { agentLeftIn, agentNote, git, isLocked, lockRun, lockWatch, watchOf } from "../src/store.ts";
+import { makeWorktree } from "../src/worktree.ts";
 import { clonedRepo, setEnv } from "./fake-claude.ts";
 
 test("only one hive at a time has a card's run, and one that was stopped doesn't keep it", (t) => {
@@ -56,4 +57,25 @@ test("a lock left behind goes to only one of two hives that find it at once", (t
   setEnv(t, "PATH", `${bin}${path.delimiter}${process.env.PATH}`);
   assert.equal(lockRun(checkout), null);
   assert.equal(readFileSync(file, "utf8"), other);
+});
+
+test("a repo has one watch at a time, whichever of its worktrees asks, and one that was killed doesn't count", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  assert.equal(watchOf(checkout), null);
+
+  const before = Date.now() - 1000; // A file's time can be a little behind the clock.
+  const free = lockWatch(folder)!;
+  const { pid, since } = watchOf(checkout)!;
+  assert.equal(pid, process.pid);
+  assert.ok(since.getTime() >= before && since.getTime() <= Date.now() + 1000);
+  assert.deepEqual(watchOf(folder), { pid, since });
+  assert.equal(lockWatch(checkout), null);
+  assert.equal(isLocked(folder), false, "a card's run is its own");
+  free();
+  assert.equal(watchOf(checkout), null);
+
+  writeFileSync(path.join(checkout, ".git/hive-watch.lock"), "999999 Sun Dec 13 10:00:00 2026");
+  assert.equal(watchOf(folder), null);
+  lockWatch(checkout)!();
 });

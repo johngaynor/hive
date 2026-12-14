@@ -5,10 +5,12 @@
 // space. A space's own folder comes last, since it may be no checkout at all.
 //
 // cards.ts works out how each card stands, with hive's own code. This only
-// draws what it prints.
+// draws what it prints. The layout has the panel twice: the cards, and the
+// Watch section, which watch.js draws.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, checking, exec, focused, panes, run, spaces, theme, window } from "herdr";
+import { appHome, checking, exec, focused, panes, props, run, spaces, theme, window } from "herdr";
+import { WatchSection, samples, tellWatch } from "./watch.js";
 
 const READ_MS = 5000;
 /** Below this width the sidebar is folded, and there is room only for the dots. */
@@ -54,10 +56,14 @@ function open(card) {
 
 export default class HiveCards extends View {
   init(_props, cx) {
+    this.width = Infinity;
+    this.section = props()?.part === "watch" ? new WatchSection() : null;
+    if (this.section !== null) return;
     this.repo = null;
     this.cards = [];
+    this.watch = null;
+    this.problem = null;
     this.note = "Looking for cards.";
-    this.width = Infinity;
     this.drawn = "";
     this.busy = false;
     if (checking()) return this.take(SAMPLE);
@@ -73,41 +79,49 @@ export default class HiveCards extends View {
       try {
         this.take(await this.look());
       } catch (error) {
-        this.take({ repo: this.repo, cards: this.cards }, `Couldn't read the cards: ${error.message}`);
+        this.take({ repo: this.repo, cards: this.cards, watch: null }, error.message);
       }
       this.busy = false;
       // A redraw draws the whole window again, so only when something here has changed.
-      const now = JSON.stringify([this.repo, this.note, this.cards.map((card) => [card, age(card.since)])]);
+      const now = JSON.stringify([this.repo, this.note, this.watch, this.cards.map((card) => [card, age(card.since)])]);
       if (now === this.drawn) return;
       this.drawn = now;
+      tellWatch(this.repo, this.watch, this.problem);
       cx.notify();
     });
   }
 
   async look() {
     const space = spaces().find((space) => space.active);
-    if (!space) return { repo: null, cards: [] };
+    if (!space) return { repo: null, cards: [], watch: null };
     if (space.machine) throw new Error("this space is on another computer");
     const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, ...folders(space)]);
     if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
     return JSON.parse(stdout);
   }
 
-  take({ repo, cards }, problem = null) {
+  take({ repo, cards, watch }, problem = null) {
     this.repo = repo;
     this.cards = cards;
-    this.note = problem ?? (repo === null ? "Open a terminal in a repo to see its cards." : cards.length === 0 ? "No cards yet. Start one with hive run." : null);
+    this.watch = watch;
+    this.problem = problem;
+    this.note = problem !== null ? `Couldn't read the cards: ${problem}` : repo === null ? "Open a terminal in a repo to see its cards." : cards.length === 0 ? "No cards yet. Start one with hive run." : null;
   }
 
   render() {
     const t = theme();
     const narrow = this.width < NARROW;
-    const parts = PARTS.map((part) => ({ ...part, cards: this.cards.filter((card) => card.state === part.state) })).filter((part) => part.cards.length > 0);
-    return v_flex().id("hive").size_full().text_size(13).overflow_y_scrollbar()
+    const part = this.section === null ? this.list(t, narrow) : this.section.draw(t, narrow);
+    return v_flex().id("hive").size_full().child(part).children(checking() ? samples(t) : [])
       .on_size_change(({ width }, cx) => {
         this.width = width;
         cx.notify();
-      })
+      });
+  }
+
+  list(t, narrow) {
+    const parts = PARTS.map((part) => ({ ...part, cards: this.cards.filter((card) => card.state === part.state) })).filter((part) => part.cards.length > 0);
+    return v_flex().id("cards").size_full().text_size(13).overflow_y_scrollbar()
       .px(narrow ? 0 : 8).pb(8).gap(narrow ? 6 : 2)
       .when(!narrow, (el) => el.child(this.heading(t)))
       .when(!narrow && this.note !== null, (el) => el.child(div().px(8).py(4).text_color(t.muted).child(this.note)))
