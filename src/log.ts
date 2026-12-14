@@ -1,0 +1,69 @@
+// Keeps a log of the steps that the repo's cards run, with a line as each one
+// starts and as it ends. It is one file for the whole repo, inside git's own
+// folder, so it stays when a card's worktree goes. hive decides nothing by it.
+
+import { appendFileSync, readFileSync } from "node:fs";
+import path from "node:path";
+import type { SessionError } from "./claude.ts";
+import type { Handoff } from "./step.ts";
+import { git } from "./store.ts";
+import type { Run } from "./store.ts";
+
+/** One line of the log. */
+export interface Entry {
+  /** When it was written, in UTC. */
+  time: string;
+  /** The card's name. */
+  card: string;
+  /** When the card's run began, which tells it from another card of the same name. */
+  run?: string | undefined;
+  step: string;
+  /** A step crashed when its session gave no answer. One that only started was stopped together with hive, or is still running. */
+  event: "started" | "done" | "needs-human" | "failed" | "crashed";
+  /** Where the card goes next, when the step is done. */
+  next?: string | undefined;
+  /** How long the step took. */
+  seconds?: number;
+  /** What the step cost, in US dollars, as Claude Code works it out. */
+  cost?: number | undefined;
+  /** The Claude Code session that ran it. */
+  session?: string | undefined;
+  /** Why it crashed. */
+  why?: string;
+}
+
+/** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
+export async function logStep(run: Run, step: string, work: () => Promise<Handoff>): Promise<Handoff> {
+  const file = path.join(git(run.folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
+  const began = Date.now();
+  const write = (entry: Pick<Entry, "event"> & Partial<Entry>) => {
+    const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...entry };
+    appendFileSync(file, `${JSON.stringify(line)}\n`); // In one write, since several cards may be at it at once.
+  };
+  const seconds = () => Math.round((Date.now() - began) / 1000);
+
+  write({ event: "started" });
+  try {
+    const handoff = await work();
+    const { next, needsHuman, session, sessionCost } = handoff;
+    const event = needsHuman ? "needs-human" : next === null ? "failed" : "done";
+    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), session });
+    return handoff;
+  } catch (error) {
+    const { message, session } = error as SessionError;
+    write({ event: "crashed", seconds: seconds(), cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message });
+    throw error;
+  }
+}
+
+/**
+ * The step's own part of what its session has cost: whatever the session's
+ * lines don't have yet. Claude Code forgets what a session cost when it was
+ * stopped partway, so the step after that can come out too low, but not below 0.
+ */
+function stepCost(file: string, session: string | undefined, sessionCost: number | undefined): number | undefined {
+  if (session === undefined || sessionCost === undefined) return undefined;
+  const lines = readFileSync(file, "utf8").split("\n").filter((line) => line.includes(`"session":"${session}"`));
+  const before = lines.reduce((sum, line) => sum + ((JSON.parse(line) as Entry).cost ?? 0), 0);
+  return Math.max(0, Number((sessionCost - before).toFixed(4)));
+}

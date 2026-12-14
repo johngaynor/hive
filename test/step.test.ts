@@ -9,9 +9,9 @@ import { answered, fakeClaude, newRun, setEnv } from "./fake-claude.ts";
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
 test("the main agent is told the step, the card and how to end, and may change files", async (t) => {
-  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." }, 0.25)]);
   const handoff = await runStep(factory, factory.steps.plan!, newRun("Add a --json flag", claude.folder));
-  assert.deepEqual(handoff, { step: "plan", text: "The plan.", next: "build", needsHuman: false, session: "s1", answers: [] });
+  assert.deepEqual(handoff, { step: "plan", text: "The plan.", next: "build", needsHuman: false, session: "s1", sessionCost: 0.25, answers: [] });
 
   const { args, message, cwd } = claude.calls()[0]!;
   assert.equal(cwd, claude.folder);

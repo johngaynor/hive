@@ -23,10 +23,24 @@ export interface SessionSpec {
   mayChange: boolean;
 }
 
-/** A session that gave no answer, with why. */
-export class SessionError extends HiveError {}
+export interface Session {
+  id: string;
+  /** What it has cost so far, in US dollars, with every time it was carried on. */
+  cost: number;
+}
 
-export async function runSession(spec: SessionSpec): Promise<{ id: string; answer: unknown }> {
+/** A session that gave no answer, with why. */
+export class SessionError extends HiveError {
+  /** The session, unless it ended before it said which it was. */
+  session: Session | undefined;
+
+  constructor(message: string, session?: Session) {
+    super(message);
+    this.session = session;
+  }
+}
+
+export async function runSession(spec: SessionSpec): Promise<Session & { answer: unknown }> {
   const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: withoutKeys(), maxBuffer: Infinity });
   running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
   running.child.stdin?.end(spec.message);
@@ -37,16 +51,17 @@ export async function runSession(spec: SessionSpec): Promise<{ id: string; answe
   );
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
 
-  let result: { session_id: string; result?: string; structured_output?: unknown };
+  let result: { session_id: string; total_cost_usd: number; result?: string; structured_output?: unknown };
   try {
     result = JSON.parse(stdout);
   } catch {
     throw new SessionError(`the session ended with no answer: ${stderr.trim() || `claude exited with ${code}`}`);
   }
+  const session = { id: result.session_id, cost: result.total_cost_usd };
   if (code !== 0 || result.structured_output === undefined) {
-    throw new SessionError(`the session ended with no answer: ${result.result || "claude gave no reason"}`);
+    throw new SessionError(`the session ended with no answer: ${result.result || "claude gave no reason"}`, session);
   }
-  return { id: result.session_id, answer: result.structured_output };
+  return { ...session, answer: result.structured_output };
 }
 
 /** This environment, less the keys that hive reads cards with, which no agent needs. */
