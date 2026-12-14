@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
 import { MOST_TIMES } from "../src/run.ts";
-import { agentLeftIn, git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
+import { agentLeftIn, git, isLocked, lockRun, readRun, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { answered, clonedRepo, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
@@ -289,4 +289,24 @@ test("a watch that is stopped waits for its sessions to end, so that the next on
   assert.equal(code, 130);
   assert.doesNotMatch(printed, /went wrong|Couldn't/, "stopping it is no fault to tell of");
   assert.equal(isLocked(folder), false);
+});
+
+test("a second watch on the same repo says that one is running already, until that one stops", async (t) => {
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => watching.kill());
+  await once(watching.stdout, "data");
+  assert.equal(watchOf(checkout)?.pid, watching.pid);
+
+  const { status, stdout, stderr } = hive(folder, "watch");
+  assert.equal(status, 1);
+  assert.equal(stdout, "");
+  assert.equal(stderr, `A hive watch is running already for ${checkout}, and one sees to every card. To run it here instead, stop that one first.\n`);
+
+  watching.kill("SIGINT");
+  await once(watching, "exit");
+  assert.equal(watchOf(checkout), null);
+  assert.equal(existsSync(path.join(checkout, ".git/hive-watch.lock")), false);
 });

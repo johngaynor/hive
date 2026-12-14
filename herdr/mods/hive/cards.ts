@@ -1,6 +1,7 @@
-// Prints how each card of a repo stands, as JSON, for the panel to draw. It
-// is given folders, and the repo is that of the first one in a checkout. It
-// only reads, and asks GitHub nothing, so the panel can run it all the time.
+// Prints how each card of a repo stands, and whether the repo has a watch, as
+// JSON, for the panel to draw. It is given folders, and the repo is that of
+// the first one in a checkout. It only reads, and asks GitHub nothing, so the
+// panel can run it all the time.
 
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -8,7 +9,7 @@ import { END, readFactory } from "../../../src/factory.ts";
 import { readLog } from "../../../src/log.ts";
 import type { Entry } from "../../../src/log.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften } from "../../../src/run.ts";
-import { checkoutOf, git, isLocked, readRun, savedAt, testsSince } from "../../../src/store.ts";
+import { checkoutOf, git, isLocked, readRun, savedAt, testsSince, watchOf } from "../../../src/store.ts";
 import type { Run } from "../../../src/store.ts";
 import { worktreesOf } from "../../../src/worktree.ts";
 
@@ -24,14 +25,29 @@ export interface Card {
   since: number;
 }
 
-/** The repo's main folder, or null when none of the folders is in a checkout, and its cards, those that need the human first. */
-export function cardsOf(folders: string[]): { repo: string | null; cards: Card[] } {
+export interface Watch {
+  /** The process that watches the repo, and since when, in milliseconds since 1970, or null when none does. */
+  running: { pid: number; since: number } | null;
+  /** The command that starts one, in the repo's main folder. It is of the hive that the panel is linked from. */
+  start: string[];
+}
+
+/** The repo's main folder, its cards, those that need the human first, and its watch. With no repo, since none of the folders is in a checkout, there is neither. */
+export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null } {
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
-  if (checkout === undefined) return { repo: null, cards: [] };
+  if (checkout === undefined) return { repo: null, cards: [], watch: null };
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const cards = worktrees.flatMap(({ folder }) => look(folder, log) ?? []);
-  return { repo, cards: cards.sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state) || b.since - a.since) };
+  return { repo, cards: cards.sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state) || b.since - a.since), watch: readWatch(repo) };
+}
+
+function readWatch(repo: string): Watch {
+  const running = watchOf(repo);
+  return {
+    running: running && { pid: running.pid, since: running.since.getTime() },
+    start: ["node", path.join(import.meta.dirname, "../../../src/cli.ts"), "watch"],
+  };
 }
 
 /** How the card in `folder` stands, or null when there is none, or its worktree is being removed. */

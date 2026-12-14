@@ -1,10 +1,11 @@
 // Keeps a run between commands, so that it can be picked up again, and to one
 // hive at a time. Each card's worktree has one, in a file inside git's own
 // folder, where no commit and no agent comes across it. It goes when the
-// worktree is removed.
+// worktree is removed. A repo's watch is kept to one hive in the same way.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { HiveError } from "./error.ts";
 import type { Handoff } from "./step.ts";
 
@@ -82,6 +83,23 @@ export function lockTests(checkout: string): (() => void) | null {
 export function testsSince(checkout: string): Date | null {
   const file = fileOf(checkout, TESTS_LOCK);
   return isHeld(file) ? (statSync(file, { throwIfNoEntry: false })?.mtime ?? null) : null;
+}
+
+/** Keeps the watch over the repo that `checkout` is of to this process, as lockRun does a run. */
+export function lockWatch(checkout: string): (() => void) | null {
+  return lock(watchLock(checkout));
+}
+
+/** The process that watches the repo that `checkout` is of, and since when, or null when none does. */
+export function watchOf(checkout: string): { pid: number; since: Date } | null {
+  const file = watchLock(checkout);
+  const [since, pid] = [statSync(file, { throwIfNoEntry: false })?.mtime, parseInt(read(file) ?? "")];
+  return since !== undefined && isHeld(file) ? { pid, since } : null;
+}
+
+/** It is in the folder that all of the repo's worktrees share, since a watch is over them all. */
+function watchLock(checkout: string): string {
+  return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-watch.lock");
 }
 
 const RUN_LOCK = "hive-run.lock";

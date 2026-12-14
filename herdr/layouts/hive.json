@@ -74,6 +74,19 @@
           ]
         },
         {
+          "id": "hive-watch",
+          "type": "block",
+          "size": {
+            "px": 64
+          },
+          "content": {
+            "mod": "hive",
+            "props": {
+              "part": "watch"
+            }
+          }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "size": {
