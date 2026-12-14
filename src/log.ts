@@ -93,24 +93,23 @@ function begin(run: Run, step: string) {
  */
 function stepCost(file: string, session: string | undefined, sessionCost: number | undefined): number | undefined {
   if (session === undefined || sessionCost === undefined) return undefined;
-  const before = linesOf(file).filter((line) => line.includes(`"session":"${session}"`)).reduce((sum, line) => sum + costIn(line), 0);
+  const before = readLog(file).filter((entry) => entry.session === session).reduce((sum, { cost }) => sum + (cost ?? 0), 0);
   return Math.max(0, Number((sessionCost - before).toFixed(4)));
 }
 
-/** None when the log is gone or can't be read. */
-function linesOf(file: string): string[] {
+/** The lines of the log in `file`, or none when it is gone or can't be read. One that is damaged is left out, such as one that was cut off when the power went, or is still being written. */
+export function readLog(file: string): Entry[] {
   try {
-    return readFileSync(file, "utf8").split("\n");
+    return readFileSync(file, "utf8").split("\n").flatMap(entryIn);
   } catch {
     return [];
   }
 }
 
-/** Nothing when the line is damaged, such as one that was cut off when the power went. */
-function costIn(line: string): number {
+function entryIn(line: string): Entry[] {
   try {
-    return (JSON.parse(line) as Entry).cost ?? 0;
+    return [JSON.parse(line) as Entry];
   } catch {
-    return 0;
+    return [];
   }
 }

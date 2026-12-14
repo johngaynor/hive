@@ -2,9 +2,10 @@
 // is given folders, and the repo is that of the first one in a checkout. It
 // only reads, and asks GitHub nothing, so the panel can run it all the time.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { END, readFactory } from "../../../src/factory.ts";
+import { readLog } from "../../../src/log.ts";
 import type { Entry } from "../../../src/log.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften } from "../../../src/run.ts";
 import { checkoutOf, git, isLocked, readRun, savedAt, testsSince } from "../../../src/store.ts";
@@ -28,7 +29,7 @@ export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
   if (checkout === undefined) return { repo: null, cards: [] };
   const { repo, worktrees } = worktreesOf(checkout);
-  const log = readLog(repo);
+  const log = stepsLogged(repo);
   const cards = worktrees.flatMap(({ folder }) => look(folder, log) ?? []);
   return { repo, cards: cards.sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state) || b.since - a.since) };
 }
@@ -69,11 +70,9 @@ function whyStopped(run: Run, entry: Entry | undefined): string | null {
 }
 
 /** The log's lines on steps, without those on the tests a step ran. */
-function readLog(repo: string): Entry[] {
+function stepsLogged(repo: string): Entry[] {
   const file = path.join(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
-  if (!existsSync(file)) return [];
-  const lines = readFileSync(file, "utf8").split("\n").slice(0, -1); // What comes after the last line break is still being written.
-  return lines.map((line) => JSON.parse(line) as Entry).filter(({ step }) => !step.includes("/"));
+  return readLog(file).filter(({ step }) => !step.includes("/"));
 }
 
 function firstLine(text: string): string {
