@@ -1,10 +1,24 @@
-// Prints how much of the Claude subscription's usage limits is used, as JSON,
-// for the panel to draw. Claude Code asks for them with its own sign-in, as it
-// does for /usage. That takes no tokens, and it keeps the answer for a few
-// minutes, so asking it often doesn't ask Anthropic each time.
+// Prints how much of the usage limits of each Claude account on this computer
+// is used, as JSON, for the panel to draw. Claude Code asks for them with its
+// own sign-in, as it does for /usage, which takes no tokens.
+//
+// The first account is the one that claude is signed in to. Each folder in
+// ~/.hive/accounts is a Claude Code folder that is signed in to another one.
 
 import { execFile } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
+
+export interface Account {
+  /** Its email, or the name of its folder when Claude Code doesn't give one. Null when it has neither. */
+  name: string | null;
+  /** Null when it has none, as when it is signed out or works on an API key, and when there is a problem. */
+  limits: Limits | null;
+  /** Why they can't be read. */
+  problem: string | null;
+}
 
 /** How much of a limit is used. */
 export interface Limit {
@@ -23,17 +37,19 @@ export interface Limits {
   weekly: Limit | null;
 }
 
-/** What hive reads of Claude Code's answer. */
+/** One of Claude Code's answers, to the request that has its id. */
 interface Answer {
   type: string;
-  response: {
-    subtype: string;
-    error?: string;
-    response?: {
-      rate_limits_available: boolean;
-      rate_limits: { five_hour?: Window | null; seven_day?: Window | null; seven_day_breakdown?: { as_of?: string } | null } | null;
-    };
-  };
+  response: { subtype: string; request_id: string; error?: string; response?: unknown };
+}
+
+/** What hive reads of each. */
+interface Who {
+  account?: { email?: string };
+}
+interface Usage {
+  rate_limits_available: boolean;
+  rate_limits: { five_hour?: Window | null; seven_day?: Window | null; seven_day_breakdown?: { as_of?: string } | null } | null;
 }
 
 interface Window {
@@ -41,18 +57,32 @@ interface Window {
   resets_at: string | null;
 }
 
-/** Without skip_behaviors, it also reads through all your sessions to say what used the most. */
-const ASK = { type: "control_request", request_id: "limits", request: { subtype: "get_usage", skip_behaviors: true } };
+/** What to ask, by the id of the request. Without skip_behaviors, it also reads through all your sessions to say what used the most. */
+const ASK = {
+  who: { subtype: "initialize" },
+  limits: { subtype: "get_usage", skip_behaviors: true },
+};
 
 /** No settings, tools or connectors, since all it does is answer. */
 const ARGS = ["--print", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--no-session-persistence", "--setting-sources=", "--strict-mcp-config", "--tools="];
 
-/** Reads what Claude Code prints. Gives null when it has no usage limits, as when it is signed out or works on an API key. */
+/** Claude Code's answer to one request, in all that it printed. */
+function answerTo(id: keyof typeof ASK, output: string): Answer["response"] | undefined {
+  const answers = output.split("\n").filter((line) => line.includes('"control_response"')).map((line) => (JSON.parse(line) as Answer).response);
+  return answers.find(({ request_id }) => request_id === id);
+}
+
+/** The email of the account, or null when it is signed out or works on an API key. */
+export function emailIn(output: string): string | null {
+  return (answerTo("who", output)?.response as Who | undefined)?.account?.email ?? null;
+}
+
+/** The limits of the account. Gives null when it has none, as when it is signed out or works on an API key. */
 export function limitsIn(output: string, now = new Date()): Limits | null {
-  const line = output.split("\n").find((line) => line.includes('"control_response"'));
-  if (line === undefined) throw new Error("Claude Code didn't say how much is used");
-  const { subtype, error, response } = (JSON.parse(line) as Answer).response;
-  if (subtype !== "success" || response === undefined) throw new Error(`Claude Code can't say how much is used: ${error ?? "it gave no reason"}`);
+  const answer = answerTo("limits", output);
+  if (answer === undefined) throw new Error("Claude Code didn't say how much is used");
+  if (answer.subtype !== "success") throw new Error(`Claude Code can't say how much is used: ${answer.error ?? "it gave no reason"}`);
+  const response = answer.response as Usage;
   if (!response.rate_limits_available) return null;
   const limits = response.rate_limits;
   if (limits === null) throw new Error("Claude Code couldn't get how much is used");
@@ -79,15 +109,42 @@ function clock(at: Date, now: Date): string {
   return `${at.toLocaleDateString("en-US", day)} ${time}`;
 }
 
-async function read(): Promise<Limits | null> {
-  const asking = promisify(execFile)("claude", ARGS, { timeout: 60_000 });
+/** Each account once, however many folders are signed in to it. */
+export async function accounts(): Promise<Account[]> {
+  const all = await Promise.all([read(null), ...otherFolders().map(read)]);
+  return all.filter(({ name }, i) => name === null || all.findIndex((other) => other.name === name) === i);
+}
+
+function otherFolders(): string[] {
+  const within = path.join(homedir(), ".hive/accounts");
+  try {
+    return readdirSync(within, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => path.join(within, name)).sort();
+  } catch {
+    return []; // There are none.
+  }
+}
+
+/** Asks the Claude Code that keeps its sign-in in `folder`, or in its usual one when that is null. */
+async function read(folder: string | null): Promise<Account> {
+  let name = folder && path.basename(folder);
+  try {
+    const output = await ask(folder === null ? process.env : { ...process.env, CLAUDE_CONFIG_DIR: folder });
+    name = emailIn(output) ?? name;
+    return { name, limits: limitsIn(output), problem: null };
+  } catch (error) {
+    return { name, limits: null, problem: (error as Error).message };
+  }
+}
+
+async function ask(env: NodeJS.ProcessEnv): Promise<string> {
+  const asking = promisify(execFile)("claude", ARGS, { env, timeout: 60_000 });
   asking.child.stdin!.on("error", () => {}); // It may end without reading this. How it ended says why.
-  asking.child.stdin!.end(`${JSON.stringify(ASK)}\n`);
+  asking.child.stdin!.end(Object.entries(ASK).map(([request_id, request]) => `${JSON.stringify({ type: "control_request", request_id, request })}\n`).join(""));
   const { stdout } = await asking.catch((error: NodeJS.ErrnoException & { stderr?: string }) => {
     if (error.code === "ENOENT") throw new Error("claude isn't installed, or isn't on your PATH");
     throw new Error(`Claude Code can't say how much is used: ${error.stderr?.trim().split("\n")[0] || "it gave no reason"}`);
   });
-  return limitsIn(stdout);
+  return stdout;
 }
 
-if (import.meta.main) console.log(JSON.stringify(await read()));
+if (import.meta.main) console.log(JSON.stringify(await accounts()));
