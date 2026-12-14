@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { SessionError } from "../src/claude.ts";
@@ -97,6 +98,31 @@ for (const [what, slices, reason] of UNMAKEABLE) {
     assert.ok(claude.calls()[1]!.message.includes(`(could not be done)\n\n${handoff.text}`));
   });
 }
+
+test("when Claude Code no longer has the main agent's session, a new one takes its place, and the steps after that carry it on", async (t) => {
+  const claude = fakeClaude(t, []);
+  const resumed = path.join(claude.folder, "resumed");
+  // It knows only the session called new, and notes which one it is asked for each time.
+  writeFileSync(
+    path.join(claude.folder, "claude"),
+    `#!/bin/sh
+case "$*" in
+  *--resume=old*) echo old >> "${resumed}"; echo "No conversation found with session ID: old" >&2; exit 1;;
+  *--resume=new*) echo new >> "${resumed}";;
+  *) echo none >> "${resumed}";;
+esac
+echo '${answered("new", { status: "done", handoff: "Done." })}'
+`,
+  );
+  const run = newRun("A card", claude.folder);
+  run.handoffs.push({ step: "plan", text: "The plan.", next: "build", session: "old", answers: [] });
+  for (const step of ["build", "pr"]) {
+    const handoff = await runStep(factory, factory.steps[step]!, run);
+    assert.equal(handoff.session, "new");
+    run.handoffs.push(handoff);
+  }
+  assert.equal(readFileSync(resumed, "utf8"), "old\nnone\nnew\n");
+});
 
 test("what the agent says and does is told as it goes, a short line at a time", async (t) => {
   const { checkout } = clonedRepo(t);

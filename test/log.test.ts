@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { SessionError } from "../src/claude.ts";
 import { readFactory } from "../src/factory.ts";
 import type { Entry } from "../src/log.ts";
 import { runCard } from "../src/run.ts";
-import { git } from "../src/store.ts";
+import { git, readRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeClaude, newRun } from "./fake-claude.ts";
+import { answered, clonedRepo, event, fakeClaude, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -53,3 +53,21 @@ test("every step is logged as it starts and as it ends, with its own cost, and t
     ],
   );
 });
+
+/** Each row is what is wrong with the log by the time that a step ends. */
+const SPOILED: [what: string, spoil: (log: string) => void][] = [
+  ["was deleted", (log) => rmSync(log)],
+  ["has a line that was cut off, with the next one after it", (log) => writeFileSync(log, '{"time":"2026-12-13T10:00:00.000Z","ca{"step":"plan","cost":1,"session":"main"}\n')],
+  ["can't be written", (log) => (rmSync(log), mkdirSync(log))],
+];
+
+for (const [what, spoil] of SPOILED) {
+  test(`what a step did isn't lost when the log ${what}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    fakeClaude(t, [event("assistant", { type: "text", text: "Planning." }) + answered("main", { status: "done", handoff: "The plan." }, 2), answered("main", { status: "needs-human", handoff: "Which?" }, 3)]);
+    const run = newRun("A card", folder);
+    assert.equal(await runCard(factory, run, { doing: () => spoil(path.join(checkout, ".git/hive-log.jsonl")) }), "gate");
+    assert.deepEqual(readRun(folder)!.handoffs.map(({ text }) => text), ["The plan.", "Which?"]);
+  });
+}

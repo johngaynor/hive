@@ -69,11 +69,12 @@ hive answer "Print a bare number instead"
 A spec can also have a gate, which asks after a step every time.
 There, `hive answer approve` goes on, and anything else runs the step again with what to change.
 
-A run also stops when a step fails, or when one step has run five times with no answer from you in between.
-`hive resume`, also from the card's worktree, picks it up from there.
+A run also stops when a step fails, or when one step has run five times with no word from you in between.
+`hive resume`, also from the card's worktree, picks it up from there, and each step then has its five runs again.
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card.
+If that hive is killed, its agent goes on alone. hive starts no other beside it, and tells you how to stop it.
 
 ### Breaking a card down
 
@@ -112,6 +113,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
 - **Start it again after a change to hive itself.** A watch on hive's own repo brings the change in, but goes on running the code it started with.
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through.
+- **What goes wrong with one card doesn't stop it for the others.** It lists that card for you, with what went wrong.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
@@ -209,7 +211,7 @@ gh repo edit --enable-squash-merge --enable-merge-commit=false --enable-rebase-m
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent keeps one session for the whole card, can change files in the card's worktree, and can run `hive test` and any `git` and `gh` command.
+The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run `hive test` and any `git` and `gh` command.
 Any other agent gets a fresh session each time and can only read.
 Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.
