@@ -158,6 +158,7 @@ report=$own/report
 : > "$report"
 start keep_counting
 counter=$!
+disown "$counter" # Or a newer bash says that it was killed, in what hive shows.
 testing=yes
 run just_test
 code=$?
