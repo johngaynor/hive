@@ -65,7 +65,7 @@ hive doesn't close an issue when its card merges. Unless your tracker does, clos
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
 It stops for you only when a step needs you, with a question and the answer it recommends.
-Answer from the card's worktree, and the step runs again with what you wrote:
+Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
 ```sh
 hive answer yes
@@ -144,11 +144,20 @@ herdr-app do layout.switch '{"name":"hive"}'
 - **On PR:** it has been through all its steps, and waits on its pull request, such as for its checks.
 - **Finished:** its pull request has merged. It is listed until its worktree and branch are gone.
 
-Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words that a card shows. Escape clears it.
+Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
 
-Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive answer` and `hive resume` work.
+Click a card that waits for you to go to it in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
 
-The list only reads. It starts and answers nothing, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
+- **Yes** takes what the step recommends, and **Approve** has the card go on.
+- **Send** answers with what you typed, such as what to change.
+- **Open a terminal** goes to a tab in its folder, where `hive answer` works too.
+
+An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the Dashboard says why, and keeps what you typed.
+The Dashboard's tab says how many cards wait for an answer. Another space shows the questions of its own repo there, and going to another tab of the same space shows your terminals again.
+
+Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive resume` works.
+
+The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with no prompt from hive. It is no card, and hive doesn't watch it.
 
@@ -172,7 +181,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals** and **Hive**, switch between the two. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard** and **Hive**, switch between the three. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 

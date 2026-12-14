@@ -7,48 +7,36 @@
 // sidebar. Going to another tab of Herdr closes this, so that it is never over
 // something that you went to look at.
 import { div, image } from "gpui-kit";
-import { layout, run, spaces } from "herdr";
-import { find } from "./chat.js";
+import { spaces } from "herdr";
 import { PICTURE, PIECES, piecesOf, scaleFor } from "./pieces.js";
 import { machines } from "./tests.js";
+import { asked, show, shown } from "./views.js";
 
-const STACK = "right-body";
-const [TERMINALS, PIXEL] = ["work", "pixel"];
 /** The dark around the island in the pictures. */
 const DARK = "#0d0b0a";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const SAMPLES = [[], ["idle", "idle", "unreachable", "idle"], ["busy", "busy", "unreachable", "idle"], ["idle", "busy", "busy", "busy", "busy"]].map((states) => states.map((state) => ({ state })));
 
-/** The tab that the picture is over, once it has been drawn there. */
-let over;
-
-export const isOpen = () => find(layout(), STACK)?.active === PIXEL;
 /** Nothing with no space open, and just after Herdr has started. */
 const activeTab = () => spaces().find((space) => space.active)?.tabs.find((tab) => tab.active)?.id;
 
 /** For a click on the word hive. */
 export function togglePixel() {
-  if (isOpen()) closePixel();
-  else openPixel();
-}
-
-export function openPixel() {
-  over = undefined;
-  run("layout.select", { stack: STACK, child: PIXEL });
-}
-
-/** Also for a click that goes to a tab of Herdr, which may be the one that this is over. */
-export function closePixel() {
-  over = undefined;
-  if (isOpen()) run("layout.select", { stack: STACK, child: TERMINALS });
+  show(shown() === "pixel" ? "work" : "pixel");
 }
 
 export class PixelHive {
+  /** The tab that the picture is over, since it was last opened. */
+  over = undefined;
+  opened = 0;
+
   draw(_t, _narrow, width, height) {
     const tab = activeTab();
-    over ??= tab;
-    if (tab !== over) closePixel();
+    if (this.opened !== asked) this.over = undefined;
+    this.opened = asked;
+    this.over ??= tab;
+    if (shown() === "pixel" && tab !== this.over) show("work"); // It is also drawn while it doesn't show.
     return scene(machines(), width, height);
   }
 }

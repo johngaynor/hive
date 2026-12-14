@@ -18,10 +18,15 @@ import { worktreesOf } from "../../../src/worktree.ts";
 /** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
 const STATUSES = ["Stuck", "No PR", "Approve?", "Asking", "See PR", "Working", "On PR", "Finished"] as const;
 
+/** The hive that the panel is linked from, for the commands that the panel runs in a tab. */
+const HIVE = ["node", path.join(import.meta.dirname, "../../../src/cli.ts")];
+
 /** A status, and what there is to say about it. */
 interface Stand {
   status: (typeof STATUSES)[number];
   text: string;
+  /** What it asks the human, when it waits for an answer. */
+  asks?: Asks | null;
 }
 
 export interface Card extends Stand {
@@ -41,6 +46,19 @@ export interface Card extends Stand {
   cost: number | null;
   /** The process of the hive that runs it, or null when none does. */
   pid: number | null;
+  /** What it asks the human, or null when it doesn't wait for an answer. */
+  asks: Asks | null;
+}
+
+export interface Asks {
+  /** Tells this question from any other, of this card or another. */
+  key: string;
+  /** All that the step said, and after it what the gate asks, when it waits at one of the spec's. */
+  text: string;
+  /** The answer that goes with what the step recommends, or that approves. */
+  quick: string;
+  /** The command that answers it, in the card's folder, once the answer is added at its end. */
+  command: string[];
 }
 
 export interface Watch {
@@ -65,7 +83,7 @@ function readWatch(repo: string): Watch {
   const running = watchOf(repo);
   return {
     running: running && { pid: running.pid, since: running.since.getTime() },
-    start: ["node", path.join(import.meta.dirname, "../../../src/cli.ts"), "watch"],
+    start: [...HIVE, "watch"],
   };
 }
 
@@ -73,7 +91,7 @@ function readWatch(repo: string): Watch {
 function look(folder: string, log: Entry[], watch: Watch["running"]): Card | null {
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, cost: null, pid: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, cost: null, pid: null, asks: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -146,7 +164,13 @@ function ended(run: Run, watch: Watch["running"]): Stand {
 function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"]): Stand {
   const last = run.handoffs.at(-1);
   const stuck = (text: string): Stand => ({ status: "Stuck", text });
-  if (gate !== undefined) return last!.needsHuman ? { status: "Asking", text: `${last!.step} asks: ${firstLine(last!.text)}` } : { status: "Approve?", text: `after ${last!.step}: ${gate.prompt}` };
+  if (gate !== undefined) {
+    const { step, text, needsHuman, answers } = last!;
+    const asks = { key: [run.folder, run.started, run.handoffs.length, answers.length].join(" "), command: [...HIVE, "answer"] };
+    if (needsHuman) return { status: "Asking", text: `${step} asks: ${firstLine(text)}`, asks: { ...asks, text, quick: "yes" } };
+    const prompt = gate.when === undefined ? gate.prompt : `${gate.prompt}\nThis is asked when: ${gate.when}`;
+    return { status: "Approve?", text: `after ${step}: ${gate.prompt}`, asks: { ...asks, text: `${text}\n\n${prompt}`, quick: "approve" } };
+  }
   if (slices !== undefined) return stuck(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
   if (next === END) return ended(run, watch);
   if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
