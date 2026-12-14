@@ -8,7 +8,7 @@ import { END, readFactory } from "../../../src/factory.ts";
 import { readLog } from "../../../src/log.ts";
 import type { Entry } from "../../../src/log.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften } from "../../../src/run.ts";
-import { checkoutOf, git, isLocked, readRun, savedAt, testsSince } from "../../../src/store.ts";
+import { checkoutOf, git, isLocked, readRun, readTests, savedAt } from "../../../src/store.ts";
 import type { Run } from "../../../src/store.ts";
 import { worktreesOf } from "../../../src/worktree.ts";
 
@@ -44,10 +44,10 @@ function look(folder: string, log: Entry[]): Card | null {
     const entry = log.findLast((line) => line.card === path.basename(folder) && line.run === run.started);
     const since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
     if (running) {
-      const tests = testsSince(folder);
+      const tests = readTests(folder);
       const { next, slices } = position(readFactory(run.factory), run);
       if (slices !== undefined) return card("running", "its sub-issues are being made", since);
-      return card("running", tests === null ? next : `${next}, running the tests`, since);
+      return card("running", tests === null ? next : `${next}, ${tests.doing}`, since);
     }
     const why = whyStopped(run, entry);
     return card(why === null ? "finished" : "needs you", why ?? `ended after ${run.handoffs.at(-1)!.step}`, since);

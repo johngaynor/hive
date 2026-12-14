@@ -32,10 +32,13 @@ export function checkoutOf(folder: string): string | null {
   }
 }
 
-/** Saves it whole or not at all, since the watch may read it at any moment. */
 export function saveRun(run: Run): void {
-  const file = fileOf(run.folder);
-  writeFileSync(`${file}.new`, `${JSON.stringify(run, null, 2)}\n`);
+  save(fileOf(run.folder), `${JSON.stringify(run, null, 2)}\n`);
+}
+
+/** Saves a file whole or not at all, since the watch may read it at any moment. */
+function save(file: string, text: string): void {
+  writeFileSync(`${file}.new`, text);
   renameSync(`${file}.new`, file);
 }
 
@@ -78,15 +81,23 @@ export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK));
 }
 
-/** When the tests that are running in `checkout` started, or null when none are. */
-export function testsSince(checkout: string): Date | null {
-  const file = fileOf(checkout, TESTS_LOCK);
-  return isHeld(file) ? (statSync(file, { throwIfNoEntry: false })?.mtime ?? null) : null;
+/** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`. */
+export function noteTests(checkout: string, doing: string): void {
+  save(fileOf(checkout, TESTS_NOTE), doing);
+}
+
+/** What hive does with the tests in `checkout`, and since when, or null when it isn't at them. */
+export function readTests(checkout: string): { doing: string; since: Date } | null {
+  if (!isHeld(fileOf(checkout, TESTS_LOCK))) return null;
+  const file = fileOf(checkout, TESTS_NOTE);
+  const since = statSync(file, { throwIfNoEntry: false })?.mtime;
+  return since === undefined ? null : { doing: readFileSync(file, "utf8"), since };
 }
 
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
 const TESTS_LOCK = "hive-tests.lock";
+const TESTS_NOTE = "hive-tests.txt";
 
 function lock(file: string): (() => void) | null {
   const left = read(file);
