@@ -1,8 +1,12 @@
-# Takes a run of the tests that hive sends to this machine. hive gives ssh the
-# whole of this script as its command (see testThere in tests.ts), so nothing of
-# hive is installed here. It needs bash, git, tar and just.
+# Takes a run of the tests that hive sends to this machine, which hive calls $1.
+# hive gives ssh the whole of this script as its command (see ask in tests.ts),
+# so nothing of hive is installed here. It needs bash, git, tar and just.
 #
-# $1 is the size of the archive on stdin, which holds the checkout. After it,
+# hive may ask several machines at once. Each one queues the run, and says on
+# stdout when its turn has come, with how busy it is. hive then sends one of
+# them the checkout on stdin, as a line with the size of the archive and then
+# the archive, and the tests run there. It leaves the others.
+#
 # stdin stays open for as long as hive wants the run, so the run stops when
 # stdin ends. sshd tells a command in no other way that its caller has gone.
 #
@@ -13,27 +17,43 @@ exec 3<&0 < /dev/null
 
 runs=$HOME/hive-tests
 own=$runs/$(date +%s)-$$
+name=$1
 watcher=
-tests=
+testing=
+
+say() {
+  echo "$name: $1" >&2
+}
 
 fail() {
-  echo "$1" >&2
+  say "$1"
   exit 255
+}
+
+# Runs a command as a process group, which can be stopped whole, and waits for
+# it. A signal cuts the wait short, as it would not for a plain command.
+run() {
+  set -m
+  "$@" &
+  set +m
+  wait $!
 }
 
 finish() {
   trap "" TERM INT HUP
+  set +u # Before the first job, there is no $!.
+  local job=$! # Kept by the shell itself, as a signal can come before this script could note it.
   exec > /dev/null 2>&1 # There may be no one left to write to.
-  [ -z "$watcher" ] || kill -- "-$watcher"
-  if [ -n "$tests" ]; then
-    # What the tests left running goes too, since their folder does.
-    kill -TERM -- "-$tests"
+  [ -z "$watcher" ] || kill -KILL -- "-$watcher"
+  if [ -n "$testing" ]; then
+    # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
+    kill -TERM -- "-$job"
     for _ in {1..100}; do
-      kill -0 -- "-$tests" || break
+      kill -0 -- "-$job" || break
       sleep 0.1
     done
-    kill -KILL -- "-$tests"
   fi
+  [ -z "$job" ] || kill -KILL -- "-$job"
   rm -rf "$own"
 }
 
@@ -55,19 +75,32 @@ ahead() {
   echo "$count"
 }
 
-"${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed there, or isn't on the PATH of a login shell"
-trap finish EXIT
-trap "exit 143" TERM INT HUP
-mkdir -p "$own/repo" && holder $$ > "$own/holder" && cd "$own/repo" || fail "couldn't make a folder in $runs there"
+# The load of the last minute, and the processors it is shared by.
+busy() {
+  echo "$(LC_ALL=C uptime | sed "s/.*load average[s]*: *//; s/[ ,].*//") $(getconf _NPROCESSORS_ONLN)"
+}
 
 # Tests can count on git, as they can in a check on GitHub, which has one commit too.
-{
-  head -c "$1" <&3 | tar -xzf - && git init -q && git add -Af &&
+unpack() {
+  local size
+  read -r size <&4 && head -c "$size" <&4 | tar -xzf - && git init -q && git add -Af &&
     git -c user.name=hive -c user.email=hive@localhost -c commit.gpgsign=false commit -q --no-verify -m "The checkout as it stood"
-} > "$own/said" 2>&1 || fail "couldn't unpack the checkout there: $(cat "$own/said")"
+}
 
-set -m # Each job it starts is a process group now, which can be stopped whole.
-{ cat <&3; kill -TERM $$; } > /dev/null 2>&1 &
+just_test() {
+  exec "${SHELL:-bash}" -lc "exec just test" 3<&- 4<&-
+}
+
+"${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
+trap finish EXIT
+trap "exit 143" TERM INT HUP
+mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && cd "$own/repo" || fail "couldn't make a folder in $runs"
+
+# Passes stdin on, so that its end is seen while nothing reads it. The pipe is
+# opened to write too, or this would wait until something does read it.
+exec 4<> "$own/in"
+set -m
+{ cat <&3 >&4; kill -TERM $$; } > /dev/null 2>&1 &
 watcher=$!
 set +m
 command -v caffeinate > /dev/null && caffeinate -i -w $$ > /dev/null 2>&1 & # A Mac could fall asleep partway.
@@ -75,17 +108,15 @@ command -v caffeinate > /dev/null && caffeinate -i -w $$ > /dev/null 2>&1 & # A 
 # One run at a time, in the order they came, however long that takes.
 before=0
 while count=$(ahead) && [ "$count" != 0 ]; do
-  [ "$count" = "$before" ] || echo "Waiting there for the test runs ahead of this one: $count" >&2
+  [ "$count" = "$before" ] || say "waiting for the test runs ahead of this one: $count"
   before=$count
-  sleep 1 &
-  wait $! # A signal cuts this short, unlike a plain sleep.
+  run sleep 1
 done
 
-set -m
-"${SHELL:-bash}" -lc "exec just test" 3<&- &
-tests=$!
-set +m
-wait "$tests"
+echo "hive ready $(busy)"
+run unpack > "$own/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$own/said")"
+testing=yes
+run just_test
 code=$?
 [ "$code" != 255 ] || code=1
 exit "$code"

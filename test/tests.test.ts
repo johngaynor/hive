@@ -127,21 +127,25 @@ test("with no just, hive test says so", (t) => {
 });
 
 /**
- * Puts an ssh on the PATH that runs what it is given here, as the machine "mini" with a home folder of its own, and
- * hive test sends runs there. just says which of the two it runs on, then runs `just` on mini, and exits with 4 here.
- * Gives back mini's home folder.
+ * Puts an ssh on the PATH that runs what it is given here, as if on one of `names`, and hive test sends runs to them all.
+ * Each has a home folder of its own, and `ssh` can do otherwise for "$machine". just says which machine it runs on, then
+ * runs `just` there, and exits with 4 when it runs here. Gives back the home folder of each.
  */
-function otherMachine(t: TestContext, just: string, ssh = 'exec sh -c "$command"'): string {
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-mini-")));
-  t.after(() => rmSync(home, { recursive: true }));
+function otherMachines(t: TestContext, names: string[], just: string, ssh = ""): Record<string, string> {
+  const homes = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-homes-")));
+  t.after(() => rmSync(homes, { recursive: true }));
+  for (const name of names) mkdirSync(path.join(homes, name));
   commands(t, {
-    ssh: `for command; do :; done; export HOME="${home}" SHELL="$(dirname "$0")/shell" MINI=1; ${ssh}`,
+    ssh: `while [ "$1" != -- ]; do shift; done; export machine="$2" HOME="${homes}/$2" SHELL="$(dirname "$0")/shell"; ${ssh}\nexec sh -c "$3"`,
     shell: 'exec sh -c "$2"', // A real login shell would set the PATH again.
-    just: `echo "$@ on \${MINI:-here}"; [ -n "$MINI" ] || exit 4; ${just}`,
+    just: `echo "$@ on \${machine:-here}"; [ -n "$machine" ] || exit 4; ${just}`,
+    uptime: 'echo "up 1 day, 2 users, load average: $(cat "$HOME/load" 2>/dev/null || echo 1.00), 9.00, 9.00"',
   });
-  setEnv(t, "HIVE_TESTS_ON", "mini");
-  return home;
+  setEnv(t, "HIVE_TESTS_ON", names.join(" "));
+  return Object.fromEntries(names.map((name) => [name, path.join(homes, name)]));
 }
+
+const otherMachine = (t: TestContext, just: string, ssh?: string) => otherMachines(t, ["mini"], just, ssh).mini!;
 
 /** A clone with a file in it, as there is in any repo with tests. */
 function repoWithFile(t: TestContext): { checkout: string } {
@@ -169,7 +173,7 @@ test("with HIVE_TESTS_ON, the tests run on that machine, on the checkout as it s
 
   const { status, stdout, stderr } = hiveTest(checkout);
   assert.deepEqual([status, stderr], [3, "Running the tests on mini.\n"]);
-  assert.equal(stdout, "test on 1\nThe checkout as it stood\na new file\njustfile\nkept\nkept, not committed\na new file, not committed\n");
+  assert.equal(stdout, "test on mini\nThe checkout as it stood\na new file\njustfile\nkept\nkept, not committed\na new file, not committed\n");
   assert.equal(git(checkout, "status", "--porcelain"), before);
   assert.deepEqual(readdirSync(path.join(home, "hive-tests")), [], "it leaves nothing there");
 });
@@ -177,8 +181,8 @@ test("with HIVE_TESTS_ON, the tests run on that machine, on the checkout as it s
 /** Each row is why the tests can't run on the other machine, and the ssh that makes it so. */
 const NOT_THERE: [why: string, ssh: string, says: RegExp][] = [
   ["can't be reached", 'echo "Connection refused" >&2; exit 255', /^Connection refused$/m],
-  ["has no just", 'printf "#!/bin/sh\\nexit 1\\n" > "$SHELL"; exec sh -c "$command"', /^just isn't installed there/m],
-  ["loses the connection partway", 'echo "half the tests" >&2; exit 255', /^half the tests$/m],
+  ["has no just", 'printf "#!/bin/sh\\nexit 1\\n" > "$SHELL"', /^mini: just isn't installed/m],
+  ["loses the connection partway", 'echo "hive ready 1 1"; read -r size; echo "half the tests"; exit 255', /^The tests didn't run to their end on mini\.$/m],
 ];
 
 for (const [why, ssh, says] of NOT_THERE) {
@@ -189,14 +193,14 @@ for (const [why, ssh, says] of NOT_THERE) {
     assert.equal(status, 4);
     assert.match(stdout, /test on here\n$/);
     assert.match(stderr, says);
-    assert.match(stderr, /The tests didn't run to their end on mini, so they run here, from the start\.\n$/);
+    assert.match(stderr, /^No other machine could run the tests, so they run here, from the start\.\n$/m);
   });
 }
 
 test("tests that exit with ssh's own code for a lost connection have failed, and don't run again here", (t) => {
   otherMachine(t, "exit 255");
   const { status, stdout } = hiveTest(repoWithFile(t).checkout);
-  assert.deepEqual([status, stdout], [1, "test on 1\n"]);
+  assert.deepEqual([status, stdout], [1, "test on mini\n"]);
 });
 
 test("runs on the other machine go one at a time, and one that was cut off there is cleared away", async (t) => {
@@ -214,7 +218,7 @@ test("runs on the other machine go one at a time, and one that was cut off there
   const second = spawn(process.execPath, [CLI, "test"], { cwd: repoWithFile(t).checkout, stdio: ["ignore", "ignore", "pipe"] });
   let said = "";
   second.stderr.on("data", (chunk: Buffer) => (said += chunk));
-  await until("the second run waits", () => said.includes("Waiting there for the test runs ahead of this one: 1\n"));
+  await until("the second run waits", () => said === "mini: waiting for the test runs ahead of this one: 1\n");
   assert.ok(!existsSync(path.join(home, "began")));
 
   const ends = [once(first, "exit"), once(second, "exit")];
@@ -247,6 +251,84 @@ for (const [signal, what] of CUT_SHORT) {
     assert.deepEqual(logOf(checkout).map(({ step, event }) => [step, event]), [["plan/tests", "started"]], "they didn't run again here");
   });
 }
+
+/** A run of hive test in a repo of its own, with what it has printed so far, and how it ends. */
+function startTest(t: TestContext): { said: () => string; ended: Promise<number | null> } {
+  const running = spawn(process.execPath, [CLI, "test"], { cwd: repoWithFile(t).checkout, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  return { said: () => said, ended: once(running, "close").then(([code]) => code as number | null) };
+}
+
+test("with several machines free, the tests run on the least busy for the processors it has, and only there", async (t) => {
+  const homes = otherMachines(t, ["mini", "studio", "pro"], "exit 0");
+  for (const [name, load] of Object.entries({ mini: "3.10", studio: "0.20", pro: "12.00" })) writeFileSync(path.join(homes[name]!, "load"), load);
+  const { said, ended } = startTest(t);
+  assert.equal(await ended, 0);
+  assert.equal(said().replace("Running the tests on studio.\n", ""), "test on studio\n");
+  await until("the others have let go of it", () => Object.values(homes).every((home) => readdirSync(path.join(home, "hive-tests")).length === 0));
+});
+
+test("a run takes a machine that is free over one that is less busy with a queue, and one that waits goes to whichever is free first", async (t) => {
+  const homes = otherMachines(t, ["mini", "studio"], 'until [ -e "$HOME/go" ]; do sleep 0.05; done; rm "$HOME/go"');
+  writeFileSync(path.join(homes.mini!, "load"), "0.10");
+  const first = startTest(t);
+  await until("the first runs on mini", () => first.said().includes("test on mini"));
+  await setTimeout(1000); // Their order is by the second.
+  const second = startTest(t);
+  await until("the second runs on studio", () => second.said().includes("test on studio"));
+  await setTimeout(1000);
+  const third = startTest(t);
+  await until("the third waits on both", () => ["mini", "studio"].every((name) => third.said().includes(`${name}: waiting for the test runs ahead of this one: 1\n`)));
+
+  writeFileSync(path.join(homes.studio!, "go"), "");
+  assert.equal(await second.ended, 0);
+  await until("the third runs on studio", () => third.said().includes("test on studio"));
+  await until("it has left mini's queue", () => readdirSync(path.join(homes.mini!, "hive-tests")).length === 1);
+  for (const name of ["mini", "studio"]) writeFileSync(path.join(homes[name]!, "go"), "");
+  assert.deepEqual([await first.ended, await third.ended], [0, 0]);
+  assert.ok(!third.said().includes("test on mini"));
+});
+
+test("when a machine can't run the tests, or loses the connection partway, another one does", async (t) => {
+  const lost = 'case "$machine" in off) exit 255;; lost) echo "hive ready 0 1"; read -r size; echo "half the tests"; exit 255;; esac';
+  otherMachines(t, ["off", "lost", "mini"], "exit 0", lost);
+  const { said, ended } = startTest(t);
+  assert.equal(await ended, 0);
+  assert.match(said(), /half the tests\n/);
+  assert.match(said(), /The tests didn't run to their end on lost\.\n/);
+  assert.match(said(), /test on mini\n$/);
+  assert.doesNotMatch(said(), /on here/);
+});
+
+test("the watch says which machine the tests run on, or wait for", async (t) => {
+  const homes = otherMachines(t, ["mini", "studio"], 'until [ -e "$HOME/go" ]; do sleep 0.05; done');
+  const { checkout } = repoWithFile(t);
+  const card = makeWorktree(checkout, "A card");
+  saveRun(newRun("A card", card.folder));
+  t.after(lockRun(card.folder)!);
+  const watch = newWatch(checkout);
+  const stands = async () => (await pass(watch))[0]!.text;
+  fakeGh(t);
+
+  // A run that is still going, which here is this test, is ahead on both.
+  for (const home of Object.values(homes)) {
+    const ahead = path.join(home, "hive-tests/1000000000-1");
+    mkdirSync(ahead, { recursive: true });
+    spawnSync("sh", ["-c", `echo "$0 $(LC_ALL=C TZ=UTC ps -o lstart= -p "$0")" > holder`, String(process.pid)], { cwd: ahead });
+  }
+  const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
+  const ended = once(tests, "close");
+  const note = path.join(checkout, ".git/worktrees/a-card/hive-tests.txt");
+  await until("the tests wait", () => existsSync(note));
+  assert.match(await stands(), /^plan is waiting to run the tests on mini or studio, since \d\d:\d\d$/);
+  rmSync(path.join(homes.studio!, "hive-tests/1000000000-1"), { recursive: true });
+  await until("they run", () => readFileSync(note, "utf8").startsWith("running"));
+  assert.match(await stands(), /^plan is running the tests on studio, since \d\d:\d\d$/);
+  writeFileSync(path.join(homes.studio!, "go"), "");
+  assert.equal((await ended)[0], 0);
+  assert.match(await stands(), /^plan is running, since \d\d:\d\d$/);
+});
 
 test("the log says which machine a step's tests ran on", (t) => {
   otherMachine(t, "exit 0");
