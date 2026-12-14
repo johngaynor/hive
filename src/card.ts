@@ -3,24 +3,68 @@
 
 import { HiveError } from "./error.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import type { Issue, IssueName } from "./trackers/tracker.ts";
+import type { Issue, IssueName, Tracker } from "./trackers/tracker.ts";
+
+export interface Card {
+  /** What the human wants done. Its first line names it. */
+  card: string;
+  /** The link to the issue it came from, when that can be broken down into sub-issues. */
+  issue?: string;
+}
+
+/** A part of a card that is too big, to be made a sub-issue and then a card of its own. */
+export interface Slice {
+  title: string;
+  text: string;
+  /** The slices that have to be merged before it, by their numbers, where the first is 1. */
+  needs: number[];
+}
 
 /**
  * The card that `text` is, or that it leads to when it is a link and nothing
- * else. Its first line names it. An issue that was broken down into others, or
+ * else. An issue that was broken down into others, or
  * that is blocked, isn't a card to start, and the error says what to do.
  */
-export async function readCard(text: string): Promise<string> {
+export async function readCard(text: string): Promise<Card> {
   const link = text.trim();
-  if (!/^https?:\/\/\S+$/i.test(link)) return text;
+  if (!/^https?:\/\/\S+$/i.test(link)) return { card: text };
 
+  const { issue } = await findIssue(link);
+  if (issue.subIssues.length > 0) throw new HiveError(brokenDown(issue));
+  const blocked = whyBlocked(issue);
+  if (blocked !== null) throw new HiveError(blocked);
+  // Issues are broken down only once, so that a family is easy to follow.
+  return { card: cardOf(issue), ...(issue.parent === null && issue.canAdd ? { issue: issue.link } : {}) };
+}
+
+/**
+ * Makes each slice a sub-issue of the issue at `link`, blocked by those it
+ * needs, and gives back the issue with them. One that is there already is
+ * kept, so that a second try makes only what the first one didn't get to.
+ */
+export async function breakDown(link: string, slices: Slice[]): Promise<Issue> {
+  const { tracker, issue } = await findIssue(link);
+  const made: Issue["subIssues"] = [];
+  for (const { title, text, needs } of slices) {
+    let sub = issue.subIssues.find((sub) => sub.title === title);
+    if (sub === undefined) {
+      sub = { ...(await tracker.addSubIssue(issue, title, text)), closed: false, blockers: [] };
+      issue.subIssues.push(sub);
+    }
+    for (const blocker of needs.map((number) => made[number - 1]!)) {
+      if (sub.blockers.some(({ link }) => link === blocker.link)) continue;
+      await tracker.block(sub, blocker);
+      sub.blockers.push(blocker);
+    }
+    made.push(sub);
+  }
+  return issue;
+}
+
+async function findIssue(link: string): Promise<{ tracker: Tracker; issue: Issue }> {
   for (const tracker of URL.canParse(link) ? TRACKERS : []) {
     const issue = await tracker.read(new URL(link));
-    if (issue === null) continue;
-    if (issue.subIssues.length > 0) throw new HiveError(brokenDown(issue));
-    const blocked = whyBlocked(issue);
-    if (blocked !== null) throw new HiveError(blocked);
-    return cardOf(issue);
+    if (issue !== null) return { tracker, issue };
   }
   const examples = TRACKERS.map(({ example }) => `  ${example}`).join("\n");
   throw new HiveError(`hive can't read a card from ${link}. It can from a link to an issue, such as:\n${examples}\nFor anything else, paste the card's text in place of the link.`);
@@ -35,7 +79,7 @@ function cardOf({ name, title, link, description, parent }: Issue): string {
 }
 
 /** How the sub-issues of an issue stand. They are what gets built, so the issue itself is only the record of the whole. */
-function brokenDown({ blockers, subIssues, ...issue }: Issue): string {
+export function brokenDown({ blockers, subIssues, ...issue }: Issue): string {
   // Whatever blocks the issue blocks every part of it.
   const open = subIssues.filter(({ closed }) => !closed).map((sub) => ({ ...sub, blockers: joined(sub.blockers, blockers) }));
   const [free, blocked] = [open.filter((sub) => sub.blockers.length === 0), open.filter((sub) => sub.blockers.length > 0)];

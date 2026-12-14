@@ -1,7 +1,9 @@
 // Runs one step of a factory: tells the step's agent what to do, waits for it,
 // and gives back what it handed off. Nothing here knows what a step is for.
 
-import { runSession } from "./claude.ts";
+import type { Slice } from "./card.ts";
+import { SessionError, runSession } from "./claude.ts";
+import { END } from "./factory.ts";
 import type { Factory, Step } from "./factory.ts";
 import type { Run } from "./store.ts";
 
@@ -14,6 +16,8 @@ export interface Handoff {
   next: string | null;
   /** Whether it stopped to ask the human something. It runs again with their answer. */
   needsHuman?: boolean;
+  /** What it breaks the card down into, to be made sub-issues. The card then ends there. */
+  slices?: Slice[];
   /** The Claude Code session that ran it. */
   session: string;
   /** What the human said to what it asked, or at each of the step's gates, in turn. */
@@ -35,24 +39,45 @@ export interface Note {
 }
 
 /** Runs `step` next in `run`. The main agent carries on the session it had. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, { card, folder, handoffs }: Run): Promise<Handoff> {
+export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs }: Run): Promise<Handoff> {
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
+  // Once another step has begun on the card, there is work that breaking it down would leave behind.
+  const canSlice = issue !== undefined && handoffs.every((handoff) => handoff.step === step.name);
   const { id, answer } = await runSession({
     folder,
     resume: isMain ? handoffs.find((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
     model: agent.model,
     prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS}`,
-    message: stepMessage(step, card, handoffs),
-    answer: answerShape(step),
+    message: stepMessage(step, card, handoffs, canSlice),
+    answer: answerShape(step, canSlice),
     mayChange: isMain,
   });
-  const { status, handoff, next = step.next[0]!.step } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string };
-  return { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, answers: [] };
+  const { status, handoff, next = step.next[0]!.step, slices = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string; slices?: Slice[] };
+  const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, answers: [] };
+  return status === "done" && slices.length > 0 ? { ...ended, next: END, slices: checkSlices(slices) } : ended;
+}
+
+/** The slices with their titles tidied, as long as each can be made a sub-issue of its own, after those it needs. */
+function checkSlices(slices: Slice[]): Slice[] {
+  const checked = slices.map(({ title, text, needs }) => ({ title: title.trim(), text: text.trim(), needs: [...new Set(needs)] }));
+  for (const [i, { title, needs }] of checked.entries()) {
+    const wrong = needs.find((number) => number < 1 || number > i);
+    if (wrong !== undefined) throw new SessionError(`the session gave slices that can't be made: slice ${i + 1} needs ${wrong}, which isn't before it`);
+    // A slice that is made already is known by its title.
+    if (checked.findIndex((slice) => slice.title === title) < i) throw new SessionError(`the session gave slices that can't be made: two slices are called ${title}`);
+  }
+  return checked;
 }
 
 const MAIN_AGENT = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git, gh and `just test`. Other commands that change anything are refused.";
 const OTHER_AGENTS = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read files and run commands that only read, such as git log. Anything that changes something is refused. You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too.";
+
+/** What a step is told when it may break the card down. */
+const SLICES = `Leave this out, unless the card is to be broken down into smaller ones. The card then ends with this step: each slice is made at once, word for word, as a sub-issue of the card's issue, and is later run as a card of its own. The human isn't asked first, so ask them yourself when you have a doubt, and leave this out until it is settled. Unless the step is done, it isn't used. Give every slice, in the order to build them. Each has:
+  - title: a short name for what it does, on one line.
+  - text: its description.
+  - needs: the numbers of the slices before it that have to be merged first, such as [1], or [] when there are none.`;
 
 /** How a step can end. OFS has no word for a step that has to ask, so any step of any factory can. */
 const STATUSES = ["done", "needs-human", "failed"] as const;
@@ -62,13 +87,15 @@ function choices(step: Step): string[] {
   return [...new Set(step.next.map((next) => next.step))];
 }
 
-function answerShape(step: Step): object {
+function answerShape(step: Step, canSlice: boolean): object {
   const next = choices(step).length > 1 ? { next: { enum: choices(step) } } : {};
-  const properties = { status: { enum: STATUSES }, handoff: { type: "string" }, ...next };
-  return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
+  const always = { status: { enum: STATUSES }, handoff: { type: "string" }, ...next };
+  const slice = { title: { type: "string" }, text: { type: "string" }, needs: { type: "array", items: { type: "integer" } } };
+  const slices = { type: "array", items: { type: "object", properties: slice, required: Object.keys(slice), additionalProperties: false } };
+  return { type: "object", properties: canSlice ? { ...always, slices } : always, required: Object.keys(always), additionalProperties: false };
 }
 
-function stepMessage(step: Step, card: string, handoffs: Handoff[]): string {
+function stepMessage(step: Step, card: string, handoffs: Handoff[], canSlice: boolean): string {
   const parts = [
     `# The card
 
@@ -108,6 +135,7 @@ ${card}`,
     const ways = step.next.map(({ step: name, when }) => `  - ${name}: ${when}`).join("\n");
     parts[parts.length - 1] += `\n- **next:** Where the card goes next. Unless the step is done, it isn't used.\n${ways}`;
   }
+  if (canSlice) parts[parts.length - 1] += `\n- **slices:** ${SLICES}`;
   for (const gate of step.gates) {
     parts.push(`Once you hand off, a human is asked: "${gate.prompt}" They see only the hand-off.${choices(step).length > 1 ? " Choose next as if they approve." : ""}`);
   }

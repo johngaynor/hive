@@ -1,4 +1,4 @@
-// GitHub Issues, read with gh and its sign-in.
+// GitHub Issues, read and added to with gh and its sign-in.
 
 import { execFileSync } from "node:child_process";
 import { HiveError } from "../error.ts";
@@ -11,6 +11,13 @@ export const github: Tracker = {
     const [, repo, number] = /^\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)\/?$/.exec(pathname) ?? [];
     if (!/^(www\.)?github\.com$/.test(hostname) || repo === undefined || number === undefined) return null;
     return readIssue(repo, number);
+  },
+  async addSubIssue({ id, home }, title, text) {
+    const answer = gh(`make the sub-issue ${title}`, CAN_CHANGE, ...graphql(ADD, { home, parent: id, title, text }));
+    return nameOf((JSON.parse(answer) as { data: { createIssue: { issue: Name } } }).data.createIssue.issue);
+  },
+  async block(issue, blocker) {
+    gh(`mark ${issue.name} as blocked by ${blocker.name}`, CAN_CHANGE, ...graphql(BLOCK, { issue: issue.id, blocker: blocker.id }));
   },
 };
 
@@ -26,17 +33,28 @@ const QUERY = `query ($owner: String!, $repo: String!, $number: Int!) {
         ...name
         ...blockers
         body
+        repository { id viewerPermission }
         parent { ...name ...blockers body }
         subIssues(first: 100) { nodes { ...name ...blockers } }
       }
     }
   }
 }
-fragment name on Issue { number title url state }
+fragment name on Issue { id number title url state }
 fragment blockers on Issue { blockedBy(first: 50) { nodes { ...name } } }`;
+const ADD = `mutation ($home: ID!, $parent: ID!, $title: String!, $text: String!) {
+  createIssue(input: { repositoryId: $home, parentIssueId: $parent, title: $title, body: $text }) { issue { id number title url state } }
+}`;
+const BLOCK = `mutation ($issue: ID!, $blocker: ID!) {
+  addBlockedBy(input: { issueId: $issue, blockingIssueId: $blocker }) { issue { id } }
+}`;
+
+const CAN_SEE = "Check the link, and that the account gh is signed in as can see the issue: gh auth status";
+const CAN_CHANGE = "Check that the account gh is signed in as can change the repo's issues: gh auth status";
 
 /** The parts of GitHub's answer that are read. */
 interface Name {
+  id: string;
   number: number;
   title: string;
   url: string;
@@ -48,13 +66,14 @@ interface Blocked extends Name {
 interface Whole extends Blocked {
   __typename: "Issue";
   body: string;
+  repository: { id: string; viewerPermission: string | null };
   parent: (Blocked & { body: string }) | null;
   subIssues: { nodes: Blocked[] };
 }
 
 async function readIssue(path: string, number: string): Promise<Issue> {
   const [owner, repo] = path.split("/");
-  const answer = gh("api", "graphql", "--hostname=github.com", "-f", `query=${QUERY}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `number=${number}`);
+  const answer = gh("read the issue", CAN_SEE, ...graphql(QUERY, { owner: owner!, repo: repo! }), "-F", `number=${number}`);
   const { data } = JSON.parse(answer) as { data: { repository: { issueOrPullRequest: Whole | { __typename: "PullRequest" } } } };
   const issue = data.repository.issueOrPullRequest;
   // GitHub numbers issues and pull requests together.
@@ -62,6 +81,9 @@ async function readIssue(path: string, number: string): Promise<Issue> {
   const { parent } = issue;
   return {
     ...nameOf(issue),
+    home: issue.repository.id,
+    // Anyone can open an issue in a public repo, and hive shouldn't in one that someone else runs.
+    canAdd: ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"].includes(issue.repository.viewerPermission ?? ""),
     description: issue.body,
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.body, blockers: blockersOf(parent) },
@@ -69,21 +91,27 @@ async function readIssue(path: string, number: string): Promise<Issue> {
   };
 }
 
-function nameOf({ number, title, url }: Name): IssueName {
-  return { name: `#${number}`, title, link: url };
+function nameOf({ id, number, title, url }: Name): IssueName {
+  return { id, name: `#${number}`, title, link: url };
 }
 
 function blockersOf({ blockedBy }: Blocked): IssueName[] {
   return blockedBy.nodes.filter(({ state }) => state === "OPEN").map(nameOf);
 }
 
-function gh(...args: string[]): string {
+/** What gh is given to ask GitHub's API `query`, with variables that are all text. */
+function graphql(query: string, variables: Record<string, string>): string[] {
+  return ["api", "graphql", "--hostname=github.com", ...Object.entries({ query, ...variables }).flatMap(([name, value]) => ["-f", `${name}=${value}`])];
+}
+
+/** Runs gh to do what `what` says. When it can't, the error says so, and ends with `hint`. */
+function gh(what: string, hint: string, ...args: string[]): string {
   try {
     return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
     const { code, status, stderr, message } = error as Error & { code?: string; status?: number; stderr?: string };
-    if (code === "ENOENT") throw new HiveError("gh isn't installed, or isn't on your PATH, and hive reads GitHub's issues with it. Get it from https://cli.github.com");
+    if (code === "ENOENT") throw new HiveError("gh isn't installed, or isn't on your PATH, and hive goes to GitHub with it. Get it from https://cli.github.com");
     if (status === SIGNED_OUT) throw new HiveError("gh isn't signed in to GitHub. Sign in with: gh auth login");
-    throw new HiveError(`gh couldn't read the issue: ${stderr?.trim() || message}\nCheck the link, and that the account gh is signed in as can see the issue: gh auth status`);
+    throw new HiveError(`gh couldn't ${what}: ${stderr?.trim() || message}\n${hint}`);
   }
 }

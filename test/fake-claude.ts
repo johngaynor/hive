@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import type { Slice } from "../src/card.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 
@@ -33,6 +34,11 @@ export function fakeGhIssue(t: TestContext, output: string, code = 0, complaint 
   return fakeCommand(t, "gh", [output], code, complaint);
 }
 
+/** Puts a gh first on the PATH that prints the next of `outputs` each time it is called. One that is an error is what it fails with. */
+export function fakeGhIssues(t: TestContext, outputs: (string | Error)[]): { calls: () => Call[] } {
+  return fakeCommand(t, "gh", outputs, 0);
+}
+
 /** An issue as a test tells of it, with what isn't said left out. It is open unless `closed`. */
 export interface Told {
   number: number;
@@ -48,6 +54,8 @@ export interface Told {
 export function ghIssue(told: Told): string {
   const issue = ({ number, title, text = "", closed = false, blockers = [], parent, subIssues = [] }: Told): object => ({
     __typename: "Issue",
+    id: `id-${number}`,
+    repository: { id: "home", viewerPermission: "WRITE" },
     number,
     title,
     url: `https://github.com/acme/api/issues/${number}`,
@@ -60,7 +68,7 @@ export function ghIssue(told: Told): string {
   return JSON.stringify({ data: { repository: { issueOrPullRequest: issue(told) } } });
 }
 
-function fakeCommand(t: TestContext, name: string, outputs: string[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
+function fakeCommand(t: TestContext, name: string, outputs: (string | Error)[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "calls.jsonl");
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Call) : []);
@@ -68,13 +76,14 @@ function fakeCommand(t: TestContext, name: string, outputs: string[], code: numb
     path.join(folder, name),
     `#!${process.execPath}
 const fs = require("node:fs");
-const [log, outputs, complaint] = ${JSON.stringify([log, outputs, complaint])};
+const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
 const call = { args: process.argv.slice(2), message: fs.readFileSync(0, "utf8"), cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
-process.stdout.write(outputs[Math.min(before, outputs.length - 1)]);
-process.stderr.write(complaint);
-process.exitCode = ${code};
+const output = outputs[Math.min(before, outputs.length - 1)];
+process.stdout.write(output.error === undefined ? output : "");
+process.stderr.write(output.error ?? complaint);
+process.exitCode = output.error === undefined ? ${code} : 1;
 `,
   );
   chmodSync(path.join(folder, name), 0o755);
@@ -165,7 +174,7 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
 }
 
 /** What claude prints when the session `session` ends with `answer`. */
-export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string }): string {
+export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[] }): string {
   return JSON.stringify({ session_id: session, result: "", structured_output: answer });
 }
 

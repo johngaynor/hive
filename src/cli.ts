@@ -3,7 +3,7 @@
 // gives back. It decides nothing itself.
 
 import path from "node:path";
-import { readCard } from "./card.ts";
+import { breakDown, brokenDown, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
@@ -15,7 +15,7 @@ import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
 import { keepWatch, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
-import { makeWorktree } from "./worktree.ts";
+import { makeWorktree, removeWorktree, worktreesOf } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -61,9 +61,9 @@ function show(factory: Factory): string {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
-  const card = await readCard(text);
+  const { card, issue } = await readCard(text);
   const worktree = makeWorktree(from, card);
-  const run: Run = { factory: path.resolve(folder), card, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
+  const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
   await alone(run.folder, async () => {
     saveRun(run);
     console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
@@ -171,6 +171,22 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
     console.log(commands(run.folder, ...replies));
   } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`);
+  else if (stop === "sliced") await makeSubIssues(run);
   else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no answer from you in between.`);
   else fail(`\nThe run stops here. To run ${next} again:\n${commands(run.folder, "resume")}`);
+}
+
+/** Breaks the run's card down into the slices its last step gave. The card itself is then never built, so its worktree goes. */
+async function makeSubIssues({ factory, issue, folder, handoffs }: Run): Promise<void> {
+  try {
+    console.log(`\n${brokenDown(await breakDown(issue!, handoffs.at(-1)!.slices!))}\n`);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return fail(`${error.message}\n\nSo not every sub-issue is made yet. Once that is put right, make the rest with:\n${commands(folder, "resume")}`);
+  }
+  const { repo, worktrees } = worktreesOf(folder);
+  process.chdir(repo); // This may be in the folder that goes.
+  const kept = removeWorktree(worktrees.find((worktree) => worktree.folder === folder)!, "refs/remotes/origin/HEAD");
+  console.log(kept === null ? "This card's own worktree and branch are gone. Start the others from the repo:" : `This card's own worktree is still there, since ${kept}. Start the others from the repo:`);
+  console.log(`  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`);
 }

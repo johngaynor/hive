@@ -8,7 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
 import { git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const FACTORY = path.join(import.meta.dirname, "../factories/default");
@@ -57,6 +57,31 @@ test("a link to an issue starts its card, and the issue is read only once", (t) 
   assert.equal(asked.length, 1, "it is read once");
   for (const arg of ["--hostname=github.com", "owner=acme", "repo=api", "number=12"]) assert.ok(asked[0]!.includes(arg), arg);
   assert.doesNotMatch(asked[0]!.join(" "), /comment/);
+});
+
+test("a card too big for one pull request is broken down without asking, and resuming makes what is missing", (t) => {
+  const link = (number: number) => `https://github.com/acme/api/issues/${number}`;
+  const made = (number: number, title: string) => JSON.stringify({ data: { createIssue: { issue: { id: `id-${number}`, number, title, url: link(number), state: "OPEN" } } } });
+  const [orders, csv] = [{ number: 12, title: "Export orders" }, { number: 13, title: "Download a CSV" }];
+  const gh = fakeGhIssues(t, [ghIssue(orders), ghIssue(orders), made(13, csv.title), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(14, "Keep the filters"), "{}"]);
+  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: "Keep the filters", text: "The ones on screen.", needs: [1] }];
+  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is too big.", slices })]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "12-export-orders");
+
+  const failed = hive(checkout, "run", FACTORY, link(12));
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /It is too big\./);
+  assert.match(failed.stderr, /couldn't make the sub-issue Keep the filters: No access\./);
+  assert.ok(failed.stderr.endsWith(`:\n  cd "${folder}"\n  node ${CLI} resume\n`), failed.stderr);
+
+  const { status, stdout, stderr } = hive(folder, "resume");
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.`), stdout);
+  assert.ok(stdout.endsWith(`\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), stdout);
+  assert.equal(existsSync(folder), false);
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.deepEqual([claude.calls().length, gh.calls().length], [1, 7], "no step runs again, and nothing is made twice");
 });
 
 /** Each row is a link that no card can be read from, and the reason given. */

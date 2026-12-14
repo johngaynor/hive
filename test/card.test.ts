@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { readCard } from "../src/card.ts";
+import { breakDown, readCard } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { cardName } from "../src/worktree.ts";
-import { fakeGhIssue, ghIssue, setEnv } from "./fake-claude.ts";
+import { fakeGhIssue, fakeGhIssues, ghIssue, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 const KEY = "lin_api_secret";
@@ -12,7 +12,7 @@ const GITHUB = "https://github.com/acme/api/issues/12";
 const LINEAR = "https://linear.app/acme/issue/LAB-123";
 
 /** An open issue that others name. */
-const OTHER = { identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
+const OTHER = { id: "id-999", identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
 
 /** What Linear says of the issue that LINEAR leads to. */
 const ISSUE = { ...linearIssue({ number: 123, title: "Export orders", text: "As a CSV." }), url: `${LINEAR}/export-orders` };
@@ -21,6 +21,8 @@ const ISSUE = { ...linearIssue({ number: 123, title: "Export orders", text: "As 
 function linearIssue({ number, title, text = "", closed = false, blockers = [], parent, subIssues = [] }: Told): object {
   const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
   return {
+    id: `id-${number}`,
+    team: { id: "home" },
     identifier: `LAB-${number}`,
     title,
     url: `https://linear.app/acme/issue/LAB-${number}`,
@@ -61,7 +63,8 @@ const LINKS: [what: string, link: string, issue: object, description: string][] 
 for (const [what, link, differs, description] of LINKS) {
   test(`a Linear link ${what} gives the issue's card`, async (t) => {
     const requests = fakeLinear(t, { data: { issue: { ...ISSUE, ...differs } } });
-    const card = await readCard(link);
+    const { card, issue } = await readCard(link);
+    assert.equal(issue, `${LINEAR}/export-orders`, "it can be broken down");
     assert.equal(card, `LAB-123 Export orders\n\nLink: ${LINEAR}/export-orders${description}`);
     assert.equal(cardName(card), "lab-123-export-orders");
 
@@ -79,7 +82,7 @@ test("typed text is the card as it is, even with a link in it", async (t) => {
   const gh = fakeGhIssue(t, "{}");
   const requests = fakeLinear(t, {}, 200, null);
   for (const text of ["  Add a --json flag\n", `Do what ${GITHUB} says`, `${LINEAR}\n\nOnly the first part.`]) {
-    assert.equal(await readCard(text), text);
+    assert.deepEqual(await readCard(text), { card: text });
   }
   assert.deepEqual([gh.calls(), requests], [[], []]);
 });
@@ -99,21 +102,22 @@ for (const [tracker, name, link, tell] of TRACKERS) {
 
   const refuses = async (t: TestContext, told: Told): Promise<string> => {
     tell(t, told);
-    const error = await readCard(link(told.number)).then(assert.fail, (error: unknown) => error);
+    const error = await readCard(link(told.number)).then(() => assert.fail("it was read"), (error: unknown) => error);
     assert.ok(error instanceof HiveError, String(error));
     return error.message;
   };
 
   test(`a ${tracker} issue that is part of another has both in its card, and is named after itself`, async (t) => {
     tell(t, { ...filters, parent: orders, blockers: [{ ...csv, closed: true }] });
-    const card = await readCard(link(12));
+    const { card, issue } = await readCard(link(12));
+    assert.equal(issue, undefined, "a part isn't broken down again");
     const own = `${name(12)} Keep the filters\n\nLink: ${link(12)}\n\nThe ones on screen.\n\n## The issue this card is a part of\n\n`;
     assert.ok(card.startsWith(`${own}This card is one part of ${name(10)} Export orders, ${link(10)}. Do only what the card asks.`), card);
     assert.ok(card.endsWith("\n\nManagers want a spreadsheet."), card);
     assert.equal(cardName(card), cardName(`${name(12)} Keep the filters`));
 
     tell(t, { ...filters, parent: { ...orders, text: "" } });
-    assert.match(await readCard(link(12)), /Export orders, [^]* The other parts are cards of their own\.$/);
+    assert.match((await readCard(link(12))).card, /Export orders, [^]* The other parts are cards of their own\.$/);
   });
 
   test(`a ${tracker} issue with sub-issues isn't a card, and hive says which of them can start`, async (t) => {
@@ -156,10 +160,92 @@ To start one that nothing blocks, give hive its link in place of this one.`,
   });
 }
 
+/** Each tracker, as hive breaks an issue of it down: how it is made to give each answer in turn, and what it was asked to make. */
+const MAKERS: [tracker: string, link: (number: number) => string, tell: (t: TestContext, answers: (Told | "blocked" | Error)[]) => () => object[]][] = [
+  [
+    "GitHub",
+    (number) => `https://github.com/acme/api/issues/${number}`,
+    (t, answers) => {
+      const made = ({ data }: { data: { repository: { issueOrPullRequest: object } } }) => ({ data: { createIssue: { issue: data.repository.issueOrPullRequest } } });
+      const gh = fakeGhIssues(
+        t,
+        answers.map((answer, i) => {
+          if (answer instanceof Error) return answer;
+          if (answer === "blocked") return JSON.stringify({ data: { addBlockedBy: { issue: { id: "id" } } } });
+          return i === 0 ? ghIssue(answer) : JSON.stringify(made(JSON.parse(ghIssue(answer))));
+        }),
+      );
+      const given = ({ args }: { args: string[] }) => args.filter((_, i) => args[i - 1] === "-f").map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]);
+      return () => gh.calls().slice(1).map((call) => Object.fromEntries(given(call).filter(([name]) => name !== "query")));
+    },
+  ],
+  [
+    "Linear",
+    (number) => `https://linear.app/acme/issue/LAB-${number}`,
+    (t, answers) => {
+      const requests = fakeLinear(t, {});
+      t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        const answer = answers[requests.push({ url, init }) - 1]!;
+        if (answer instanceof Error) return new Response(JSON.stringify({ errors: [{ message: `${answer.message} ${KEY}` }] }));
+        if (answer === "blocked") return new Response(JSON.stringify({ data: { issueRelationCreate: { success: true } } }));
+        const issue = linearIssue(answer);
+        return new Response(JSON.stringify({ data: requests.length === 1 ? { issue } : { issueCreate: { issue } } }));
+      });
+      return () => requests.slice(1).map(({ init }) => JSON.parse(init.body as string).variables);
+    },
+  ],
+];
+
+for (const [tracker, link, tell] of MAKERS) {
+  const orders: Told = { number: 10, title: "Export orders" };
+  const [csv, filters, dates]: [Told, Told, Told] = [{ number: 11, title: "Download a CSV" }, { number: 12, title: "Keep the filters" }, { number: 13, title: "Pick the dates" }];
+  const slices = [
+    { title: "Download a CSV", text: "A button.", needs: [] },
+    { title: "Keep the filters", text: "The ones on screen.", needs: [1] },
+    { title: "Pick the dates", text: "@home, from a calendar.", needs: [1, 2] },
+  ];
+  const make = (slice: number) => ({ home: "home", parent: "id-10", title: slices[slice]!.title, text: slices[slice]!.text });
+
+  test(`a ${tracker} issue is broken down into a sub-issue for each slice, blocked by those it needs`, async (t) => {
+    const asked = tell(t, [orders, csv, filters, "blocked", dates, "blocked", "blocked"]);
+    const { subIssues } = await breakDown(link(10), slices);
+    assert.deepEqual(subIssues.map(({ link, blockers }) => [link, blockers.map(({ link }) => link)]), [[link(11), []], [link(12), [link(11)]], [link(13), [link(11), link(12)]]]);
+    assert.deepEqual(asked(), [
+      make(0),
+      make(1),
+      { issue: "id-12", blocker: "id-11" },
+      make(2),
+      { issue: "id-13", blocker: "id-11" },
+      { issue: "id-13", blocker: "id-12" },
+    ]);
+  });
+
+  test(`when ${tracker} fails midway, hive says so, and the next time makes only what is missing`, async (t) => {
+    tell(t, [orders, csv, new Error("It is down.")]);
+    await assert.rejects(breakDown(link(10), slices), (error) => {
+      assert.ok(error instanceof HiveError, String(error));
+      assert.match(error.message, /couldn't make the sub-issue Keep the filters: It is down\./);
+      assert.ok(!error.message.includes(KEY), "the key is never shown");
+      return true;
+    });
+
+    const asked = tell(t, [{ ...orders, subIssues: [csv, filters] }, "blocked", dates, "blocked", "blocked"]);
+    assert.equal((await breakDown(link(10), slices)).subIssues.length, 3);
+    assert.deepEqual(asked(), [{ issue: "id-12", blocker: "id-11" }, make(2), { issue: "id-13", blocker: "id-11" }, { issue: "id-13", blocker: "id-12" }]);
+  });
+}
+
+test("an issue in a repo that isn't yours to change is never broken down", async (t) => {
+  fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }));
+  assert.equal((await readCard(GITHUB)).issue, GITHUB);
+  fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }).replace('"WRITE"', '"READ"'));
+  assert.equal((await readCard(GITHUB)).issue, undefined);
+});
+
 test("a Linear issue in the trash is no one's sub-issue or blocker", async (t) => {
   const trashed = { ...OTHER, trashed: true, inverseRelations: all([]) };
   fakeLinear(t, { data: { issue: { ...ISSUE, inverseRelations: all([{ type: "blocks", issue: trashed }]), children: all([trashed]) } } });
-  assert.match(await readCard(LINEAR), /^LAB-123 Export orders\n/);
+  assert.match((await readCard(LINEAR)).card, /^LAB-123 Export orders\n/);
 });
 
 const missing = { errors: [{ message: "Entity not found: Issue" }] };

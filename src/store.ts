@@ -13,6 +13,8 @@ export interface Run {
   factory: string;
   /** What the human wants done. */
   card: string;
+  /** The link to the issue it came from, when that can be broken down into sub-issues. */
+  issue?: string | undefined;
   /** The checkout it works in. */
   folder: string;
   /** When it began, in UTC. A run saved before hive kept this has none. */

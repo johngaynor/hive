@@ -1,5 +1,6 @@
-// Linear, read through its GraphQL API with a personal API key. The key is
-// taken from the environment for the one request, and no message ever holds it.
+// Linear, read and added to through its GraphQL API with a personal API key.
+// The key is taken from the environment for each request, and no message ever
+// holds it.
 
 import { HiveError } from "../error.ts";
 import type { Issue, IssueName, Tracker } from "./tracker.ts";
@@ -15,6 +16,7 @@ const QUERY = `query ($id: String!) {
   issue(id: $id) {
     ...name
     description
+    team { id }
     inverseRelations(first: 50, includeArchived: true) { ...blockers }
     parent { ...name description inverseRelations(first: 50, includeArchived: true) { ...blockers } }
     children(first: 50, includeArchived: true) {
@@ -23,12 +25,21 @@ const QUERY = `query ($id: String!) {
     }
   }
 }
-fragment name on Issue { identifier title url trashed state { type } }
+fragment name on Issue { id identifier title url trashed state { type } }
 fragment blockers on IssueRelationConnection { nodes { type issue { ...name } } pageInfo { hasNextPage } }`;
+const ADD = `mutation ($home: String!, $parent: String!, $title: String!, $text: String!) {
+  issueCreate(input: { teamId: $home, parentId: $parent, title: $title, description: $text }) { issue { id identifier title url trashed state { type } } }
+}`;
+/** A relation goes from the issue that blocks to the one it blocks. */
+const BLOCK = `mutation ($issue: String!, $blocker: String!) {
+  issueRelationCreate(input: { issueId: $blocker, relatedIssueId: $issue, type: blocks }) { success }
+}`;
 /** How long Linear gets to answer, in milliseconds. */
 const PATIENCE = 30_000;
 
 const NEW_KEY = `in Linear's settings, under Security & access, and put it in ${KEY}.`;
+const CAN_SEE = `Check the link, and that the account the key in ${KEY} belongs to can see the issue.`;
+const CAN_CHANGE = `Check that the key in ${KEY} may write, and that the account it belongs to can change the team's issues.`;
 
 export const linear: Tracker = {
   example: "https://linear.app/acme/issue/LAB-123/export-orders",
@@ -38,10 +49,18 @@ export const linear: Tracker = {
     if (hostname !== "linear.app" || workspace === undefined || id === undefined) return null;
     return readIssue(workspace, id);
   },
+  async addSubIssue({ id, home }, title, text) {
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the sub-issue ${title}`, CAN_CHANGE, ADD, { home, parent: id, title, text });
+    return nameOf(issueCreate.issue);
+  },
+  async block(issue, blocker) {
+    await ask(`mark ${issue.name} as blocked by ${blocker.name}`, CAN_CHANGE, BLOCK, { issue: issue.id, blocker: blocker.id });
+  },
 };
 
 /** The parts of an issue that are read. */
 interface Name {
+  id: string;
   identifier: string;
   title: string;
   url: string;
@@ -54,6 +73,7 @@ interface Blocked extends Name {
 }
 interface Whole extends Blocked {
   description: string | null;
+  team: { id: string };
   parent: (Blocked & { description: string | null }) | null;
   children: List<Blocked>;
 }
@@ -64,25 +84,12 @@ interface List<T> {
 
 /** The parts of Linear's answer that are read. Any of them can be missing. */
 interface Answer {
-  data?: { issue?: Whole | null } | null;
+  data?: object | null;
   errors?: { message?: string; extensions?: { code?: string } }[];
 }
 
 async function readIssue(workspace: string, id: string): Promise<Issue> {
-  const key = process.env[KEY]?.trim() ?? "";
-  if (key === "") throw new HiveError(`${KEY} isn't set, and hive reads Linear's issues with it. Create a key ${NEW_KEY}`);
-  if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`${KEY} doesn't hold a key: it has spaces or other characters that no key has. Create a new one ${NEW_KEY}`);
-
-  const { status, answer } = await ask(key, id);
-  const error = answer.errors?.[0];
-  if (status === 401 || error?.extensions?.code === "AUTHENTICATION_ERROR") {
-    throw new HiveError(`Linear refused the key in ${KEY}. Create a new one ${NEW_KEY}`);
-  }
-  const issue = answer.data?.issue;
-  if (!issue) {
-    const reason = (error?.message ?? (status === 200 ? "it gave no issue" : `HTTP ${status}`)).replaceAll(key, "<the key>");
-    throw new HiveError(`Linear couldn't give ${id}: ${reason}\nCheck the link, and that the account the key in ${KEY} belongs to can see the issue.`);
-  }
+  const { issue } = await ask<{ issue: Whole }>(`give ${id}`, CAN_SEE, QUERY, { id });
   // Another workspace can have an issue of the same name, and a key reads only its own workspace.
   const found = new URL(issue.url).pathname.split("/")[1]!;
   if (found.toLowerCase() !== workspace.toLowerCase()) {
@@ -91,6 +98,8 @@ async function readIssue(workspace: string, id: string): Promise<Issue> {
   const { parent } = issue;
   return {
     ...nameOf(issue),
+    home: issue.team.id,
+    canAdd: true, // A key reads only its own workspace, and Linear says whether it may write when it is asked to.
     description: issue.description ?? "",
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },
@@ -100,8 +109,8 @@ async function readIssue(workspace: string, id: string): Promise<Issue> {
   };
 }
 
-function nameOf({ identifier, title, url }: Name): IssueName {
-  return { name: identifier, title, link: url };
+function nameOf({ id, identifier, title, url }: Name): IssueName {
+  return { id, name: identifier, title, link: url };
 }
 
 function isClosed({ state }: Name): boolean {
@@ -119,14 +128,32 @@ function allOf<T>({ nodes, pageInfo }: List<T>, { identifier }: Name, what: stri
   return nodes;
 }
 
-async function ask(key: string, id: string): Promise<{ status: number; answer: Answer }> {
+/** Has Linear do what `what` says, and gives back its answer. When it can't, the error says so, and ends with `hint`. */
+async function ask<T extends object>(what: string, hint: string, query: string, variables: Record<string, string>): Promise<T> {
+  const key = process.env[KEY]?.trim() ?? "";
+  if (key === "") throw new HiveError(`${KEY} isn't set, and hive goes to Linear with it. Create a key ${NEW_KEY}`);
+  if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`${KEY} doesn't hold a key: it has spaces or other characters that no key has. Create a new one ${NEW_KEY}`);
+
+  const { status, answer } = await send(key, JSON.stringify({ query, variables }));
+  const error = answer.errors?.[0];
+  if (status === 401 || error?.extensions?.code === "AUTHENTICATION_ERROR") {
+    throw new HiveError(`Linear refused the key in ${KEY}. Create a new one ${NEW_KEY}`);
+  }
+  if (error !== undefined || !answer.data) {
+    const reason = (error?.message ?? (status === 200 ? "it gave no answer" : `HTTP ${status}`)).replaceAll(key, "<the key>");
+    throw new HiveError(`Linear couldn't ${what}: ${reason}\n${hint}`);
+  }
+  return answer.data as T;
+}
+
+async function send(key: string, body: string): Promise<{ status: number; answer: Answer }> {
   let status: number;
   let text: string;
   try {
     const response = await fetch(API, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: key },
-      body: JSON.stringify({ query: QUERY, variables: { id } }),
+      body,
       signal: AbortSignal.timeout(PATIENCE),
     });
     status = response.status;

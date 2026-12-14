@@ -8,6 +8,8 @@ Plan only reads. It writes no code.
 
 If the human has answered a question, take the answer into the Plan. Don't write a second one.
 
+A card that was cut from a larger one comes with its own Done when list, which comes from what the human asked for. Keep to it. Ask them before you drop an item or change what one asks for.
+
 Work in two parts, in order. Write what is wanted before you work out how, because doing it the other way round tends to leak files and design into what was asked for.
 
 # Part 1: What is wanted
@@ -112,18 +114,67 @@ What the card asks for doesn't change to suit the code. It is what the human ask
 
 Look at the Plan's Changes. If the whole card is one agent, one sitting and one quick pull request, it stands as one piece, even if you could cut it further. Every slice costs the human a pull request to read and merge, so don't slice for its own sake.
 
-If it is too big, ask the human, as section 9 says, with the slices you would cut it into, so that they can make a card of each. Cut along behaviour, using Done when as the map. A piece is a slice only if it passes all four checks:
+A card that is itself one part of a larger one isn't cut again, since slices go one level deep. If it looks too big, ask the human before it is built, and say so.
+
+### If it is too big, try to cut it
+
+Cut along behaviour, using Done when as the map. Use Changes only to judge size and order. A piece is a slice only if it passes all four checks:
 
 1. **Vertical.** It carries one narrow piece of behaviour through every layer it needs. "The database part" and "the API part" are layers, not slices.
 2. **Testable end to end.** Once it merges, there is something to click, read or call, and its own Done when can be checked without the later slices.
-3. **Mergeable alone.** It is safe on main if nothing after it ever ships.
+3. **Mergeable alone.** It is safe on main if nothing after it ever ships, and acceptable for users to see as it is.
 4. **Small.** One agent, one sitting, one quick pull request.
 
-Some work has no cut that passes the checks. Then the card stands as one piece, however large it is. When it is large, ask the human before it is built, saying in one line why it can't be cut.
+Ways to make a slice thinner while keeping it end to end:
+
+- One case before many.
+- A fixed choice before a configurable one.
+- Reading before writing.
+- The main path before the rare ones.
+- One kind of user before the others.
+
+Permission and safety checks are not something to thin out. They go in the first slice that exposes the thing they protect, because a slice that ships an unprotected endpoint isn't mergeable alone.
+
+Then check the set:
+
+- **The first slice is the thinnest path that works.** Each later slice extends a slice it needs, or is independent.
+- **Nothing is lost.** Every Done when item is covered by a slice, whole or narrowed across more than one.
+- **Nothing is added.** Slices divide the card. They don't grow it.
+- **Each slice has its own Done when**, one to four items written by the rules in section 3.
+- **Each slice needs only what it builds on.** It needs each slice before it whose work it can't be built or merged without, and no other. A slice that only changes the same files as another, with none of its work to build on, doesn't need it.
+
+Two to five slices is usual. If you need more than six, the card is probably several cards. That is a doubt to raise with the human.
+
+### Hand off the slices
+
+The human doesn't approve the slices, so don't ask them only because a card is too big. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off why the card is too big for one pull request, then its type, its Done when list and the approach in a sentence or two.
+
+With a doubt, ask first, as section 9 says, and name the slices you would make in a line each. Hand them off once the human has answered.
+
+Where the end of this step has no place for slices, ask the human too, with the slices in full in your question, so that they can make a card of each.
+
+Each slice is planned and built by a session that sees the slice's text and the card's, and none of what you found. So whatever it needs from your Plan goes into its text, in this form. Leave out a part that has nothing in it.
+
+```
+<One or two sentences on what this slice delivers, and who for.>
+
+**Done when:**
+- [ ] …
+
+**Out of scope:** <what a reader would expect here that another slice does>
+
+**Approach:** <a sentence or two: the pattern it follows and where that lives>
+```
+
+Make no issue or card yourself. If the human wants the card in one piece, plan it as one.
+
+### If it can't be cut
+
+Some work has no cut that passes the checks. A refactor may have nothing to click halfway through. A migration may have to land together. Then the card stands as one piece, however large it is. Don't force a cut that fails a check: a horizontal slice is worse than a large card, because it merges something nobody can test. When the card is large, ask the human before it is built, saying in one line why it can't be cut.
 
 ## 9. When to ask the human
 
-With no doubt to raise, don't ask: the card goes straight on to the build step. With one, hand off as needs-human, with your best guess first, so they can answer with a yes. Ask all you need to at once, since the card waits for each answer. Ask when:
+With no doubt to raise, don't ask: the card goes straight on to the build step, or is broken down as section 8 says. With one, hand off as needs-human, with your best guess first, so they can answer with a yes. Ask all you need to at once, since the card waits for each answer. Ask when:
 
 - The title and description aren't enough to say who this is for or what done looks like.
 - An item depends on a product decision or a fact only they have, such as a limit, a wording, or which users.
@@ -134,7 +185,7 @@ Never fill a gap with a guess you didn't ask about. A made-up criterion reads ex
 
 ## 10. Hand off
 
-Hand off the Plan in full, in this form. Leave out a part that has nothing in it.
+Unless section 8 broke the card down, hand off the Plan in full, in this form. Leave out a part that has nothing in it.
 
 ```
 **Type:** <feat, fix or chore>

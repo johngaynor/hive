@@ -9,8 +9,8 @@ import type { Handoff } from "./step.ts";
 import { saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 
-/** Why a run stopped: it reached the end, a step failed, a human is asked, or it keeps going round. */
-export type Stop = "end" | "failed" | "gate" | "looping";
+/** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, or it keeps going round. */
+export type Stop = "end" | "sliced" | "failed" | "gate" | "looping";
 
 /** How often one step may run, or the watch may send a card back, without getting anywhere, so that a card that keeps going round stops by itself. */
 export const MOST_TIMES = 5;
@@ -59,7 +59,7 @@ export async function runCard(
   for (;;) {
     const { next, gate } = position(factory, run);
     if (gate !== undefined) return "gate";
-    if (next === END) return "end";
+    if (next === END) return run.handoffs.at(-1)!.slices === undefined ? "end" : "sliced";
     if (ranTooOften(run, next)) return "looping";
 
     const step = factory.steps[next]!;

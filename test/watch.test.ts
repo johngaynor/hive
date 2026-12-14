@@ -52,6 +52,7 @@ const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: bool
   [[handoff("build", "review")], null, true, /^stopped before review was done$/],
   [[handoff("build", null)], null, true, /^build failed: What build said\.$/],
   [[handoff("review", END)], null, true, /^ended after review, with no pull request$/],
+  [[handoff("plan", END, { slices: [] })], null, true, /^its breakdown into sub-issues isn't finished$/],
   [[opened], ghPull(), true, /^ready to merge, https:\/\/gh\.test\/1$/],
   [[handoff("pr", null)], ghPull(), true, /^ready to merge, .*, but pr failed: What pr said\.$/],
   [[opened], ghPull({ state: "CLOSED" }), true, /closed without merging/],

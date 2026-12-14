@@ -103,6 +103,7 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     const { next, gate } = position(readFactory(run.factory), run);
     const last = run.handoffs.at(-1);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
+    if (last?.slices !== undefined) return needsResume("its breakdown into sub-issues isn't finished");
     if (ranTooOften(run, next)) return needsYou(`stopped, since ${next} has run ${MOST_TIMES} times with no answer from you in between`);
     const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
     if (last === undefined || (failed === null && next !== END)) {

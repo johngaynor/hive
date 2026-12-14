@@ -34,12 +34,12 @@ hive run <hive>/factories/default https://github.com/acme/api/issues/12
 hive run <hive>/factories/default https://linear.app/acme/issue/LAB-123/export-orders
 ```
 
-The card is then the issue's title, link and description, without its comments. hive reads it once, when the run starts, and writes nothing back.
+The card is then the issue's title, link and description, without its comments. hive reads it once, when the run starts, and writes back only when it breaks the card down, as below.
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in.
-- **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. Set it only in the terminal you start cards from to avoid that.
+- **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`, one that may write if cards are to be broken down. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. Set it only in the terminal you start cards from to avoid that.
 
 An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both.
 
@@ -67,6 +67,17 @@ A run also stops when a step fails, or when one step has run five times with no 
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card.
+
+### Breaking a card down
+
+When a card is too big for one pull request, its first step can break it down.
+hive then makes each part a sub-issue of the card's issue, blocked by the parts it needs, without asking you first. A step still asks when it has a doubt.
+
+The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
+
+- **If making them fails partway,** `hive resume` in the card's worktree makes only those that are missing.
+- **It goes one level deep.** A sub-issue isn't broken down again.
+- **A card that is only text** has no issue to break down, so the step asks you instead, with the parts for you to make cards of. It does the same for an issue in a GitHub repo where you can't manage issues.
 
 ### Watching the cards
 
@@ -132,7 +143,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 
 [`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in four steps:
 
-1. **plan** says what is wanted and how it will be built.
+1. **plan** says what is wanted and how it will be built, or breaks down a card that is too big for one pull request.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
