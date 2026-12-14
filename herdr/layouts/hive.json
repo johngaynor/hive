@@ -120,6 +120,19 @@
           }
         },
         {
+          "id": "hive-limits",
+          "type": "block",
+          "size": {
+            "px": 64
+          },
+          "content": {
+            "mod": "hive",
+            "props": {
+              "part": "limits"
+            }
+          }
+        },
+        {
           "id": "hive-load",
           "type": "block",
           "size": {

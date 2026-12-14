@@ -9,12 +9,13 @@
 // can't be reached is dark, with a red light. Point at one for its name.
 //
 // cards.ts and macs.ts work out how each card and machine stands, with hive's
-// own code. This only draws what they print. The layout has it three times:
-// the cards, the Watch section, which watch.js draws, and the Memory and CPU
-// sections, which load.js draws.
+// own code. This only draws what they print. The layout has it four times:
+// the cards, the Watch section, which watch.js draws, the Usage section, which
+// limits.js draws, and the Memory and CPU sections, which load.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, run, spaces, theme, window } from "herdr";
+import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { LoadSection, samples as loadSamples } from "./load.js";
 import { WatchSection, samples as watchSamples, tellWatch } from "./watch.js";
 
@@ -83,7 +84,7 @@ export default class HiveCards extends View {
   init(_props, cx) {
     this.width = Infinity;
     const part = props()?.part;
-    this.section = part === "watch" ? new WatchSection() : part === "load" ? new LoadSection(cx) : null;
+    this.section = part === "watch" ? new WatchSection() : part === "limits" ? new LimitsSection(cx) : part === "load" ? new LoadSection(cx) : null;
     if (this.section !== null) return;
     this.repo = null;
     this.cards = [];
@@ -159,7 +160,7 @@ export default class HiveCards extends View {
     const t = theme();
     const narrow = this.width < NARROW;
     const part = this.section === null ? this.list(t, narrow) : this.section.draw(t, narrow);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...watchSamples(t), ...loadSamples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...watchSamples(t), ...limitsSamples(t), ...loadSamples(t)] : [])
       .on_size_change(({ width }, cx) => {
         this.width = width;
         cx.notify();
