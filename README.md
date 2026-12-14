@@ -164,25 +164,27 @@ You can run it yourself, from any checkout with a `just test`. Such a run isn't 
 
 ### Running the tests on other machines
 
-Set `HIVE_TESTS_ON` to the machines that can run tests, with a space between them, and every `hive test` sends its run to one of them, whether an agent or you started it:
+Your own machine runs the tests. Set `HIVE_TESTS_ON` to other machines that can, with a space between them, and they take the runs that yours has no room for, whether an agent or you started them:
 
 ```sh
-export HIVE_TESTS_ON="mini studio"
+export HIVE_TESTS_ON="mini-1 mini-2"
 ```
 
 Each is whatever you give `ssh`, such as a name from `~/.ssh/config` or `you@mini.local`. One is enough. Set it in the terminal that `hive run` or `hive watch` runs in.
 
 hive sends the checkout as it stands, with what isn't committed and without what git ignores. The output comes back as it is printed, and `hive test` ends as the tests did.
 
-- **The least busy one that is free gets the run,** by its load for each processor it has.
-- **Each runs one at a time.** When all are busy, the run waits in the queue of each, and goes to the one where its turn comes first. There is no time limit on a run or on its wait.
-- **When one can't run them, another does,** such as when it is off or the connection is lost partway, which starts the tests from the beginning. When none can, they run here. hive says so each time.
-- **Stopping `hive test` stops them there too.**
-- **The watch and the Herdr panel say where they run,** such as `build is running the tests on mini`, or `build is waiting to run the tests on mini or studio`.
-- **The watch tells you when a machine can't run them,** and why, under what needs you, such as `mini: can't run the tests: ssh: connect to host mini port 22: Operation timed out`. It asks each one once a minute, so it also sees one that comes back. A Mac that restarted, such as for an update, may wait for someone to log in before it can be reached.
+- **Each machine runs one at a time, and yours goes first.** While yours has a run, the next one goes to the least busy of the others that are free, by its load for each processor it has.
+- **When all are busy, runs wait in one line,** in the order they were started, whichever repo they are of. The first in line takes the first machine to be free, and yours if several are. There is no time limit on a run or on its wait.
+- **When one of the others can't run them,** such as when it is off or the connection is lost partway, the run goes back to the front of the line, and starts from the beginning on the next machine to be free. hive says so each time.
+- **Stopping `hive test` stops them there too,** or takes them out of the line.
+- **The watch and the Herdr panel say where they run,** such as `build is running the tests on mini-1`, or their place in line, such as `build is waiting to run the tests, 2nd in line`.
+- **The watch tells you when a machine can't run them,** and why, under what needs you, such as `mini-1: can't run the tests: ssh: connect to host mini-1 port 22: Operation timed out`. It asks each one once a minute, so it also sees one that comes back. A Mac that restarted, such as for an update, may wait for someone to log in before it can be reached.
 - **The log says where they ran,** with `on` in the line for how they ended. A line without it is for tests that ran here.
 
-Each machine needs:
+The line is kept in `~/.hive/tests`, so it knows only of the runs started on your machine with `HIVE_TESTS_ON` set. A run that another computer sent makes its machine busy too, but tests you start without `hive test` don't count.
+
+Each of the others needs:
 
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. Nothing of hive goes on it. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **`ssh` to get in without asking for anything,** so use a key, and connect once by hand first so that it knows the machine.

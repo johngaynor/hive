@@ -117,7 +117,8 @@ const AGENT_LOCK = "hive-agent.lock";
 const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
 
-function lock(file: string): (() => void) | null {
+/** Makes `file` name this process, until the function it gives back is called. Gives null when it names another that is still going. */
+export function lock(file: string): (() => void) | null {
   const left = read(file);
   if (isHeld(file)) return null;
   const free = () => rmSync(file, { force: true });
@@ -136,13 +137,19 @@ function lock(file: string): (() => void) | null {
 }
 
 /** Whether the process that the lock names is still going. */
-function isHeld(file: string): boolean {
+export function isHeld(file: string): boolean {
   const by = read(file);
   return !!by && by === holder(parseInt(by));
 }
 
+/** Gives null when there is no such file, as when another hive has just removed it. */
 function read(file: string): string | null {
-  return existsSync(file) ? readFileSync(file, "utf8") : null;
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return null;
+  }
 }
 
 /** A process, by its id and when it started, since ids are used again. */
