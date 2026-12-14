@@ -6,8 +6,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run } from "herdr";
-import { closePixel } from "./pixel.js";
 import { seen, tabOf } from "./seen.js";
+import { show } from "./views.js";
 
 /** How long Start reads Starting… at most. The panel sees a new watch within five seconds. */
 const STARTS_MS = 10_000;
@@ -57,7 +57,7 @@ function look(t, at, start) {
     const since = `${name}, since ${new Date(at.running.since).toTimeString().slice(0, 5)}`;
     if (at.tab === null) return { color: t.ansi2, word: "Running", line: `${since}, outside Herdr` };
     return { color: t.ansi2, word: "Running", line: since, button: ["Show", "Show the tab it runs in. Ctrl-C there stops it.", () => {
-      closePixel();
+      show("work");
       run("tab.select", { id: at.tab });
     }] };
   }

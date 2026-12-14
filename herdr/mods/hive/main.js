@@ -6,17 +6,19 @@
 //
 // This also reads that repo's cards and its watch, for the other sections.
 // cards.ts works out how each card stands, with hive's own code. The layout has
-// this mod ten times: for the word, the Agents section, which agents.js draws,
+// this mod eleven times: for the word, the Agents section, which agents.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Usage
 // section, which limits.js draws, the Memory and CPU sections, which load.js
-// draws, the pixel hive, which pixel.js draws, and the tabs that switch between
-// that and your terminals, which views.js draws.
+// draws, the Dashboard, which dashboard.js draws, the pixel hive, which pixel.js
+// draws, and the tabs that switch between those two and your terminals, which
+// views.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
 import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
+import { Dashboard, samples as dashboardSamples } from "./dashboard.js";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { LoadSection, samples as loadSamples } from "./load.js";
 import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
@@ -38,6 +40,7 @@ const SECTIONS = {
   load: (cx) => new LoadSection(cx),
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
+  dashboard: (cx) => new Dashboard(cx),
   pixel: () => new PixelHive(),
   views: () => new ViewsHead(),
 };
@@ -119,7 +122,7 @@ export default class Hive extends View {
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
     const part = this.section === null ? this.top(t, narrow) : this.section.draw(t, narrow, this.width, this.height);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t), ...pixelSamples(), ...viewsSamples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...viewsSamples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

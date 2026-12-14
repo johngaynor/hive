@@ -140,13 +140,14 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
 
-Click a card that waits for you to see all of what it asks, and answer it there:
+Click a card that waits for you to go to it in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
 
 - **Yes** takes what the step recommends, and **Approve** has the card go on.
 - **Send** answers with what you typed, such as what to change.
 - **Open a terminal** goes to a tab in its folder, where `hive answer` works too.
 
-An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the list says why, and keeps what you typed.
+An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the Dashboard says why, and keeps what you typed.
+The Dashboard's tab says how many cards wait for an answer. Another space shows the questions of its own repo there, and going to another tab of the same space shows your terminals again.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive resume` works.
 
@@ -173,7 +174,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals** and **Hive**, switch between the two. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard** and **Hive**, switch between the three. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
