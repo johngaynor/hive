@@ -1,11 +1,10 @@
 # Takes a run of the tests that hive sends to this machine, which hive calls $1.
-# hive gives ssh the whole of this script as its command (see ask in tests.ts),
+# hive gives ssh the whole of this script as its command (see takeTests in tests.ts),
 # so nothing of hive is installed here. It needs bash, git, tar and just.
 #
-# hive may ask several machines at once. Each one queues the run, and says on
-# stdout when its turn has come, with how busy it is. hive then sends one of
-# them the checkout on stdin, as a line with the size of the archive and then
-# the archive, and the tests run there. It leaves the others.
+# hive sends the checkout on stdin, as a line with the size of the archive and
+# then the archive. It sends one run at a time, but other computers may send
+# theirs too, so each run waits for those that came before it.
 #
 # While they run, it puts in their output how many have passed and failed, for
 # hive to take out, when they report it in the file that HIVE_TESTS_REPORT names.
@@ -15,8 +14,8 @@
 #
 # It exits as the tests did. 255 says they didn't run, as it does from ssh.
 #
-# With check as $2, it only says whether this machine can take a run, and how
-# many it has already.
+# With check as $2, it only says whether this machine can take a run, how many
+# it has already, and how busy it is.
 
 set -u
 exec 3<&0 < /dev/null
@@ -125,7 +124,7 @@ just_test() {
 "${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
 if [ "${2-}" = check ]; then
-  echo "hive has $(ahead) runs"
+  echo "hive has $(ahead) runs, with a load of $(busy)"
   exit 0
 fi
 
@@ -152,7 +151,6 @@ while count=$(ahead) && [ "$count" != 0 ]; do
   run sleep 1
 done
 
-echo "hive ready $(busy)"
 run unpack > "$own/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$own/said")"
 report=$own/report
 : > "$report"
