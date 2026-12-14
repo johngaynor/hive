@@ -12,7 +12,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
-import { ENDED, LABEL, besideOf, chatsOf, nameOf } from "./chats.js";
+import { CLAUDE, LABEL, besideOf, chatsOf, nameOf } from "./chats.js";
 
 const PICKED = "hive-chats"; // The address of the chat that each folder shows.
 const LOOK_MS = 1000;
@@ -22,21 +22,6 @@ const ASK_MS = 200;
 const AWAY_MS = 150;
 /** How long Herdr has to end a chat that you closed, before it is in the row again. */
 const CLOSE_MS = 3000;
-/**
- * By way of your shell, since an app opened from the Dock has none of what the
- * shell's own files set.
- *
- * There is no shell to type `fg` in after a Ctrl-Z, so the loop brings Claude
- * straight back. Only an interactive sh, hence -i, sees that it stopped.
- *
- * The terminal outlives Claude for a second, so that the block is off it before
- * it ends: Herdr would have the block show some other agent, and as you were
- * typing there, take you to that agent's space.
- */
-const CLAUDE = ["/bin/sh", "-ic", `"\${SHELL:-/bin/zsh}" -lic "exec claude --permission-mode=auto"
-while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
-printf '\\033]0;%s\\007' '${ENDED}'
-sleep 1`];
 const ELSEWHERE = "Chats run only on this computer, and this space is on another one.";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
