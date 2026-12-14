@@ -122,13 +122,14 @@ function nameOf({ id, identifier, title, url }: Name): IssueName {
   return { id, name: identifier, title, link: url };
 }
 
-function isClosed({ state }: Name): boolean {
-  return ["completed", "canceled", "duplicate"].includes(state.type);
+/** Whether there is nothing left to do on an issue, as there isn't on one in the trash, whatever its state. */
+function isClosed({ state, trashed }: Name): boolean {
+  return trashed === true || ["completed", "canceled", "duplicate"].includes(state.type);
 }
 
 function blockersOf(issue: Blocked): IssueName[] {
   const blockers = allOf(issue.inverseRelations, issue, "relations").filter(({ type }) => type === "blocks");
-  return blockers.map(({ issue }) => issue).filter((blocker) => !blocker.trashed && !isClosed(blocker)).map(nameOf);
+  return blockers.map(({ issue }) => issue).filter((blocker) => !isClosed(blocker)).map(nameOf);
 }
 
 /** A list in full. One that goes on past what was read is refused, since an open blocker may be in the rest. */

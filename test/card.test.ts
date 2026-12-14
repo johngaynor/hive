@@ -78,6 +78,7 @@ for (const [what, given, differs, description] of LINKS) {
     const { query, variables } = JSON.parse(init.body as string);
     assert.deepEqual(variables, { id: "LAB-123" });
     assert.doesNotMatch(query, /comment/);
+    assert.match(query, /fragment name on Issue \{[^}]* trashed state \{ type \}/, "hive can tell which issues are closed");
   });
 }
 
@@ -89,7 +90,7 @@ test("a GitHub issue's number gives the card of that issue in the repo hive is r
   const given = gh.calls().map(({ args }) => args.filter((arg) => /^(owner|repo|number)=/.test(arg)));
   assert.deepEqual(given, [["owner=acme", "repo=api", "number=12"], ["owner={owner}", "repo={repo}", "number=12"]]);
   const { args } = gh.calls()[1]!;
-  assert.match(args.find((arg) => arg.startsWith("query="))!, /nameWithOwner/, "hive can say which repo that was");
+  assert.match(args.find((arg) => arg.startsWith("query="))!, /nameWithOwner[^]*fragment name on Issue \{[^}]* state \}/, "hive can say which repo that was, and which issues are closed");
   assert.deepEqual(["owner={owner}", "repo={repo}"].map((arg) => args[args.indexOf(arg) - 1]), ["-F", "-F"], "gh fills them in only after -F");
 });
 
@@ -332,6 +333,20 @@ test("an issue in a repo that isn't yours to change is never broken down", async
   fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }).replace('"WRITE"', '"READ"'));
   assert.equal((await readCard(GITHUB)).issue, undefined);
 });
+
+/** Each row is what else in Linear counts as closed, beside an issue that is completed. */
+const CLOSED: [what: string, issue: object][] = [
+  ["canceled", { state: { type: "canceled" } }],
+  ["a duplicate", { state: { type: "duplicate" } }],
+  ["in the trash", { trashed: true }],
+];
+
+for (const [what, differs] of CLOSED) {
+  test(`a Linear issue that is ${what} doesn't start`, async (t) => {
+    fakeLinear(t, { data: { issue: { ...ISSUE, ...differs } } });
+    await assert.rejects(readCard(LINEAR), { message: /^LAB-123 Export orders is closed, so hive doesn't start it/ });
+  });
+}
 
 test("a Linear issue in the trash is no one's sub-issue or blocker", async (t) => {
   const trashed = { ...OTHER, trashed: true, inverseRelations: all([]) };
