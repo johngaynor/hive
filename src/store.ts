@@ -82,8 +82,9 @@ export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK));
 }
 
-/** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`. */
+/** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`. None have ended yet. */
 export function noteTests(checkout: string, doing: string): void {
+  reportTests(checkout, { passed: 0, failed: 0 });
   save(fileOf(checkout, TESTS_NOTE), doing);
 }
 
@@ -93,6 +94,26 @@ export function readTests(checkout: string): { doing: string; since: Date } | nu
   const file = fileOf(checkout, TESTS_NOTE);
   const since = statSync(file, { throwIfNoEntry: false })?.mtime;
   return since === undefined ? null : { doing: readFileSync(file, "utf8"), since };
+}
+
+/** The file where the tests that run in `checkout` can add a line as each one ends, which starts with `passed` or `failed`. */
+export function testsReport(checkout: string): string {
+  return fileOf(checkout, TESTS_REPORT);
+}
+
+/** Has the report say how many tests have ended, when they can't add to it themselves. */
+export function reportTests(checkout: string, { passed, failed }: { passed: number; failed: number }): void {
+  save(testsReport(checkout), "passed\n".repeat(passed) + "failed\n".repeat(failed));
+}
+
+/** How many tests have ended in `checkout` by their report, how many of those failed, and when the last one ended. */
+export function countTests(checkout: string): { ended: number; failed: number; last: Date } {
+  const file = testsReport(checkout);
+  const report = read(file);
+  if (report === null) return { ended: 0, failed: 0, last: new Date() };
+  const lines = report.split("\n");
+  const failed = lines.filter((line) => line.startsWith("failed")).length;
+  return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime };
 }
 
 /** Keeps the watch over the repo that `checkout` is of to this process, as lockRun does a run. */
@@ -116,6 +137,7 @@ const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
 const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
+const TESTS_REPORT = "hive-tests-report.txt";
 
 function lock(file: string): (() => void) | null {
   const left = read(file);
