@@ -15,7 +15,7 @@ const factory = readFactory(path.join(import.meta.dirname, "../factories/default
 test("every step is logged as it starts and as it ends, with its own cost, and the log outlives the worktree", async (t) => {
   fakeClaude(t, [
     answered("main", { status: "done", handoff: "The plan." }, 0.5),
-    JSON.stringify({ session_id: "main", total_cost_usd: 0.75, result: "Out of usage" }),
+    JSON.stringify({ type: "result", session_id: "main", total_cost_usd: 0.75, result: "Out of usage" }),
     "", // It ends before it says anything.
     answered("main", { status: "done", handoff: "Built." }, 2),
     answered("review", { status: "done", handoff: "No test.", next: "build" }, 0.3),

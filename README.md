@@ -51,6 +51,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 hive doesn't close an issue when its card merges. Unless your tracker does, close it yourself, or whatever it blocks stays blocked.
 
 The run goes from step to step as the spec says, and prints what each one hands off.
+While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
 It stops for you only when a step needs you, with a question and the answer it recommends.
 Answer from the card's worktree, and the step runs again with what you wrote:
 

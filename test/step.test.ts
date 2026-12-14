@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { SessionError } from "../src/claude.ts";
 import { readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
-import { answered, fakeClaude, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, event, fakeClaude, newRun, setEnv } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -45,6 +45,31 @@ test("a step with one way on takes it without asking, and a step that isn't done
   }
 });
 
+test("what the agent says and does is told as it goes, a short line at a time", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const use = (name: string, input: object) => event("assistant", { type: "tool_use", name, input });
+  const output = [
+    event("assistant", { type: "thinking", thinking: "" }, { type: "text", text: "I'll read the code.\n\nThen I'll change it." }),
+    use("Read", { file_path: `${checkout}/src/cli.ts` }),
+    event("user", { type: "tool_result", content: "The file" }),
+    use("Grep", { pattern: "json", path: "src" }),
+    use("Bash", { command: `git add ${checkout}/src\ngit commit`, description: "Commit" }),
+    event("user", { type: "tool_result", is_error: true, content: "Exit code 1\nNothing to commit" }),
+    event("user", { type: "tool_result", is_error: true, content: [{ type: "text", text: "No such file" }] }),
+    use("TodoWrite", { todos: [] }),
+    use("Bash", { command: "a".repeat(200) }),
+    event("user", { type: "text", text: "Give your answer now." }),
+    use("StructuredOutput", { status: "done" }),
+    `${answered("s1", { status: "done", handoff: "Built." })}\n`,
+    `${JSON.stringify({ type: "system", subtype: "task_summary" })}\n`, // The result isn't always the last event.
+  ];
+  fakeClaude(t, [output.join("")]);
+  const seen: string[] = [];
+  const { text } = await runStep(factory, factory.steps.build!, newRun("A card", checkout), (line) => seen.push(line));
+  assert.equal(text, "Built.");
+  assert.deepEqual(seen, ["I'll read the code.", "Read src/cli.ts", "Grep json", "Bash git add src", "failed: Exit code 1", "failed: No such file", "TodoWrite", `Bash ${"a".repeat(94)}…`]);
+});
+
 test("a session isn't given the key that hive reads cards with", async (t) => {
   setEnv(t, "LINEAR_API_KEY", "lin_api_secret");
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
@@ -54,9 +79,10 @@ test("a session isn't given the key that hive reads cards with", async (t) => {
 
 /** Each row is a session that gives no answer: what it prints, how it exits, and the reason given. */
 const NO_ANSWER: [what: string, output: string, code: number, reason: RegExp][] = [
-  ["fails with a reason", JSON.stringify({ session_id: "s1", is_error: true, result: "Not logged in" }), 1, /no answer: Not logged in$/],
-  ["ends without the answer it was asked for", JSON.stringify({ session_id: "s1", result: "Hello" }), 0, /no answer: Hello$/],
+  ["fails with a reason", JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" }), 1, /no answer: Not logged in$/],
+  ["ends without the answer it was asked for", JSON.stringify({ type: "result", session_id: "s1", result: "Hello" }), 0, /no answer: Hello$/],
   ["prints nothing", "", 3, /no answer: claude exited with 3$/],
+  ["is cut off", `${event("assistant", { type: "text", text: "I'll start." })}{"type":"resu`, 1, /no answer: claude exited with 1$/],
 ];
 
 for (const [what, output, code, reason] of NO_ANSWER) {
