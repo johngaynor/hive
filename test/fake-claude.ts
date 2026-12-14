@@ -1,8 +1,9 @@
-// Stand-ins for claude and gh, so that the tests start no real session, and ask GitHub and other machines nothing.
+// Stand-ins for claude, gh, Linear and the keychain, so that the tests start no
+// real session, read no real key, and ask GitHub, Linear and other machines nothing.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -16,6 +17,12 @@ delete process.env.HIVE_TESTS_ON; // Whoever runs the tests may have it set, and
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
 process.env.HOME = home;
 process.on("exit", () => rmSync(home, { recursive: true }));
+
+// Whoever runs the tests may have a key in the keychain. This one holds none, unless a test puts fakeKeychain before it.
+const bin = path.join(home, "bin");
+mkdirSync(bin);
+writeFileSync(path.join(bin, "security"), "#!/bin/sh\necho 'security: The specified item could not be found in the keychain.' >&2\nexit 44\n", { mode: 0o755 });
+process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
 /** What one call to a stand-in was given. */
 interface Call {
@@ -76,7 +83,72 @@ export function ghIssue(told: Told): string {
   return JSON.stringify({ data: { repository: { issueOrPullRequest: issue(told) } } });
 }
 
-function fakeCommand(t: TestContext, name: string, outputs: (string | Error)[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
+/** A key for Linear, as the tests have it in the environment. */
+export const KEY = "lin_api_secret";
+
+/** An open issue that others name. */
+export const OTHER = { id: "id-999", identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
+
+/** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. */
+export function linearIssue({ number, title, text = "", closed = false, blockers = [], parent, subIssues = [] }: Told): object {
+  const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
+  return {
+    id: `id-${number}`,
+    team: { id: "home" },
+    identifier: `LAB-${number}`,
+    title,
+    url: `https://linear.app/acme/issue/LAB-${number}`,
+    description: text,
+    trashed: null,
+    state: { type: closed ? "completed" : "started" },
+    inverseRelations: all(relations),
+    parent: parent === undefined ? null : linearIssue(parent),
+    children: all(subIssues.map(linearIssue)),
+  };
+}
+
+/** A list in Linear's answer that has all there is. */
+export function all(nodes: object[]): object {
+  return { nodes, pageInfo: { hasNextPage: false } };
+}
+
+/** Stands in for Linear, which answers each request with `body`, or with what that gives for the request's query. Gives back the requests it got. A `key` of null is none. */
+export function fakeLinear(t: TestContext, body: unknown, status = 200, key: string | null = KEY): { url: string; init: RequestInit }[] {
+  setEnv(t, "LINEAR_API_KEY", key ?? undefined);
+  const requests: { url: string; init: RequestInit }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    new Headers(init.headers); // As the real one, it refuses a header that can't be sent, and quotes it.
+    requests.push({ url, init });
+    const answer = typeof body === "function" ? body(JSON.parse(init.body as string).query) : body;
+    return new Response(typeof answer === "string" ? answer : JSON.stringify(answer), { status });
+  });
+  return requests;
+}
+
+/** What Linear answers to each query as it tells of an issue, whose team has two states for done, and then closes it. */
+export function closing(told: Told): (query: string) => object {
+  const states = { nodes: [{ id: "released", position: 5 }, { id: "done", position: 3.5 }] };
+  return (query) => ({ data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states } } : { issue: linearIssue(told) } });
+}
+
+/** Stands in for Linear as `closing` has it. `changes` is what each change it was asked for was given. */
+export function closingLinear(t: TestContext, told: Told): { requests: object[]; changes: () => object[] } {
+  const requests = fakeLinear(t, closing(told));
+  const asked = () => requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
+  return { requests, changes: () => asked().filter(({ query }) => query.startsWith("mutation")).map(({ variables }) => variables) };
+}
+
+/** Puts a macOS keychain first on the PATH that holds `key`. Gives back what it was asked, a line for each time. */
+export function fakeKeychain(t: TestContext, key: string): () => string[] {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  const log = path.join(folder, "asked");
+  writeFileSync(path.join(folder, "security"), `#!/bin/sh\necho "$*" >> "${log}"\necho '${key}'\n`, { mode: 0o755 });
+  setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
+  t.after(() => rmSync(folder, { recursive: true }));
+  return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+}
+
+function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "calls.jsonl");
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Call) : []);
@@ -121,9 +193,10 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * Puts a gh first on the PATH that knows the pull requests that `set` was last
  * given, by branch, as `gh pr view --json` prints them, each with its `checks`
  * as `gh pr checks --json` does. A string in place of one is an error for gh
- * to fail with.
+ * to fail with. It also tells of `issue`, as ghIssue gives it, and says yes to
+ * any change to that.
  */
-export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void } {
+export function fakeGh(t: TestContext, issue?: string): { set: (pulls: Record<string, object | string>) => void } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const file = path.join(folder, "pulls.json");
   const set = (pulls: Record<string, object | string>) => writeFileSync(file, JSON.stringify(pulls));
@@ -132,6 +205,11 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
     path.join(folder, "gh"),
     `#!${process.execPath}
 const [pr, command, which] = process.argv.slice(2);
+const issue = ${JSON.stringify(issue ?? null)};
+if (pr === "api" && issue !== null) {
+  console.log(process.argv.some((arg) => arg.startsWith("query=mutation")) ? "{}" : issue);
+  process.exit();
+}
 const pulls = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"));
 const answers = {
   view: () => pulls[which] ?? \`no pull requests found for branch "\${which}"\`,

@@ -1,12 +1,17 @@
-// Linear, read and added to through its GraphQL API with a personal API key.
-// The key is taken from the environment for each request, and no message ever
-// holds it.
+// Linear, read, added to and closed through its GraphQL API with a personal API
+// key. The key is taken from the environment for each request, or else from the
+// macOS keychain. It is never put in the environment, and no message ever holds
+// it.
 
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
 import type { Issue, IssueName, Tracker } from "./tracker.ts";
 
 const API = "https://api.linear.app/graphql";
 const KEY = "LINEAR_API_KEY";
+/** The service name of the key's item in the keychain. */
+const ITEM = "hive-linear";
 /**
  * Linear leaves out what is archived unless it is asked for, and what is in
  * the trash is archived too. It caps what one question may cost, so fewer
@@ -34,12 +39,20 @@ const ADD = `mutation ($home: String!, $parent: String!, $title: String!, $text:
 const BLOCK = `mutation ($issue: String!, $blocker: String!) {
   issueRelationCreate(input: { issueId: $blocker, relatedIssueId: $issue, type: blocks }) { success }
 }`;
-/** How long Linear gets to answer, in milliseconds. */
+/** A team can have more than one status for done. */
+const DONE = `query ($team: String!) {
+  team(id: $team) { states(first: 50, filter: { type: { eq: "completed" } }) { nodes { id position } } }
+}`;
+const CLOSE = `mutation ($issue: String!, $state: String!) {
+  issueUpdate(id: $issue, input: { stateId: $state }) { success }
+}`;
+/** How long Linear gets to answer, in milliseconds, and the keychain too, which may ask the human first. */
 const PATIENCE = 30_000;
 
-const NEW_KEY = `in Linear's settings, under Security & access, and put it in ${KEY}.`;
-const CAN_SEE = `Check the link or the name, and that the account the key in ${KEY} belongs to can see the issue.`;
-const CAN_CHANGE = `Check that the key in ${KEY} may write, and that the account it belongs to can change the team's issues.`;
+// Each of these ends a message, and is given where the key was found.
+const newKey = (place: string) => `in Linear's settings, under Security & access, and put it in ${place}.`;
+const canSee = (place: string) => `Check the link or the name, and that the account the key in ${place} belongs to can see the issue.`;
+const canChange = (place: string) => `Check that the key in ${place} may write, and that the account it belongs to can change the team's issues.`;
 
 export const linear: Tracker = {
   example: "https://linear.app/acme/issue/LAB-123/export-orders",
@@ -57,11 +70,20 @@ export const linear: Tracker = {
     });
   },
   async addSubIssue({ id, home }, title, text) {
-    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the sub-issue ${title}`, CAN_CHANGE, ADD, { home, parent: id, title, text });
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the sub-issue ${title}`, canChange, ADD, { home, parent: id, title, text });
     return nameOf(issueCreate.issue);
   },
   async block(issue, blocker) {
-    await ask(`mark ${issue.name} as blocked by ${blocker.name}`, CAN_CHANGE, BLOCK, { issue: issue.id, blocker: blocker.id });
+    await ask(`mark ${issue.name} as blocked by ${blocker.name}`, canChange, BLOCK, { issue: issue.id, blocker: blocker.id });
+  },
+  async close({ id, name, home }) {
+    const what = `close ${name}`;
+    const { team } = await ask<{ team: { states: { nodes: { id: string; position: number }[] } } }>(what, canChange, DONE, { team: home });
+    // The first one, as the team has them in order, since those after it can mean more, such as that it is released.
+    const [done] = team.states.nodes.sort((a, b) => a.position - b.position);
+    if (done === undefined) throw new HiveError(`Linear couldn't ${what}: its team has no status that counts as completed.`);
+    const { issueUpdate, place } = await ask<{ issueUpdate: { success: boolean } }>(what, canChange, CLOSE, { issue: id, state: done.id });
+    if (!issueUpdate.success) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
   },
 };
 
@@ -97,11 +119,11 @@ interface Answer {
 
 /** Reads the issue `id`, which a link to it says is in `workspace`. With no link, it is in the key's own. */
 async function readIssue(id: string, workspace?: string): Promise<Issue> {
-  const { issue } = await ask<{ issue: Whole }>(`give ${id}`, CAN_SEE, QUERY, { id });
+  const { issue, place } = await ask<{ issue: Whole }>(`give ${id}`, canSee, QUERY, { id });
   // Another workspace can have an issue of the same name, and a key reads only its own workspace.
   const found = new URL(issue.url).pathname.split("/")[1]!;
   if (workspace !== undefined && found.toLowerCase() !== workspace.toLowerCase()) {
-    throw new HiveError(`The key in ${KEY} is for the workspace ${found}, and the link is to ${workspace}. Use a key made in ${workspace}.`);
+    throw new HiveError(`The key in ${place} is for the workspace ${found}, and the link is to ${workspace}. Use a key made in ${workspace}.`);
   }
   const { parent } = issue;
   return {
@@ -138,22 +160,31 @@ function allOf<T>({ nodes, pageInfo }: List<T>, { identifier }: Name, what: stri
   return nodes;
 }
 
-/** Has Linear do what `what` says, and gives back its answer. When it can't, the error says so, and ends with `hint`. */
-async function ask<T extends object>(what: string, hint: string, query: string, variables: Record<string, string>): Promise<T> {
+/** The key, and the place it was found in, to name in a message. It is empty when there is none. */
+async function findKey(): Promise<{ key: string; place: string }> {
   const key = process.env[KEY]?.trim() ?? "";
-  if (key === "") throw new HiveError(`${KEY} isn't set, and hive goes to Linear with it. Create a key ${NEW_KEY}`);
-  if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`${KEY} doesn't hold a key: it has spaces or other characters that no key has. Create a new one ${NEW_KEY}`);
+  if (key !== "") return { key, place: KEY };
+  // Whatever goes wrong, there is no key to be had there, such as with no such item, or on a computer that isn't a Mac.
+  const asked = promisify(execFile)("security", ["find-generic-password", "-s", ITEM, "-w"], { timeout: PATIENCE });
+  return { key: await asked.then(({ stdout }) => stdout.trim(), () => ""), place: `the keychain item ${ITEM}` };
+}
+
+/** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. */
+async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string>): Promise<T & { place: string }> {
+  const { key, place } = await findKey();
+  if (key === "") throw new HiveError(`${KEY} isn't set, and hive found no key in the macOS keychain either, in an item called ${ITEM}. It goes to Linear with one. Create a key ${newKey("either of the two")}`);
+  if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`What is in ${place} isn't a key: it has spaces or other characters that no key has. Create a new one ${newKey(place)}`);
 
   const { status, answer } = await send(key, JSON.stringify({ query, variables }));
   const error = answer.errors?.[0];
   if (status === 401 || error?.extensions?.code === "AUTHENTICATION_ERROR") {
-    throw new HiveError(`Linear refused the key in ${KEY}. Create a new one ${NEW_KEY}`);
+    throw new HiveError(`Linear refused the key in ${place}. Create a new one ${newKey(place)}`);
   }
   if (error !== undefined || !answer.data) {
     const reason = (error?.message ?? (status === 200 ? "it gave no answer" : `HTTP ${status}`)).replaceAll(key, "<the key>");
-    throw new HiveError(`Linear couldn't ${what}: ${reason}\n${hint}`);
+    throw new HiveError(`Linear couldn't ${what}: ${reason}\n${hint(place)}`);
   }
-  return answer.data as T;
+  return { ...(answer.data as T), place };
 }
 
 async function send(key: string, body: string): Promise<{ status: number; answer: Answer }> {

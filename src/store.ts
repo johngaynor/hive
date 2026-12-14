@@ -6,6 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { Closing } from "./card.ts";
 import { HiveError } from "./error.ts";
 import type { Handoff } from "./step.ts";
 
@@ -21,6 +22,8 @@ export interface Run {
   folder: string;
   /** When it began, in UTC. A run saved before hive kept this has none. */
   started?: string;
+  /** What became of its issue when it merged. It is kept only when the worktree couldn't be removed, so that the issue isn't seen to again. */
+  closing?: Closing;
   handoffs: Handoff[];
 }
 

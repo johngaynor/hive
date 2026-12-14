@@ -14,6 +14,8 @@ export interface Tracker {
   addSubIssue(parent: Issue, title: string, text: string): Promise<IssueName>;
   /** Marks `issue` as blocked by `blocker`. */
   block(issue: IssueName, blocker: IssueName): Promise<void>;
+  /** Closes `issue` as done. */
+  close(issue: Issue): Promise<void>;
 }
 
 /** An issue, as far as another one names it. */

@@ -39,18 +39,20 @@ hive run <hive>/factories/default LAB-123
 `#12` is the issue of that number in the GitHub repo you run hive from, so one in another repo needs its link. In a fork with a remote called `upstream`, it is the issue in that repo. Keep the quotes, since some shells drop whatever comes after a bare `#`.
 `LAB-123` is an issue in the Linear workspace that your key is for.
 
-The card is then the issue's title, link and description, without its comments. hive reads it when the run starts, and goes back to it only to break the card down, as below.
+The card is then the issue's title, link and description, without its comments. hive reads it when the run starts, and goes back to it only to break the card down, or to close it once the card has merged, as below.
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in.
-- **Linear** needs a personal API key in the environment variable `LINEAR_API_KEY`, one that may write if cards are to be broken down. hive doesn't save it, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, set it only in the terminal you start cards from, or for [chats in Herdr](#your-cards-in-herdr), save it in the macOS keychain:
+- **Linear** needs a personal API key, one that may write, so that hive can break cards down and close their issues. Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
 
   ```sh
-  security add-generic-password -s hive-linear -a "$USER" -w
+  security add-generic-password -U -s hive-linear -a "$USER" -w
   ```
 
-  It asks for the key. Each new chat then has it in `LINEAR_API_KEY`, unless your shell's profile sets one, so `hive run LAB-123` works there. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key. Only chats look in the keychain: anywhere else, hive goes by `LINEAR_API_KEY` alone.
+  Or set it in the environment variable `LINEAR_API_KEY`, which goes before the keychain. hive doesn't save the key, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, use the keychain, or set it only in the terminals you run hive in. An agent may not read the keychain itself, but a repo's tests run as you, so they could.
+
+  Each new [chat in Herdr](#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key.
 
 An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both.
 
@@ -60,7 +62,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 - **A closed issue** counts as done. Reopen it if it is to be built after all.
 - **A blocked issue** waits until every issue that blocks it is closed, and so does a sub-issue whose parent is blocked. hive says which ones it waits for.
 
-hive doesn't close an issue when its card merges. Unless your tracker does, close it yourself, or whatever it blocks stays blocked.
+[`hive watch`](#watching-the-cards) closes a card's issue as done once the card's pull request has merged, so that whatever it blocks can start. With no watch running, the issue stays open until the next one sees the merge. An issue that was broken down is yours to close once its last sub-issue is, or whatever it blocks stays blocked.
 
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
@@ -110,11 +112,14 @@ For each card's pull request, it does what GitHub's answer calls for:
 | It conflicts, or a check failed | Sends the card back to its last step, once for each commit |
 | Its checks passed | Lists it as ready for you to merge |
 | It was closed without merging | Lists it for you |
-| It merged | Removes the card's worktree, and its branch here and on GitHub |
+| It merged | Closes the issue the card came from, and removes the card's worktree, and its branch here and on GitHub |
 
 It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
 
 - **It never merges a pull request.** You do.
+- **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
+- **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close.
+- **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent stays open when a sub-issue closes.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
 - **Start it again after a change to hive itself.** A watch on hive's own repo brings the change in, but goes on running the code it started with.

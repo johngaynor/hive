@@ -16,7 +16,7 @@ import type { Stop } from "./run.ts";
 import { agentLeftIn, checkoutOf, lockRun, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
-import { keepWatch, newWatch } from "./watch.ts";
+import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
 import { dropWorktree, makeWorktree, worktreesOf } from "./worktree.ts";
@@ -103,7 +103,11 @@ async function resume(): Promise<void> {
 async function watch(): Promise<void> {
   const own = newWatch(checkout(), {
     handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
-    merged: (card, { url }) => console.log(`\n${card} has merged, so its worktree and branch are gone: ${url}`),
+    merged: (card, { url }, closing) => {
+      const closed = closing?.closed === "now" ? `, and ${closing.name} is closed` : "";
+      console.log(`\n${card} has merged, so its worktree and branch are gone${closed}: ${url}`);
+      if (closing?.closed === null) console.log(leftOpen(closing));
+    },
     updated: (branch) => console.log(`\n${own.repo} has the latest ${branch}.`),
   });
   const free = lockWatch(own.repo);
