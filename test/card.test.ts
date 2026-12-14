@@ -89,13 +89,14 @@ test("a GitHub issue's number gives the card of that issue in the repo hive is r
   const given = gh.calls().map(({ args }) => args.filter((arg) => /^(owner|repo|number)=/.test(arg)));
   assert.deepEqual(given, [["owner=acme", "repo=api", "number=12"], ["owner={owner}", "repo={repo}", "number=12"]]);
   const { args } = gh.calls()[1]!;
+  assert.match(args.find((arg) => arg.startsWith("query="))!, /nameWithOwner/, "hive can say which repo that was");
   assert.deepEqual(["owner={owner}", "repo={repo}"].map((arg) => args[args.indexOf(arg) - 1]), ["-F", "-F"], "gh fills them in only after -F");
 });
 
 test("typed text is the card as it is, even with a link or a name in it", async (t) => {
   const gh = fakeGhIssue(t, "{}");
   const requests = fakeLinear(t, {}, 200, null);
-  for (const text of ["  Add a --json flag\n", `Do what ${GITHUB} says`, `${LINEAR}\n\nOnly the first part.`, "Fix #12", "LAB-123: only the first part", "12", "#12 #13", "add-json"]) {
+  for (const text of ["  Add a --json flag\n", `Do what ${GITHUB} says`, `${LINEAR}\n\nOnly the first part.`, "Fix #12", "Fix LAB-123", "LAB-123: only the first part", "12", "#12 #13", "add-json"]) {
     assert.deepEqual(await readCard(text), { card: text });
   }
   assert.deepEqual([gh.calls(), requests], [[], []]);
@@ -160,6 +161,19 @@ To start one that nothing blocks, give hive its link in place of this one.`,
   test(`a ${tracker} issue whose sub-issues are all closed has nothing left to start`, async (t) => {
     const closed = [csv, dates].map((told) => ({ ...told, closed: true }));
     assert.match(await refuses(t, { ...orders, subIssues: closed }), /Closed so far: 2 of 2, so there is nothing left to start\.$/);
+  });
+
+  test(`a closed ${tracker} issue doesn't start, unless it is a closed one's open part`, async (t) => {
+    assert.equal(
+      await refuses(t, { ...filters, closed: true, blockers: [csv] }),
+      `${name(12)} Keep the filters is closed, so hive doesn't start it: ${link(12)}\nIf it is to be built after all, reopen it, and then start this again.`,
+    );
+    tell(t, { ...filters, parent: { ...orders, closed: true } });
+    assert.match((await readCard(link(12))).card, /^\S+ Keep the filters\n/);
+  });
+
+  test(`a closed ${tracker} issue with sub-issues still tells how they stand`, async (t) => {
+    assert.match(await refuses(t, { ...orders, closed: true, subIssues: [csv] }), /is broken down into sub-issues[^]*Nothing blocks:/);
   });
 
   test(`a blocked ${tracker} issue doesn't start, and hive says what it waits for`, async (t) => {
@@ -327,7 +341,7 @@ test("a Linear issue in the trash is no one's sub-issue or blocker", async (t) =
 
 const missing = { errors: [{ message: "Entity not found: Issue" }] };
 const refused = { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] };
-const pull = JSON.stringify({ data: { repository: { issueOrPullRequest: { __typename: "PullRequest" } } } });
+const pull = JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", issueOrPullRequest: { __typename: "PullRequest" } } } });
 const unread = { nodes: [], pageInfo: { hasNextPage: true } };
 
 /** Each row is a card that can't be read: what is wrong, the link or name given, how that comes about, and what hive says. */
@@ -336,9 +350,10 @@ const UNREADABLE: [what: string, link: string, spoil: (t: TestContext) => void, 
   ["gh is signed out", GITHUB, (t) => fakeGhIssue(t, "", 4, "To get started"), /isn't signed in.*gh auth login/],
   ["GitHub has no such issue", GITHUB, (t) => fakeGhIssue(t, "", 1, "Could not resolve to an issue"), /Could not resolve to an issue\nCheck the link.*gh auth status/],
   ["GitHub's issue is a pull request", GITHUB, (t) => fakeGhIssue(t, pull), /is a pull request/],
-  ["a number is a pull request's", "#12", (t) => fakeGhIssue(t, pull), /^#12 is a pull request, not an issue/],
+  ["a number is a pull request's", "#12", (t) => fakeGhIssue(t, pull), /^acme\/api#12 is a pull request, not an issue/],
   ["a number is given outside a GitHub repo", "#12", (t) => fakeGhIssue(t, "", 1, "unable to expand placeholder in query: no git remotes found"), /no git remotes found\nCheck the link or the name/],
   ["a name is given and there is no Linear key", "LAB-123", (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set.*Create a key/],
+  ["a text is taken for a Linear name", "utf-8", (t) => fakeLinear(t, missing), /give UTF-8: Entity not found[^]*\nIf utf-8 isn't an issue but what you want done, say it in a few more words\.$/],
   ["there is no Linear key", LINEAR, (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set.*Create a key/],
   ["the Linear key is empty", LINEAR, (t) => fakeLinear(t, {}, 200, " "), /LINEAR_API_KEY isn't set/],
   ["Linear refuses the key", LINEAR, (t) => fakeLinear(t, refused, 400), /refused the key in LINEAR_API_KEY.*Create a new one/],

@@ -31,6 +31,7 @@ export interface Issue extends IssueName {
   home: string;
   /** Whether sub-issues can be made of it, as far as the tracker says. */
   canAdd: boolean;
+  closed: boolean;
   /** Empty when it has none. */
   description: string;
   /** The open issues that have to be closed before it can start. */

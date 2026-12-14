@@ -14,7 +14,7 @@ export const github: Tracker = {
   },
   readNamed(name) {
     const [, number] = /^#(\d+)$/.exec(name) ?? [];
-    // gh fills these in with the repo that hive is run from.
+    // gh fills these in with the repo that hive is run from. In a fork, that is the one that the remote upstream leads to, if there is one.
     return number === undefined ? null : readIssue(number, "-F", "owner={owner}", "-F", "repo={repo}");
   },
   async addSubIssue({ id, home }, title, text) {
@@ -32,6 +32,7 @@ const SIGNED_OUT = 4;
 /** It reads as many sub-issues as an issue can have, and as many blockers. */
 const QUERY = `query ($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
+    nameWithOwner
     issueOrPullRequest(number: $number) {
       __typename
       ... on Issue {
@@ -79,16 +80,17 @@ interface Whole extends Blocked {
 /** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */
 async function readIssue(number: string, ...repo: string[]): Promise<Issue> {
   const answer = gh("read the issue", CAN_SEE, ...graphql(QUERY), ...repo, "-F", `number=${number}`);
-  const { data } = JSON.parse(answer) as { data: { repository: { issueOrPullRequest: Whole | { __typename: "PullRequest" } } } };
-  const issue = data.repository.issueOrPullRequest;
+  const { data } = JSON.parse(answer) as { data: { repository: { nameWithOwner: string; issueOrPullRequest: Whole | { __typename: "PullRequest" } } } };
+  const { nameWithOwner, issueOrPullRequest: issue } = data.repository;
   // GitHub numbers issues and pull requests together.
-  if (issue.__typename === "PullRequest") throw new HiveError(`#${number} is a pull request, not an issue. Give an issue, or the card's text.`);
+  if (issue.__typename === "PullRequest") throw new HiveError(`${nameWithOwner}#${number} is a pull request, not an issue. Give an issue, or the card's text.`);
   const { parent } = issue;
   return {
     ...nameOf(issue),
     home: issue.repository.id,
     // Anyone can open an issue in a public repo, and hive shouldn't in one that someone else runs.
     canAdd: ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"].includes(issue.repository.viewerPermission ?? ""),
+    closed: issue.state === "CLOSED",
     description: issue.body,
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.body, blockers: blockersOf(parent) },

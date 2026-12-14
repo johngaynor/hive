@@ -50,7 +50,11 @@ export const linear: Tracker = {
     return readIssue(id, workspace);
   },
   readNamed(name) {
-    return /^[a-z]\w*-\d+$/i.test(name) ? readIssue(name.toUpperCase()) : null;
+    if (!/^[a-z]\w*-\d+$/i.test(name)) return null;
+    return readIssue(name.toUpperCase()).catch((error) => {
+      // Not all that looks like a name is one, such as UTF-8.
+      throw error instanceof HiveError ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
+    });
   },
   async addSubIssue({ id, home }, title, text) {
     const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the sub-issue ${title}`, CAN_CHANGE, ADD, { home, parent: id, title, text });
@@ -104,6 +108,7 @@ async function readIssue(id: string, workspace?: string): Promise<Issue> {
     ...nameOf(issue),
     home: issue.team.id,
     canAdd: true, // A key reads only its own workspace, and Linear says whether it may write when it is asked to.
+    closed: isClosed(issue),
     description: issue.description ?? "",
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },

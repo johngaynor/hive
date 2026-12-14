@@ -27,8 +27,8 @@ export interface Slice {
 /**
  * The card that `text` is, or that it leads to when it is an issue's link or
  * name, such as `#12`, and nothing else. An issue that was broken down into
- * others, or that is blocked, isn't a card to start, and the error says what to
- * do.
+ * others, or that is closed or blocked, isn't a card to start, and the error
+ * says what to do.
  */
 export async function readCard(text: string): Promise<Card> {
   const found = await findIssue(text.trim());
@@ -36,6 +36,8 @@ export async function readCard(text: string): Promise<Card> {
 
   const { issue } = found;
   if (issue.subIssues.length > 0) throw new HiveError(brokenDown(issue));
+  // It is easy to mistype a number, and get an issue that was done long ago.
+  if (issue.closed) throw new HiveError(`${title(issue)} is closed, so hive doesn't start it: ${issue.link}\nIf it is to be built after all, reopen it, and then start this again.`);
   const blocked = whyBlocked(issue);
   if (blocked !== null) throw new HiveError(blocked);
   // Issues are broken down only once, so that a family is easy to follow.
