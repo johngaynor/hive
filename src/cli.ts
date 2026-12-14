@@ -6,6 +6,7 @@ import path from "node:path";
 import { styleText } from "node:util";
 import { breakDown, brokenDown, linked, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
+import { compute } from "./compute.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
@@ -30,6 +31,7 @@ const USAGE = `Usage:
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+  hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
 
 const [command, ...args] = process.argv.slice(2);
@@ -40,6 +42,7 @@ try {
   else if (command === "answer" && args.length > 0) await answer(args.join(" "));
   else if (command === "resume" && args.length === 0) await resume();
   else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
+  else if (command === "compute" && args.length === 0) console.log(compute());
   else if (command === "watch" && args.length === 0) await watch();
   else fail(USAGE, 2);
 } catch (error) {

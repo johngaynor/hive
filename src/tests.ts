@@ -2,7 +2,7 @@
 // makes comes through here, and nothing else in hive knows how the tests run,
 // or chooses where.
 
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { lstatSync, readFileSync } from "node:fs";
@@ -10,6 +10,7 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
+import { countUse } from "./compute.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import { isTaken, joinLine, takeMachine } from "./line.ts";
@@ -39,9 +40,23 @@ const ASK_AGAIN = 10_000;
 /** How long a machine has to say whether it can take a run, in milliseconds. It is never a limit on a run. */
 const CHECK_LIMIT = 30_000;
 
-/** A count of the tests that have passed and failed, which take-tests.sh puts in their output, and one that has come only in part. */
-const COUNT = /\x1e(\d+) (\d+)\x1e/g;
-const COUNT_IN_PART = /\x1e[\d ]*$/;
+/** What take-tests.sh puts in the output of the tests: a count of those that have passed and failed, or at the end the processor time they took, as a shell says it. The other is one that has come only in part. */
+const MARK = /\x1e(?:(\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s))\x1e/g;
+const MARK_IN_PART = /\x1e[\dms., ]*$/;
+
+/**
+ * Runs just test, then says on 3 how much processor time that took, which only
+ * the process that waited for it can ask. It stays when Ctrl-C reaches it and
+ * the tests, until they have ended, and starts none after that. With no just,
+ * it says nothing.
+ */
+const MEASURED = `stopped=
+trap stopped=yes INT TERM HUP
+command -v just > /dev/null || exit 127
+[ -n "$stopped" ] || just test 3>&-
+code=$?
+times >&3
+exit $code`;
 
 /**
  * Runs all the tests of `checkout`, with their output as it comes, and gives
@@ -49,7 +64,7 @@ const COUNT_IN_PART = /\x1e[\d ]*$/;
  * with a space between them, each machine takes one run at a time, and this one
  * goes first. There is no time limit, since a busy machine can make any run a
  * long one. While a step of a card is running there, the run is logged as that
- * step's.
+ * step's. Every run that isn't stopped counts in hive compute.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);
@@ -57,7 +72,12 @@ export async function runTests(checkout: string): Promise<number> {
   try {
     const run = readRun(checkout);
     const machines = otherMachines();
-    const test = () => (machines.length > 0 ? testInTurn(checkout, machines) : testHere(checkout));
+    const test = async () => {
+      const tested = await (machines.length > 0 ? testInTurn(checkout, machines) : testHere(checkout));
+      const { stopped, on, seconds, cpu } = tested;
+      if (!stopped && cpu !== undefined) countUse(checkout, { on, seconds, cpu });
+      return tested;
+    };
     const inStep = run !== null && isLocked(checkout);
     const { code } = inStep ? await logTests(run, position(readFactory(run.factory), run).next, test) : await test();
     return code;
@@ -96,13 +116,25 @@ async function ask(machine: string, signal?: AbortSignal): Promise<Machine> {
 /** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are in the file that HIVE_TESTS_REPORT names. */
 async function testHere(folder: string): Promise<Tested> {
   noteTests(folder, "running the tests");
-  const tests = spawn("just", ["test"], { cwd: folder, stdio: "inherit", env: { ...process.env, HIVE_TESTS_REPORT: testsReport(folder) } });
-  try {
-    return await end(tests, (signal) => tests.kill(signal));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    throw new HiveError("just isn't installed, or isn't on your PATH");
-  }
+  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", "inherit", "inherit", "pipe"], env: { ...process.env, HIVE_TESTS_REPORT: testsReport(folder) } });
+  let times = "";
+  tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
+  const tested = await end(tests, (signal) => stopUnder(tests, signal));
+  if (tested.code === 127 && times === "") throw new HiveError("just isn't installed, or isn't on your PATH");
+  return { ...tested, cpu: cpuIn(times) };
+}
+
+/** Sends the signal to what `shell` is running, which may be only about to start. */
+function stopUnder(shell: ChildProcess, signal: NodeJS.Signals): void {
+  if (shell.exitCode !== null || shell.signalCode !== null) return;
+  const { status } = spawnSync("pkill", [`-${signal.slice("SIG".length)}`, "-P", String(shell.pid)]);
+  if (status !== 0) void setTimeout(20).then(() => stopUnder(shell, signal));
+}
+
+/** The processor time of what a shell has run, in seconds, from what its times says last, such as 0m1.20s 0m0.35s. */
+function cpuIn(times: string): number | undefined {
+  const spent = [...times.matchAll(/(\d+)m([\d.,]+)s/g)].slice(-2).map(([, minutes, seconds]) => Number(minutes) * 60 + Number(seconds!.replace(",", ".")));
+  return spent.length === 2 ? Number((spent[0]! + spent[1]!).toFixed(2)) : undefined;
 }
 
 /** Runs them on the first machine to be free, this one or one of `machines`, once no run is ahead. When another one can't run them to their end, they wait at the front for the rest. */
@@ -188,27 +220,29 @@ async function testOn(machine: string, folder: string): Promise<Tested | null> {
   // Detached, so that Ctrl-C doesn't reach ssh, which would end before the tests there have stopped.
   const ssh = spawn("ssh", takeTests(machine), { stdio: ["pipe", "pipe", "inherit"], detached: true });
   ssh.stdin.on("error", () => {}); // ssh may end without reading it all. How it ended says why.
-  show(ssh.stdout, folder);
+  let cpu: number | undefined;
+  show(ssh.stdout, folder, (times) => (cpu = cpuIn(times)));
   ssh.stdin.write(`${files.length}\n`);
   ssh.stdin.write(files);
   // The tests there stop when this ends, which it also does if hive is killed. A second stop doesn't wait for them.
   const tested = await end(ssh, () => (ssh.stdin.destroyed ? ssh.kill() : ssh.stdin.destroy()));
-  return tested.stopped || (ssh.exitCode !== null && ssh.exitCode !== NOT_RUN) ? { ...tested, on: machine } : null;
+  return tested.stopped || (ssh.exitCode !== null && ssh.exitCode !== NOT_RUN) ? { ...tested, on: machine, cpu } : null;
 }
 
-/** Shows what the tests of `folder` print on another machine, as it comes, and takes out the counts, which go in their report here. */
-function show(output: Readable, folder: string): void {
+/** Shows what the tests of `folder` print on another machine, as it comes, and takes out the marks: a count goes in their report here, and the processor time to `took`. */
+function show(output: Readable, folder: string, took: (times: string) => void): void {
   let part = "";
   output.on("data", (chunk: Buffer) => {
-    const text = (part + chunk.toString("latin1")).replaceAll(COUNT, (_, passed, failed) => { // latin1 keeps each byte as it is.
+    const text = (part + chunk.toString("latin1")).replaceAll(MARK, (_, passed, failed, times) => { // latin1 keeps each byte as it is.
       try {
-        reportTests(folder, { passed: Number(passed), failed: Number(failed) });
+        if (times !== undefined) took(times);
+        else reportTests(folder, { passed: Number(passed), failed: Number(failed) });
       } catch {
         // Such as a disk that is full. The tests count for more than how far they are.
       }
       return "";
     });
-    part = COUNT_IN_PART.exec(text)?.[0] ?? "";
+    part = MARK_IN_PART.exec(text)?.[0] ?? "";
     if (process.stdout.write(text.slice(0, text.length - part.length), "latin1")) return;
     output.pause(); // Whoever reads this is slower than the tests.
     process.stdout.once("drain", () => output.resume());
@@ -241,6 +275,7 @@ function pack(folder: string): Buffer {
 
 /** Waits until the tests end. Whoever stops hive test stops the tests, which would otherwise go on with no one waiting for them. */
 async function end(tests: ChildProcess, stop: (signal: NodeJS.Signals) => void): Promise<Tested> {
+  const began = Date.now();
   let stopped = false;
   const onStop = (signal: NodeJS.Signals) => {
     stopped = true;
@@ -249,7 +284,7 @@ async function end(tests: ChildProcess, stop: (signal: NodeJS.Signals) => void):
   for (const signal of STOPS) process.on(signal, onStop);
   try {
     const [code] = (await once(tests, "close")) as [number | null]; // Unlike exit, it comes once all their output has.
-    return { code: stopped ? code || 1 : (code ?? 1), stopped };
+    return { code: stopped ? code || 1 : (code ?? 1), stopped, seconds: Math.round((Date.now() - began) / 1000) };
   } finally {
     for (const signal of STOPS) process.off(signal, onStop);
   }

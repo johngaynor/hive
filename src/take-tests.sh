@@ -8,6 +8,7 @@
 #
 # While they run, it puts in their output how many have passed and failed, for
 # hive to take out, when they report it in the file that HIVE_TESTS_REPORT names.
+# Once they have ended, it puts there how much processor time they took.
 #
 # stdin stays open for as long as hive wants the run, so the run stops when
 # stdin ends. sshd tells a command in no other way that its caller has gone.
@@ -116,9 +117,14 @@ keep_counting() {
   done 2> /dev/null
 }
 
+# times says how much processor time this shell has taken, and then, in a line of
+# its own, how much all that it has waited for has.
 just_test() {
   export HIVE_TESTS_REPORT=$report
-  exec "${SHELL:-bash}" -lc "exec just test" 3<&- 4<&-
+  "${SHELL:-bash}" -lc "exec just test" 3<&- 4<&-
+  local code=$?
+  times > "$own/times"
+  return "$code"
 }
 
 "${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
@@ -163,5 +169,6 @@ code=$?
 { kill -KILL -- "-$counter"; while kill -0 "$counter"; do sleep 0.1; done; } 2> /dev/null # So that the last count is the one below.
 counter=
 tests_ended
+printf "\036%s\036" "$(tail -n 1 "$own/times")"
 [ "$code" != 255 ] || code=1
 exit "$code"

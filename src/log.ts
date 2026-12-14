@@ -3,7 +3,7 @@
 // for the whole repo, inside git's own folder, so it stays when a card's
 // worktree goes. hive decides nothing by it.
 
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "./claude.ts";
 import type { Handoff } from "./step.ts";
@@ -62,6 +62,10 @@ export interface Tested {
   stopped: boolean;
   /** The machine they ran on, when it wasn't this one. */
   on?: string;
+  /** How long they took, without their wait in line. */
+  seconds: number;
+  /** The processor time they took, with all that they started, in seconds. It may not be known when they were stopped. */
+  cpu?: number | undefined;
 }
 
 /** Does `work`, which runs the tests for `step` of `run`, and logs when it starts and how it ends. */
@@ -88,11 +92,7 @@ function begin(run: Run, step: string) {
   const began = Date.now();
   const write = (entry: Pick<Entry, "event"> & Partial<Entry>) => {
     const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...entry };
-    try {
-      appendFileSync(file, `${JSON.stringify(line)}\n`); // In one write, since several cards may be at it at once.
-    } catch {
-      // Such as a disk that is full. What the step did counts for more than its line here.
-    }
+    appendLine(file, line);
   };
   write({ event: "started" });
   return { file, write, seconds: () => Math.round((Date.now() - began) / 1000) };
@@ -109,18 +109,33 @@ function stepCost(file: string, session: string | undefined, sessionCost: number
   return Math.max(0, Number((sessionCost - before).toFixed(4)));
 }
 
-/** The lines of the log in `file`, or none when it is gone or can't be read. One that is damaged is left out, such as one that was cut off when the power went, or is still being written. */
+/** The lines of the log in `file`, as readLines reads them. */
 export function readLog(file: string): Entry[] {
+  return readLines<Entry>(file);
+}
+
+/** Adds a line to a file that has one JSON object on each, and makes its folder when there is none. */
+export function appendLine(file: string, line: object): void {
   try {
-    return readFileSync(file, "utf8").split("\n").flatMap(entryIn);
+    mkdirSync(path.dirname(file), { recursive: true });
+    appendFileSync(file, `${JSON.stringify(line)}\n`); // In one write, since several hives may be at it at once.
+  } catch {
+    // Such as a disk that is full. What was done counts for more than its line here.
+  }
+}
+
+/** The lines of such a file, or none when it is gone or can't be read. One that is damaged is left out, such as one that was cut off when the power went, or is still being written. */
+export function readLines<Line>(file: string): Line[] {
+  try {
+    return readFileSync(file, "utf8").split("\n").flatMap((line) => lineIn<Line>(line));
   } catch {
     return [];
   }
 }
 
-function entryIn(line: string): Entry[] {
+function lineIn<Line>(line: string): Line[] {
   try {
-    return [JSON.parse(line) as Entry];
+    return [JSON.parse(line) as Line];
   } catch {
     return [];
   }

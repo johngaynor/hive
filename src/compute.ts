@@ -1,0 +1,90 @@
+// Counts the processor time that each run of the tests took, whatever repo it
+// was of and whichever machine it ran on, in one file for this computer. Sums
+// it up too, with what as much would cost on rented machines.
+
+import { homedir } from "node:os";
+import path from "node:path";
+import { appendLine, readLines } from "./log.ts";
+import { worktreesOf } from "./worktree.ts";
+
+/** One run of the tests that ended by itself. */
+export interface Use {
+  /** When it ended, in UTC. */
+  time: string;
+  /** The name of the repo's main folder. */
+  repo: string;
+  /** The other machine that it ran on. With none, it ran here. */
+  on?: string | undefined;
+  /** How long it took, without its wait in line. */
+  seconds: number;
+  /** The processor time that it took, with all that it started, in seconds. A run that keeps four processors busy takes four for each second. */
+  cpu: number;
+}
+
+/** What AWS asks for an hour of one vCPU, in US dollars: c8g on demand, with Linux, in US East, in December 2026. */
+const RENT = 0.04;
+
+const HOUR = 3600;
+
+/** The columns, each with how many days it goes back, today included. */
+const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["30 days", 30]];
+
+/** Counts a run of the tests of `checkout`. */
+export function countUse(checkout: string, { on, seconds, cpu }: Pick<Use, "on" | "seconds" | "cpu">): void {
+  const use: Use = { time: new Date().toISOString(), repo: path.basename(worktreesOf(checkout).repo), on, seconds, cpu };
+  appendLine(file(), use);
+}
+
+/** The vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent. */
+export function compute(now = new Date()): string {
+  const uses = readLines<Use>(file());
+  if (uses.length === 0) return "No run of the tests has been counted yet. From now on, each hive test is.";
+  const periods = PERIODS.map(([, days]) => {
+    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1);
+    return uses.filter(({ time }) => new Date(time) >= since);
+  });
+  const longest = periods.at(-1)!;
+
+  const row = (name: string, cell: (period: Use[]) => string) => [name, ...periods.map(cell)];
+  const hoursOf = (name: string, isIts: (use: Use) => boolean) => row(name, (period) => hours(period.filter(isIts)).toFixed(2));
+  /** A row for each name that `nameOf` gives, those that used most first. */
+  const by = (nameOf: (use: Use) => string) => {
+    const used = (name: string) => hours(longest.filter((use) => nameOf(use) === name));
+    const names = [...new Set(longest.map(nameOf))].sort((a, b) => used(b) - used(a));
+    return names.map((name) => hoursOf(name, (use) => nameOf(use) === name));
+  };
+  const rows = [
+    ["", ...PERIODS.map(([name]) => name)],
+    ...by(({ on }) => on ?? "here"),
+    [],
+    ...by(({ repo }) => repo),
+    [],
+    hoursOf("All", () => true),
+    row("Runs", (period) => String(period.length)),
+    row("Rent", (period) => dollars(hours(period) * RENT)),
+  ];
+  return `vCPU-hours that the tests used
+
+${table(rows)}
+
+Rent is what Linux VMs on AWS would cost, at $${RENT} for each vCPU-hour. That is the least it
+could be, since you also pay for a VM while it starts and while its tests wait.`;
+}
+
+function file(): string {
+  return path.join(homedir(), ".hive/compute.jsonl");
+}
+
+function hours(uses: Use[]): number {
+  return uses.reduce((sum, { cpu }) => sum + cpu, 0) / HOUR;
+}
+
+function dollars(amount: number): string {
+  return amount > 0 && amount < 0.01 ? "<$0.01" : `$${amount.toFixed(2)}`;
+}
+
+/** Lines the names up on the left, and the numbers on the right. */
+function table(rows: string[][]): string {
+  const widest = Math.max(...rows.map(([name = ""]) => name.length));
+  return rows.map(([name = "", ...cells]) => (name.padEnd(widest) + cells.map((cell) => cell.padStart(10)).join("")).trimEnd()).join("\n");
+}
