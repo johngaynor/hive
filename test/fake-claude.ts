@@ -164,9 +164,9 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
   return { origin, checkout, commitToOrigin };
 }
 
-/** What claude prints when the session `session` ends with `answer`. */
-export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string }): string {
-  return JSON.stringify({ session_id: session, result: "", structured_output: answer });
+/** What claude prints when the session `session` ends with `answer`, having cost `cost` dollars in all. */
+export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string }, cost = 0): string {
+  return JSON.stringify({ session_id: session, total_cost_usd: cost, result: "", structured_output: answer });
 }
 
 /** A run that nothing has happened in yet. */

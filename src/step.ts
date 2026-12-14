@@ -16,6 +16,8 @@ export interface Handoff {
   needsHuman?: boolean;
   /** The Claude Code session that ran it. */
   session: string;
+  /** What that session had cost by then, in US dollars, with the steps it ran before. */
+  sessionCost?: number;
   /** What the human said to what it asked, or at each of the step's gates, in turn. */
   answers: string[];
   /** What the watch saw go wrong since, which sends the card back to this step. */
@@ -38,7 +40,7 @@ export interface Note {
 export async function runStep(factory: Factory, step: Step, { card, folder, handoffs }: Run): Promise<Handoff> {
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
-  const { id, answer } = await runSession({
+  const { id, cost, answer } = await runSession({
     folder,
     resume: isMain ? handoffs.find((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)?.session : undefined,
     model: agent.model,
@@ -48,7 +50,7 @@ export async function runStep(factory: Factory, step: Step, { card, folder, hand
     mayChange: isMain,
   });
   const { status, handoff, next = step.next[0]!.step } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string };
-  return { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, answers: [] };
+  return { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, answers: [] };
 }
 
 const MAIN_AGENT = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends. You can read and change files in this folder, and run git, gh and `just test`. Other commands that change anything are refused.";
