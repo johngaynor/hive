@@ -15,7 +15,7 @@ blueprint:
       to: build
     build:
       worker: foreman
-      x-model: sonnet
+      x-model: opus
       prompt: { file: stages/build.md }
       outputs: What changed, and how each Done when item is met.
       to: review
