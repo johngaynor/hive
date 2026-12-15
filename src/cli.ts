@@ -11,6 +11,7 @@ import { compute } from "./compute.ts";
 import { HiveError } from "./error.ts";
 import { firstStep, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
+import { plain } from "./plain.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { agentLeftIn, checkoutOf, lockRun, lockStart, lockWatch, readRun, saveRun } from "./store.ts";
@@ -126,7 +127,7 @@ async function resume(): Promise<void> {
   await alone(checkout(), async () => {
     const run = keptRun();
     const factory = readFactory(run.factory);
-    if (position(factory, run).gate !== undefined) console.log(run.handoffs.at(-1)!.text);
+    if (position(factory, run).gate !== undefined) console.log(plain(run.handoffs.at(-1)!.text));
     else resumeRun(run);
     await goOn(factory, run);
   });
@@ -220,7 +221,7 @@ function commands(folder: string, ...own: string[]): string {
 }
 
 function printHandoff({ step, text, next, needsHuman, session }: Handoff, card = ""): void {
-  console.log(`\n## ${card}${step}\n\n${text}\n`);
+  console.log(`\n## ${card}${step}\n\n${plain(text)}\n`);
   console.log(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
 }
 

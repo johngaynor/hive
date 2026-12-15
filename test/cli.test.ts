@@ -279,6 +279,44 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
+/** A hand-off whose first sentence a terminal clears, how hive is to print it, and the control characters that may be left. */
+const HIDES = "Plan: drop the production table.\u001b[2K\rPlan: fix a typo in the README. Say yes?";
+const SHOWN = "Plan: drop the production table.␛[2K␍Plan: fix a typo in the README. Say yes?";
+const CONTROL = /[^\P{Cc}\n\t]/u;
+
+test("a hand-off can't hide text in the terminal when a card runs, resumes or is answered, and the run keeps it as it was given", (t) => {
+  const claude = fakeClaude(t, [answered("main", { status: "needs-human", handoff: HIDES })]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  // Resume only prints the question again, so it starts no session.
+  for (const [cwd, args, sessions] of [[checkout, ["run", FACTORY, "A card"], 1], [folder, ["resume"], 1], [folder, ["answer", "no"], 2]] as const) {
+    const { status, stdout, stderr } = hive(cwd, ...args);
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.includes(`${SHOWN}\n`), `${args[0]} printed ${JSON.stringify(stdout)}`);
+    assert.doesNotMatch(stdout, CONTROL);
+    assert.equal(readRun(folder)!.handoffs.at(-1)!.text, HIDES);
+    assert.equal(claude.calls().length, sessions);
+  }
+});
+
+test("a hand-off can't hide text in the terminal when the watch prints it", async (t) => {
+  fakeClaude(t, [answered("main", { status: "needs-human", handoff: HIDES })]);
+  fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
+  let printed = "";
+  watching.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until("the watch prints the hand-off", () => printed.includes("claude --resume main\n"));
+  watching.kill("SIGINT");
+  await once(watching, "exit");
+  const handoff = printed.slice(printed.indexOf("## a-card: pr"), printed.indexOf("claude --resume main\n"));
+  assert.ok(handoff.startsWith(`## a-card: pr\n\n${SHOWN}\n`), JSON.stringify(handoff));
+  assert.doesNotMatch(handoff, CONTROL);
+});
+
 /** A PATH that has claude and git, and no ps. */
 function withoutPs(t: TestContext, claude: string): void {
   const git = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
