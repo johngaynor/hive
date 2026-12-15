@@ -538,7 +538,7 @@ The tests passed in some runs and failed in others, on the same commit.
 ```
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
-- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and aren't in the log.
+- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. hive never removes a report, so delete the folders you no longer need.
 - **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why and fails. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **Ctrl-C stops the routine and its tests.** It then keeps no report, and no output of the runs before.
@@ -560,7 +560,7 @@ The Open Factory Spec asks for `workerDefaults`, though no agent runs yet.
 
 ### The log
 
-hive adds a line to a log each time a step starts or ends, and each time a step's tests do. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
+hive adds a line to a log each time a step starts or ends, and each time the tests that a step or a routine runs do. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
 Each line has the time, the card, when its run began, the step and what happened:
 
 | Event | Meaning |
@@ -572,6 +572,12 @@ Each line has the time, the card, when its run began, the step and what happened
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said |
 
 Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were.
+
+A [routine](#routines)'s runs of the tests are there too, beside those of the cards. They have no card and no `run`, and their step is the routine's name with `/tests` after it:
+
+```json
+{"time":"2026-12-15T09:12:41.000Z","step":"flaky-tests/tests","commit":"1895e6191c2f35ee86f96823770ed2261b6c9eb9","event":"passed","seconds":48,"tests":185}
+```
 
 Both lines of a run of the tests have `commit`, the full hash of the commit that the checkout was on as the run started. They also have `uncommitted`, which is `true`, when the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. A new file is such a change, and a file that git ignores isn't. Lines from before hive kept these have neither.
 
