@@ -78,7 +78,7 @@ export class MachinesView {
     this.over = now;
     if (shown() === "machines" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     const cards = seen().cards ?? [];
-    return page(t, "machines", this.data, workingCount(cards, new Set(Object.keys(sent()))), machines()[0]?.state === "busy" || runningTests(cards), width);
+    return page(t, "machines", this.data, workingCount(cards, sent()), machines()[0]?.state === "busy" || runningTests(cards), width);
   }
 }
 

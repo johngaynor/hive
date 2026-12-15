@@ -60,9 +60,10 @@ export function piecesOf(rows, working) {
   return ["awake", "glow", ...each("busy", "path"), ...each("unreachable", "down"), ...around, ...each("busy", "bees")];
 }
 
-/** How many of `cards` are working, with the cards whose answer is on its way, by the keys in `sent`, as they show in the Agents section. */
+/** How many of `cards` are working, with the cards whose answer or resume is on its way, as they show in the Agents section. `sent` is what seen.js's `sent` gives. */
 export function workingCount(cards, sent) {
-  return cards.filter((card) => shownAs(card, sent).status === "Working").length;
+  const answered = new Map(Object.entries(sent));
+  return cards.filter((card) => shownAs(card, answered).status === "Working").length;
 }
 
 /** How big to draw each pixel of the picture for the island to fit. Only whole and half sizes keep them even. */
