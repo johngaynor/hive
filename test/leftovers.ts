@@ -38,8 +38,13 @@ function started(): Process[] {
   return [...found];
 }
 
-/** Notes what runs now. Call it just before you stop or kill a hive, since what that leaves behind is no longer known by its parent. */
-export function remember(): void {
+/**
+ * Notes what runs now. Call it just before you stop or kill a hive, since what
+ * that leaves behind is no longer known by its parent. `pids` are processes
+ * that have lost theirs already, such as a hive that a chat started.
+ */
+export function remember(...pids: number[]): void {
+  for (const { pid, started: at } of pids.length === 0 ? [] : processes()) if (pids.includes(pid)) remembered.set(pid, at);
   for (const { pid, started: at } of started()) remembered.set(pid, at);
 }
 

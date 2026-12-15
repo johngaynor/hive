@@ -12,7 +12,7 @@ import { appHome, checking, exec, spaces, window } from "herdr";
 import { chartOf } from "./chart.js";
 import { closedHere } from "./tabs.js";
 import { otherNames } from "./tests.js";
-import { machinesOf, usedOf } from "./used.js";
+import { NONE, machinesOf, usedOf } from "./used.js";
 import { asked, show, shown } from "./views.js";
 
 const READ_MS = 5000;
@@ -25,20 +25,25 @@ const COLUMNS = [["Total", "total", 68], ["Last 24h", "day", 60], ["Runs", "runs
 const GAP = 20;
 /** The least that a bar is wide. In a narrower tab, the table scrolls. */
 const BAR = 60;
-/** The most that a column of machines is wide. A longer name is cut off. */
+/** The most that a column of machines is wide, and one of cards' IDs. A longer name is cut off. */
 const MOST_NAME = 200;
+const MOST_ID = 120;
 
 /**
- * The columns of the last runs, each with its key in a row and its width. The
- * machine's has the width that its names need, and the repo's takes what is
- * left, but no less than `least`. Those with `right` are figures.
+ * The columns of the last runs, each with its key in a row and its width. Those
+ * of the card's ID and the machine have the width that theirs need. The title's,
+ * which has the repo for a run with no card, takes what is left, but no less
+ * than `least`. Those with `right` are figures.
  */
 const RUN_COLUMNS = [
   { head: "Ended", key: "ended", width: 40 },
-  { head: "Repo", key: "repo", least: 120 },
+  { head: "Card", key: "id" },
+  { head: "", key: "title", least: 240 },
   { head: "Machine", key: "machine" },
   { head: "Took", key: "took", width: 56, right: true },
   { head: "CPU", key: "cpu", width: 56, right: true },
+  { head: "Tests", key: "tests", width: 48, right: true },
+  { head: "Result", key: "result", width: 64 },
 ];
 const RUN_GAP = 16;
 /** The sides of the tab and of the cards in it, and the gap between the cards. */
@@ -66,12 +71,15 @@ const ALL = [null, ...OTHERS];
 const machine = (on, hours, day, runs, cpu) => ({ on, hours, day, runs, cpu });
 const run = (on, ago, minutes) => ({ on, ended: new Date(NOW - ago * 60_000).toISOString(), seconds: minutes * 60 });
 const LONG = [1, 2, 3, 4].map((i) => `you@a-mini-with-a-long-name-${i}.local`);
-// The repo and the machine of the second are both long.
-const LAST = [["hive", null], ["a-repo-with-a-name-that-is-far-too-long-for-a-narrow-tab-to-show-all-of-it-in-one-line", LONG[0]]]
-  .map(([repo, on], i) => ({ time: new Date(NOW - i * 60_000).toISOString(), repo, on, seconds: 70 + i, cpu: 126 + 8000 * i }));
+// One of a card from an issue, one of a card from none, whose title and machine are both long, and one from before hive kept more of a run, whose repo is long.
+const LAST = [
+  [null, { passed: true, tests: 668, card: { id: "LAB-764", title: "A test that fails partway leaves nothing running, so the suite ends" } }],
+  [LONG[0], { passed: false, tests: 1670, card: { id: null, title: "Tell a stuck card what to do differently, from the Dashboard in Herdr or with hive answer, and see what it says" } }],
+  [null, { passed: null, tests: null, card: null, repo: "a-repo-with-a-name-that-is-far-too-long-for-a-narrow-tab-to-show-all-of-it-in-one-line" }],
+].map(([on, more], i) => ({ time: new Date(NOW - i * 60_000).toISOString(), repo: "hive", on, seconds: 70 + i, cpu: 126 + 4000 * i, ...more }));
 // Herdr's check gives all the samples together little time, so two have all the states with runs: BUSY has full charts and many machines, and FEW has the note of since when runs are counted and more than one run in its list.
 const BUSY = {
-  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, rent: 8.2148, last: LAST.slice(1),
+  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, rent: 8.2148, last: LAST.slice(1, 2),
   machines: [
     machine(null, 94.17, 19.21, 2374, 143), machine("m6b", 31.36, 6.53, 962, 117), machine("you@older-mini", 49.41, 10.66, 847, 210), machine("m6a", 30.43, 6.78, 939, 117),
     ...LONG.map((on, i) => machine(on, i + 1, 0, i + 1, 3600)),
@@ -260,10 +268,17 @@ function table(t, id, rows) {
         .children(COLUMNS.map(([, key, width]) => cell(width).font_family(MONO).text_color(t.foreground).when(key === "total", (el) => el.font_semibold()).child(row[key]))))));
 }
 
+/** Filled when the tests passed, and empty when they failed. The light in tests.js is another, whose empty one is grey, for a machine that is idle. */
+function resultLight(t, id, passed) {
+  const light = div().id(id).flex_none().size(6);
+  return passed ? light.bg(t.accent) : light.border_1().border_color(t.accent);
+}
+
 /** The last runs, in the order that they come in. */
 function runsTable(t, id, rows) {
   const names = namesWidth(rows);
-  const widthOf = ({ key, width }) => (key === "machine" ? names : width);
+  const ids = Math.min(MOST_ID, Math.max(56, ...rows.map((row) => 8 * row.id.length)));
+  const widthOf = ({ key, width }) => ({ machine: names, id: ids })[key] ?? width;
   const least = RUN_COLUMNS.reduce((sum, column) => sum + (column.least ?? widthOf(column)), RUN_GAP * (RUN_COLUMNS.length - 1));
   const line = () => h_flex().flex_none().w_full().gap(RUN_GAP).items_center();
   /** A cell with the column's width and side. */
@@ -274,8 +289,13 @@ function runsTable(t, id, rows) {
   };
   const cellOf = (row, i, column) => {
     if (column.key === "machine") return machineCell(t, `${id}-run-${i}-machine`, row, names);
-    if (column.key === "repo") return cell(column).child(div().id(`${id}-run-${i}-repo`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(row.repo).child(row.repo));
-    return cell(column).font_family(MONO).text_color(t.foreground).child(row[column.key]);
+    const text = row[column.key];
+    if (column.key === "id" || column.key === "title") {
+      return cell(column).child(div().id(`${id}-run-${i}-${column.key}`).flex_1().min_w(0).truncate().text_color(column.key === "id" ? t.dim : t.foreground).when(text !== "", (el) => el.tooltip(text)).child(text));
+    }
+    if (text === NONE) return cell(column).text_color(t.dim).child(text);
+    if (column.key === "result") return cell(column).gap(6).child(resultLight(t, `${id}-run-${i}-light`, text === "passed")).child(text);
+    return cell(column).font_family(MONO).text_color(t.foreground).child(text);
   };
   return div().id(`${id}-runs`).w_full().overflow_x_scroll()
     .child(v_flex().w_full().min_w(least)

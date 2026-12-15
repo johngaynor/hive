@@ -6,6 +6,8 @@ import { short } from "./readings.js";
 
 /** The machines' colours, in their order. After the last they start again. */
 const COLORS = ["#ffaf00", "#875f00", "#ffffd7", "#949494", "#d78700", "#585858", "#ffd787"];
+/** What stands for a figure or a result that a run's line doesn't have. */
+export const NONE = "–";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /**
@@ -39,9 +41,12 @@ export function usedOf({ since, hours, runs, rent, machines, last }, others) {
       return [{ name, full, color, share, total: figure(its.hours, 2), day: figure(its.day, 2), runs: figure(its.runs), cpu: `${figure(its.cpu)}s` }];
     }),
     count: last.length < runs ? `the last ${last.length} of ${figure(runs)}` : counted,
-    last: last.map(({ time, repo, on, seconds, cpu }) => {
+    last: last.map(({ time, repo, on, seconds, cpu, passed, tests, card }) => {
       const { name, full, color } = all.find((machine) => machine.on === on);
-      return { ended: timeOf(new Date(time)), repo, name, full, color, took: `${figure(seconds)}s`, cpu: `${figure(cpu)}s` };
+      return {
+        ended: timeOf(new Date(time)), id: card?.id ?? "", title: card?.title ?? repo, name, full, color, took: `${figure(seconds)}s`, cpu: `${figure(cpu)}s`,
+        tests: tests === null ? NONE : figure(tests), result: passed === null ? NONE : passed ? "passed" : "failed",
+      };
     }),
   };
 }

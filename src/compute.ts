@@ -20,6 +20,12 @@ export interface Use {
   seconds: number;
   /** The processor time that it took, with all that it started, in seconds. A run that keeps four processors busy takes four for each second. */
   cpu: number;
+  /** Whether the tests passed. A line from before hive kept this has none, nor the two below. */
+  passed?: boolean | undefined;
+  /** How many tests ended, when they report it. */
+  tests?: number | undefined;
+  /** The card that a step ran them for, as headOf gives it. A run by hand has none. */
+  card?: { id: string | null; title: string } | undefined;
 }
 
 /** What AWS asks for an hour of one vCPU, in US dollars: c8g on demand, with Linux, in US East, in December 2026. */
@@ -34,8 +40,8 @@ const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["
 const LAST = 15;
 
 /** Counts a run of the tests of `checkout`. */
-export function countUse(checkout: string, { on, seconds, cpu }: Pick<Use, "on" | "seconds" | "cpu">): void {
-  const use: Use = { time: new Date().toISOString(), repo: path.basename(worktreesOf(checkout).repo), on, seconds, cpu };
+export function countUse(checkout: string, run: Omit<Use, "time" | "repo">): void {
+  const use: Use = { time: new Date().toISOString(), repo: path.basename(worktreesOf(checkout).repo), ...run };
   appendLine(file(), use);
 }
 
@@ -92,9 +98,13 @@ export interface Usage {
   ran: Ran[];
 }
 
-export interface LastRun extends Omit<Use, "on"> {
+export interface LastRun extends Omit<Use, "on" | "passed" | "tests" | "card"> {
   /** The machine's name, or null for this one. */
   on: string | null;
+  /** These are as in Use, or null where the line has none. */
+  passed: boolean | null;
+  tests: number | null;
+  card: { id: string | null; title: string } | null;
 }
 
 /** A run of the tests, for the charts of when each machine ran them. */
@@ -128,7 +138,7 @@ export function usage(now = new Date()): Usage {
     const its = uses.filter(isIts);
     return { on, hours: hours(its), day: hours(day.filter(isIts)), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
   });
-  const last = uses.slice(-LAST).reverse().map(({ time, repo, on, seconds, cpu }) => ({ time, repo, on: on ?? null, seconds, cpu }));
+  const last = uses.slice(-LAST).reverse().map(({ time, repo, on = null, seconds, cpu, passed = null, tests = null, card = null }) => ({ time, repo, on, seconds, cpu, passed, tests, card }));
   const ran = inLast(5).map(({ on = null, time, seconds }) => ({ on, ended: time, seconds }));
   return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, rent: hours(uses) * RENT, machines, last, ran };
 }
@@ -146,8 +156,14 @@ function readUses(): Use[] {
 
 /** Whether a line has all that a run has, for the sums, the chart and the list. A damaged one can still be JSON. */
 function isUse(line: unknown): line is Use {
-  const { time, repo, on, seconds, cpu } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
-  return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu);
+  const { time, repo, on, seconds, cpu, passed, tests, card } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
+  return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu)
+    && (passed === undefined || typeof passed === "boolean") && (tests === undefined || Number.isFinite(tests)) && (card === undefined || isCard(card));
+}
+
+function isCard(card: unknown): card is Use["card"] {
+  const { id, title } = (card ?? {}) as { id?: unknown; title?: unknown };
+  return (id === null || typeof id === "string") && typeof title === "string";
 }
 
 function file(): string {
