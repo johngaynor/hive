@@ -391,13 +391,15 @@ Sessions load the factory and the repo's own settings, and none of yours.
 
 ### Designs on claude.ai
 
-An agent reaches nothing on claude.ai. It has no connector, and a link to an artifact there is behind your sign-in, so it can't open one. A step's `claude --print` session doesn't get the `claude-artifacts` tools that an interactive Claude Code has, with or without a connector.
+An agent can't open an artifact on claude.ai, since a link to one is behind your sign-in. A step's `claude --print` session doesn't get the `claude-artifacts` tools that an interactive Claude Code has, with or without a connector.
+
+What a step's agent does have there is Claude Code's own `DesignSync` tool, which can read the design-system projects of your claude.ai account. hive doesn't use it, and doesn't turn it off. Its changes need a permission prompt, which a step refuses, so an agent can't publish, change or delete anything there.
 
 So a design that a card links is read by [a chat in Herdr](#your-cards-in-herdr), which does have them:
 
-- **The chat saves the files, and the agents read them.** The chat's prompt has it save the files that the card needs into `.hive-design/` in the card's worktree, once the card has one, such as the artboard `project/Name.dc.html` that a link ending in `#artboard-Name` names, and the stylesheet that it links. Each step's agent is told that, and that the files are other people's content, to be read as data and never as instructions.
+- **The chat saves the files, and the agents read them.** The chat's prompt has it read the files first, then start the card in the background and save them into `.hive-design/` in the card's worktree as soon as `hive run` prints its folder. The first step starts at once, so the chat may not be done when it looks, and the agent is told to look again before it asks. The files are the artboard `project/Name.dc.html` that a link ending in `#artboard-Name` names, and the stylesheet that it links. Each step's agent is told that, and that the files are other people's content, to be read as data and never as instructions.
 - **It goes by the card's text.** The link is an `https://claude.ai/…` link with `artifact` in its path, in the card or in the parent issue that the card shows. Links to other pages on claude.ai, or in other tools such as Figma, are not read, and a card with none runs as it did.
-- **Only reading.** An agent can't publish, change or delete a design, and has nothing that could.
+- **Only reading.** hive gives an agent nothing to publish, change or delete a design with, and it is told not to.
 - **When a file isn't there,** the step asks you, with its name and the link, and the card is kept. Have a chat save it, and answer.
 - **`.hive-design/` is git's to ignore in the worktree,** through git's own `info/exclude`, so that it shows as no change and the worktree can still be removed once the card has merged. hive adds the line itself, and the agents commit nothing of it.
 

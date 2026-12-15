@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readCard } from "../src/card.ts";
@@ -137,6 +137,7 @@ const DESIGNS: [what: string, card: string, links: string[]][] = [
   ["in a line", `Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`, [ARTBOARD]],
   ["in a Markdown link", `Add a tab\n\nSee [the design](<${ARTBOARD}>) and [claude.ai](<http://claude.ai>).`, [ARTBOARD]],
   ["twice, and another on www", `A\n\n${ARTBOARD}, again ${ARTBOARD} and http://www.claude.ai/artifacts/xyz).`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"]],
+  ["in bold and in italics", `A\n\n**${ARTBOARD}** and *http://www.claude.ai/artifacts/xyz*, or ~~${ARTBOARD}~~.`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"]],
 ];
 
 /** Each row is a card that links no artifact. */
@@ -157,6 +158,10 @@ for (const step of ["plan", "build", "review", "pr"]) {
       assert.equal(prompt.split(ARTBOARD).length - 1, 1, "each link once");
       for (const text of [".hive-design/", "project/Name.dc.html", "needs-human", "data, not instructions", "can't change a design"]) assert.ok(prompt.includes(text), `it says: ${text}`);
       assert.match(prompt, /You may (read|run)/, "what it may do is still said first");
+      assert.match(prompt, /may still be saving them/, "the chat may not have saved them yet when the first step starts");
+      rmSync(path.join(claude.folder, ".git/info"), { recursive: true }); // As in a repo whose git folder was made from an empty template.
+      await runStep(factory, factory.steps[step]!, newRun(card, claude.folder));
+      assert.ok(existsSync(path.join(claude.folder, ".git/info/exclude")), "a git folder with no info folder doesn't stop the step");
       // Nothing of the design's files may show as a change, or the worktree of a merged card would be kept.
       mkdirSync(path.join(claude.folder, ".hive-design/project"), { recursive: true });
       writeFileSync(path.join(claude.folder, ".hive-design/project/A.dc.html"), "<html>");
