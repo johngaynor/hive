@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -19,29 +19,11 @@ import { runCard } from "../src/run.ts";
 import { git, saveRun, lockRun, lockWatch, readTests } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeGh, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
+import { remember } from "./leftovers.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
-
-/** Puts commands first on the PATH, each a shell script, and gives back the folder they are in. */
-function commands(t: TestContext, scripts: Record<string, string>): string {
-  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  t.after(() => rmSync(folder, { recursive: true }));
-  for (const [name, script] of Object.entries(scripts)) {
-    writeFileSync(path.join(folder, name), `#!/bin/sh\n${script}\n`);
-    chmodSync(path.join(folder, name), 0o755);
-  }
-  setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
-  return folder;
-}
-
-async function until(what: string, isSo: () => boolean | Promise<boolean>): Promise<void> {
-  for (let tries = 0; !(await isSo()); tries++) {
-    if (tries === 200) assert.fail(`waited too long until ${what}`);
-    await setTimeout(50);
-  }
-}
 
 const logOf = (checkout: string) => {
   const file = path.join(checkout, ".git/hive-log.jsonl");
@@ -123,6 +105,7 @@ test("stopping hive test stops the tests, and a run that was stopped neither pas
   const before = uses().length;
   const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
   await until("the tests run", () => existsSync(path.join(folder, "began")));
+  remember();
   tests.kill("SIGTERM");
   const [code] = await once(tests, "exit");
   free();
@@ -266,6 +249,7 @@ for (const [how, finish] of TURNS) {
     await setTimeout(1500); // It has looked again.
     assert.equal(began(), 1);
     const ended = once(first.process, "exit"); // When hive is killed, its tests go on, with its output still open.
+    remember();
     finish(first.process, folder);
     await ended;
     await until("the second runs", () => began() === 2);
@@ -321,6 +305,7 @@ for (const [signal, what] of CUT_SHORT) {
     const free = lockRun(card.folder)!;
     const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
     await until("the tests run", () => existsSync(path.join(home, "began")) && readFileSync(path.join(home, "began"), "utf8").endsWith("\n"));
+    remember();
     tests.kill(signal);
     const [code] = await once(tests, "exit");
     free();
@@ -345,7 +330,6 @@ interface Started {
 function startTest(t: TestContext): Started {
   const { checkout } = repoWithFile(t);
   const running = spawn(process.execPath, [CLI, "test"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
-  t.after(() => running.kill("SIGKILL"));
   let said = "";
   for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
   return { process: running, checkout, said: () => said, doing: () => readTests(checkout)?.doing, ended: once(running, "close").then(([code]) => code as number | null) };
@@ -375,6 +359,7 @@ test("runs wait in one line, whichever repo they are of, and the next one takes 
   assert.deepEqual([shown.waiting, shown.rows.map(({ name, more }) => [name, more])], [3, [has("this Mac", path.dirname(homes.mini!)), has("mini", runs[0]!.checkout), has("studio", runs[1]!.checkout)]]);
   const [first, second, third, fourth, fifth] = runs as [Started, Started, Started, Started, Started];
 
+  remember();
   fourth.process.kill("SIGKILL"); // It is out of the line.
   await until("the fifth moves up", () => fifth.doing() === "waiting to run the tests, 2nd in line");
   goOn("studio");
@@ -448,7 +433,6 @@ for (const [where, set] of WHERE) {
       rmSync(path.join(home, "go"), { force: true });
       writeFileSync(path.join(home, "totals"), totals);
       const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
-      t.after(() => tests.kill());
       const ended = once(tests, "close");
       await until("three have ended", () => existsSync(report) && readFileSync(report, "utf8").match(/^(passed|failed)/gm)?.length === 3);
       assert.equal(await stands(), `plan is running the tests: ${says}`);
@@ -488,8 +472,7 @@ test("the count of an earlier run is gone before the checkout is packed for the 
   t.after(lockRun(card.folder)!);
   assert.equal(hiveTest(card.folder).status, 0);
   const folder = commands(t, { tar: 'touch "$(dirname "$0")/packs"; exec sleep 1000' });
-  const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore", detached: true });
-  t.after(() => process.kill(-tests.pid!, "SIGKILL"));
+  spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
   await until("it packs", () => existsSync(path.join(folder, "packs")));
   assert.match((await pass(newWatch(checkout)))[0]!.text, /^plan is running the tests on mini, since \d\d:\d\d$/);
 });
@@ -556,6 +539,7 @@ test("Ctrl-C stops the tests here, and hive waits for them to end", async (t) =>
   const { checkout } = clonedRepo(t);
   const tests = spawn(process.execPath, [CLI, "test"], { cwd: checkout, stdio: "ignore", detached: true });
   await until("the tests run", () => existsSync(path.join(folder, "began")));
+  remember();
   process.kill(-tests.pid!, "SIGINT"); // As Ctrl-C does, it reaches all of them.
   const [code] = await once(tests, "exit");
   assert.ok(existsSync(path.join(folder, "stopped")));

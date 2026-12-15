@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { claim, hiveTabs, replaced, tabName, toClose } from "../herdr/mods/hive/closing.js";
 import { idleOf } from "../herdr/mods/hive/idle.ts";
+import "./leftovers.ts";
 
 const GONE = "/code/api-worktrees/export";
 const HERE = "/code/api-worktrees/sort";
@@ -109,9 +110,8 @@ const PROCESSES: [what: string, file: string, args: string[], idle: boolean, typ
   ["a command that is no shell", "sleep", ["30"], false],
 ];
 for (const [what, file, args, idle, typed] of PROCESSES) {
-  test(`${what} is ${idle ? "" : "not "}an idle shell`, async (t) => {
+  test(`${what} is ${idle ? "" : "not "}an idle shell`, async () => {
     const process = spawn(file, args, { stdio: ["pipe", "ignore", "ignore"] });
-    t.after(() => process.kill("SIGKILL"));
     if (typed !== undefined) process.stdin.write(typed);
     await new Promise((resolve) => setTimeout(resolve, 200)); // For a shell to start its command.
     assert.deepEqual(idleOf([process.pid!], []).idle, idle ? [process.pid] : []);
