@@ -81,26 +81,31 @@ function sections(found: object[], all: object[]): [name: string, rows: string[]
 /** Each row is a list, the newest issue first, and the sections that it shows. */
 const CHAINS: [what: string, issues: object[], groups: [name: string, rows: string[]][]][] = [
   [
-    "a blocked issue is one level further in than a blocked one that blocks it, to any depth, and keeps its card's mark",
+    "a blocked issue is one level further in than the one that blocks it, to any depth, from an unblocked one that is in both sections, and keeps its card's mark",
     [blocked("4", "Todo", "3"), blocked("3", "Todo", "2"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
-    [["Blocked", ["2* <1", "  3 <2", "    4 <3"]], ["Unblocked", ["1"]]],
+    [["Blocked", ["1", "  2* <1", "    3 <2", "      4 <3"]], ["Unblocked", ["1"]]],
   ],
   [
     "one with several blockers is there once, under the first of them in Linear's order",
     [blocked("9", "Todo", "2", "5"), blocked("5", "Todo", "1"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
-    [["Blocked", ["5 <1", "2* <1", "  9 <2 <5"]], ["Unblocked", ["1"]]],
+    [["Blocked", ["1", "  5 <1", "  2* <1", "    9 <2 <5"]], ["Unblocked", ["1"]]],
   ],
   [
-    "one whose first blocker is unblocked is at the top level, also when the next is blocked",
+    "one whose first blocker is unblocked is under that one, also when the next is blocked",
     [blocked("9", "Todo", "1", "2"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
-    [["Blocked", ["9 <1 <2", "2* <1"]], ["Unblocked", ["1"]]],
+    [["Blocked", ["1", "  9 <1 <2", "  2* <1"]], ["Unblocked", ["1"]]],
+  ],
+  [
+    "an unblocked issue that is only a later blocker isn't in Blocked",
+    [blocked("9", "Todo", "2", "5"), blocked("5", "Todo"), blocked("2", "Todo")],
+    [["Blocked", ["2*", "  9 <2 <5"]], ["Unblocked", ["5", "2*"]]],
   ],
   ["there is no Blocked section when nothing is blocked", [blocked("3", "Todo"), blocked("1", "Todo")], [["Unblocked", ["3", "1"]]]],
   ["one whose blockers aren't in the list is unblocked", [blocked("3", "Todo", "gone", "lost"), blocked("1", "Todo")], [["Unblocked", ["3", "1"]]]],
   [
     "one whose first blocker isn't in the list names only the next that is",
     [blocked("3", "Todo", "gone", "1"), blocked("1", "Todo")],
-    [["Blocked", ["3 <1"]], ["Unblocked", ["1"]]],
+    [["Blocked", ["1", "  3 <1"]], ["Unblocked", ["1"]]],
   ],
   [
     "issues that block each other in a loop are all blocked, under the first listed of them, with what they block",
@@ -109,8 +114,8 @@ const CHAINS: [what: string, issues: object[], groups: [name: string, rows: stri
   ],
   [
     "the newest is first in both sections and under a blocker, whatever the statuses",
-    [blocked("9", "Triage"), blocked("8", "Backlog", "2"), blocked("7", "In Progress"), blocked("6", "In Review", "2"), blocked("4", "Backlog", "1"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
-    [["Blocked", ["4 <1", "2* <1", "  8 <2", "  6 <2"]], ["Unblocked", ["9", "7", "1"]]],
+    [blocked("9", "Triage"), blocked("8", "Backlog", "2"), blocked("7", "In Progress"), blocked("6", "In Review", "2"), blocked("5", "Todo", "1"), blocked("4", "Backlog", "3"), blocked("3", "Todo"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
+    [["Blocked", ["3", "  4 <3", "1", "  5 <1", "  2* <1", "    8 <2", "    6 <2"]], ["Unblocked", ["9", "7", "3", "1"]]],
   ],
   ["a sub-issue isn't put under its parent", [subIssue("1", "3"), blocked("1", "Todo")], [["Unblocked", ["3"]], [PARENTS, ["1"]]]],
   [
@@ -147,6 +152,7 @@ const FAMILY = [subIssue("2", "4"), blocked("3", "Todo", "2"), blocked("2", "Tod
 /** Each row is a whole list, the ids of those that a search finds, and the sections that it then shows. */
 const SEARCHED: [what: string, issues: { id: string }[], finds: string[], groups: [name: string, rows: string[]][]][] = [
   ["only a blocked issue stays blocked, at the top level, and names its blocker", CHAIN, ["3"], [["Blocked", ["3 <2"]]]],
+  ["all of a chain but the unblocked one at its top has the next at the top level, and names that one", CHAIN, ["3", "2"], [["Blocked", ["2* <1", "  3 <2"]]]],
   ["only the blocker at the top of a chain shows it as unblocked", CHAIN, ["1"], [["Unblocked", ["1"]]]],
   ["only one of a loop shows it as blocked", LOOP, ["5"], [["Blocked", ["5 <6"]]]],
   ["only a parent, and none of its sub-issues, keeps it in the parents' section", FAMILY, ["2"], [[PARENTS, ["2*"]]]],
