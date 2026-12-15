@@ -535,7 +535,7 @@ The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for 
 
 ### Routines
 
-A routine is a task that hive does on a repo and that ends in a report. It has no card, no issue and no branch, and it changes nothing in your checkout. So far a routine runs the repo's tests several times on one commit, and no agent is involved.
+A routine is a task that hive does on a repo and that ends in a report. It has no card, no issue and no branch, and it changes nothing in your checkout. It runs the repo's tests several times on one commit, and then an agent reads what they printed.
 
 From any checkout of the repo, list the routines, or do one:
 
@@ -544,7 +544,7 @@ hive do
 hive do flaky-tests
 ```
 
-`flaky-tests` runs the tests 10 times, one run after another. It says how each run ended, and then reports whether the tests passed every time, failed every time or did both:
+`flaky-tests` runs the tests 10 times, one run after another, and says how each run ended. Its report starts with what hive counted:
 
 ```
 10 runs on abc1234: 7 passed, 3 failed.
@@ -552,13 +552,17 @@ hive do flaky-tests
 The tests passed in some runs and failed in others, on the same commit.
 ```
 
+Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and the likely cause, such as a port, a timer or the order of the tests. Each finding ends with text for a card that would fix it, which you can give to `hive run` between double quotes. hive starts none itself. Tests that fail in every run are listed as failing, not as flaky.
+
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. hive never removes a report, so delete the folders you no longer need.
 - **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why and fails. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
-- **Ctrl-C stops the routine and its tests.** It then keeps no report, and no output of the runs before.
+- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in, also when every run passed, since a test may have passed only when it was tried again. Its own runs of the tests are on your machine, and are in `hive compute` and the log too, but not in the report's counts.
+- **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
+- **Ctrl-C stops the routine, its tests and its agent.** It then keeps no report, and no output of the runs before.
 
-To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec, with no `blueprint`:
+To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 
 ```yaml
 schemaVersion: "0.1"
@@ -568,10 +572,24 @@ repositories: []
 workerDefaults:
   harness: { type: claude-code, model: "" }
 x-test-runs: 10
+blueprint:
+  worker: judge
+  start: { to: judge }
+  stages:
+    judge:
+      worker: judge
+      x-model: opus
+      prompt: { file: stages/judge.md }
+      outputs: What the report has, in a line
+      to: end
 ```
 
-The Open Factory Spec asks for `workerDefaults`, though no agent runs yet.
-`x-test-runs` is hive's own key, as `x-model` is, and says how many times to run the tests. It is a whole number, 1 or more.
+- **`x-test-runs`** is hive's own key, as [`x-model`](#setting-a-steps-model) is, and says how many times to run the tests. It is a whole number, 1 or more.
+- **The `blueprint` has one step,** which an agent does once the tests have run. hive refuses a routine with more than one, or whose step has a gate or `x-web`. Without a `blueprint`, no agent runs, and the report is only what hive counts.
+- **`workers/judge/worker.md`** says who the agent is, as in a factory.
+- **`stages/judge.md`** says what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. hive itself tells the agent what it may do, how many runs passed and failed, and that what each printed is in `.hive-runs/` in its folder, as `run-1.txt` and on. What the agent answers is the report, below hive's counts.
+
+`.hive-runs/` is git's to ignore, through a line that hive adds to git's own `info/exclude`, so that the agent's own runs of the tests are logged as on the same code.
 
 ### The log
 
@@ -664,6 +682,8 @@ Any other agent gets a fresh session each time and can only read.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can search the web and read pages.
+
+The agent of a [routine](#routines) can read, run commands that only read, and run `hive test`, which has no time limit there either. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
