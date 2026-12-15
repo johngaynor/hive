@@ -369,16 +369,38 @@ for (const [tracker, name, link, tell, change] of CLOSERS) {
     tell(t, told);
     const { card } = await readCard(link);
     const { changes } = tell(t, told);
-    assert.deepEqual(await closeIssue(card), { name, link, closed: "now" });
+    assert.deepEqual((await closeIssue(card))!.closing, { name, link, closed: "now" });
     assert.deepEqual(changes(), [change]);
   });
 
   test(`a ${tracker} issue that is closed already is left as it is`, async (t) => {
     const { changes } = tell(t, { ...told, closed: true });
-    assert.deepEqual(await closeIssue(`${name} Keep the filters\n\nLink: ${link}`), { name, link, closed: "before" });
+    assert.deepEqual((await closeIssue(`${name} Keep the filters\n\nLink: ${link}`))!.closing, { name, link, closed: "before" });
     assert.deepEqual(changes(), []);
   });
 }
+
+test("what a Linear issue blocks is read from every page, with the archived, and with which is in another team", async (t) => {
+  const blocked = (number: number, more: Partial<Told> = {}) => ({ type: "blocks", relatedIssue: linearIssue({ number, title: `Issue ${number}`, ...more }) });
+  const pages = [[blocked(13), { ...blocked(14), type: "related" }], [blocked(15, { team: "other" }), { ...blocked(16), type: "duplicate" }], [blocked(17, { closed: true })]];
+  const told: Told = { number: 12, title: "Keep the filters", closed: true };
+  const requests = fakeLinear(t, (query: string, { after }: Record<string, string>) => {
+    if (!/\brelations\(/.test(query)) return { data: { issue: linearIssue(told) } };
+    const page = after === undefined ? 0 : Number(after.replace("cursor-", ""));
+    return { data: { issue: { relations: { nodes: pages[page], pageInfo: { hasNextPage: page < 2, endCursor: `cursor-${page + 1}` } } } } };
+  });
+  const { dependents } = (await closeIssue("LAB-12 Keep the filters\n\nLink: https://linear.app/acme/issue/LAB-12"))!;
+  assert.equal(requests.length, 1, "they are read only when asked for");
+  const issue = (number: number, elsewhere: boolean) => ({ id: `id-${number}`, name: `LAB-${number}`, title: `Issue ${number}`, link: `https://linear.app/acme/issue/LAB-${number}`, elsewhere });
+  assert.deepEqual(await dependents!(), [issue(13, false), issue(15, true), issue(17, false)]);
+  const asked = requests.slice(1).map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
+  assert.deepEqual(asked.map(({ variables }) => variables), [{ id: "id-12" }, { id: "id-12", after: "cursor-1" }, { id: "id-12", after: "cursor-2" }]);
+  for (const { query } of asked) {
+    assert.match(query, /\brelations\(first: 50, after: \$after, includeArchived: true\)/);
+    assert.match(query, /relatedIssue \{ \.\.\.name team \{ id \} \}/);
+    assert.doesNotMatch(query, /fragment blockers/, "Linear refuses a query with a fragment that it doesn't use");
+  }
+});
 
 /** Each row is a card that came from no issue, though it may look like it. */
 const NO_ISSUE: [what: string, card: string][] = [

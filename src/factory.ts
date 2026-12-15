@@ -1,5 +1,6 @@
 // Reads a factory folder, checks it, and gives it to the engine in a shape of
-// its own. Nothing here knows what any one factory's steps are for.
+// its own. Does the same for a routine, whose spec has the same format. Nothing
+// here knows what any one factory's steps, or any one routine, are for.
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -41,6 +42,8 @@ export interface Step {
   agent: string;
   /** The model it runs on: its own, or else its agent's. Empty leaves the choice to Claude Code. */
   model: string;
+  /** Whether its agent can search the web and read pages. */
+  web: boolean;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -113,10 +116,13 @@ export function readFactory(folder: string): Factory {
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
+    const { "x-web": web = false } = stage;
+    if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
     steps[stageName] = {
       name: stageName,
       agent: stage.worker,
       model: String(model),
+      web: web === true,
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -149,6 +155,29 @@ export function readFactory(folder: string): Factory {
     labelled,
     steps,
   };
+}
+
+/** A task that ends in a report. Its spec is a factory's with no blueprint. */
+export interface Routine {
+  /** The name of its folder, which it is run by. */
+  name: string;
+  /** What it does, for the list of routines. */
+  description: string;
+  /** How many times it runs the repo's tests. */
+  testRuns: number;
+}
+
+/** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
+export function readRoutine(folder: string): Routine {
+  const { data, problems } = readSpec(folder);
+  if (problems.length > 0) throw new FactoryError(folder, problems);
+  const { description, blueprint, [TEST_RUNS]: testRuns } = data as OfsFactory;
+  if (blueprint !== undefined) problems.push(`${SPEC}: it has a blueprint, and hive runs no steps in a routine`);
+  // OFS's schema lets a tool's own keys hold anything.
+  const isCount = typeof testRuns === "number" && Number.isSafeInteger(testRuns) && testRuns >= 1;
+  if (!isCount) problems.push(`${SPEC}: its ${TEST_RUNS} must be a whole number, 1 or more`);
+  if (!isCount || problems.length > 0) throw new FactoryError(folder, problems);
+  return { name: path.basename(folder), description: description?.trim() ?? "", testRuns };
 }
 
 /** The step that a card with `labels` starts at: that of the first label in the factory's order that it has, or else `first`. */
@@ -200,6 +229,8 @@ function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, p
 /** The parts of OFS's factory.yaml that the engine reads, once its schema has passed it. */
 interface OfsFactory {
   name: string;
+  description?: string | null;
+  [TEST_RUNS]?: unknown;
   repositories: { owner: string; name: string }[];
   workerDefaults: OfsModel;
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
@@ -224,8 +255,13 @@ interface OfsStage {
   to: OfsEdges;
   /** hive's own key, since OFS has no model for a stage. */
   "x-model"?: unknown;
+  /** hive's own key too: whether the stage's agent can use the web. */
+  "x-web"?: unknown;
   stages?: unknown;
 }
+
+/** hive's own key in the spec of a routine: how many times it runs the repo's tests. */
+const TEST_RUNS = "x-test-runs";
 
 /** hive's own key on an edge of the start: the label of the cards that take it. */
 const LABEL = "x-label";
