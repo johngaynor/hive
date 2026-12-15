@@ -7,38 +7,38 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fak
 
 /** What runs.ts prints, for machines that each used 1 vCPU-hour in one run, with `more` on top. */
 const machine = (on: string | null, more: object = {}) => ({ on, hours: 1, day: 0, runs: 1, cpu: 3600, ...more });
-const lastRun = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, seconds: 60, cpu: 3600, passed: null, tests: null, card: null, ...more });
-const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, rent: 0.04, machines: [machine(null)], last: [lastRun()], ran: [], ...more });
+const lastRun = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, waited: null, waitedLong: false, seconds: 60, cpu: 3600, passed: null, tests: null, card: null, ...more });
+const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, waited: 0, rent: 0.04, machines: [machine(null)], last: [lastRun()], ran: [], ...more });
 
-/** Each row is the vCPU-hours, the runs and the rent, how the tab has them, and how many runs it says that it lists. */
-const TOTALS: [hours: number, runs: number, rent: number, total: string, about: string, count: string][] = [
-  [6.051, 170, 0.242, "6.05", "over 170 runs, $0.24 to rent", "the last 15 of 170"],
-  [205.37, 5122, 8.2148, "205.37", "over 5,122 runs, $8.21 to rent", "the last 15 of 5,122"],
-  [1234567.891, 1234567, 49382.7, "1,234,567.89", "over 1,234,567 runs, $49,382.70 to rent", "the last 15 of 1,234,567"],
-  [0.02, 1, 0.0008, "0.02", "over 1 run, <$0.01 to rent", "1 run"],
-  [0.5, 4, 0.02, "0.50", "over 4 runs, $0.02 to rent", "4 runs"],
-  [1, 15, 0.04, "1.00", "over 15 runs, $0.04 to rent", "15 runs"],
+/** Each row is the vCPU-hours, the runs, how many of them waited and the rent, how the tab has them, and how many runs it says that it lists and that waited. */
+const TOTALS: [hours: number, runs: number, waited: number, rent: number, total: string, about: string, count: string][] = [
+  [6.051, 170, 6, 0.242, "6.05", "over 170 runs, $0.24 to rent", "the last 15 of 170, 6 waited for a machine"],
+  [205.37, 5122, 460, 8.2148, "205.37", "over 5,122 runs, $8.21 to rent", "the last 15 of 5,122, 460 waited for a machine"],
+  [1234567.891, 1234567, 12345, 49382.7, "1,234,567.89", "over 1,234,567 runs, $49,382.70 to rent", "the last 15 of 1,234,567, 12,345 waited for a machine"],
+  [0.02, 1, 0, 0.0008, "0.02", "over 1 run, <$0.01 to rent", "1 run, 0 waited for a machine"],
+  [0.5, 4, 1, 0.02, "0.50", "over 4 runs, $0.02 to rent", "4 runs, 1 waited for a machine"],
+  [1, 15, 0, 0.04, "1.00", "over 15 runs, $0.04 to rent", "15 runs, 0 waited for a machine"],
 ];
-for (const [hours, runs, rent, total, about, count] of TOTALS) {
+for (const [hours, runs, waited, rent, total, about, count] of TOTALS) {
   test(`${runs} runs show as ${total} vCPU-hours ${about}, and the list has ${count}`, () => {
-    const used = usedOf(usage({ hours, runs, rent, last: Array.from({ length: Math.min(runs, 15) }, () => lastRun()) }), []);
+    const used = usedOf(usage({ hours, runs, waited, rent, last: Array.from({ length: Math.min(runs, 15) }, () => lastRun()) }), []);
     assert.deepEqual([used.since, used.total, used.about, used.count], ["since 14 Dec", total, about, count]);
   });
 }
 
-test("a run's row has when it ended in local time, its card or else its repo, its machine as in the row above, its whole seconds, its tests and its result", () => {
+test("a run's row has when it ended in local time, its card or else its repo, its machine as in the row above, its wait, its whole seconds, its tests and its result", () => {
   const { rows, last } = usedOf(usage({
     machines: [machine("gone"), machine("you@mini-1")],
     last: [
-      lastRun("you@mini-1", { time: new Date(2026, 11, 14, 3, 6).toISOString(), repo: "web", seconds: 70, cpu: 125.6, passed: true, tests: 1668, card: { id: "LAB-1", title: "A title" } }),
-      lastRun("gone", { passed: false, card: { id: null, title: "A card of my own" } }),
+      lastRun("you@mini-1", { time: new Date(2026, 11, 14, 3, 6).toISOString(), repo: "web", waited: 12, waitedLong: true, seconds: 70, cpu: 125.6, passed: true, tests: 1668, card: { id: "LAB-1", title: "A title" } }),
+      lastRun("gone", { waited: 0, passed: false, card: { id: null, title: "A card of my own" } }),
       lastRun("gone", { seconds: 1205, cpu: 2410.2 }),
     ],
   }), ["you@mini-1"]);
   assert.deepEqual(last, [
-    { ended: "03:06", id: "LAB-1", title: "A title", name: "mini-1", full: "you@mini-1", color: "#875f00", took: "70s", cpu: "126s", tests: "1,668", result: "passed" },
-    { ended: "09:00", id: "", title: "A card of my own", name: "gone", full: "gone", color: "#ffffd7", took: "60s", cpu: "3,600s", tests: "–", result: "failed" },
-    { ended: "09:00", id: "", title: "api", name: "gone", full: "gone", color: "#ffffd7", took: "1,205s", cpu: "2,410s", tests: "–", result: "–" },
+    { ended: "03:06", id: "LAB-1", title: "A title", name: "mini-1", full: "you@mini-1", color: "#875f00", waited: "12s", waitedLong: true, took: "70s", cpu: "126s", tests: "1,668", result: "passed" },
+    { ended: "09:00", id: "", title: "A card of my own", name: "gone", full: "gone", color: "#ffffd7", waited: "0s", waitedLong: false, took: "60s", cpu: "3,600s", tests: "–", result: "failed" },
+    { ended: "09:00", id: "", title: "api", name: "gone", full: "gone", color: "#ffffd7", waited: "–", waitedLong: false, took: "1,205s", cpu: "2,410s", tests: "–", result: "–" },
   ]);
   assert.deepEqual(rows.map(({ name, color }) => [name, color]), [["mini-1", "#875f00"], ["gone", "#ffffd7"]]);
 });
@@ -193,19 +193,21 @@ test("the Tests tab lists the last runs below the machines, in the order that ru
   const { see, answer } = await tab();
   world.layout = stack("runs");
   const last = [
-    lastRun(null, { seconds: 70, cpu: 126, passed: true, tests: 668, card: { id: "LAB-1", title: "A title" } }),
-    lastRun(null, { seconds: 80, cpu: 130, passed: false, tests: 670, card: { id: null, title: "A card of my own" } }),
+    lastRun(null, { waited: 12, waitedLong: true, seconds: 70, cpu: 126, passed: true, tests: 668, card: { id: "LAB-1", title: "A title" } }),
+    lastRun(null, { waited: 2, seconds: 80, cpu: 130, passed: false, tests: 670, card: { id: null, title: "A card of my own" } }),
     lastRun(null, { time: new Date(2026, 11, 14, 3, 6).toISOString(), seconds: 124, cpu: 162 }),
   ];
-  const texts = await answer(says(usage({ runs: 170, last })));
+  const texts = await answer(says(usage({ runs: 170, waited: 6, last })));
   assert.deepEqual(texts.slice(texts.indexOf("Test runs")), [
-    "Test runs", "the last 3 of 170",
-    "Ended", "Card", "", "Machine", "Took", "CPU", "Tests", "Result",
-    "09:00", "LAB-1", "A title", "This Mac", "70s", "126s", "668", "passed",
-    "09:00", "", "A card of my own", "This Mac", "80s", "130s", "670", "failed",
-    "03:06", "", "api", "This Mac", "124s", "162s", "–", "–",
+    "Test runs", "the last 3 of 170, 6 waited for a machine",
+    "Ended", "Card", "", "Machine", "Waited", "Took", "CPU", "Tests", "Result",
+    "09:00", "LAB-1", "A title", "This Mac", "12s", "70s", "126s", "668", "passed",
+    "09:00", "", "A card of my own", "This Mac", "2s", "80s", "130s", "670", "failed",
+    "03:06", "", "api", "This Mac", "–", "124s", "162s", "–", "–",
   ]);
   const { ids } = see();
+  const waits = [0, 1, 2].map((i) => ids.get(`runs-run-${i}-waited`)).map((cell) => [cell.color, "bold" in cell]);
+  assert.deepEqual(waits, [["foreground", true], ["dim", false], ["dim", false]], "bright and bold only when it was long");
   const lights = [0, 1, 2].map((i) => ids.get(`runs-run-${i}-light`)).map((light) => light && drawn(light).fills);
   assert.deepEqual(lights, [["accent"], [], undefined], "filled, empty, and none");
 });

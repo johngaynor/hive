@@ -78,8 +78,8 @@ export async function runTests(checkout: string): Promise<number> {
     const machines = otherMachines();
     const test = async () => {
       const tested = await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout));
-      const { code, stopped, on, seconds, cpu } = tested;
-      if (!stopped && cpu !== undefined) countUse(checkout, { on, seconds, cpu, passed: code === 0, tests: countTests(checkout).ended || undefined, card });
+      const { code, stopped, on, waited, seconds, cpu } = tested;
+      if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: countTests(checkout).ended || undefined, card });
       return tested;
     };
     const { code } = inStep ? await logTests(run, position(readFactory(run.factory), run).next, test) : await test();
@@ -139,7 +139,7 @@ async function testNoted(folder: string): Promise<Tested> {
   note();
   const again = setInterval(note, LOOK);
   try {
-    return await testHere(folder);
+    return { ...(await testHere(folder)), waited: 0 };
   } finally {
     clearInterval(again);
     try {
@@ -208,11 +208,11 @@ async function testInTurn(folder: string, machines: string[]): Promise<Tested> {
   const since = Date.now();
   for (let left = machines; ; ) {
     const { machine, free } = await waitForMachine(folder, since, left);
+    const waited = Math.floor((Date.now() - since) / 1000); // With the time on a machine that didn't run them to their end.
     try {
       console.error(`Running the tests ${machine === null ? "here" : `on ${machine}`}.`);
-      if (machine === null) return await testHere(folder);
-      const tested = await testOn(machine, folder);
-      if (tested !== null) return tested;
+      const tested = await (machine === null ? testHere(folder) : testOn(machine, folder));
+      if (tested !== null) return { ...tested, waited };
       console.error(`The tests didn't run to their end on ${machine}.`);
     } finally {
       free();

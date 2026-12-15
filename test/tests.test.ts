@@ -279,6 +279,8 @@ for (const [how, finish] of TURNS) {
     await until("the second runs", () => began() === 2);
     rmSync(path.join(folder, "wait"), { force: true });
     assert.equal(await second.ended, 0);
+    const { waited } = uses().at(-1)!;
+    assert.ok(waited! >= 1, `it waited ${waited} seconds`);
   });
 }
 
@@ -398,7 +400,7 @@ test("runs wait in one line, whichever repo they are of, and the next one takes 
 });
 
 test("when a machine can't run the tests, or loses the connection partway, another one does", async (t) => {
-  const lost = `case "$machine" in off) exit 255;; lost) ${onRun('read -r size; echo "half the tests"; exit 255')};; esac`;
+  const lost = `case "$machine" in off) exit 255;; lost) ${onRun('read -r size; echo "half the tests"; sleep 1; exit 255')};; esac`;
   const homes = otherMachines(t, ["off", "lost", "mini"], "exit 0", lost);
   writeFileSync(path.join(homes.lost!, "load"), "0.10");
   const { said, ended } = startTest(t);
@@ -407,6 +409,9 @@ test("when a machine can't run the tests, or loses the connection partway, anoth
   assert.match(said(), /The tests didn't run to their end on lost\.\n/);
   assert.match(said(), /test on mini\n$/);
   assert.doesNotMatch(said(), /on here/);
+  const [use, ...more] = uses();
+  assert.deepEqual([use!.on, more], ["mini", []]);
+  assert.ok(use!.waited! >= 1, `it waited ${use!.waited} seconds, with those on the machine that was lost`);
 });
 
 test("the watch says where the tests run, or that they wait", async (t) => {
@@ -673,6 +678,7 @@ test("with no other machine named, the panel says that this computer is in use w
   goOn(second);
   assert.equal(await second.ended, 0);
   assert.equal(here().state, "idle");
+  assert.deepEqual(uses().map(({ waited }) => waited), [0, 0]);
 });
 
 test("the panel gets how busy each machine's processors and memory are, and one whose tools say nothing still stands as idle, while the watch asks for none", async (t) => {
