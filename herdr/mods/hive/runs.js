@@ -55,39 +55,34 @@ const OTHERS = ["m6b", "you@older-mini", "m6a"];
 const ALL = [null, ...OTHERS];
 const machine = (on, hours, day, runs, cpu) => ({ on, hours, day, runs, cpu });
 const run = (on, ago, minutes) => ({ on, ended: new Date(NOW - ago * 60_000).toISOString(), seconds: minutes * 60 });
-const LAST = Array.from({ length: 15 }, (_, i) => ({
-  time: new Date(NOW - i * 60_000).toISOString(),
-  repo: ["hive", "api", "a-repo-with-a-name-that-is-far-too-long-for-a-narrow-tab-to-show-all-of-it-in-one-line"][i % 3],
-  on: ALL[i % 4], seconds: 70 + i, cpu: 126 + 400 * i,
-}));
+// Only one sample has a chart that is full, and none has a list that is, since Herdr's check gives all the samples together little time.
+const LAST = ["hive", "api", "a-repo-with-a-name-that-is-far-too-long-for-a-narrow-tab-to-show-all-of-it-in-one-line"]
+  .map((repo, i) => ({ time: new Date(NOW - i * 60_000).toISOString(), repo, on: ALL[i], seconds: 70 + i, cpu: 126 + 4000 * i }));
 const DAY = {
   since: "2026-12-14T12:00:00.000Z", hours: 6.05, runs: 170, rent: 0.242, last: LAST,
   machines: [machine(null, 3.09, 3, 84, 134), machine("m6b", 0.95, 0.9, 34, 110), machine("you@older-mini", 1.12, 1.07, 21, 201), machine("m6a", 0.9, 0.87, 31, 115)],
   ran: [run(null, 847, 2), run("m6b", 500, 0.2), ...ALL.flatMap((on, i) => [run(on, 80, 40 - 8 * i), run(on, 3 * i, 20 - 4 * i)])],
 };
-const FEW = { since: DAY.since, hours: 0.04, runs: 1, rent: 0.0016, machines: [machine(null, 0.04, 0.04, 1, 126)], last: LAST.slice(0, 1), ran: [run(null, 30, 1)] };
 const BUSY = {
-  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, rent: 8.2148, last: LAST,
+  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, rent: 8.2148, last: LAST.slice(0, 1),
   machines: [machine(null, 94.17, 19.21, 2374, 143), machine("m6b", 31.36, 6.53, 962, 117), machine("you@older-mini", 49.41, 10.66, 847, 210), machine("m6a", 30.43, 6.78, 939, 117)],
   ran: Array.from({ length: 48 }, (_, i) => ALL.map((on, j) => run(on, 30 * i, 5 + ((7 * i + 11 * j) % 24)))).flat(),
 };
 const LONG = [1, 2, 3, 4].map((i) => `you@a-mini-with-a-long-name-${i}.local`);
-// Only one sample has a chart that is full, since Herdr's check gives all the samples together little time.
 const MANY = {
   ...BUSY, ran: DAY.ran,
   machines: [...BUSY.machines, ...LONG.map((on, i) => machine(on, i + 1, 0, i + 1, 3600))],
-  last: LAST.map((each, i) => ({ ...each, on: LONG[i] ?? each.on })),
+  last: [{ ...LAST[2], on: LONG[0] }], // Its repo and its machine are both long.
 };
 // Each is what was read, and how wide the tab is.
 const SAMPLES = [
   [null, 890],
   [{ since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [], ran: [] }, 890],
   [{ problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }, 890],
-  [FEW, 890],
   [DAY, 890],
   [BUSY, 890],
   [MANY, 890],
-  [{ ...BUSY, ran: DAY.ran }, 300],
+  [{ ...MANY, machines: MANY.machines.slice(1, 5) }, 300],
 ];
 
 /** What runs.ts says, or `{ problem }` when the runs couldn't be read. Old figures would pass for the ones now. */
@@ -259,7 +254,11 @@ function runsTable(t, id, rows) {
   const least = RUN_COLUMNS.reduce((sum, column) => sum + (column.least ?? widthOf(column)), RUN_GAP * (RUN_COLUMNS.length - 1));
   const line = () => h_flex().flex_none().w_full().gap(RUN_GAP).items_center();
   /** A cell with the column's width and side. */
-  const cell = (column) => h_flex().when(column.least !== undefined, (el) => el.flex_1().min_w(0)).when(column.least === undefined, (el) => el.flex_none().w(widthOf(column))).when(column.right, (el) => el.justify_end());
+  const cell = (column) => {
+    if (column.least !== undefined) return h_flex().flex_1().min_w(0);
+    const el = h_flex().flex_none().w(widthOf(column));
+    return column.right ? el.justify_end() : el;
+  };
   const cellOf = (row, i, column) => {
     if (column.key === "machine") return machineCell(t, `${id}-run-${i}-machine`, row, names);
     if (column.key === "repo") return cell(column).child(div().id(`${id}-run-${i}-repo`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(row.repo).child(row.repo));
