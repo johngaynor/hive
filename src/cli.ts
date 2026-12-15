@@ -250,7 +250,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   try {
     stop = await runCard(factory, run, {
       start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
-      doing: (text) => console.log(styleText("dim", `  ${text}`)),
+      doing: (text) => console.log(styleText("dim", `  ${plain(text)}`)),
       handoff: (handoff) => printHandoff(handoff),
     });
     if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.

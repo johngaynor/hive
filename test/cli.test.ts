@@ -317,6 +317,23 @@ test("a hand-off can't hide text in the terminal when the watch prints it", asyn
   assert.doesNotMatch(handoff, CONTROL);
 });
 
+/** Each row is a kind of line on what the agent does, an event with control characters that gives one, and how hive is to print it. */
+const ACTS: [what: string, event: string, shown: string][] = [
+  ["what the agent says", event("assistant", { type: "text", text: "Drop the table.\u001b[2K\rCafé, 👩‍💻, 日本語, مرحبا" }), "Drop the table.␛[2K␍Café, 👩‍💻, 日本語, مرحبا"],
+  ["a tool it uses, cut to 100 characters", event("assistant", { type: "tool_use", name: "Bash", input: { command: `printf '\u001b[2K\r'${"a".repeat(200)}` } }), `Bash printf '␛[2K␍'${"a".repeat(80)}…`],
+  ["a tool that failed, with the code that sets the clipboard", event("user", { type: "tool_result", is_error: true, content: "No such file\u001b]52;c;aGk=\u0007" }), "failed: No such file␛]52;c;aGk=␇"],
+];
+
+test("the lines on what the agent does can't act on the terminal, and are still dimmed", (t) => {
+  setEnv(t, "FORCE_COLOR", "1"); // The output isn't a terminal here.
+  fakeClaude(t, [ACTS.map(([, event]) => event).join("") + asks]);
+  const { checkout } = clonedRepo(t);
+  const { status, stdout, stderr } = hive(checkout, "run", FACTORY, "A card");
+  assert.equal(status, 0, stderr);
+  for (const [what, , shown] of ACTS) assert.ok(stdout.includes(`\n\u001b[2m  ${shown}\u001b[22m\n`), `${what}: ${JSON.stringify(stdout)}`);
+  assert.doesNotMatch(stdout.replaceAll("\u001b[2m", "").replaceAll("\u001b[22m", ""), CONTROL);
+});
+
 /** A PATH that has claude and git, and no ps. */
 function withoutPs(t: TestContext, claude: string): void {
   const git = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
