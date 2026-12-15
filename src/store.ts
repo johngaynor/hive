@@ -117,6 +117,11 @@ export function holdOf(checkout: string): { isOn: () => boolean; put: () => void
   return { isOn: () => existsSync(file), put: () => writeFileSync(file, ""), lift: () => rmSync(file, { force: true }) };
 }
 
+/** The file that has what the hive that a chat started last prints as it runs the card in `checkout`. */
+export function outputOf(checkout: string): string {
+  return fileOf(checkout, OUTPUT);
+}
+
 /** Keeps the tests in `checkout` to this process, as lockRun does its run. */
 export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK), TESTING);
@@ -266,6 +271,7 @@ const WATCHING = "a hive watch is running for this repo";
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
 const HOLD = "hive-stopped";
+const OUTPUT = "hive-output.txt";
 const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
