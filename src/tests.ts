@@ -73,7 +73,7 @@ export async function runTests(checkout: string): Promise<number> {
     const run = readRun(checkout);
     const machines = otherMachines();
     const test = async () => {
-      const tested = await (machines.length > 0 ? testInTurn(checkout, machines) : testHere(checkout));
+      const tested = await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout));
       const { stopped, on, seconds, cpu } = tested;
       if (!stopped && cpu !== undefined) countUse(checkout, { on, seconds, cpu });
       return tested;
@@ -113,6 +113,20 @@ async function ask(machine: string, signal?: AbortSignal, readings = false): Pro
     const said = saidBy(error).split("\n");
     const why = said.find((line) => line.startsWith(`${machine}: `))?.slice(`${machine}: `.length) ?? said.at(-1)!;
     return { machine, why };
+  }
+}
+
+/**
+ * Runs them here, with no other machine named, and so at once and with no
+ * line to wait in. This computer is noted as in use for the Herdr panel, if no
+ * other run has noted it, and none waits for that.
+ */
+async function testNoted(folder: string): Promise<Tested> {
+  const free = takeMachine(null, folder) ?? (() => {});
+  try {
+    return await testHere(folder);
+  } finally {
+    free();
   }
 }
 

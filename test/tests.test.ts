@@ -528,6 +528,27 @@ test("the panel says which machines are running tests, idle, or can't be reached
   assert.deepEqual(await says(), ["mini is idle: idle", "studio is idle: idle", off]);
 });
 
+test("with no other machine named, the panel says that this computer is in use while tests run here, and the runs still go at once", async (t) => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
+  t.after(() => rmSync(home, { recursive: true }));
+  setEnv(t, "HOME", home);
+  setEnv(t, "HIVE_TESTS_ON", undefined);
+  const folder = commands(t, { just: 'here=$(dirname "$0"); echo began >> "$here/began"; while [ -e "$here/wait" ]; do sleep 0.05; done', wait: "" });
+  const began = () => (existsSync(path.join(folder, "began")) ? readFileSync(path.join(folder, "began"), "utf8").split("\n").length - 1 : 0);
+  const here = () => lineOf([]).rows[0]!;
+  assert.deepEqual([here().state, here().since], ["idle", null]);
+
+  const first = startTest(t);
+  await until("this computer is in use", () => here().state === "busy");
+  assert.deepEqual([here().text, here().more], [path.basename(first.checkout), `${path.basename(first.checkout)}, in ${first.checkout}`]);
+  assert.ok(here().since! > Date.now() - 60_000);
+  const second = startTest(t);
+  await until("both run, and neither waits", () => began() === 2);
+  rmSync(path.join(folder, "wait"));
+  assert.deepEqual([await first.ended, await second.ended], [0, 0]);
+  assert.equal(here().state, "idle");
+});
+
 test("the panel gets how busy each machine's processors and memory are, and one whose tools say nothing still stands as idle, while the watch asks for none", async (t) => {
   otherMachines(t, ["mini", "bare", "off"], "exit 0", '[ "$machine" != off ] || { echo "Operation timed out" >&2; exit 255; }');
   // As a machine of a kind that hive has no tools for.

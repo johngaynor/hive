@@ -62,7 +62,7 @@ function runIn(checkout: string): Pick<Row, "text" | "more" | "tests" | "id"> {
     const run = readRun(checkout);
     const { ended, failed, all } = countOf(checkout);
     const inStep = run !== null && isLocked(checkout);
-    return doing(inStep ? `${name} · ${position(readFactory(run.factory), run).next}` : name, { ended, failed, all }, run === null ? null : headOf(run.card).id);
+    return doing(inStep ? `${name} · ${position(readFactory(run.factory), run).next}` : name, { ended, failed, all }, inStep ? headOf(run.card).id : null); // A run by hand in a card's worktree is no step's.
   } catch {
     return doing(name, null); // Such as a checkout that is being removed.
   }

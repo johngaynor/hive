@@ -239,11 +239,11 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 Below that, **Machines** has a cell for your own computer and for each machine in `HIVE_TESTS_ON`, two to a row, with your own first. The section is as high as its rows. A cell has:
 
 - **The light, and the name.** The light is the one of the Tests section, with one difference: yours is also filled while agents work on it.
-- **The CPU figure now,** the share of all the processors in use, and a chart of the readings before it, with the newest at the right. Yours is read every two seconds. Each of the others is read over SSH, with how it stands, about every 5 seconds, and takes a second longer to answer then. A Mac or a machine with `/proc`, such as Linux, can say how busy it is. For another kind, the cell has dashes, though the machine still runs tests.
+- **The CPU figure now,** the share of all the processors in use, and a chart of the readings before it, with the newest at the right. Yours is read every two seconds. Each of the others is read over SSH, with how it stands, about every 5 seconds, and takes a second longer to answer then. The panel waits for all of them before it shows any of the new readings, so while one can't be reached they come more slowly still, at the pace of its connection timing out, which takes 5 seconds or more. A Mac or a machine with `/proc`, such as Linux, can say how busy it is. For another kind, the cell has dashes, though the machine still runs tests.
 - **A meter for the memory in use,** and its percent. On a Mac it is the memory in use as Activity Monitor counts it. On another machine it is all that isn't available.
 - **Colours.** The CPU figure and each bar of the chart are orange from 75% and red from 90%. A Mac's memory is orange, then red, when macOS says it is running short of memory, and another machine's from 75% and 90% in use.
 
-Hover a cell to see what its machine does: the card whose tests it runs and for how long, such as `LAB-718 · 4m` (a card that didn't come from an issue has its name, and a run that another computer sent says `running tests`), `idle · 9m`, or on your own computer, while no tests run there, `3 agents`, which is the cards that are working in the repo you are in.
+Hover a cell to see what its machine does: the card whose tests it runs and for how long, such as `LAB-718 · 4m` (a card that didn't come from an issue has its name, a run by hand has the folder's name as in the Tests section, and a run that another computer sent says `running tests`), `idle · 9m`, or on your own computer, while no tests run there, `3 agents`, which is the cards that are working in the repo you are in.
 
 **A machine that can't be reached** keeps its last readings, greyed, with a dash for its CPU. Its tooltip says so, and the right of the heading says how many there are, in red. With none named, or while they haven't been asked, there is only the cell of your own computer. A click on a cell does nothing yet.
 
@@ -301,7 +301,7 @@ hive sends the checkout as it stands, with what isn't committed and without what
 - **The watch tells you when a machine can't run them,** and why, under what needs you, such as `mini-1: can't run the tests: ssh: connect to host mini-1 port 22: Operation timed out`. It asks each one once a minute, so it also sees one that comes back. A Mac that restarted, such as for an update, may wait for someone to log in before it can be reached.
 - **The log says where they ran,** with `on` in the line for how they ended. A line without it is for tests that ran here.
 
-The line is kept in `~/.hive/tests`, so it knows only of the runs started on your machine with `HIVE_TESTS_ON` set. A run that another computer sent makes its machine busy too, but tests you start without `hive test` don't count.
+The line is kept in `~/.hive/tests`, so it knows only of the runs started on your machine, and waits in it only with `HIVE_TESTS_ON` set. With none set, a run starts at once, and only notes that your computer is in use, for the Herdr panel. A run that another computer sent makes its machine busy too, but tests you start without `hive test` don't count.
 
 Each of the others needs:
 

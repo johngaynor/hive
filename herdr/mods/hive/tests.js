@@ -14,6 +14,7 @@ import { age, keepReadings, short } from "./cells.js";
 const KEY = "hive-macs";
 const STANDS = "hive-machines";
 const READINGS = "hive-readings";
+const HERE = "hive-here";
 const READ_MS = 2000;
 const ASK_MS = 5000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
@@ -60,9 +61,27 @@ export function readings() {
   return shared(READINGS) ?? {};
 }
 
+/** How a machine stands, as the pixel hive and the Machines section have it. */
+const stands = ({ name, state, text, since, id = null }) => ({ name, state, text, since, id });
+
 function tell(rows = []) {
-  const now = rows.map(({ name, state, text, since, id = null }) => ({ name, state, text, since, id }));
+  const now = rows.map(stands);
   if (JSON.stringify(now) !== JSON.stringify(machines())) setShared(STANDS, now);
+}
+
+/**
+ * How this computer stands, or null until that is known. Unlike `machines()`,
+ * it is known whatever is named in HIVE_TESTS_ON, and while the machines
+ * couldn't be asked, since it is read on this computer. The Machines section
+ * has its cell from this when there are no machines to show.
+ */
+export function here() {
+  return shared(HERE) ?? null;
+}
+
+function tellHere(row) {
+  const now = stands(row);
+  if (JSON.stringify(now) !== JSON.stringify(here())) setShared(HERE, now);
 }
 
 export class TestsSection {
@@ -99,7 +118,9 @@ export class TestsSection {
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
-        this.at = await look();
+        const { at, row } = await look();
+        this.at = at;
+        if (row !== undefined) tellHere(row);
       } catch (error) {
         this.at = { problem: error.message };
       }
@@ -121,11 +142,30 @@ export function samples(t) {
   return [false, true].flatMap((narrow) => SAMPLES.map((sample, i) => div().id(`tests-sample-${narrow}-${i}`).h(190).flex_none().child(section(t, narrow, sample))));
 }
 
+/**
+ * What the Tests section shows, and the row of this computer. tests.ts asks no
+ * machine, so it is run also when none is named or they couldn't be asked, for
+ * that row: this computer may run tests whatever HIVE_TESTS_ON says. The
+ * section has no rows then, as before.
+ */
 async function look() {
   const { macs, problem } = shared(KEY) ?? {};
-  if (problem !== undefined) return { problem };
-  if (macs === undefined) return null; // They haven't answered yet.
-  if (macs.length === 0) return { waiting: 0, rows: [] };
+  const named = problem === undefined && macs !== undefined ? macs : [];
+  let line;
+  try {
+    line = await ask(named);
+  } catch (error) {
+    if (named.length > 0) throw error;
+    line = { waiting: 0, rows: [] }; // Nothing to show of it, as before, and no row of this computer.
+  }
+  const row = line.rows[0];
+  if (problem !== undefined) return { at: { problem }, row };
+  if (macs === undefined) return { at: null, row }; // They haven't answered yet.
+  if (macs.length === 0) return { at: { waiting: 0, rows: [] }, row };
+  return { at: line, row };
+}
+
+async function ask(macs) {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/tests.ts`, JSON.stringify(macs)]);
   if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: ")) ?? `node ended with ${code}`);
   return JSON.parse(stdout);

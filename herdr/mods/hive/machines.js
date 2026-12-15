@@ -16,7 +16,7 @@ import { appHome, checking, exec, run, window } from "herdr";
 import { GAP, HEAD, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf, headingOf, heightOf } from "./cells.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
-import { light, machines, readings } from "./tests.js";
+import { here, light, machines, readings } from "./tests.js";
 
 const READ_MS = 2000;
 /** The width of a bar in a cell's chart, and the gap between two. */
@@ -93,7 +93,9 @@ export class MachinesSection {
 
   draw(t, narrow, width) {
     const agents = workingCount(seen().cards ?? [], new Set(Object.keys(sent())));
-    const cells = cellsOf(machines(), { ...readings(), [HERE]: { history: this.history, now: this.now } }, agents, this.problem);
+    // With none to show, there is this computer, which runs tests whatever is named.
+    const rows = machines().length > 0 ? machines() : [here()].filter(Boolean);
+    const cells = cellsOf(rows, { ...readings(), [HERE]: { history: this.history, now: this.now } }, agents, this.problem);
     this.fit(heightOf(cells.length, width, narrow));
     return section(t, narrow, cells, width);
   }
