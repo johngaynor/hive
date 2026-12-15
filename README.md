@@ -203,6 +203,17 @@ Below that list, **Watch** says whether a watch runs for the repo, since when, a
 
 Neither can be pressed again here while it is at work, wherever it was pressed.
 
+Under it is what the watch did, the newest first, each with its time, or the day too when it wasn't today, and the card, machine or repo it is about:
+
+- **A card it sent back,** and what for, which is a conflict or the checks that failed.
+- **A step it ran that handed off,** and whether it is done, failed or asks you something. Steps that `hive run`, `hive answer` or `hive resume` ran aren't listed.
+- **A pull request that merged,** once its card's worktree and branch are gone.
+- **The repo's default branch,** when the main folder got the latest of it.
+- **A machine that can't run the tests,** once and not each time the watch looks, and when it can again.
+- **The watch itself,** when it started and stopped. One that was killed has no line for that.
+
+The newest 100 lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again. With no watch running they are dimmed.
+
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. A click on any other that asks nothing and isn't stuck, such as one on **See PR**, opens a tab in its folder.
