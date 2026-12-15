@@ -21,7 +21,7 @@ test("the default factory reads as plan, build, review, pr", () => {
     ],
   );
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
-  assert.deepEqual(steps.map(({ model }) => model), ["opus", "sonnet", "opus", "sonnet"], "pr runs on the model that build does");
+  assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
 });
 
 test("a step runs on its own model, or else its agent's, or else the factory's", (t) => {
