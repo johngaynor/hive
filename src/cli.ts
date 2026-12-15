@@ -16,6 +16,7 @@ import type { Stop } from "./run.ts";
 import { agentLeftIn, checkoutOf, lockRun, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
+import { agentLeft, stopRun } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
@@ -31,6 +32,7 @@ const USAGE = `Usage:
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
+  hive stop                   In a card's worktree, stop its run, whichever terminal it is in. Resume or answer goes on with it
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
@@ -46,6 +48,7 @@ try {
   else if (command === "run" && args.length === 2) await start(args[0]!, args[1]!);
   else if (command === "answer" && args.length > 0) await answer(args.join(" "));
   else if (command === "resume" && args.length === 0) await resume();
+  else if (command === "stop" && args.length === 0) await stop();
   else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
   else if (command === "compute" && args.length === 0) console.log(compute());
   else if (command === "watch" && args.length === 0) await watch();
@@ -119,6 +122,12 @@ async function resume(): Promise<void> {
   });
 }
 
+async function stop(): Promise<void> {
+  const { folder } = runHere();
+  await stopRun(folder);
+  console.log(`The card has stopped. To go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+}
+
 async function watch(): Promise<void> {
   const own = newWatch(checkout(), {
     handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
@@ -166,7 +175,7 @@ async function alone(folder: string, work: () => Promise<void>): Promise<void> {
   if (free === null) {
     const agent = agentLeftIn(folder);
     if (agent === null) throw new HiveError("This card is running already, in another terminal or in hive watch. Wait until it stops.");
-    throw new HiveError(`The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill ${agent}`);
+    throw agentLeft(agent);
   }
   try {
     await work();
@@ -181,9 +190,15 @@ function checkout(): string {
   return folder;
 }
 
-function keptRun(): Run {
+function runHere(): Run {
   const run = readRun(checkout());
   if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <factory> <card>`);
+  return run;
+}
+
+/** The run in this checkout, once it can go on. */
+function keptRun(): Run {
+  const run = runHere();
   readRepo(run.folder); // No step could start when GitHub can't be asked, or with what hive can't take. This says so before an answer is kept.
   return run;
 }
@@ -202,6 +217,12 @@ function printHandoff({ step, text, next, needsHuman, session }: Handoff, card =
 /** Runs the card on from where it is, printing each hand-off, and says why it stopped. */
 async function goOn(factory: Factory, run: Run): Promise<void> {
   let stop: Stop;
+  // Ctrl-C and hive stop reach the agent too, which ends by itself. The run is left as it was when its step began.
+  const interrupted = () => {
+    console.error(`\nStopped before ${position(factory, run).next} was done. To run it again, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
+    process.exit(130);
+  };
+  process.once("SIGINT", interrupted);
   try {
     stop = await runCard(factory, run, {
       start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
@@ -211,6 +232,8 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   } catch (error) {
     if (!(error instanceof SessionError)) throw error;
     return fail(`${error.message}\nOnce that is put right, go on with resume. An answer also says what to do differently:\n${commands(run.folder, ...STUCK)}`);
+  } finally {
+    process.off("SIGINT", interrupted);
   }
 
   const { next, gate } = position(factory, run);
