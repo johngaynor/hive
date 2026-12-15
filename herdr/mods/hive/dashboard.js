@@ -73,10 +73,22 @@ const OTHERS = [
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read." },
   { id: "LAB-129", title: "Round the prices", name: "round", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33" },
 ].map((card) => ({ ...CARDS[2], resume: null, answer: null, said: null, ...card, folder: `/code/${card.name}` }));
-/** Other ways to be stuck: with one line and no session, and broken down, which can only be resumed. */
+/** Other ways to be stuck: with one line and no session, broken down, which can only be resumed, on no branch, and cut off as it started. */
 const STUCK = [
   { name: "crashed", text: "build stopped: claude isn't installed", resume: resumes("r2"), answer: tells("r2"), said: says("claude isn't installed", null) },
-  { name: "sliced", text: "broken down, but its worktree is still there", resume: resumes("r3"), answer: null, said: says("It is too big.") },
+  { name: "sliced", text: "broken down, but its worktree is still there", resume: resumes("r3"), answer: null, said: says("It is more than one slice.") },
+  { name: "off-branch", text: "its worktree is on no branch, and needs to go back to card/off-branch", resume: null, answer: null, said: null },
+  {
+    id: null,
+    title: "cut-off",
+    name: "cut-off",
+    text: "its start was cut off, and it has no run. Clear it away to start the card again",
+    steps: [],
+    resume: null,
+    answer: null,
+    said: null,
+    clear: ['cd "/code/api"', 'git worktree remove --force --force "/code/api-worktrees/cut-off"', "git branch -D card/cut-off"],
+  },
 ].map((card) => ({ ...CARDS[2], ...card, folder: `/code/${card.name}` }));
 const API = { repo: "/code/api", cards: CARDS };
 const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
@@ -380,9 +392,9 @@ function unsent(t, [key, { title, text, why }], on) {
     .when(text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${text}`)));
 }
 
-/** A card that needs you with no question, how it stands, and what you can do about it. One of an older panel has no `answer` or `said`. */
+/** A card that needs you with no question, how it stands, and what you can do about it. One of an older panel has no `answer`, `said` or `clear`. */
 function other(t, card, on) {
-  const { id, title, status, steps, at, since, folder, link, resume, answer, said } = card;
+  const { id, title, status, steps, at, since, folder, link, resume, answer, said, clear } = card;
   const failure = resume && on.failures.get(resume.key);
   const way = resume ? on.sent[resume.key] : undefined;
   const waits = way === undefined; // For you, since nothing is on its way.
@@ -399,6 +411,7 @@ function other(t, card, on) {
       .child(div().flex_none().text_color(t.dim).child(`${steps[at] ?? ""} · ${age(since)}`))
       .child(div().flex_none().font_semibold().text_color(t[COLORS[status]]).child(status)))
     .child(div().id(`other-text-${folder}`).text_color(t.muted).tooltip(text).child(text))
+    .when(Boolean(clear), (el) => el.child(div().w_full().child(TextView.markdown(`other-clear-${folder}`, `\`\`\`sh\n${clear.join("\n")}\n\`\`\``).raw_html(false).selectable(true))))
     // The line above has the whole of it already when it is one line and the card is stuck on that.
     .when(Boolean(said) && !text.includes(said.text), (el) => el
       .child(div().text_size(12).text_color(t.dim).child(`How ${said.step} ended:`))
