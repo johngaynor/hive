@@ -1,10 +1,11 @@
 // Keeps a log of the steps that the repo's cards run, and of each time a step
-// runs the tests, with a line as each one starts and as it ends. It is one file
-// for the whole repo, inside git's own folder, so it stays when a card's
-// worktree goes. A second file beside it has what the repo's watches did, for
-// the Dashboard in Herdr, which shows only the newest of that. hive goes by the
-// log only to say why a card has stopped, and leaves one whose hive was killed to
-// the human. It decides nothing by the second file.
+// or a routine runs the tests, with a line as each one starts and as it ends.
+// It is one file for the whole repo, inside git's own folder, so it stays when
+// a card's worktree or a routine's checkout goes. A second file beside it has
+// what the repo's watches did, for the Dashboard in Herdr, which shows only the
+// newest of that. hive goes by the log only to say why a card has stopped, and
+// leaves one whose hive was killed to the human. It decides nothing by the
+// second file.
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -18,11 +19,11 @@ import type { Run } from "./store.ts";
 export interface Entry {
   /** When it was written, in UTC. */
   time: string;
-  /** The card's name. */
-  card: string;
+  /** The card's name. With none, a routine ran the tests. */
+  card?: string;
   /** When the card's run began, which tells it from another card of the same name. */
   run?: string | undefined;
-  /** The step's name, with /tests after it when the line is about the tests it ran. No step has a / in its own name. */
+  /** The step's name, with /tests after it when the line is about the tests it ran. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
   step: string;
   /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. */
   event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed";
@@ -49,7 +50,7 @@ export interface Entry {
 /** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
 export async function logStep(run: Run, step: string, work: () => Promise<Handoff>): Promise<Handoff> {
   const hold = holdOf(run.folder);
-  const { file, write, seconds } = begin(run, step);
+  const { file, write, seconds } = begin(run.folder, run, step);
   const ended = whenKilled(() => {
     if (!hold.isOn()) write({ event: "killed", seconds: seconds() }); // With the hold on, the human had stopped it already.
   });
@@ -83,11 +84,11 @@ export interface Tested {
   cpu?: number | undefined;
 }
 
-/** Does `work`, which runs the tests for `step` of `run`, and logs when it starts and how it ends. */
-export async function logTests(run: Run, step: string, work: () => Promise<Tested>): Promise<Tested> {
-  const { write, seconds } = begin(run, `${step}/tests`, codeIn(run.folder));
+/** Does `work`, which runs the tests in `checkout`, and logs when it starts and how it ends. They are run by `name`, which is a step of the card in `run`, or a routine when that is null. */
+export async function logTests(checkout: string, run: Run | null, name: string, work: () => Promise<Tested>): Promise<Tested> {
+  const { write, seconds } = begin(checkout, run, `${name}/tests`, codeIn(checkout));
   const tested = await work();
-  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on, tests: countTests(run.folder).ended || undefined });
+  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on, tests: countTests(checkout).ended || undefined });
   return tested;
 }
 
@@ -97,9 +98,9 @@ function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted"> {
   return { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: changes !== "" || undefined };
 }
 
-/** How many tests the last run of them that passed had, for any card of the repo that `checkout` is of, or undefined when the log doesn't say. One that failed may have ended early. */
+/** How many tests the last run of them that passed had, for any card of the repo that `checkout` is of, or undefined when the log doesn't say. One that failed may have ended early, and a routine's don't count. */
 export function testsBefore(checkout: string): number | undefined {
-  return readLog(logOf(checkout)).findLast(({ event, tests }) => event === "passed" && tests !== undefined)?.tests;
+  return readLog(logOf(checkout)).findLast(({ card, event, tests }) => card !== undefined && event === "passed" && tests !== undefined)?.tests;
 }
 
 /** The log of the repo that `checkout` is of. */
@@ -107,12 +108,13 @@ function logOf(checkout: string): string {
   return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
 }
 
-/** Logs that `step` of `run` starts, and gives back what it takes to log how it ends. Both lines have what is in `also`. */
-function begin(run: Run, step: string, also: Partial<Entry> = {}) {
-  const file = logOf(run.folder);
+/** Logs that `step` starts in `checkout`, for the card in `run` or for none, and gives back what it takes to log how it ends. Both lines have what is in `also`. */
+function begin(checkout: string, run: Run | null, step: string, also: Partial<Entry> = {}) {
+  const file = logOf(checkout);
   const began = Date.now();
+  const card = run === null ? {} : { card: path.basename(run.folder), run: run.started };
   const write = (entry: Pick<Entry, "event"> & Partial<Entry>) => {
-    const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...also, ...entry };
+    const line: Entry = { time: new Date().toISOString(), ...card, step, ...also, ...entry };
     appendLine(file, line);
   };
   write({ event: "started" });
