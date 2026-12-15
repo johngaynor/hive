@@ -4,8 +4,9 @@ import { appHome, exec, panes, run, spaces, terminals } from "herdr";
 import { claim, hiveTabs, replaced, tabName, toClose } from "./closing.js";
 import { answerTabs, tabOf, tellAnswerTabs } from "./seen.js";
 import { show } from "./views.js";
+import { age } from "./watching.js";
 
-export { tabName };
+export { age, tabName };
 
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
@@ -104,11 +105,4 @@ export function tabFor({ name, pid }) {
   const all = spaces().flatMap((space) => space.tabs.map((tab) => ({ ...tab, shows: space.active && tab.active, here: space.active })));
   const runs = pid === null ? null : tabOf(pid);
   return all.find(({ id }) => id === runs) ?? all.find((tab) => tab.here && tab.name === tabName(name)) ?? null;
-}
-
-export function age(since) {
-  const minutes = Math.max(0, Math.floor((Date.now() - since) / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
 }

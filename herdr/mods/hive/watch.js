@@ -2,16 +2,38 @@
 // on one row, with the buttons on its right. Start runs it in a tab of its own.
 // While it runs, Show goes to that tab, and Stop interrupts it as Ctrl-C does.
 //
-// main.js reads this along with the cards. This only draws it.
+// main.js reads this along with the cards. This draws it, and starts and stops
+// the watch for the Dashboard too, which goes by what was pressed in either. The
+// section itself goes only by its own buttons.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run } from "herdr";
-import { seen, tabOf } from "./seen.js";
+import { presses, seen, tabOf, tellPresses } from "./seen.js";
 import { show } from "./views.js";
-import { heightOf, tipOf } from "./watching.js";
+import { STARTS_MS, heightOf, keyOf, tipOf } from "./watching.js";
 
-/** How long Start reads Starting… at most. The panel sees a new watch within five seconds. */
-const STARTS_MS = 10_000;
+/** Runs a watch over the repo in a tab of its own, as `watch`, which cards.ts gave, says to. The Dashboard's Start does this too. */
+export function startWatch(repo, watch) {
+  run("tab.new", { name: "hive watch", folder: repo, argv: watch.start, focus: false });
+  const { starts, stops } = presses();
+  tellPresses({ starts: { ...starts, [repo]: Date.now() }, stops });
+}
+
+/** Interrupts the repo's watch, as Ctrl-C does, and gives back why it couldn't, or null. The Dashboard's Stop does this too. */
+export async function stopWatch(repo, running) {
+  const { starts: { [repo]: _started, ...starts }, stops } = presses();
+  const pressed = { at: Date.now() };
+  tellPresses({ starts, stops: { ...stops, [keyOf(running)]: pressed } });
+  let why = null;
+  try {
+    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/stop.ts`, String(running.pid)]);
+    if (code !== 0) why = stderr.trim() || `Couldn't stop it: node ended with ${code}`;
+  } catch (error) {
+    why = `Couldn't stop it: ${error.message}`;
+  }
+  if (why !== null) tellPresses({ ...presses(), stops: { ...presses().stops, [keyOf(running)]: { ...pressed, why } } });
+  return why;
+}
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const [API, SINCE] = ["/code/api", new Date(2026, 0, 5, 14, 2).getTime()];
@@ -49,13 +71,13 @@ export class WatchSection {
       return section(t, narrow, null);
     }
     const running = watch?.running;
-    const key = running && `${running.pid} ${running.since}`;
+    const key = running && keyOf(running);
     const at = { repo, problem, running, tab: running && tabOf(running.pid), starting: this.starting.has(repo), stopping: !!running && this.stopping.has(key) };
     this.fit(at, narrow);
     return section(t, narrow, at, {
       start: (cx) => {
         const start = ++this.starts;
-        run("tab.new", { name: "hive watch", folder: repo, argv: watch.start, focus: false });
+        startWatch(repo, watch);
         this.starting.set(repo, start);
         cx.notify();
         cx.timer.after(STARTS_MS, (cx) => {
@@ -69,9 +91,9 @@ export class WatchSection {
         this.stopping.add(key);
         cx.notify();
         cx.spawn(async (cx) => {
-          const { code } = await exec("node", [`${appHome()}/mods/hive/stop.ts`, String(running.pid)]).catch(() => ({ code: 1 }));
+          const why = await stopWatch(repo, running);
           // One that couldn't be interrupted can be tried again. A second Ctrl-C would make a watch that is on its way out quit without waiting.
-          if (code !== 0) this.stopping.delete(key);
+          if (why !== null) this.stopping.delete(key);
           cx.notify();
         });
       },
