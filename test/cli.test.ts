@@ -67,6 +67,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.ok(stdout.includes(" minutes.\n  I'll read the code.\n\n## plan\n\nText or a number?\n"), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer yes\n`), stdout);
   assert.equal(readRun(folder)!.start, "plan");
+  assert.ok(!readRun(folder)!.byWatch, "no watch is to carry it on by itself");
 
   const again = hive(checkout, "run", FACTORY, "Add a --json flag");
   assert.equal(again.status, 1);
