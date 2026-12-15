@@ -571,6 +571,7 @@ The main agent keeps one session for the whole card, or starts a new one when Cl
 Any other agent gets a fresh session each time and can only read.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
+Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can search the web and read pages.
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
@@ -624,6 +625,22 @@ The main agent carries on its one session when the model changes between two of 
 Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
 When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
 
+### Letting a step use the web
+
+A step in `factory.yaml` can search the web and read pages when it has `x-web: true`, hive's own key as `x-model` is:
+
+```yaml
+research:
+  worker: foreman
+  x-web: true
+```
+
+Its agent is told so, and nobody is asked. With `false`, or without the key, a search is refused. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
+
+- **It holds for that step alone,** also when the main agent carries on its session at the next one. What it read stays in that session, though, so the later steps have seen it.
+- **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
+- **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](#what-an-agent-can-do) is refused, since there is no one to ask.
+
 ### Starting at another step by a label
 
 The start of a factory can lead to more than one step, when each edge but one has an `x-label`, hive's own key as `x-model` is:
@@ -660,7 +677,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 
-- **research** answers the question from the repo, with what the answer rests on, and lists what is worth doing. It can't search the web, and says what only the web could settle. It changes nothing.
+- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web.
 - **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
 - **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
 
