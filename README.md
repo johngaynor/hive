@@ -9,6 +9,8 @@ It has two parts:
 - **The engine** reads a spec, runs cards through it, and watches their pull requests.
   It knows nothing about any one spec, so it can run others later.
 
+It also does [routines](#routines), which end in a report and not in a pull request. Each one is a folder in `routines/`.
+
 It needs `npm install` once, and then it runs as `node src/cli.ts`, written `hive` here.
 
 Check a factory and print its steps:
@@ -454,6 +456,46 @@ Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how m
 
 The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, and a chart of when each machine ran them.
 
+### Routines
+
+A routine is a task that hive does on a repo and that ends in a report. It has no card, no issue and no branch, and it changes nothing in your checkout. So far a routine runs the repo's tests several times on one commit, and no agent is involved.
+
+From any checkout of the repo, list the routines, or do one:
+
+```sh
+hive do
+hive do flaky-tests
+```
+
+`flaky-tests` runs the tests 10 times, one run after another. It says how each run ended, and then reports whether the tests passed every time, failed every time or did both:
+
+```
+10 runs on abc1234: 7 passed, 3 failed.
+
+The tests passed in some runs and failed in others, on the same commit.
+```
+
+- **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
+- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and aren't in the log.
+- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. hive never removes a report, so delete the folders you no longer need.
+- **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why and fails. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
+- **Ctrl-C stops the routine and its tests.** It then keeps no report, and no output of the runs before.
+
+To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec, with no `blueprint`:
+
+```yaml
+schemaVersion: "0.1"
+name: Flaky tests
+description: What it does, for the list that hive do prints
+repositories: []
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+x-test-runs: 10
+```
+
+The Open Factory Spec asks for `workerDefaults`, though no agent runs yet.
+`x-test-runs` is hive's own key, as `x-model` is, and says how many times to run the tests. It is a whole number, 1 or more.
+
 ### The log
 
 hive adds a line to a log each time a step starts or ends, and each time a step's tests do. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
@@ -604,7 +646,7 @@ A card starts at the first of these whose label its issue has, or else at the on
 ### The code
 
 It needs Node 24 or newer, and there is nothing to build.
-`src/` holds the engine and `factories/` holds the specs, so nothing in `src/` is about any one factory.
+`src/` holds the engine, and `factories/` and `routines/` hold the specs, so nothing in `src/` is about any one factory or routine.
 Each tracker that a card can come from is a file in `src/trackers/`. To add one, write its file and put it in the list in `index.ts` there.
 
 ## The default factory

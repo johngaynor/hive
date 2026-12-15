@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { FactoryError, firstStep, readFactory } from "../src/factory.ts";
+import { FactoryError, firstStep, readFactory, readRoutine } from "../src/factory.ts";
 import { copyOfDefault, copyWithNoModels, swap } from "./fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../factories/default");
@@ -73,6 +75,28 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];
+
+/** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
+const NO_ROUTINE: [what: string, end: string, problem: string][] = [
+  ["no number of runs", "", "factory.yaml: its x-test-runs must be a whole number, 1 or more"],
+  ["0 runs", "x-test-runs: 0", "factory.yaml: its x-test-runs must be a whole number, 1 or more"],
+  ["1.5 runs", "x-test-runs: 1.5", "factory.yaml: its x-test-runs must be a whole number, 1 or more"],
+  ["text for its number of runs", "x-test-runs: many", "factory.yaml: its x-test-runs must be a whole number, 1 or more"],
+  ["a blueprint", "x-test-runs: 2\nblueprint: { worker: one, start: { to: look }, stages: { look: { worker: one, prompt: Look., to: end } } }", "factory.yaml: it has a blueprint, and hive runs no steps in a routine"],
+];
+
+for (const [what, end, problem] of NO_ROUTINE) {
+  test(`a routine with ${what} is refused`, (t) => {
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.1"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
+    assert.throws(() => readRoutine(folder), (error) => {
+      assert.ok(error instanceof FactoryError);
+      assert.deepEqual(error.problems, [problem]);
+      return true;
+    });
+  });
+}
 
 for (const [what, file, from, to, problem] of BROKEN) {
   test(`a factory with ${what} is refused`, (t) => {
