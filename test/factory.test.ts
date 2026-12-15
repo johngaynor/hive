@@ -21,7 +21,7 @@ test("the default factory reads as plan, build, review, pr", () => {
     ],
   );
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
-  assert.deepEqual(steps.map(({ model }) => model), ["fable", "sonnet", "opus", "sonnet"], "pr runs on the model that build does");
+  assert.deepEqual(steps.map(({ model }) => model), ["opus", "sonnet", "opus", "sonnet"], "pr runs on the model that build does");
 });
 
 test("a step runs on its own model, or else its agent's, or else the factory's", (t) => {
@@ -45,8 +45,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["a first step that isn't there", "factory.yaml", "start: { to: plan }", "start: { to: end }", "factory.yaml start: it goes to end, which isn't a step"],
   ["a prompt that isn't there", "factory.yaml", "stages/pr.md", "stages/ship.md", "factory.yaml pr: its prompt stages/ship.md doesn't exist"],
   ["a prompt outside the factory", "factory.yaml", "stages/pr.md", "../../README.md", "factory.yaml pr: its prompt ../../README.md is outside the factory"],
-  ["a list for a step's model", "factory.yaml", "x-model: fable", "x-model: [opus]", "factory.yaml plan: its x-model must be the name of a model"],
-  ["an empty name for a step's model", "factory.yaml", "x-model: fable", 'x-model: ""', "factory.yaml plan: its x-model must be the name of a model"],
+  ["a list for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", "worker: foreman\n      x-model: [opus]", "factory.yaml plan: its x-model must be the name of a model"],
+  ["an empty name for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", 'worker: foreman\n      x-model: ""', "factory.yaml plan: its x-model must be the name of a model"],
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];
