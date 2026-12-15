@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { Settings } from "./commands.ts";
 import { HiveError } from "./error.ts";
-import { hearInterrupt } from "./stop.ts";
+import { hearInterrupt, whenKilled } from "./stop.ts";
 import { agentNote } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
 
@@ -88,6 +88,9 @@ export async function runSession(spec: SessionSpec): Promise<Session & { answer:
     (output) => ({ ...output, code: 0 }),
     (error: { stdout?: string; stderr?: string; code?: string | number }) => ({ stdout: "", stderr: "", code: 1, ...error }),
   );
+  // Otherwise it would go on alone once hive is killed, and keep the card from going on.
+  const over = whenKilled((signal) => running.child.kill(signal));
+  void ended.then(over);
   running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
   try {
     if (running.child.pid !== undefined) note(running.child.pid);
