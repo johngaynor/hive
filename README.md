@@ -295,6 +295,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
+It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 
 ### How far the tests are
 
