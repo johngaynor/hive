@@ -227,6 +227,8 @@ The hive sleeps only while no card is working and none of the machines runs test
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
+The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
+
 **Machines**, the fourth tab, has a card for this Mac, with all its readings and what needs doing. It is read every 5 seconds, also while another tab shows. It has no card for the machines in `HIVE_TESTS_ON`, and needs a Mac:
 
 - **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the same N, in the same colour, and nothing at 0.

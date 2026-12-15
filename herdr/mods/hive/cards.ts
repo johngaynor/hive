@@ -1,10 +1,10 @@
-// Prints how each card of a repo stands, and whether the repo has a watch, as
-// JSON, for the panel to draw. It is given folders, and the repo is that of
-// the first one in a checkout. It changes no card, and asks GitHub nothing, so
-// the panel can run it all the time. That is also how a new version of the
-// panel gets into Herdr.
+// Prints how each card of a repo stands, whether the repo has a watch, and the
+// version of this hive, as JSON, for the panel to draw. It is given folders, and
+// the repo is that of the first one in a checkout. It changes no card, and asks
+// GitHub nothing, so the panel can run it all the time. That is also how a new
+// version of the panel gets into Herdr.
 
-import { lstatSync, lutimesSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { END, readFactory } from "../../../src/factory.ts";
 import { readLog } from "../../../src/log.ts";
@@ -209,6 +209,12 @@ function firstLine(text: string): string {
   return text.split("\n")[0]!;
 }
 
+/** The version of the hive that the panel is linked from, whatever repo you are in. */
+function hiveVersion(): string {
+  const file = path.join(import.meta.dirname, "../../../package.json");
+  return (JSON.parse(readFileSync(file, "utf8")) as { version: string }).version;
+}
+
 /**
  * Has Herdr load the panel again when it has changed, such as by a pull. Herdr
  * does so itself for a folder of its own, but `just herdr` links ours, and it
@@ -227,5 +233,5 @@ function showNewest(panel: string): void {
 
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
-  console.log(JSON.stringify(cardsOf(process.argv.slice(2))));
+  console.log(JSON.stringify({ ...cardsOf(process.argv.slice(2)), version: hiveVersion() }));
 }
