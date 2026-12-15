@@ -69,7 +69,7 @@ test("a card is broken down only after the gates of its step, and until that is 
   const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
   const gated: Factory = { ...factory, steps: { ...factory.steps, plan: { ...factory.steps.plan!, gates: [gate] } } };
   const slice = { title: "Download a CSV", text: "A button.", needs: [] };
-  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is too big.", slices: [slice] })]);
+  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is more than one slice.", slices: [slice] })]);
   const run = { ...newRun("A card", claude.folder), issue: "https://github.com/acme/api/issues/12" };
 
   assert.equal(await runCard(gated, run), "gate");

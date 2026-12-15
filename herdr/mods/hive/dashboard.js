@@ -74,7 +74,7 @@ const OTHERS = [
 /** Other ways to be stuck: with one line and no session, and broken down, which can only be resumed. */
 const STUCK = [
   { name: "crashed", text: "build stopped: claude isn't installed", resume: resumes("r2"), answer: tells("r2"), said: says("claude isn't installed", null) },
-  { name: "sliced", text: "broken down, but its worktree is still there", resume: resumes("r3"), answer: null, said: says("It is too big.") },
+  { name: "sliced", text: "broken down, but its worktree is still there", resume: resumes("r3"), answer: null, said: says("It is more than one slice.") },
 ].map((card) => ({ ...CARDS[2], ...card, folder: `/code/${card.name}` }));
 const API = { repo: "/code/api", cards: CARDS };
 const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };

@@ -8,7 +8,7 @@ Plan only reads. It writes no code.
 
 If the human has answered a question, take the answer into the Plan. Don't write a second one.
 
-A card that was cut from a larger one comes with its own Done when list, which comes from what the human asked for. Keep to it. Ask them before you drop an item or change what one asks for.
+A card that was cut from a larger one comes with its own Done when list, which comes from what the human asked for. Keep to it. Ask them before you drop an item or change what one asks for. It also says what value it gives by itself and how it is proven. Keep to those too: the value goes into the Plan's Why, and the demonstration into the Shown by line of the item it proves, beside that item's test. Where the agents can't run the demonstration, the line says that it is for the human to do.
 
 Work in two parts, in order. Write what is wanted before you work out how, because doing it the other way round tends to leak files and design into what was asked for.
 
@@ -52,7 +52,7 @@ A checklist of three to seven items. A small chore can have fewer. Each item is 
 - **A change that shouldn't alter behaviour, such as a refactor, always includes** "Existing tests pass without being changed." That is what shows behaviour didn't move.
 - **Don't split by layer.** An API change and the screen that depends on it belong on the same card. A card that stops at the API can't be checked by anyone using the product.
 
-If you end up with more than seven items, the card is probably more than one thing. Write the items anyway, and section 8 deals with it.
+If you end up with more than seven items, write them all anyway. Section 8 cuts the card into slices, as it does with a shorter list that holds more than one.
 
 ## 4. Out of scope
 
@@ -112,17 +112,24 @@ What the card asks for doesn't change to suit the code. It is what the human ask
 - **A technical question.** Settle it from the code where you can. Ask the human only what the code can't answer, such as an upcoming change that affects the approach, or a choice between two workable options with different costs.
 - **Something outside the card.** While reading you may find a nearby bug, a missing test or a refactor that would help. Leave it out of the Plan and tell the human when you hand off. Folding it in makes the card bigger than what they asked for.
 
-## 8. Check that it is one pull request
+## 8. Cut it into thin slices
 
-Look at the Plan's Changes. If the whole card is one agent, one sitting and one quick pull request, it stands as one piece, even if you could cut it further. Every slice costs the human a pull request to read and merge, so don't slice for its own sake.
+Every card is cut into thin slices, each of which works end to end and gives some value by itself. So ask of every card, however small: what is the smallest version of this that still works end to end? If the card holds more than that one piece, cut it.
+
+It stays whole in only two cases:
+
+- **It is already one thin slice.** You looked for a smaller version that works end to end, and there is none.
+- **No cut passes the four checks below.** "If it can't be cut" says what to do then.
+
+"Too small to be worth shipping" is a reason to look again at what the piece gives by itself, not a reason to keep the card whole.
 
 A card that is itself one part of a larger one isn't cut again, since slices go one level deep. If it looks too big, ask the human before it is built, and say so.
 
-### If it is too big, try to cut it
+### Make the cut
 
 Cut along behaviour, using Done when as the map. Use Changes only to judge size and order. A piece is a slice only if it passes all four checks:
 
-1. **Vertical.** It carries one narrow piece of behaviour through every layer it needs. "The database part" and "the API part" are layers, not slices.
+1. **Vertical.** It carries one narrow piece of behaviour through every layer it needs. A piece that is only the interface, only the backend or only setup is a layer, not a slice. Setup goes in the first slice that needs it.
 2. **Testable end to end.** Once it merges, there is something to click, read or call, and its own Done when can be checked without the later slices.
 3. **Mergeable alone.** It is safe on main if nothing after it ever ships, and acceptable for users to see as it is.
 4. **Small.** One agent, one sitting, one quick pull request.
@@ -139,29 +146,35 @@ Permission and safety checks are not something to thin out. They go in the first
 
 Then check the set:
 
-- **The first slice is the thinnest path that works.** Each later slice extends a slice it needs, or is independent.
+- **The first slice is the thinnest path that works end to end**, even with a fixed or hardcoded choice, so that it proves the path. Each later slice widens a slice it needs, or is independent.
 - **Nothing is lost.** Every Done when item is covered by a slice, whole or narrowed across more than one.
 - **Nothing is added.** Slices divide the card. They don't grow it.
 - **Each slice has its own Done when**, one to four items written by the rules in section 3.
+- **Each slice says how it is proven.** Name one demonstration of it working end to end: the exact command or click, and what the human sees after it. "The tests pass" isn't one.
+- **Each slice says what value it gives by itself**, in one line, as if no later slice ever ships. If you can't write that line, cut in another place.
 - **Each slice needs only what it builds on.** It needs each slice before it whose work it can't be built or merged without, and no other. A slice that only changes the same files as another, with none of its work to build on, doesn't need it.
 
-Two to five slices is usual. If you need more than six, the card is probably several cards. That is a doubt to raise with the human.
+Make as many slices as the card holds. hive makes at most 20 of a card, so ask the human when it needs more.
 
 ### Hand off the slices
 
-The human doesn't approve the slices, so don't ask them only because a card is too big. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off why the card is too big for one pull request, then its type, its Done when list and the approach in a sentence or two.
+The human doesn't approve the slices, so don't ask them only because you cut the card. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off what the smallest version that works end to end is and why you cut the rest where you did, then the card's type, its Done when list and the approach in a sentence or two.
 
 With a doubt, ask first, as section 9 says, and name the slices you would make in a line each. Hand them off once the human has answered.
 
 Where the end of this step has no place for slices, ask the human too, with the slices in full in your question, so that they can make a card of each.
 
-Each slice is planned and built by a session that sees the slice's text and the card's, and none of what you found. So whatever it needs from your Plan goes into its text, in this form. Leave out a part that has nothing in it.
+Each slice is planned and built by a session that sees the slice's text and the card's, and none of what you found. So whatever it needs from your Plan goes into its text, in this form. Value, Done when and Proven by are always there. Leave out another part that has nothing in it.
 
 ```
 <One or two sentences on what this slice delivers, and who for.>
 
+**Value:** <one line: what it gives by itself, if no later slice ships>
+
 **Done when:**
 - [ ] …
+
+**Proven by:** <the exact command or click, and what the human sees after it>
 
 **Out of scope:** <what a reader would expect here that another slice does>
 
@@ -241,32 +254,72 @@ If something fails that isn't on this list, hand off as failed, with what went w
 > **Export orders as CSV**
 > Managers keep asking for the raw order list so they can work on it in a spreadsheet. Let them download it.
 
-**The Plan**
+**The slices**
+
+It would fit in one pull request, but it holds two pieces that each work end to end. The smallest is a download of every order. Making the file follow the filters on screen widens it.
+
+The first, "Download every order as a CSV", needs `[]`. Managers only is in this one, since it is the first to expose the orders as a file:
+
+```
+A manager can download every order as a CSV from the orders page.
+
+**Value:** Managers can work on the orders in their own spreadsheet, and filter them there.
+
+**Done when:**
+- [ ] On the orders page, a manager sees a Download all orders button.
+- [ ] The file has one row per order, with the order number, date, customer, status and total.
+- [ ] With no orders, the file has the header row and no others.
+- [ ] Someone who is not a manager does not see the button and cannot fetch the file.
+
+**Proven by:** Sign in as a manager, open Orders and click Download all orders. `orders.csv` downloads, and opens in a spreadsheet with a row for each order.
+
+**Out of scope:** The filters and date range on screen, which the next slice follows. Scheduled or emailed exports.
+
+**Approach:** Add a CSV response to the existing orders list endpoint, and a button that calls it. This follows the invoice export in `api/app/invoices/export.py`, which streams a CSV the same way.
+```
+
+The second, "Download only the orders on screen", needs `[1]`:
+
+```
+The CSV that a manager downloads has the orders that the page shows, not all of them.
+
+**Value:** A manager gets only the orders they filtered for, with no need to filter again in the spreadsheet.
+
+**Done when:**
+- [ ] The file covers the same filters and date range that are showing on screen, and the button says Download CSV.
+- [ ] With no orders in range, the file has the header row and no others.
+
+**Proven by:** As a manager, filter Orders to Shipped and click Download CSV. The file has the rows on screen and no others.
+
+**Out of scope:** Scheduled or emailed exports.
+
+**Approach:** Pass the filters currently applied from the orders page to the CSV response of the orders list endpoint, which filters already.
+```
+
+**The Plan of the first slice**, once it is run as a card of its own:
 
 ```
 **Type:** feat
 
-**Why:** A manager can download the order list as a CSV, so they can analyse it in their own spreadsheet.
+**Why:** A manager can download every order as a CSV, so they can work on the orders in their own spreadsheet, and filter them there.
 
 **Done when:**
-- [ ] On the orders page, a manager sees a Download CSV button.
-  Shown by: component test in `OrdersPage.test.tsx`, the first there that renders the page as a manager
+- [ ] On the orders page, a manager sees a Download all orders button.
+  Shown by: component test in `OrdersPage.test.tsx`, the first there that renders the page as a manager. For the human to do: sign in as a manager, open Orders and click Download all orders. `orders.csv` downloads, and opens in a spreadsheet with a row for each order
 - [ ] The file has one row per order, with the order number, date, customer, status and total.
   Shown by: API test in `test_orders_export.py` (new), the first that reads a CSV body
-- [ ] The file covers the same filters and date range that are showing on screen.
-  Shown by: API test with a filtered request, which no case sends with `format=csv`, and a component test that the filters are passed, which no case checks of a download
-- [ ] With no orders in range, the file has the header row and no others.
-  Shown by: API test in `test_orders_export.py`, the only one with no orders in range
+- [ ] With no orders, the file has the header row and no others.
+  Shown by: API test in `test_orders_export.py`, the only one with no orders
 - [ ] Someone who is not a manager does not see the button and cannot fetch the file.
   Shown by: component test that the button is hidden, and one table-driven API case in `test_orders_export.py` with a row for each role that is not manager, each fetching the file and getting a 403
 
-**Out of scope:** Scheduled or emailed exports.
+**Out of scope:** The filters and date range on screen, which the next slice follows. Scheduled or emailed exports.
 
-**Approach:** Add a CSV response to the existing orders list endpoint, and a button on the orders page that calls it with the filters currently applied. This follows the invoice export, which already streams a CSV the same way. A separate export endpoint was rejected because it would duplicate the list endpoint's filtering.
+**Approach:** Add a CSV response to the existing orders list endpoint, and a button on the orders page that calls it with no filters. This follows the invoice export in `api/app/invoices/export.py`, which already streams a CSV the same way. A separate export endpoint was rejected because it would duplicate the list endpoint's filtering, which the next slice needs.
 
 **Changes:**
 - `api/app/orders/routes.py`: accept `format=csv` on the list route, managers only
-- `api/app/orders/export.py` (new): turn the filtered query into CSV rows, reusing `csv_stream` from `api/app/common/export.py`
-- `web/src/pages/orders/OrdersPage.tsx`: Download CSV button, shown to managers, passing the current filters
-- `web/src/api/orders.ts`: `downloadOrdersCsv(filters)`
+- `api/app/orders/export.py` (new): turn the query into CSV rows, reusing `csv_stream` from `api/app/common/export.py`
+- `web/src/pages/orders/OrdersPage.tsx`: Download all orders button, shown to managers
+- `web/src/api/orders.ts`: `downloadOrdersCsv()`
 ```

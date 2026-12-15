@@ -1,7 +1,7 @@
 // Gives a card's text, from what the person wrote: the text itself, or the
-// link or the name of the issue that holds it. Breaks that issue down when the
-// card is too big, moves it to In Progress as the card starts, and closes it
-// once the card has merged.
+// link or the name of the issue that holds it. Breaks that issue down into the
+// slices that a step gave, moves it to In Progress as the card starts, and
+// closes it once the card has merged.
 
 import { HiveError } from "./error.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -21,7 +21,7 @@ export interface Card {
   begin?: () => Promise<string>;
 }
 
-/** A part of a card that is too big, to be made a sub-issue and then a card of its own. */
+/** A part of a card that is broken down, to be made a sub-issue and then a card of its own. */
 export interface Slice {
   title: string;
   text: string;

@@ -96,8 +96,10 @@ If that hive is killed, its agent goes on alone. hive starts no other beside it,
 
 ### Breaking a card down
 
-When a card is too big for one pull request, its first step can break it down.
+A card's first step can break it down into parts that are each a card of their own.
 hive then makes each part a sub-issue of the card's issue, blocked by the parts it needs, without asking you first. A step still asks when it has a doubt.
+
+The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
@@ -547,7 +549,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 
 [`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in four steps:
 
-1. **plan** says what is wanted and how it will be built, or breaks down a card that is too big for one pull request.
+1. **plan** says what is wanted and how it will be built, or [breaks down a card](#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
