@@ -267,7 +267,7 @@ The small number under the word is the version of the hive that the panel is lin
 - **The tags** are the chip, the processor cores, the GPU's cores, the memory and the size of the disk.
 - **Five readings** each have a figure, what it is out of, and a meter:
   - **CPU** and **GPU** are in percent, on that many cores.
-  - **MEM** is the memory in use, as the sidebar counts it, in GB of all of it.
+  - **MEM** is the memory in use, as the grid of Machines in the sidebar counts it, in GB of all of it.
   - **SWAP** is the swap in use, in GB, of what macOS has set aside for it.
   - **DISK** is how much of the volume that holds your files is used, with how much is free of its size.
 - **The meters have a tick at 75% and 90%.** A reading from 75% is orange, and from 90% red, in its figure and its meter. SWAP has no limits.
@@ -302,12 +302,18 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
 
-Below that, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
+Below that, **Machines** has a cell for your own computer and for each machine in `HIVE_TESTS_ON`, two to a row, with your own first. The section is as high as its rows. A cell has:
 
-- **MEM** is the memory in use, counted as Activity Monitor does. `claude` is what hive's agents hold, and any Claude Code session of your own, but not what they run, such as tests. A bar is orange, then red, when macOS is running short of memory.
-- **CPU** is the share of all the processors in use: `user` by programs, and `sys` by macOS itself.
+- **The light, and the name.** The light is the one of the Tests section, with one difference: yours is also filled while agents work on it.
+- **The CPU figure now,** the share of all the processors in use, and a chart of the readings before it, with the newest at the right. Yours is read every two seconds. Each of the others is read over SSH, with how it stands, about every 5 seconds, and takes a second longer to answer then. The panel waits for all of them before it shows any of the new readings, so while one can't be reached they come more slowly still, at the pace of its connection timing out, which takes 5 seconds or more. A Mac or a machine with `/proc`, such as Linux, can say how busy it is. For another kind, the cell has dashes, though the machine still runs tests.
+- **A meter for the memory in use,** and its percent. On a Mac it is the memory in use as Activity Monitor counts it. On another machine it is all that isn't available.
+- **Colours.** The CPU figure and each bar of the chart are orange from 75% and red from 90%. A Mac's memory is orange, then red, when macOS says it is running short of memory, and another machine's from 75% and 90% in use.
 
-They need a Mac, and say nothing about the machines in `HIVE_TESTS_ON`.
+Hover a cell to see what its machine does: the card whose tests it runs and for how long, such as `LAB-718 · 4m` (a card that didn't come from an issue has its name, a run by hand has the folder's name as in the Tests section, and a run that another computer sent says `running tests`), `idle · 9m`, or on your own computer, while no tests run there, `3 agents`, which is the cards that are working in the repo you are in.
+
+**A machine that can't be reached** keeps its last readings, greyed, with a dash for its CPU. Its tooltip says so, and the right of the heading says how many there are, in red. With none named, or while they haven't been asked, there is only the cell of your own computer. A click on a cell does nothing yet.
+
+Your own computer needs a Mac to be read. Its cell has dashes on another system, and says why when you hover it.
 
 The layout has colours of its own, which are at the top of [`herdr/layouts/hive.json`](herdr/layouts/hive.json).
 
@@ -318,6 +324,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **The watch says so,** such as `build is running the tests, since 14:05`, and so does the Herdr panel.
 - **The log has each run,** with how long it took and whether the tests passed.
 - **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
+- **hive ends a run in one case only:** when every test [has reported](#how-far-the-tests-are), and the run still hasn't ended a minute later, such as when a test left a process running. hive stops all that the run started, prints which processes those were, and the run has failed, even if every test passed.
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
@@ -340,6 +347,11 @@ To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` name
 
 Several test runners can add to the same file, each with a total of its own, which hive adds up, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
 
+**With a total, `just test` has a minute to end once that many tests have reported.** After that, [hive ends the run as failed](#the-tests). The minute is fixed, so see to these:
+
+- **Work after the last test,** such as a coverage report, may take longer. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out, and hive never ends the run.
+- **Runners that go one after another** should all have their totals in the file before the first test ends. Otherwise, the first one's tests look like all there are while the next one starts.
+
 Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which the `test` script in [`package.json`](package.json) gives to Node's. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](test/count.ts) counts them first.
 
 ### Running the tests on other machines
@@ -355,14 +367,14 @@ Each is whatever you give `ssh`, such as a name from `~/.ssh/config` or `you@min
 hive sends the checkout as it stands, with what isn't committed and without what git ignores. The output comes back as it is printed, and `hive test` ends as the tests did.
 
 - **Each machine runs one at a time, and yours goes first.** While yours has a run, the next one goes to the least busy of the others that are free, by its load for each processor it has.
-- **When all are busy, runs wait in one line,** in the order they were started, whichever repo they are of. The first in line takes the first machine to be free, and yours if several are. There is no time limit on a run or on its wait.
+- **When all are busy, runs wait in one line,** in the order they were started, whichever repo they are of. The first in line takes the first machine to be free, and yours if several are. There is no time limit on a run or on its wait, but a run that [doesn't end after its last test](#the-tests) is ended there too.
 - **When one of the others can't run them,** such as when it is off or the connection is lost partway, the run goes back to the front of the line, and starts from the beginning on the next machine to be free. hive says so each time.
 - **Stopping `hive test` stops them there too,** or takes them out of the line.
 - **The watch and the Herdr panel say where they run,** such as `build is running the tests on mini-1`, or their place in line, such as `build is waiting to run the tests, 2nd in line`.
 - **The watch tells you when a machine can't run them,** and why, under what needs you, such as `mini-1: can't run the tests: ssh: connect to host mini-1 port 22: Operation timed out`. It asks each one once a minute, so it also sees one that comes back. A Mac that restarted, such as for an update, may wait for someone to log in before it can be reached.
 - **The log says where they ran,** with `on` in the line for how they ended. A line without it is for tests that ran here.
 
-The line is kept in `~/.hive/tests`, so it knows only of the runs started on your machine with `HIVE_TESTS_ON` set. A run that another computer sent makes its machine busy too, but tests you start without `hive test` don't count.
+The line is kept in `~/.hive/tests`, so it knows only of the runs started on your machine, and waits in it only with `HIVE_TESTS_ON` set. With none set, a run starts at once, and only notes that your computer is in use, for the Herdr panel. A run that another computer sent makes its machine busy too, but tests you start without `hive test` don't count.
 
 Each of the others needs:
 
@@ -392,7 +404,7 @@ Rent        $0.20     $1.22     $4.48
 ```
 
 - **A vCPU-hour is one processor kept busy for an hour.** A run that keeps four busy for 15 minutes is one too. It is what the system measured for `just test` and all that it started, and not how long the run took.
-- **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. A run that was stopped isn't counted, and neither is what the agents themselves use.
+- **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that hive ended [after its last test](#the-tests). A run that you or an agent stopped isn't counted, and neither is what the agents themselves use.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
 
 Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It stays on the computer that started the run.

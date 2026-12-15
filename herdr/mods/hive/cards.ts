@@ -165,7 +165,7 @@ function look(folder: string, log: Entry[], watch: Watch["running"]): Card | nul
 }
 
 /** The name of the issue that a card came from, and its title. The text of one that came from an issue starts with both, and then its link. */
-function headOf(card: string): Pick<Card, "id" | "title"> {
+export function headOf(card: string): Pick<Card, "id" | "title"> {
   const issue = /^(\S+) (.+)\n\nLink: /.exec(card);
   return issue === null ? { id: null, title: firstLine(card.trim()).replace(/^#+ /, "") } : { id: issue[1]!, title: issue[2]! };
 }

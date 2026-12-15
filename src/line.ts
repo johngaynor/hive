@@ -8,7 +8,7 @@
 // going, since the runs look again soon. Which checkout a machine's run is of is in a file of its own,
 // for the Herdr panel, and nothing here goes by it.
 
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "./error.ts";
@@ -40,13 +40,15 @@ export function waiting(counts = (_name: string) => true): number {
   }).length;
 }
 
-/** Keeps `machine`, or this one when that is null, to this process's run of the tests of `checkout` until the function it gives back is called. Gives null when another run has it, or may have. */
-export function takeMachine(machine: string | null, checkout: string): (() => void) | null {
-  const [free, file] = [unlessUnsure(() => lock(fileOf("machines", machine), HAS_MACHINE), null), fileOf("checkouts", machine)];
+/** Keeps `machine`, or this one when that is null, to this process's run of the tests of `checkout` until the function it gives back is called. Gives null when another run has it, or may have. A run that began before it could take the machine says when, in `began`. */
+export function takeMachine(machine: string | null, checkout: string, began?: Date): (() => void) | null {
+  const [taken, file] = [fileOf("machines", machine), fileOf("checkouts", machine)];
+  const free = unlessUnsure(() => lock(taken, HAS_MACHINE), null);
   if (free === null) return null;
   const note = () => {
     try {
       save(file, checkout);
+      if (began !== undefined) utimesSync(taken, began, began); // Its time says since when the run goes on.
     } catch {
       // Such as a disk that is full. The run counts for more than what the panel can say of it.
     }

@@ -5,13 +5,13 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import { agentLeftIn, git, isLocked, lockRun, readRun, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { answered, breakPs, clonedRepo, commands, copyWithNoModels, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap } from "./fake-claude.ts";
+import { answered, breakPs, clonedRepo, commands, copyWithNoModels, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
+import { remember } from "./leftovers.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const FACTORY = path.join(import.meta.dirname, "../factories/default");
@@ -307,7 +307,8 @@ test("when hive is killed, its agent goes on alone, and no second one starts bes
   const folder = path.join(`${checkout}-worktrees`, "a-card");
   const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: "ignore" });
   const noted = () => existsSync(agent) && existsSync(git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hive-agent.lock"));
-  while (!noted()) await setTimeout(20);
+  await until("the agent is noted", noted);
+  remember();
   running.kill("SIGKILL");
   await once(running, "exit");
 
@@ -318,7 +319,7 @@ test("when hive is killed, its agent goes on alone, and no second one starts bes
   assert.equal(readFileSync(agent, "utf8").trim(), pid, "no other agent started");
 
   process.kill(Number(pid));
-  while (agentLeftIn(folder) !== null) await setTimeout(20);
+  await until("the agent has ended", () => agentLeftIn(folder) === null);
   assert.notEqual(lockRun(folder), null);
 });
 
@@ -342,7 +343,6 @@ test("the watch lists every card, those that need you first, and goes on when th
   });
 
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: three, stdio: ["ignore", "pipe", "inherit"] });
-  t.after(() => watching.kill());
   let printed = "";
   for await (const text of watching.stdout) {
     printed += text;
@@ -380,14 +380,10 @@ for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits f
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, env: { ...process.env, SLOW_GIT: "yes" }, stdio: ["ignore", "pipe", "ignore"], detached: true });
   let printed = "";
   watching.stdout.on("data", (text) => (printed += text));
-  // A stop that misses the session leaves the watch waiting for it, so this fails in time and leaves nothing running.
-  t.after(() => {
-    try {
-      process.kill(-watching.pid!, "SIGKILL");
-    } catch {} // The group is gone already, when it was stopped.
-  });
-  while (!existsSync(started)) await setTimeout(20);
+  await until("the session runs", () => existsSync(started));
+  remember();
   stop(watching.pid!);
+  // A stop that misses the session leaves the watch waiting for it, so this fails in time.
   const [code] = await once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
   assert.ok(existsSync(ended));
   assert.equal(code, 130);
@@ -400,7 +396,6 @@ test("a second watch on the same repo says that one is running already, until th
   const { checkout } = clonedRepo(t);
   const { folder } = makeWorktree(checkout, "A card");
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
-  t.after(() => watching.kill());
   await once(watching.stdout, "data");
   assert.equal(watchOf(checkout)?.pid, watching.pid);
 
