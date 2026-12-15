@@ -22,6 +22,9 @@ export const ENDED = "hive: chat ended";
  * of a command. The file's path gets there in the environment, since not every
  * shell has a $1.
  *
+ * HIVE_CHAT tells a hive that the chat runs to have its card outlive the chat,
+ * since all that the chat started is killed when it is closed.
+ *
  * There is no shell to type `fg` in after a Ctrl-Z, so the loop brings Claude
  * straight back. Only an interactive sh, hence -i, sees that it stopped.
  *
@@ -36,6 +39,7 @@ export const claudeWith = (prompt) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMPT="$1" 
   fi
   prompt=\\$(/bin/cat \\"\\$HIVE_CHAT_PROMPT\\" 2> /dev/null)
   unset HIVE_CHAT_PROMPT
+  export HIVE_CHAT=1
   [ -z \\"\\$prompt\\" ] || set -- \\"--append-system-prompt=\\$prompt\\"
   exec claude --permission-mode=auto \\"\\$@\\"'"
 while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
