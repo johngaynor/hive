@@ -68,6 +68,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 [`hive watch`](#watching-the-cards) closes a card's issue as done once the card's pull request has merged, so that whatever it blocks can start. With no watch running, the issue stays open until the next one sees the merge. An issue that was broken down is yours to close once its last sub-issue is, or whatever it blocks stays blocked.
 
 The run goes from step to step as the spec says, and prints what each one hands off.
+A control character in a hand-off shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
 It stops for you only when a step needs you, with a question and the answer it recommends.
 Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
@@ -269,17 +270,26 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 - **They are grouped by status:** the started ones first, then to do, the backlog and triage. Several statuses of one kind, such as In Progress and In Review, are in the team's own order. In a group, the newest issue is first.
 - **A sub-issue is indented under its parent,** in the parent's group, whatever its own status. One whose parent isn't listed, such as a closed one, shows as any other issue.
 - **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
-- **The search box is for the list that shows,** Agents or Issues, and keeps its words when you go to the other. It finds an issue that has every word in its identifier, its title or its status.
+- **The search box is for the list that shows,** Agents, Issues or Block Chains, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
+
+**Block Chains**, the tab after Issues, lists the same issues by what blocks them, so that you can see what can start now and what that frees up. Its rows are those of Issues, in one list with no groups, the newest first.
+
+- **An issue is indented under the one that blocks it,** to any depth. One with several blockers is there once, under the first of them that is listed, in Linear's order.
+- **Every other issue is at the top level:** one that nothing blocks, and one whose blockers are all closed or in another team.
+- **Of issues that block each other in a loop,** the newest is at the top level, with the others under it.
+- **A search leaves out what it doesn't find,** so an issue whose blocker it leaves out may show at the top level.
 
 Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
-The list has all of the team's open issues, however many there are. It is read whichever of the two tabs shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on the tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
+Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
 The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes.
 
 The prompt also has the chat check the team's open issues, before it proposes a card, for any that the card has to wait for, or that have to wait for it. The proposal says which issue blocks which, or that there are none, so your yes covers that too. The chat sets those relations in Linear when it creates the card, and its reply says which ones it set, and any that it couldn't set. For a card that you ask for yourself, it sets what it finds without asking again.
+
+When the chat proposes several cards together, it gives the order between them in the same way: the proposal says which card blocks which, or that none of them waits for another. It sets each of these relations once both of its cards exist, and names it in its reply with the others. If you say yes to only some of the cards, the reply also says which relations it left out.
 
 All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations are right.
 
