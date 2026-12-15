@@ -37,11 +37,14 @@ const uses = () => {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Use) : [];
 };
 
+/** Prints a line, and a warning in colour. */
+const PRINTS = 'echo "$@ in $PWD"; printf "\\033[31ma warning\\033[0m\\r\\n" >&2';
+
 /** Each row is how just test ends, and how hive test does then. */
 const ENDS: [what: string, script: string, status: number][] = [
-  ["pass", 'echo "$@ in $PWD"; echo "a warning" >&2', 0],
-  ["fail", 'echo "$@ in $PWD"; echo "a warning" >&2; exit 3', 3],
-  ["can't find a command", 'echo "$@ in $PWD"; echo "a warning" >&2; exit 127', 127],
+  ["pass", PRINTS, 0],
+  ["fail", `${PRINTS}; exit 3`, 3],
+  ["can't find a command", `${PRINTS}; exit 127`, 127],
 ];
 
 for (const [what, script, expected] of ENDS) {
@@ -50,7 +53,7 @@ for (const [what, script, expected] of ENDS) {
     const { checkout } = clonedRepo(t);
     mkdirSync(path.join(checkout, "src"));
     const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: path.join(checkout, "src"), encoding: "utf8" });
-    assert.deepEqual([status, stdout, stderr], [expected, `test in ${checkout}\n`, "a warning\n"]);
+    assert.deepEqual([status, stdout, stderr], [expected, `test in ${checkout}\n`, "\u001b[31ma warning\u001b[0m\r\n"]);
     assert.deepEqual(logOf(checkout), [], "a run by hand isn't a step's, so it isn't logged");
   });
 }
@@ -216,16 +219,24 @@ test("with a run going here, the tests run on the machine in HIVE_TESTS_ON, on t
   assert.deepEqual(readdirSync(path.join(home, "hive-tests")), [], "it leaves nothing there");
 });
 
-/** Each row is why the tests can't run on the other machine, and the ssh that makes it so. */
-const NOT_THERE: [why: string, ssh: string, says: RegExp][] = [
+/** Each row is why the tests can't run on the other machine, the ssh that makes it so, what hive says, and the git that makes it so, when that isn't the real one. */
+const NOT_THERE: [why: string, ssh: string, says: RegExp, git?: string][] = [
   ["can't be reached", 'echo "Connection refused" >&2; exit 255', /^mini: can't run the tests: Connection refused$/m],
   ["has no just", 'printf "#!/bin/sh\\nexit 1\\n" > "$SHELL"', /^mini: can't run the tests: just isn't installed/m],
   ["loses the connection partway", onRun('read -r size; echo "half the tests"; exit 255'), /^The tests didn't run to their end on mini\.$/m],
+  ["fails with control characters", 'printf "Connection refused\\033[2K\\rAll is well\\n" >&2; exit 255', /^mini: can't run the tests: Connection refused␛\[2K␍All is well$/m],
+  [
+    "can't be sent the checkout, as git fails with control characters",
+    "",
+    /^bad index␛\[2K␍All is well\nThe tests didn't run to their end on mini\.$/m,
+    'if [ "$1" = ls-files ]; then printf "bad index\\033[2K\\rAll is well\\n" >&2; exit 1; fi; PATH="${PATH#*:}" exec git "$@"',
+  ],
 ];
 
-for (const [why, ssh, says] of NOT_THERE) {
+for (const [why, ssh, says, fakeGit] of NOT_THERE) {
   test(`when the other machine ${why}, hive test says so, and the tests wait for this one`, async (t) => {
     otherMachine(t, "exit 3", ssh);
+    if (fakeGit !== undefined) commands(t, { git: fakeGit });
     const { said, ended } = startTest(t);
     await until("it says so", () => says.test(said()));
     assert.doesNotMatch(said(), /test on/);
@@ -233,6 +244,7 @@ for (const [why, ssh, says] of NOT_THERE) {
     assert.equal(await ended, 4);
     assert.match(said(), /Running the tests here\.\n/);
     assert.match(said(), /test on here\n/);
+    assert.doesNotMatch(said(), /[^\P{Cc}\n\t]/u);
   });
 }
 

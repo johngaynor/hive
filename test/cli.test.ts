@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -15,7 +15,7 @@ import { agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, outputOf, readL
 import type { Run } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
+import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyOfDefault, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -68,6 +68,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.ok(stdout.includes(" minutes.\n  I'll read the code.\n\n## plan\n\nText or a number?\n"), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer yes\n`), stdout);
   assert.equal(readRun(folder)!.start, "plan");
+  assert.ok(!readRun(folder)!.byWatch, "no watch is to carry it on by itself");
 
   const again = hive(checkout, "run", FACTORY, "Add a --json flag");
   assert.equal(again.status, 1);
@@ -317,6 +318,87 @@ test("a hand-off can't hide text in the terminal when the watch prints it", asyn
   assert.ok(handoff.startsWith(`## a-card: pr\n\n${SHOWN}\n`), JSON.stringify(handoff));
   assert.doesNotMatch(handoff, CONTROL);
 });
+
+test("what the watch lists, and its line on a merge, can't act on the terminal", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const [waiting, merged] = ["A card", "Merged"].map((card) => makeWorktree(checkout, card).folder) as [string, string];
+  saveRun({ ...newRun("A card", waiting), handoffs: [{ step: "plan", text: HIDES, next: null, needsHuman: true, session: "main", answers: [] }] });
+  saveRun({ ...newRun("Merged", merged), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  fakeGh(t).set({ "card/merged": ghPull({ state: "MERGED", url: "https://gh.test/1\u001b[2K", headRefOid: git(merged, "rev-parse", "HEAD") }) });
+
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
+  let printed = "";
+  watching.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until("the watch lists the card", () => printed.includes("\nNeeds you:\n"));
+  watching.kill("SIGINT");
+  await once(watching, "exit");
+  assert.ok(printed.includes(`\nNeeds you:\n- a-card: plan asks you: ${SHOWN}\n`), JSON.stringify(printed));
+  assert.ok(printed.includes("\nmerged has merged, so its worktree and branch are gone: https://gh.test/1␛[2K\n"), JSON.stringify(printed));
+  assert.doesNotMatch(printed, CONTROL);
+});
+
+/** Each row is something that others wrote and hive prints, what has it do so, where it goes, and how hive ends. `set` gives back the arguments. */
+const OTHERS_WROTE: [what: string, set: (t: TestContext) => string[], to: "stdout" | "stderr", code: number][] = [
+  [
+    "what gh said when it failed",
+    (t) => {
+      fakeGhIssue(t, "", 1, HIDES);
+      return ["run", FACTORY, "https://github.com/acme/api/issues/12"];
+    },
+    "stderr",
+    1,
+  ],
+  [
+    "the title of a sub-issue",
+    (t) => {
+      fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders", subIssues: [{ number: 13, title: HIDES }] }));
+      return ["run", FACTORY, "https://github.com/acme/api/issues/12"];
+    },
+    "stderr",
+    1,
+  ],
+  [
+    "what a session said when it failed",
+    (t) => {
+      commands(t, { claude: `cat > /dev/null; printf '%s' '${HIDES}' >&2; exit 1` });
+      return ["run", FACTORY, "A card"];
+    },
+    "stderr",
+    1,
+  ],
+  [
+    "the prompt of a gate",
+    (t) => {
+      const folder = copyOfDefault(t);
+      swap(folder, "factory.yaml", "      to: build\n", `      gates: { approve: { prompt: ${JSON.stringify(HIDES)}, outputs: A yes. } }\n      to: build\n`);
+      return ["show", folder];
+    },
+    "stdout",
+    0,
+  ],
+  [
+    "an error that hive doesn't expect",
+    (t) => {
+      const folder = path.join(copyOfDefault(t), HIDES);
+      mkdirSync(folder);
+      copyFileSync(path.join(FACTORY, "factory.yaml"), path.join(folder, "factory.yaml"));
+      writeFileSync(path.join(folder, "workers"), ""); // It should be a folder. The error names its path.
+      return ["show", folder];
+    },
+    "stderr",
+    1,
+  ],
+];
+
+for (const [what, set, to, code] of OTHERS_WROTE) {
+  test(`${what} can't act on the terminal`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const ended = hive(checkout, ...set(t));
+    assert.equal(ended.status, code, ended.stderr);
+    assert.ok(ended[to].includes(SHOWN), JSON.stringify(ended[to]));
+    assert.doesNotMatch(ended.stdout + ended.stderr, CONTROL);
+  });
+}
 
 /** Each row is a kind of line on what the agent does, an event with control characters that gives one, and how hive is to print it. */
 const ACTS: [what: string, event: string, shown: string][] = [

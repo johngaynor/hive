@@ -71,7 +71,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
-A control character in a hand-off or in one of these lines shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard.
+A control character in anything that hive prints, such as a hand-off, one of these lines, what `hive watch` lists or an error, shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard. Only what a repo's tests print comes through `hive test` as it is.
 The run stops for you only when a step needs you, with a question and the answer it recommends.
 Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
@@ -105,7 +105,7 @@ The step it was on isn't done, and `hive resume` or `hive answer` runs it again.
 If the agent hasn't ended after 20 seconds, it says so, and how to stop it.
 `hive stop` is refused, with the reason, in a checkout with no run, and for a card that isn't running.
 
-Ctrl-C in the terminal of the card's own `hive run` stops it too, but doesn't keep a watch from it: one that had sent the card back before runs it again.
+Ctrl-C in the terminal of the card's own `hive run` stops it too, but doesn't keep a watch from it: when a watch had started the card or sent it back before, a watch runs it again.
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card. When hive can't tell whether one is running it already, such as when the computer can start no more processes, it starts nothing and says why.
@@ -155,7 +155,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
 - **It starts itself again after a change to hive's own code.** That is only so for a watch on hive's own repo, run from the repo's main folder, once that folder has the commit. It says so, waits until the cards it is running have stopped, and goes on in the same terminal with the new code. It looks at no card while it waits. Ctrl-C then ends it for good. When the new code can't start, such as when it needs a package that isn't installed, the watch ends with the reason, and is yours to start again.
-- **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through. A card that [a merge started](#what-a-merge-starts) waits for your `hive resume` instead.
+- **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through. That holds for a card that it sent back, and for one that [a merge started](#what-a-merge-starts), whatever step it was at. A card that you started with `hive run` and stopped before a step was done waits for your `hive resume`.
 - **You can stop one card and keep the watch,** with `hive stop` in the card's worktree. The watch then lists the card under what needs you, as stopped by you, and never sends it back to a step, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away.
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
 - **What goes wrong with one card doesn't stop it for the others.** It lists that card for you, with what went wrong.
@@ -179,7 +179,7 @@ Some of it is still yours:
 
 - **Only a merge that the watch sees starts anything.** A blocker that you close by hand, or cancel, starts nothing.
 - **It tries once.** When it can't read what the issue blocked, or can't start one of them, it says why, and you start that with `hive run`.
-- **A card that it started may need you,** as any other does. If the watch is stopped while it runs the card, or a step breaks the card down, it is listed under what needs you, and `hive resume` in its worktree goes on.
+- **A card that it started may need you,** as any other does, such as when a step asks you something or fails. If a step breaks the card down, it is listed under what needs you, and `hive resume` in its worktree goes on. If the watch is stopped while it runs the card, the next watch goes on with it.
 - **GitHub issues** don't start by themselves.
 
 ### Merging without you
