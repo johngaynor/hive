@@ -54,7 +54,7 @@ could be, since you also pay for a VM while it starts and while its tests wait.`
   );
 });
 
-test("the Tests tab has every run since the first, by machine, with the last 24 hours and the CPU seconds a run, and the runs of those hours, and leaves out damaged lines", () => {
+test("the Tests tab has every run since the first, by machine, with the last 24 hours and the CPU seconds a run, and the runs of the last 5 days, and leaves out damaged lines", () => {
   const now = new Date(2026, 11, 14, 9, 0);
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * HOUR * 1000).toISOString();
   const used = (hoursAgo: number, cpu: number, on?: string) => JSON.stringify({ time: at(hoursAgo), repo: "api", on, seconds: 60, cpu });
@@ -66,6 +66,7 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
     '{"time":"yesterday","repo":"api","seconds":60,"cpu":60}',
     JSON.stringify({ time: at(2), seconds: 60, cpu: HOUR }), // No repo.
     JSON.stringify({ time: at(2), repo: "api", cpu: HOUR }), // No seconds.
+    used(5 * 24 + 0.1, 1.5 * HOUR), // Just over 5 days ago, so it is no run of the charts.
     used(24.1, 1 * HOUR),
     used(23.9, 0.5 * HOUR),
     used(1, 1 * HOUR, "you@mini-1"),
@@ -73,17 +74,18 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
   ].join("\n"));
   assert.deepEqual(usage(now), {
     since: new Date(now.getTime() - 40 * 24 * HOUR * 1000).toISOString(),
-    hours: 4.5,
-    runs: 4,
-    rent: 0.18,
+    hours: 6,
+    runs: 5,
+    rent: 0.24,
     machines: [
       { on: "you@mini-1", hours: 3, day: 1, runs: 2, cpu: 1.5 * HOUR },
-      { on: null, hours: 1.5, day: 0.5, runs: 2, cpu: 0.75 * HOUR },
+      { on: null, hours: 3, day: 0.5, runs: 3, cpu: 1 * HOUR },
     ],
-    last: [[1, 1, "you@mini-1"], [23.9, 0.5, null], [24.1, 1, null], [40 * 24, 2, "you@mini-1"]].map(([hoursAgo, hours, on]) => (
+    last: [[1, 1, "you@mini-1"], [23.9, 0.5, null], [24.1, 1, null], [5 * 24 + 0.1, 1.5, null], [40 * 24, 2, "you@mini-1"]].map(([hoursAgo, hours, on]) => (
       { time: at(Number(hoursAgo)), repo: "api", on, seconds: 60, cpu: Number(hours) * HOUR }
     )),
     ran: [
+      { on: null, ended: at(24.1), seconds: 60 },
       { on: null, ended: at(23.9), seconds: 60 },
       { on: "you@mini-1", ended: at(1), seconds: 60 },
     ],
