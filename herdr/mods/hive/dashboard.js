@@ -117,6 +117,7 @@ const DID = [
   ["mini-3", "Can't run the tests"],
   ["api", "The watch started"],
   ["api", "The watch stopped"],
+  ["api", "hive itself has changed, so the watch starts again"],
 ].map(([name, text, pull], i) => ({ time: new Date(NOW - i * 120_000).toISOString(), name, text, pull }));
 /** One that isn't from today, and one that has no room. */
 const OLD = [

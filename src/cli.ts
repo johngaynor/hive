@@ -147,6 +147,7 @@ async function watch(): Promise<void> {
       if (closing?.closed === null) console.log(leftOpen(closing));
     },
     updated: (branch) => console.log(`\n${own.repo} has the latest ${branch}.`),
+    outOfDate: (cards) => console.log(`\nhive itself has changed, so the watch starts again${cards.length === 0 ? "" : ` once these cards have stopped: ${cards.join(", ")}`}.`),
   });
   const free = lockWatch(own.repo);
   if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
@@ -156,15 +157,18 @@ async function watch(): Promise<void> {
   process.once("SIGINT", () => stop.abort());
   console.log(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
   let before = "";
+  let again: boolean;
   try {
-    await keepWatch(own, (cards) => {
+    again = await keepWatch(own, (cards) => {
       const now = list(cards);
       if (now !== before) console.log(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
       before = now;
     }, stop.signal);
   } finally {
-    free();
+    free(); // Also before it starts again, since the new code would take the lock for that of another watch.
   }
+  // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
+  if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
   process.exit(130);
 }
 
