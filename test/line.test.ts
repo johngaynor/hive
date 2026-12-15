@@ -61,6 +61,31 @@ test("the panel says whose tests each machine runs, and how far they are", async
   assert.deepEqual(look()[0], ["this Mac", "idle", "idle", null, null]);
 });
 
+const ISSUE = "LAB-718 One chat per space\n\nLink: https://linear.app/physiq-app/issue/LAB-718/one-chat-per-space";
+
+/** Each row is the card in the worktree whose tests this computer runs, whether a step of it does, and the ID that the row has, or none. */
+const IDS: [what: string, card: string, inStep: boolean, id: string | undefined][] = [
+  ["a step of a card from an issue", ISSUE, true, "LAB-718"],
+  ["a step of a card that didn't come from an issue", "A card", true, undefined],
+  ["hive test, by hand in the worktree of a card from an issue", ISSUE, false, undefined],
+];
+
+for (const [what, card, inStep, id] of IDS) {
+  test(`the row of this computer has ${id === undefined ? "no ID" : `the ID ${id}`} while ${what} runs the tests`, (t) => {
+    ownLine(t);
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun(newRun(card, folder));
+    if (inStep) t.after(lockRun(folder)!);
+    t.after(takeMachine(null, folder)!);
+    noteTests(folder, "running the tests");
+    const row = lineOf([]).rows[0]!;
+    assert.equal(row.state, "busy");
+    assert.deepEqual("id" in row ? row.id : undefined, id);
+    assert.equal("id" in row, id !== undefined, "a row that has none leaves it out");
+  });
+}
+
 /** Each row is what the machine said, and how it shows when no run of this computer has been there. */
 const SAID: [state: SeenMac["state"], shows: Row["state"], text: string, more: string | null][] = [
   ["idle", "idle", "idle", null],
