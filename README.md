@@ -90,6 +90,16 @@ Either way, each step then has its five runs again. The steps after that one see
 This is also how to go on when a step's session gave no answer, or hive was stopped in the middle of one.
 `hive answer` is refused, with the reason, for a card that is running, has been through all its steps, or was broken down.
 
+To stop a card that is running, press Ctrl-C in its terminal, or run this in the card's worktree, from any terminal:
+
+```sh
+hive stop
+```
+
+It interrupts the hive that runs the card, waits until its agent has ended too, and says that the card has stopped. The step it was on isn't done, and `hive resume` or `hive answer` runs it again.
+If the agent hasn't ended after 20 seconds, it says so, and how to stop it.
+`hive stop` is refused, with the reason, in a checkout with no run, for a card that isn't running, and for one that `hive watch` is running, which stops only with the watch.
+
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card. When hive can't tell whether one is running it already, such as when the computer can start no more processes, it starts nothing and says why.
 If that hive is killed, its agent goes on alone. hive starts no other beside it, and tells you how to stop it.
@@ -99,7 +109,7 @@ If that hive is killed, its agent goes on alone. hive starts no other beside it,
 A card's first step can break it down into parts that are each a card of their own.
 hive then makes each part a sub-issue of the card's issue, blocked by the parts it needs, without asking you first. A step still asks when it has a doubt.
 
-The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
+The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. The step's hand-off says why each part needs the parts it does, or why it needs none, so you can check their order. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
@@ -349,7 +359,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 
 - **The watch says so,** such as `build is running the tests, since 14:05`, and so does the Herdr panel.
 - **The log has each run,** with how long it took and whether the tests passed.
-- **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
+- **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in, or `hive stop` in its worktree.
 - **hive ends a run in one case only:** when every test [has reported](#how-far-the-tests-are), and the run still hasn't ended a minute later, such as when a test left a process running. hive stops all that the run started, prints which processes those were, and the run has failed, even if every test passed.
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
