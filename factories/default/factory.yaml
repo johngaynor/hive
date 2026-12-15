@@ -9,7 +9,7 @@ blueprint:
   stages:
     plan:
       worker: foreman
-      x-model: fable
+      x-model: opus
       prompt: { file: stages/plan.md }
       outputs: The plan, on one page.
       to: build
