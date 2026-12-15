@@ -8,6 +8,7 @@ import type { Factory, Gate, Step } from "./factory.ts";
 import { logStep } from "./log.ts";
 import { runStep } from "./step.ts";
 import type { Handoff, Note } from "./step.ts";
+import { hearInterrupt } from "./stop.ts";
 import { saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 
@@ -93,9 +94,16 @@ export async function runCard(
 
     const step = factory.steps[next]!;
     on.start?.(step);
-    const handoff = await logStep(run, next, () => runStep(factory, step, run, on.doing));
+    const handoff = await logStep(run, next, async () => {
+      try {
+        return await runStep(factory, step, run, on.doing);
+      } catch (error) {
+        await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
+        throw error;
+      }
+    });
+    saveRun({ ...run, handoffs: [...run.handoffs, handoff] }); // First, so that when it fails, `run` still says what was kept.
     run.handoffs.push(handoff);
-    saveRun(run);
     on.handoff?.(handoff);
     if (handoff.next === null && !handoff.needsHuman) return "failed";
   }
