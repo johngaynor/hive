@@ -324,26 +324,43 @@ test("when hive is killed, its agent goes on alone, and no second one starts bes
   assert.notEqual(lockRun(folder), null);
 });
 
-/** Each row is what a run waits for when hive stop interrupts it, and the command that goes on with it then. */
-const INTERRUPTED: [at: "claude" | "git", goOn: string[]][] = [
-  ["claude", ["resume"]],
-  ["claude", ["answer", "Do it differently"]],
-  ["git", ["resume"]], // It asks GitHub for the repo's hive.yaml, before the step's session starts.
+interface Interrupted {
+  /** What the run waits for when hive stop interrupts it. */
+  at: string;
+  /** The words of that git command, or none when it is claude. */
+  git?: string;
+  /** Whether claude has been told what to do by then. */
+  began: boolean;
+  /** What the log has of the step. */
+  log: string[];
+  /** The command that goes on with the run. */
+  goOn: string[];
+}
+const INTERRUPTED: Interrupted[] = [
+  { at: "claude", began: true, log: ["started"], goOn: ["resume"] },
+  { at: "claude", began: true, log: ["started"], goOn: ["answer", "Do it differently"] },
+  { at: "the git that asks GitHub for hive.yaml", git: "ls-remote", began: false, log: ["started"], goOn: ["resume"] },
+  { at: "the git that looks for an origin, which takes a failure for none", git: "remote get-url origin", began: false, log: ["started"], goOn: ["resume"] },
+  { at: "the git that finds the log as the step starts", git: "--git-common-dir", began: false, log: [], goOn: ["resume"] },
+  { at: "the git that finds where to save the hand-off", git: "--git-path hive-run.json", began: true, log: ["started", "needs-human"], goOn: ["resume"] },
 ];
-for (const [at, goOn] of INTERRUPTED) {
+for (const { at, git: words, began, log, goOn } of INTERRUPTED) {
   test(`hive stop ends a run that waits for ${at}, and hive ${goOn[0]} runs its step again`, async (t) => {
     const { PATH } = process.env;
     const claude = fakeClaude(t, [asks]);
-    const [started, ended, told] = ["started", "ended", "told"].map((name) => path.join(claude.folder, name)) as [string, string, string];
-    // The first time, it goes on until it is interrupted, and takes a moment over it.
-    const hold = (name: typeof at) => (name === at ? `if [ ! -e "${ended}" ]; then trap 'sleep 0.5; touch "${ended}"; exit 1' INT; touch "${started}"; while :; do sleep 0.1; done; fi` : ":");
-    writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ncat > "${told}"\n${hold("claude")}\nexit 1\n`);
-    writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\ncase "$1 $(pwd)" in "ls-remote "*-worktrees/*) ${hold("git")} ;; esac\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
+    const [started, ended, told, says] = ["started", "ended", "told", "says"].map((name) => path.join(claude.folder, name)) as [string, string, string, string];
+    writeFileSync(says, asks);
+    // In the run with HOLD, it goes on until it is interrupted, and takes a moment over it.
+    const hold = `trap 'sleep 0.5; touch "${ended}"; exit 1' INT; touch "${started}"; while :; do sleep 0.1; done`;
+    writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ncat > "${told}"\n[ -n "$HOLD" ] || exit 1\n${words === undefined ? hold : `cat "${says}"`}\n`);
+    const isIt = `[ -n "$HOLD" ] && [ ! -e "${ended}" ] && [ ${began ? "" : "! "}-e "${told}" ]`; // The same git command may run before claude too.
+    const heldGit = words === undefined ? "" : `case "$* $(pwd)" in *"${words}"*-worktrees/*) if ${isIt}; then ${hold}; fi ;; esac`;
+    writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\n${heldGit}\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
     const { checkout } = clonedRepo(t);
     const folder = path.join(`${checkout}-worktrees`, "a-card");
 
     // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
-    const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: ["ignore", "ignore", "pipe"], detached: true });
+    const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, env: { ...process.env, HOLD: "yes" }, stdio: ["ignore", "ignore", "pipe"], detached: true });
     let printed = "";
     running.stderr.on("data", (text) => (printed += text));
     await until(`it waits for ${at}`, () => existsSync(started));
@@ -362,7 +379,8 @@ for (const [at, goOn] of INTERRUPTED) {
     assert.equal(code, 130);
     assert.ok(printed.endsWith(`Stopped before plan was done. To run it again, as it was or with what to do differently:\n  cd "${folder}"\n${ways}`), printed);
     assert.deepEqual(readRun(folder)!.handoffs, []);
-    assert.deepEqual(readLog(path.join(checkout, ".git/hive-log.jsonl")).map(({ step, event }) => [step, event]), [["plan", "started"]]);
+    assert.deepEqual(readLog(path.join(checkout, ".git/hive-log.jsonl")).map(({ step, event }) => [step, event]), log.map((event) => ["plan", event]));
+    assert.equal(existsSync(told), began, "no claude starts after the interrupt");
 
     rmSync(told, { force: true });
     assert.match(hive(folder, ...goOn).stdout, /^Running plan,/);

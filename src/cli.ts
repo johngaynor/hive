@@ -16,7 +16,7 @@ import type { Stop } from "./run.ts";
 import { agentLeftIn, checkoutOf, lockRun, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
-import { agentLeft, stopRun } from "./stop.ts";
+import { agentLeft, hearInterrupt, stopRun } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
@@ -219,7 +219,9 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   let stop: Stop;
   // Ctrl-C and hive stop reach the agent too, which ends by itself. The run is left as it was when its step began.
   const interrupted = () => {
-    console.error(`\nStopped before ${position(factory, run).next} was done. To run it again, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
+    const { next, slices } = position(factory, run);
+    const before = slices === undefined ? `${next} was done. To run it again` : "its sub-issues were made. To go on with it";
+    console.error(`\nStopped before ${before}, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
     process.exit(130);
   };
   process.once("SIGINT", interrupted);
@@ -229,7 +231,9 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
       doing: (text) => console.log(styleText("dim", `  ${text}`)),
       handoff: (handoff) => printHandoff(handoff),
     });
+    if (stop === "sliced") await hearInterrupt(); // No sub-issue is to be made after it. Any other run ends here by itself.
   } catch (error) {
+    await hearInterrupt(); // It may be why this failed.
     if (!(error instanceof SessionError)) throw error;
     return fail(`${error.message}\nOnce that is put right, go on with resume. An answer also says what to do differently:\n${commands(run.folder, ...STUCK)}`);
   } finally {

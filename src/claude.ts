@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { Settings } from "./commands.ts";
 import { HiveError } from "./error.ts";
+import { hearInterrupt } from "./stop.ts";
 import { agentNote } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
 
@@ -78,6 +79,7 @@ interface Result extends Event {
 
 export async function runSession(spec: SessionSpec): Promise<Session & { answer: unknown }> {
   const note = agentNote(spec.folder);
+  await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
   const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(

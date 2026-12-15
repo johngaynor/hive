@@ -1,7 +1,6 @@
 // Takes a card through a factory, from wherever it has got to, to wherever the
 // steps' hand-offs and the human's answers lead.
 
-import { setTimeout } from "node:timers/promises";
 import type { Slice } from "./card.ts";
 import { HiveError } from "./error.ts";
 import { END } from "./factory.ts";
@@ -9,6 +8,7 @@ import type { Factory, Gate, Step } from "./factory.ts";
 import { logStep } from "./log.ts";
 import { runStep } from "./step.ts";
 import type { Handoff, Note } from "./step.ts";
+import { hearInterrupt } from "./stop.ts";
 import { saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 
@@ -98,13 +98,12 @@ export async function runCard(
       try {
         return await runStep(factory, step, run, on.doing);
       } catch (error) {
-        // Ctrl-C reaches the agent too, and a git that the step waits for, and what goes wrong by that can come just before hive hears of it and ends.
-        await setTimeout(100);
+        await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
         throw error;
       }
     });
+    saveRun({ ...run, handoffs: [...run.handoffs, handoff] }); // First, so that when it fails, `run` still says what was kept.
     run.handoffs.push(handoff);
-    saveRun(run);
     on.handoff?.(handoff);
     if (handoff.next === null && !handoff.needsHuman) return "failed";
   }

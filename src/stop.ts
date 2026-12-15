@@ -15,6 +15,16 @@ export function interrupt(pid: number): void {
   process.kill(-group, "SIGINT");
 }
 
+/**
+ * Waits long enough for this process to hear an interrupt that has come. One
+ * that comes while hive waits for a git is heard only after that, and the git
+ * gets it too, so what goes wrong by it is seen first. Nothing that an interrupt
+ * should keep from happening may come between such a git and this.
+ */
+export async function hearInterrupt(): Promise<void> {
+  await setTimeout(100);
+}
+
 /** Interrupts the hive that runs the card in `checkout`, and waits until it and its agent have ended. Throws a HiveError with the reason when it can't. */
 export async function stopRun(checkout: string): Promise<void> {
   const pid = runnerOf(checkout);
