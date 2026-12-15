@@ -12,7 +12,8 @@ const API = "https://api.linear.app/graphql";
 const KEY = "LINEAR_API_KEY";
 /** The service name of the key's item in the keychain. */
 const ITEM = "hive-linear";
-const FRAGMENTS = `fragment name on Issue { id identifier title url trashed state { type } }
+const NAME = "fragment name on Issue { id identifier title url trashed state { type } }";
+const FRAGMENTS = `${NAME}
 fragment blockers on IssueRelationConnection { nodes { type issue { ...name } } pageInfo { hasNextPage } }`;
 /** What is read of a page of sub-issues. */
 const PAGE = `nodes { ...name inverseRelations(first: 20, includeArchived: true) { ...blockers } }
@@ -45,6 +46,16 @@ const NEXT_PAGE = `query ($id: String!, $after: String!) {
   }
 }
 ${FRAGMENTS}`;
+/** One page of what an issue is to others, those of the type `blocks` being the ones it blocks: the first page, or the one after the cursor `after`. It is asked apart from the issue, since Linear caps what one question may cost. */
+const DEPENDENTS = `query ($id: String!, $after: String) {
+  issue(id: $id) {
+    relations(first: 50, after: $after, includeArchived: true) {
+      nodes { type relatedIssue { ...name team { id } } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+${NAME}`;
 const ADD = `mutation ($home: String!, $parent: String!, $title: String!, $text: String!) {
   issueCreate(input: { teamId: $home, parentId: $parent, title: $title, description: $text }) { issue { id identifier title url trashed state { type } } }
 }`;
@@ -95,6 +106,16 @@ export const linear: Tracker = {
   /** Both In Progress and In Review are of the type started, so this is the team's first of them, as the team has them in order. */
   start(issue) {
     return moveTo(issue, `move ${issue.name} to In Progress`, "started", "is for work in hand");
+  },
+  async dependents({ id, name }) {
+    const found: Dependents["nodes"] = [];
+    let after: string | undefined; // The first page has no cursor.
+    do {
+      const { issue } = await ask<{ issue: { relations: Dependents } }>(`give what ${name} blocks`, canSee, DEPENDENTS, { id, after });
+      found.push(...issue.relations.nodes);
+      after = issue.relations.pageInfo.hasNextPage ? issue.relations.pageInfo.endCursor : undefined;
+    } while (after !== undefined);
+    return found.filter(({ type }) => type === "blocks").map(({ relatedIssue }) => ({ ...nameOf(relatedIssue), home: relatedIssue.team.id }));
   },
 };
 
@@ -174,6 +195,11 @@ interface List<T> {
 }
 /** One page of an issue's sub-issues, and where the next one goes on from. */
 interface Page extends List<Blocked> {
+  pageInfo: { hasNextPage: boolean; endCursor: string };
+}
+
+/** One page of what an issue is to others, and where the next one goes on from. */
+interface Dependents extends List<{ type: string; relatedIssue: Name & { team: { id: string } } }> {
   pageInfo: { hasNextPage: boolean; endCursor: string };
 }
 

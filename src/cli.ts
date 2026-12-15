@@ -13,14 +13,15 @@ import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { agentLeftIn, checkoutOf, lockRun, lockStart, lockWatch, readRun, saveRun } from "./store.ts";
+import { checkoutOf, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
+import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
-import { agentLeft, hearInterrupt, stopRun } from "./stop.ts";
+import { hearInterrupt, stopRun } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
-import { cardName, dropWorktree, makeWorktree, worktreesOf } from "./worktree.ts";
+import { dropWorktree, worktreesOf } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -78,36 +79,14 @@ function show(factory: Factory): string {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
-  const { card, issue, begin } = await readCard(text);
-  // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
-  const started = lockStart(from, cardName(card));
-  if (started === null) throw new HiveError("This card is being started already, in another terminal.");
+  const card = await readCard(text);
+  const { run, branch, free } = startCard(from, folder, card);
   try {
-    const worktree = makeWorktree(from, card);
-    const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
-    try {
-      await alone(run.folder, async () => {
-        saveRun(run);
-        started();
-        console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
-        if (begin !== undefined) console.log(await begin()); // Only now, so that a card that doesn't start moves nothing.
-        await goOn(factory, run);
-      });
-    } catch (error) {
-      dropUnstarted(run.folder);
-      throw error;
-    }
+    console.log(`The card runs in ${run.folder}, on the branch ${branch}.`);
+    if (card.begin !== undefined) console.log(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
+    await goOn(factory, run);
   } finally {
-    started();
-  }
-}
-
-/** Removes the worktree of a card that didn't get as far as a run, since it would keep the same card from being started again. */
-function dropUnstarted(folder: string): void {
-  try {
-    if (readRun(folder) === null) dropWorktree(folder);
-  } catch {
-    // Such as a git that can't be started either. Why the card didn't start is what there is to say.
+    free();
   }
 }
 
@@ -144,6 +123,7 @@ async function watch(): Promise<void> {
       console.log(`\n${card} has merged, so its worktree and branch are gone${closed}: ${url}`);
       if (closing?.closed === null) console.log(leftOpen(closing));
     },
+    chained: (text) => console.log(`\n${text}`),
     updated: (branch) => console.log(`\n${own.repo} has the latest ${branch}.`),
   });
   const free = lockWatch(own.repo);
@@ -179,12 +159,7 @@ function list(cards: Status[]): string {
 
 /** Does `work` on the run in `folder` with no other hive, such as the watch, at it too. */
 async function alone(folder: string, work: () => Promise<void>): Promise<void> {
-  const free = lockRun(folder);
-  if (free === null) {
-    const agent = agentLeftIn(folder);
-    if (agent === null) throw new HiveError("This card is running already, in another terminal or in hive watch. Wait until it stops.");
-    throw agentLeft(agent);
-  }
+  const free = holdRun(folder);
   try {
     await work();
   } finally {

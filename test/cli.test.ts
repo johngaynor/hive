@@ -491,7 +491,7 @@ test("the watch lists every card, those that need you first, and goes on when th
   }
   free();
   assert.match(printed, /\nthree has merged, so its worktree and branch are gone, and #12 is closed: https:\/\/gh\.test\/1\n/);
-  assert.match(printed, /\nfour has merged, so its worktree and branch are gone: https:\/\/gh\.test\/1\nhive couldn't close LAB-4, so close it yourself: https:\/\/linear\.app\/acme\/issue\/LAB-4\nLINEAR_API_KEY isn't set/);
+  assert.match(printed, /\nfour has merged, so its worktree and branch are gone: https:\/\/gh\.test\/1\nhive couldn't close LAB-4, so close it yourself: https:\/\/linear\.app\/acme\/issue\/LAB-4\nLINEAR_API_KEY isn't set[^]*\nhive started nothing that LAB-4 blocks\. Once it is closed, start that with hive run\.\n/);
   assert.ok(printed.includes(`\n${checkout} has the latest main.\n`), printed);
   const two = `- two: plan asks you: Text or a number?\n  cd "${checkout}-worktrees/two"\n  node ${CLI} resume\n`;
   assert.match(printed.slice(printed.indexOf("Needs you:")), /^Needs you:\n- two: [^]*\nIn hand:\n- one: plan is running, since \d\d:\d\d\n$/);

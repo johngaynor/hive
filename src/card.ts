@@ -1,7 +1,7 @@
 // Gives a card's text, from what the person wrote: the text itself, or the
 // link or the name of the issue that holds it. Breaks that issue down into the
-// slices that a step gave, moves it to In Progress as the card starts, and
-// closes it once the card has merged.
+// slices that a step gave, moves it to In Progress as the card starts, closes
+// it once the card has merged, and says what it blocked.
 
 import { HiveError } from "./error.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -44,22 +44,33 @@ export interface Closing {
   why?: string;
 }
 
+/** Why an issue isn't a card to start. Its message says what to do, to whoever tried to start it. */
+export class NotACard extends HiveError {
+  /** The same in a few words, to come after `since`, such as `it is closed`. */
+  reason: string;
+
+  constructor(message: string, reason: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
 /**
  * The card that `text` is, or that it leads to when it is an issue's link or
  * name, such as `#12`, and nothing else. An issue that was broken down into
- * others, or that is closed or blocked, isn't a card to start, and the error
- * says what to do.
+ * others, or that is closed or blocked, isn't a card to start, and it throws a
+ * NotACard.
  */
 export async function readCard(text: string): Promise<Card> {
   const found = await findIssue(text.trim());
   if (found === null) return { card: text };
 
   const { tracker, issue } = found;
-  if (issue.subIssues.length > 0) throw new HiveError(brokenDown(issue));
+  if (issue.subIssues.length > 0) throw new NotACard(brokenDown(issue), "it has sub-issues of its own");
   // It is easy to mistype a number, and get an issue that was done long ago.
-  if (issue.closed) throw new HiveError(`${title(issue)} is closed, so hive doesn't start it: ${issue.link}\nIf it is to be built after all, reopen it, and then start this again.`);
-  const blocked = whyBlocked(issue);
-  if (blocked !== null) throw new HiveError(blocked);
+  if (issue.closed) throw new NotACard(`${title(issue)} is closed, so hive doesn't start it: ${issue.link}\nIf it is to be built after all, reopen it, and then start this again.`, "it is closed");
+  const waits = waitsFor(issue);
+  if (waits.length > 0) throw new NotACard(whyBlocked(issue, waits), `it waits for ${waits.map(({ name }) => name).join(" and ")}`);
   // Issues are broken down only once, so that a family is easy to follow.
   return {
     card: cardOf(issue),
@@ -118,24 +129,41 @@ export function headOf(card: string): { id: string | null; title: string } {
 }
 
 /**
- * Closes the issue that a card came from, as done, unless it is closed already.
- * Gives null for a card that came from none. That goes by the card's text, as
- * cardOf writes it, since a run keeps the issue's link only when that can be
- * broken down. It never throws, since the rest of what a merge calls for goes
- * on without it.
+ * The issue that a card came from, or null when it came from none. That goes by
+ * the card's text, as cardOf writes it, since a run keeps the issue's link only
+ * when that can be broken down.
  */
-export async function closeIssue(card: string): Promise<Closing | null> {
+export function sourceOf(card: string): { name: string; link: string } | null {
   const [, name, link] = /^(\S+) .*\n\nLink: (\S+)(?:\n\n|$)/.exec(card) ?? [];
   // Someone can write such a line in a card of their own, about an issue that isn't the card.
-  if (name === undefined || link === undefined || !link.split("/").includes(name.replace("#", ""))) return null;
+  return name === undefined || link === undefined || !link.split("/").includes(name.replace("#", "")) ? null : { name, link };
+}
+
+/** An issue that another one blocked. */
+export interface Dependent extends IssueName {
+  /** Whether it is in another team or repo than the one that blocked it. */
+  elsewhere: boolean;
+}
+
+/**
+ * Closes the issue that a card came from, as done, unless it is closed already.
+ * Gives null for a card that came from none. It never throws, since the rest of
+ * what a merge calls for goes on without it. `dependents` reads what the issue
+ * blocked, and throws a HiveError when it can't. It is there only once the
+ * issue is closed, in a tracker whose issues the watch starts.
+ */
+export async function closeIssue(card: string): Promise<{ closing: Closing; dependents?: () => Promise<Dependent[]> } | null> {
+  const source = sourceOf(card);
+  if (source === null) return null;
   try {
-    const found = await lookUp(link);
+    const found = await lookUp(source.link);
     if (found === null) return null;
     const { tracker, issue } = found;
     if (!issue.closed) await tracker.close(issue);
-    return { name, link, closed: issue.closed ? "before" : "now" };
+    const dependents = async () => (await tracker.dependents!(issue)).map(({ home, ...dependent }) => ({ ...dependent, elsewhere: home !== issue.home }));
+    return { closing: { ...source, closed: issue.closed ? "before" : "now" }, ...(tracker.dependents === undefined ? {} : { dependents }) };
   } catch (error) {
-    return { name, link, closed: null, why: wrongWith(error) };
+    return { closing: { ...source, closed: null, why: wrongWith(error) } };
   }
 }
 
@@ -193,10 +221,13 @@ export function brokenDown({ blockers, subIssues: all, ...issue }: Issue, before
   return parts.join("\n\n");
 }
 
-/** What an issue waits for, itself or through the issue it is a part of, or null when nothing holds it. */
-function whyBlocked({ blockers, parent, ...issue }: Issue): string | null {
-  const waits = joined(blockers, parent?.blockers ?? []);
-  if (waits.length === 0) return null;
+/** What an issue waits for, itself or through the issue it is a part of. */
+function waitsFor({ blockers, parent }: Issue): IssueName[] {
+  return joined(blockers, parent?.blockers ?? []);
+}
+
+/** Says that an issue is blocked by `waits`, which is what waitsFor gives for it. */
+function whyBlocked({ blockers, parent, ...issue }: Issue, waits: IssueName[]): string {
   const lines = waits.map((blocker) => `- ${linked(blocker)}${blockers.includes(blocker) ? "" : `. It blocks ${parent!.name}, which this is a part of.`}`);
   return `${title(issue)} is blocked, so hive doesn't start it yet. It waits for:
 ${lines.join("\n")}
