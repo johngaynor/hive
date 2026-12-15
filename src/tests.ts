@@ -17,8 +17,9 @@ import { readFactory } from "./factory.ts";
 import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
+import { plain } from "./plain.ts";
 import { position } from "./run.ts";
-import { countTests, isLocked, lockTests, noteTests, readRun, reportTests, testsReport } from "./store.ts";
+import { countTests, isLocked, lockTests, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -65,8 +66,9 @@ exit $code`;
  * goes first. There is no time limit, since a busy machine can make any run a
  * long one. Only a run that hasn't ended a minute after its last test reported
  * is ended, as failed. While a step of a card is running there, the run is
- * logged as that step's. Every run that no one stops counts in hive compute,
- * with the card when it was a step's.
+ * logged as that step's, and in the checkout of a routine as the routine's.
+ * Every run that no one stops counts in hive compute, with the card when it
+ * was a step's.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);
@@ -82,7 +84,11 @@ export async function runTests(checkout: string): Promise<number> {
       if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: countTests(checkout).ended || undefined, card });
       return tested;
     };
-    const { code } = inStep ? await logTests(run, position(readFactory(run.factory), run).next, test) : await test();
+    const routine = inStep ? null : routineIn(checkout);
+    const { code } =
+      inStep ? await logTests(checkout, run, position(readFactory(run.factory), run).next, test)
+      : routine !== null ? await logTests(checkout, null, routine, test)
+      : await test();
     return code;
   } finally {
     free();
@@ -256,7 +262,7 @@ async function waitForMachine(folder: string, since: number, machines: string[])
             wake();
             if (said.why === null || taken.signal.aborted || told.has(machine)) return;
             told.add(machine);
-            console.error(`${machine}: can't run the tests: ${said.why}`);
+            console.error(`${machine}: can't run the tests: ${plain(said.why)}`);
           });
         }
       }
@@ -280,7 +286,7 @@ async function testOn(machine: string, folder: string): Promise<Tested | null> {
   try {
     files = pack(folder);
   } catch (error) {
-    console.error(saidBy(error));
+    console.error(plain(saidBy(error)));
     return null;
   }
   // Detached, so that Ctrl-C doesn't reach ssh, which would end before the tests there have stopped.
@@ -340,7 +346,7 @@ function quoted(text: string): string {
 /** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */
 function pack(folder: string): Buffer {
   const options = { cwd: folder, maxBuffer: Infinity };
-  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { ...options, encoding: "utf8" });
+  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { ...options, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); // Or git's own errors would go to the terminal as they are.
   // Git lists a deleted file until that is committed, and one in conflict several times.
   const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
   // Without these two, a Mac adds files and headers of its own, which Linux doesn't know.

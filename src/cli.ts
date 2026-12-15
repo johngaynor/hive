@@ -3,7 +3,7 @@
 // gives back. It decides nothing itself.
 
 import path from "node:path";
-import { styleText } from "node:util";
+import { inspect, styleText } from "node:util";
 import { breakDown, brokenDown, linked, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
@@ -48,10 +48,12 @@ const USAGE = `Usage:
 /** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
 const STUCK = ["resume", 'answer "<what to change>"'];
 
+process.on("uncaughtException", crash); // Such as one thrown in a callback, which the catch below doesn't get.
+
 const [command, ...args] = process.argv.slice(2);
 try {
   if (args.some((arg) => arg.trim() === "")) fail(USAGE, 2);
-  else if (command === "show" && args.length === 1) console.log(show(readFactory(args[0]!)));
+  else if (command === "show" && args.length === 1) say(show(readFactory(args[0]!)));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
   else if (command === "resume" && args.length === 0) await outliving(resume);
@@ -60,17 +62,33 @@ try {
     process.exitCode = await runTests(checkout());
     process.send?.("ran", () => {}); // Tells the routine that started this, if one did, that the exit code is the tests' own. It may have been killed meanwhile.
   } else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
-  else if (command === "compute" && args.length === 0) console.log(compute());
+  else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
   else fail(USAGE, 2);
 } catch (error) {
-  if (!(error instanceof HiveError)) throw error;
+  if (!(error instanceof HiveError)) crash(error);
   fail(error.message);
 }
 
+/** Prints it on stdout. All that hive says goes through this or complain, since it may hold what others wrote, which must not act on the terminal. */
+function say(text: string): void {
+  console.log(plain(text));
+}
+
+/** Prints it on stderr, as say does on stdout. */
+function complain(text: string): void {
+  console.error(plain(text));
+}
+
 function fail(message: string, code = 1): void {
-  console.error(message);
+  complain(message);
   process.exitCode = code;
+}
+
+/** Ends hive at once on an error that it doesn't expect, as node would, but with what it prints made safe. */
+function crash(error: unknown): never {
+  complain(inspect(error));
+  process.exit(1);
 }
 
 function show(factory: Factory): string {
@@ -99,8 +117,8 @@ async function start(folder: string, text: string): Promise<void> {
   const card = await readCard(text);
   const { run, branch, free } = startCard(from, folder, card);
   try {
-    console.log(`The card runs in ${run.folder}, on the branch ${branch}.`);
-    if (card.begin !== undefined) console.log(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
+    say(`The card runs in ${run.folder}, on the branch ${branch}.`);
+    if (card.begin !== undefined) say(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
     await goOn(factory, run);
   } finally {
     free();
@@ -121,7 +139,7 @@ async function resume(): Promise<void> {
   await alone(checkout(), async () => {
     const run = keptRun();
     const factory = readFactory(run.factory);
-    if (position(factory, run).gate !== undefined) console.log(plain(run.handoffs.at(-1)!.text));
+    if (position(factory, run).gate !== undefined) say(run.handoffs.at(-1)!.text);
     else resumeRun(run);
     holdOf(run.folder).lift();
     await goOn(factory, run);
@@ -131,23 +149,23 @@ async function resume(): Promise<void> {
 async function stop(): Promise<void> {
   const { folder } = runHere();
   await stopRun(folder);
-  console.log(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+  say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
 }
 
 async function doRoutine(name?: string): Promise<void> {
   const folder = routines().find((folder) => path.basename(folder) === name);
-  if (name === undefined) return console.log(listRoutines());
+  if (name === undefined) return say(listRoutines());
   if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
   let left = "";
   try {
     const report = await runRoutine(folder, checkout(), {
-      ended: (run) => console.log(`Run ${run.n} of ${run.of} ${howEnded(run)}.`),
+      ended: (run) => say(`Run ${run.n} of ${run.of} ${howEnded(run)}.`),
       left: (own, why) => (left = `The routine's own checkout is still there, since it can't be removed: ${why}\nTo remove it:\n  git worktree remove --force --force "${own}"`),
     });
     if (report === null) process.exitCode = 130;
-    else console.log(`\n${report.text}\nThe report is kept in ${report.file}\nThe output of each run is beside it.`);
+    else say(`\n${report.text}\nThe report is kept in ${report.file}\nThe output of each run is beside it.`);
   } finally {
-    if (left !== "") console.error(left);
+    if (left !== "") complain(left);
   }
 }
 
@@ -162,12 +180,12 @@ async function watch(): Promise<void> {
     handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
     merged: (card, { url }, closing) => {
       const closed = closing?.closed === "now" ? `, and ${closing.name} is closed` : "";
-      console.log(`\n${card} has merged, so its worktree and branch are gone${closed}: ${url}`);
-      if (closing?.closed === null) console.log(leftOpen(closing));
+      say(`\n${card} has merged, so its worktree and branch are gone${closed}: ${url}`);
+      if (closing?.closed === null) say(leftOpen(closing));
     },
-    chained: (text) => console.log(`\n${text}`),
-    updated: (branch) => console.log(`\n${own.repo} has the latest ${branch}.`),
-    outOfDate: (cards) => console.log(`\nhive itself has changed, so the watch starts again${cards.length === 0 ? "" : ` once these cards have stopped: ${cards.join(", ")}`}.`),
+    chained: (text) => say(`\n${text}`),
+    updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
+    outOfDate: (cards) => say(`\nhive itself has changed, so the watch starts again${cards.length === 0 ? "" : ` once these cards have stopped: ${cards.join(", ")}`}.`),
   });
   const free = lockWatch(own.repo);
   if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
@@ -175,13 +193,13 @@ async function watch(): Promise<void> {
   // Ctrl-C reaches the sessions too, and they take a few seconds to end. A second Ctrl-C doesn't wait for them.
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort());
-  console.log(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
+  say(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
   let before = "";
   let again: boolean;
   try {
     again = await keepWatch(own, (cards) => {
       const now = list(cards);
-      if (now !== before) console.log(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
+      if (now !== before) say(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
       before = now;
     }, stop.signal);
   } finally {
@@ -239,8 +257,8 @@ function commands(folder: string, ...own: string[]): string {
 }
 
 function printHandoff({ step, text, next, needsHuman, session }: Handoff, card = ""): void {
-  console.log(`\n## ${card}${step}\n\n${plain(text)}\n`);
-  console.log(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
+  say(`\n## ${card}${step}\n\n${text}\n`);
+  say(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
 }
 
 /** Runs the card on from where it is, printing each hand-off, and says why it stopped. */
@@ -250,17 +268,17 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   const interrupted = () => {
     const { next, slices } = position(factory, run);
     const before = slices === undefined ? `${next} was done. To run it again` : "its sub-issues were made. To go on with it";
-    console.error(`\nStopped before ${before}, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
+    complain(`\nStopped before ${before}, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
     process.exit(130);
   };
   process.once("SIGINT", interrupted);
   try {
     stop = await runCard(factory, run, {
       start: ({ name, agent }) => {
-        console.log(`Running ${name}, with ${agent}. This can take a few minutes.`);
+        say(`Running ${name}, with ${agent}. This can take a few minutes.`);
         underWay(run.folder);
       },
-      doing: (text) => console.log(styleText("dim", `  ${text}`)),
+      doing: (text) => console.log(styleText("dim", `  ${plain(text)}`)), // Not with say, which would take out this colour too.
       handoff: (handoff) => printHandoff(handoff),
     });
     if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.
@@ -274,10 +292,10 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
 
   const { next, gate } = position(factory, run);
   if (stop === "gate") {
-    console.log(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
+    say(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
     const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
-    console.log(commands(run.folder, ...replies));
-  } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`);
+    say(commands(run.folder, ...replies));
+  } else if (stop === "end") say(`The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`);
   else if (stop === "sliced") await makeSubIssues(run);
   else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no word from you in between. To have it go on all the same, or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
   else fail(`\nThe run stops here. To run ${next} again, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
@@ -292,7 +310,7 @@ async function makeSubIssues(run: Run): Promise<void> {
   try {
     // Once all are made, only the worktree is left to see to, which needs nothing from the tracker.
     const stands = isFinished(slices!) ? `Every sub-issue is made:${made()}` : brokenDown(await breakDown(issue!, slices!, before, () => saveRun(run)), before);
-    console.log(`\n${stands}\n`);
+    say(`\n${stands}\n`);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     return fail(`${error.message}
@@ -304,6 +322,6 @@ ${commands(folder, "resume", 'answer "<what to do instead>"')}`);
   const { repo } = worktreesOf(folder);
   process.chdir(repo); // This may be in the folder that goes.
   const kept = dropWorktree(folder);
-  console.log(`This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}. Start the others from the repo:`);
-  console.log(`  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`);
+  say(`This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}. Start the others from the repo:`);
+  say(`  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`);
 }
