@@ -86,6 +86,72 @@ for (const [handoffs, pull, needsYou, text] of STANDS) {
   });
 }
 
+const detach = (folder: string) => git(folder, "checkout", "--quiet", "--detach");
+const NOTE = "(its worktree is on no branch, and needs to go back to card/a-card)";
+
+/** Each row is where a card has got to whose worktree is on no branch, whether a hive has it, how it stands, and which of `hive resume` and `hive answer` go on with it. */
+const OFF_BRANCH: [handoffs: Handoff[], running: boolean, text: string | RegExp, goesOn: ("resume" | "answer")[]][] = [
+  [[handoff("plan", null, { needsHuman: true })], false, `plan asks you: What plan said. ${NOTE}`, ["resume"]],
+  [[handoff("build", null)], false, `build failed: What build said. ${NOTE}`, ["resume", "answer"]],
+  [[...sentBack(1), handoff("pr", "review")], false, `stopped before review was done ${NOTE}`, ["resume", "answer"]],
+  [[opened], false, `ended after pr ${NOTE}`, []],
+  [[handoff("plan", "build")], true, /^build is running, since \d\d:\d\d$/, []],
+];
+
+for (const [handoffs, running, text, goesOn] of OFF_BRANCH) {
+  test(`a card on no branch is listed as one that ${text}`, async (t) => {
+    const { folder, calls, watch } = watched(t, handoffs);
+    detach(folder);
+    if (running) t.after(lockRun(folder)!);
+    const [status, ...others] = await pass(watch);
+    assert.deepEqual(others, []);
+    if (typeof text === "string") assert.equal(status!.text, text);
+    else assert.match(status!.text, text);
+    assert.deepEqual([status!.needsYou, status!.resume, status!.answer], [!running, goesOn.includes("resume"), goesOn.includes("answer")]);
+    assert.equal(calls().length, 0);
+  });
+}
+
+/** Each row is what GitHub says of the pull request of a card on no branch, and what the watch does once the card is back on its branch. */
+const BACK: [what: string, pull: object, then: RegExp | null][] = [
+  ["has merged", { state: "MERGED" }, null],
+  ["conflicts", CONFLICT, /^pr is running, .* conflicts with main$/],
+];
+
+for (const [what, pull, then] of BACK) {
+  test(`a card on no branch whose pull request ${what} is left as it is until it is back on its branch`, async (t) => {
+    const { checkout, folder, gh, calls, watch } = watched(t, [opened]);
+    gh.set({ [BRANCH]: ghPull({ headRefOid: git(folder, "rev-parse", "HEAD"), ...pull }) });
+    detach(folder);
+    assert.deepEqual((await pass(watch)).map(({ text, needsYou }) => [text, needsYou]), [[`ended after pr ${NOTE}`, true]]);
+    assert.deepEqual([existsSync(folder), git(checkout, "branch", "--list", BRANCH) !== "", calls().length], [true, true, 0]);
+
+    git(folder, "switch", "--quiet", BRANCH);
+    const [status] = await pass(watch);
+    await idle(watch);
+    if (then === null) assert.deepEqual([status, existsSync(folder)], [undefined, false]);
+    else assert.match(status!.text, then);
+  });
+}
+
+/** Each row is how the worktree of a card whose start was cut off stands, and what clearing it away would lose. */
+const CUT_OFF: [what: string, change: (folder: string) => void, loses: string][] = [
+  ["on no branch", detach, ""],
+  ["with a new file", (folder) => writeFileSync(path.join(folder, "notes.txt"), "Mine"), ", but that loses its changes that aren't committed"],
+  ["with a commit", (folder) => git(folder, "update-ref", "HEAD", commitOn(folder)), ", but that loses its commits that aren't on origin"],
+];
+
+for (const [what, change, loses] of CUT_OFF) {
+  test(`a card whose start was cut off, ${what}, is listed with what clears it away`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    change(folder);
+    const text = `its start was cut off, and it has no run. Clear it away to start the card again${loses}`;
+    const clear = [`cd "${checkout}"`, `git worktree remove --force --force "${folder}"`, `git branch -D ${BRANCH}`];
+    assert.deepEqual(await pass(newWatch(checkout)), [{ card: "a-card", folder, text, needsYou: true, resume: false, answer: false, clear }]);
+  });
+}
+
 test("a pull request that no check has run on after a while is the human's to judge", async (t) => {
   const { folder, gh, watch } = watched(t, [opened]);
   const long = new Date(Date.now() - 10 * 60_000);
