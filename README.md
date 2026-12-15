@@ -279,6 +279,7 @@ The small number under the word is the version of the hive that the panel is lin
 
 - **The total** is in [vCPU-hours](#what-the-tests-use), since the day of the first run that was counted. Beside it are how many runs that is over, and what as much would cost to rent, such as `over 170 runs, $0.24 to rent`.
 - **A row for each machine that has run tests,** with yours first, then those that `HIVE_TESTS_ON` names, in its order, then any others. The bar is full for the machine with the highest total. After it are the machine's total, its last 24 hours, its runs, and how many seconds of processor time a run took on average.
+- **Test runs** lists the last 15 runs, the newest first, and says how many of all there are, such as `the last 15 of 170`. Each has when it ended, in your local time, its repo, its machine in the colour that it has above, how long it took without its wait in line, and its seconds of processor time. In a narrow tab, the list scrolls sideways.
 
 It goes by the file that `hive compute` does. Before the first run is counted it says that there is none, and when the file can't be read it says why. Going to another of Herdr's tabs shows your terminals again.
 

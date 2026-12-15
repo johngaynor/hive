@@ -7,21 +7,36 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fak
 
 /** What runs.ts prints, for machines that each used 1 vCPU-hour in one run, with `more` on top. */
 const machine = (on: string | null, more: object = {}) => ({ on, hours: 1, day: 0, runs: 1, cpu: 3600, ...more });
-const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, rent: 0.04, machines: [machine(null)], ...more });
+const ran = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, seconds: 60, cpu: 3600, ...more });
+const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, rent: 0.04, machines: [machine(null)], last: [ran()], ...more });
 
-/** Each row is the vCPU-hours, the runs and the rent, and how the tab has them. */
-const TOTALS: [hours: number, runs: number, rent: number, total: string, about: string][] = [
-  [6.051, 170, 0.242, "6.05", "over 170 runs, $0.24 to rent"],
-  [205.37, 5122, 8.2148, "205.37", "over 5,122 runs, $8.21 to rent"],
-  [1234567.891, 1234567, 49382.7, "1,234,567.89", "over 1,234,567 runs, $49,382.70 to rent"],
-  [0.02, 1, 0.0008, "0.02", "over 1 run, <$0.01 to rent"],
+/** Each row is the vCPU-hours, the runs and the rent, how the tab has them, and how many runs it says that it lists. */
+const TOTALS: [hours: number, runs: number, rent: number, total: string, about: string, count: string][] = [
+  [6.051, 170, 0.242, "6.05", "over 170 runs, $0.24 to rent", "the last 15 of 170"],
+  [205.37, 5122, 8.2148, "205.37", "over 5,122 runs, $8.21 to rent", "the last 15 of 5,122"],
+  [1234567.891, 1234567, 49382.7, "1,234,567.89", "over 1,234,567 runs, $49,382.70 to rent", "the last 15 of 1,234,567"],
+  [0.02, 1, 0.0008, "0.02", "over 1 run, <$0.01 to rent", "1 run"],
+  [0.5, 4, 0.02, "0.50", "over 4 runs, $0.02 to rent", "4 runs"],
+  [1, 15, 0.04, "1.00", "over 15 runs, $0.04 to rent", "15 runs"],
 ];
-for (const [hours, runs, rent, total, about] of TOTALS) {
-  test(`${runs} runs show as ${total} vCPU-hours ${about}`, () => {
-    const used = usedOf(usage({ hours, runs, rent }), []);
-    assert.deepEqual([used.since, used.total, used.about], ["since 14 Dec", total, about]);
+for (const [hours, runs, rent, total, about, count] of TOTALS) {
+  test(`${runs} runs show as ${total} vCPU-hours ${about}, and the list has ${count}`, () => {
+    const used = usedOf(usage({ hours, runs, rent, last: Array.from({ length: Math.min(runs, 15) }, () => ran()) }), []);
+    assert.deepEqual([used.since, used.total, used.about, used.count], ["since 14 Dec", total, about, count]);
   });
 }
+
+test("a run's row has when it ended in local time, its repo, its machine as in the row above, and its whole seconds", () => {
+  const { rows, last } = usedOf(usage({
+    machines: [machine("gone"), machine("you@mini-1")],
+    last: [ran("you@mini-1", { time: new Date(2026, 11, 14, 3, 6).toISOString(), repo: "web", seconds: 70, cpu: 125.6 }), ran("gone", { seconds: 1205, cpu: 2410.2 })],
+  }), ["you@mini-1"]);
+  assert.deepEqual(last, [
+    { ended: "03:06", repo: "web", name: "mini-1", full: "you@mini-1", color: "#875f00", took: "70s", cpu: "126s" },
+    { ended: "09:00", repo: "api", name: "gone", full: "gone", color: "#ffffd7", took: "1,205s", cpu: "2,410s" },
+  ]);
+  assert.deepEqual(rows.map(({ name, color }) => [name, color]), [["mini-1", "#875f00"], ["gone", "#ffffd7"]]);
+});
 
 test("a machine's row has its short name, its figures, and a bar that is full for the highest total", () => {
   const { rows } = usedOf(usage({ machines: [machine("you@mini-1", { hours: 47.08, day: 6.53, runs: 962, cpu: 117.4 }), machine(null, { hours: 94.16, day: 19.21, runs: 2374, cpu: 142.8 })] }), ["you@mini-1"]);
@@ -105,9 +120,22 @@ test("the Tests tab reads the runs as it is opened and then by its timer, but no
   assert.equal(world.reads.length, 2);
 });
 
+test("the Tests tab lists the last runs below the machines, in the order that runs.ts has them", async () => {
+  const { answer } = await tab();
+  world.layout = stack("runs");
+  const last = [ran(null, { repo: "web", seconds: 70, cpu: 126 }), ran(null, { time: new Date(2026, 11, 14, 3, 6).toISOString(), seconds: 124, cpu: 162 })];
+  const texts = await answer({ code: 0, stdout: JSON.stringify(usage({ runs: 170, last })), stderr: "" });
+  assert.deepEqual(texts.slice(texts.indexOf("Test runs")), [
+    "Test runs", "the last 2 of 170",
+    "Ended", "Repo", "Machine", "Took", "CPU",
+    "09:00", "web", "This Mac", "70s", "126s",
+    "03:06", "api", "This Mac", "124s", "162s",
+  ]);
+});
+
 /** Each row is how runs.ts ended, and what the tab says. */
 const SAYS: [what: string, said: object, says: string][] = [
-  ["no run has been counted", { code: 0, stdout: JSON.stringify(usage({ since: null, hours: 0, runs: 0, rent: 0, machines: [] })), stderr: "" }, "No run of the tests has been counted yet. From now on, each hive test is."],
+  ["no run has been counted", { code: 0, stdout: JSON.stringify(usage({ since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [] })), stderr: "" }, "No run of the tests has been counted yet. From now on, each hive test is."],
   ["the runs can't be read", { code: 1, stdout: "", stderr: "node:fs:1\n\nError: EACCES: permission denied, open 'compute.jsonl'\n    at open" }, "Couldn't read the runs: EACCES: permission denied, open 'compute.jsonl'"],
 ];
 for (const [what, said, says] of SAYS) {
