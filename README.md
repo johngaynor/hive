@@ -210,10 +210,10 @@ The hive sleeps only while no card is working and none of the machines runs test
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
-Further down, **Watch** says whether `hive watch` is running for that repo:
+Further down, **Watch** says whether `hive watch` is running for that repo. The section is one row high in every state, with the status on the left and the buttons on the right. Hover the status for more: when it is Off, that the repo's pull requests wait until the watch runs, or why there is nothing to watch.
 
 - **Off:** Start runs it in a new tab called `hive watch`, with the hive that the panel is linked from.
-- **Running:** the status is on the left and the buttons on the right of one row. Hover the status for the repo and since when it runs. **Show** goes to its tab. **Stop** interrupts the watch as Ctrl-C does, on the first click and with no confirmation, and the section turns to Off once it has ended. A step it was running stops too, and the next watch runs it again. The tab stays, with a shell. A watch that runs outside Herdr has no tab, so it has Stop only.
+- **Running:** hover the status for the repo and since when it runs. **Show** goes to its tab. **Stop** interrupts the watch as Ctrl-C does, on the first click and with no confirmation, and the section turns to Off once it has ended. A step it was running stops too, and the next watch runs it again. The tab stays, with a shell. A watch that runs outside Herdr has no tab, so it has Stop only.
 
 The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
 
@@ -435,7 +435,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
 
-Each step [names its model](#setting-a-steps-model): plan runs on Fable, build and pr on Sonnet, and review on Opus.
+Each step [names its model](#setting-a-steps-model): plan and review run on Opus, and build and pr on Sonnet.
 pr has the same model as build, so the session changes its model only once, from plan to build.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
