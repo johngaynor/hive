@@ -79,6 +79,8 @@ export interface Told {
   blockers?: Told[];
   parent?: Told;
   subIssues?: Told[];
+  /** Its labels in Linear, each with the group that it is in, if any. */
+  labels?: { name: string; group?: string }[];
 }
 
 /** What gh prints when hive asks it for the issue, which is in the repo acme/api. */
@@ -106,7 +108,7 @@ export const KEY = "lin_api_secret";
 export const OTHER = { id: "id-999", identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
 
 /** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. */
-export function linearIssue({ number, title, text = "", closed = false, state, blockers = [], parent, subIssues = [] }: Told): object {
+export function linearIssue({ number, title, text = "", closed = false, state, blockers = [], parent, subIssues = [], labels = [] }: Told): object {
   const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
   return {
     id: `id-${number}`,
@@ -120,6 +122,7 @@ export function linearIssue({ number, title, text = "", closed = false, state, b
     inverseRelations: all(relations),
     parent: parent === undefined ? null : linearIssue(parent),
     children: all(subIssues.map(linearIssue)),
+    labels: { nodes: labels.map(({ name, group }) => ({ name, parent: group === undefined ? null : { name: group } })) },
   };
 }
 
@@ -211,6 +214,11 @@ export function commands(t: TestContext, scripts: Record<string, string>): strin
 /** Has ps fail from here on, as when the computer can start no more processes. */
 export function breakPs(t: TestContext): void {
   commands(t, { ps: 'echo "ps: no more processes" >&2; exit 1' });
+}
+
+/** Has the next git that is run with `args`, one after another, be ended by a signal, as by a Ctrl-C that reaches it. Any other is the real one. */
+export function cutOffGit(t: TestContext, args: string): void {
+  commands(t, { git: `case "$*" in *"${args}"*) mkdir "$0-was-cut-off" 2>/dev/null && kill -INT $$ ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
 }
 
 /** The variables that each test has set. */

@@ -50,6 +50,7 @@ test("a GitHub issue's number gives the card of that issue in the repo hive is r
   assert.deepEqual(await readCard(" #12\n"), byLink);
   assert.equal(byLink.issue, GITHUB, "what is kept is the link, which is good from any folder");
   assert.equal(byLink.begin, undefined, "GitHub has no status for work in hand");
+  assert.deepEqual(byLink.labels, [], "GitHub has no groups of labels");
   const given = gh.calls().map(({ args }) => args.filter((arg) => /^(owner|repo|number)=/.test(arg)));
   assert.deepEqual(given, [["owner=acme", "repo=api", "number=12"], ["owner={owner}", "repo={repo}", "number=12"]]);
   const { args } = gh.calls()[1]!;
@@ -61,10 +62,29 @@ test("typed text is the card as it is, even with a link or a name in it", async 
   const gh = fakeGhIssue(t, "{}");
   const requests = fakeLinear(t, {}, 200, null);
   for (const text of ["  Add a --json flag\n", `Do what ${GITHUB} says`, `${LINEAR}\n\nOnly the first part.`, "Fix #12", "Fix LAB-123", "LAB-123: only the first part", "12", "#12 #13", "add-json"]) {
-    assert.deepEqual(await readCard(text), { card: text });
+    assert.deepEqual(await readCard(text), { card: text, labels: [] });
   }
   assert.deepEqual([gh.calls(), requests], [[], []]);
 });
+
+const RESEARCH = { name: "research", group: "Flow" };
+
+/** Each row is what differs in a Linear issue, and the labels that its card has. */
+const LABELS: [what: string, differs: Partial<Told>, labels: string[]][] = [
+  ["with a label of a group, beside another", { labels: [{ name: "Bug" }, RESEARCH] }, ["Bug", "Flow/research"]],
+  ["with no label", {}, []],
+  ["with a label of the same name in no group", { labels: [{ name: "research" }] }, ["research"]],
+  ["with a label of the same name in another group", { labels: [{ ...RESEARCH, group: "Type" }] }, ["Type/research"]],
+  ["whose parent has the label", { parent: { number: 10, title: "Export orders", labels: [RESEARCH] } }, []],
+];
+
+for (const [what, differs, labels] of LABELS) {
+  test(`a Linear issue ${what} gives its card its own labels, each with its group`, async (t) => {
+    const requests = fakeLinear(t, { data: { issue: linearIssue({ number: 123, title: "Export orders", ...differs }) } });
+    assert.deepEqual((await readCard(LINEAR)).labels, labels);
+    assert.match(requests[0]!.init.body as string, /labels\(first: 50\) \{ nodes \{ name parent \{ name \} \} \}/, "it is asked for them, which the stand-in gives unasked");
+  });
+}
 
 /** Each tracker: what it calls an issue, the issue's link, and how it is made to tell of one. */
 const TRACKERS: [tracker: string, name: (number: number) => string, link: (number: number) => string, tell: (t: TestContext, told: Told) => void][] = [

@@ -11,6 +11,8 @@ import { wrongWith } from "./worktree.ts";
 export interface Card {
   /** What the human wants done. Its first line names it. */
   card: string;
+  /** The labels of the issue it came from, as its tracker gives them. Typed text has none. */
+  labels: string[];
   /** The link to the issue it came from, when that can be broken down into sub-issues. */
   issue?: string;
   /**
@@ -52,7 +54,7 @@ export interface Closing {
  */
 export async function readCard(text: string): Promise<Card> {
   const found = await findIssue(text.trim());
-  if (found === null) return { card: text };
+  if (found === null) return { card: text, labels: [] };
 
   const { tracker, issue } = found;
   if (issue.subIssues.length > 0) throw new HiveError(brokenDown(issue));
@@ -63,6 +65,7 @@ export async function readCard(text: string): Promise<Card> {
   // Issues are broken down only once, so that a family is easy to follow.
   return {
     card: cardOf(issue),
+    labels: issue.labels,
     ...(issue.parent === null && issue.canAdd ? { issue: issue.link } : {}),
     ...(issue.unstarted && tracker.start !== undefined ? { begin: () => begin(tracker, issue) } : {}),
   };

@@ -28,6 +28,7 @@ const QUERY = `query ($id: String!) {
     ...name
     description
     team { id }
+    labels(first: 50) { nodes { name parent { name } } }
     inverseRelations(first: 50, includeArchived: true) { ...blockers }
     parent { ...name description inverseRelations(first: 50, includeArchived: true) { ...blockers } }
     children(first: 50, includeArchived: true) {
@@ -173,6 +174,8 @@ interface Blocked extends Name {
 interface Whole extends Blocked {
   description: string | null;
   team: { id: string };
+  /** The parent of a label is the group that it is in. */
+  labels: { nodes: { name: string; parent: { name: string } | null }[] };
   parent: (Blocked & { description: string | null }) | null;
   children: Page;
 }
@@ -208,6 +211,7 @@ async function readIssue(id: string, workspace?: string): Promise<Issue> {
     closed: isClosed(issue),
     unstarted: ["triage", "backlog", "unstarted"].includes(issue.state.type),
     description: issue.description ?? "",
+    labels: issue.labels.nodes.map(({ name, parent: group }) => (group === null ? name : `${group.name}/${name}`)),
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },
     subIssues: children

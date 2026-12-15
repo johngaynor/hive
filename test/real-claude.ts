@@ -23,6 +23,7 @@ const factory: Factory = {
   mainAgent: "main",
   agents: { main: agent("main"), reviewer: agent("reviewer") },
   first: "build",
+  labelled: [],
   steps: { build: step("build", "main"), review: step("review", "reviewer") },
 };
 

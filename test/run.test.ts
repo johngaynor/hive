@@ -5,6 +5,7 @@ import { END, readFactory } from "../src/factory.ts";
 import { MOST_TIMES, answerGate, approves, position, runCard } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
 import { readRun } from "../src/store.ts";
+import type { Run } from "../src/store.ts";
 import type { Factory } from "../src/factory.ts";
 import { answered, fakeClaude, newRun } from "./fake-claude.ts";
 
@@ -95,6 +96,25 @@ test("a run that keeps going round stops", async (t) => {
   assert.equal(run.handoffs.length, 1 + 2 * MOST_TIMES);
 });
 
+/** Each row is what the human says to research in the end, where the card goes then, how the run stops, and the steps that ran after the rounds. */
+const RESEARCHED: [answer: string, next: string, stop: string, after: string[]][] = [
+  ["Do 1", "plan", "gate", ["research", "plan"]],
+  ["none", END, "end", ["research"]],
+];
+for (const [answer, next, stop, after] of RESEARCHED) {
+  test(`a card that starts at research can be looked into any number of times, and goes on to ${next} on "${answer}"`, async (t) => {
+    const rounds = MOST_TIMES + 2;
+    const claude = fakeClaude(t, [...Array.from({ length: rounds }, () => asks), answered("main", { status: "done", handoff: "The research.", next }), asks]);
+    const run = { ...newRun("A card", claude.folder), start: "research" };
+    for (let round = 1; round <= rounds; round++) {
+      assert.equal(await runCard(factory, run), "gate", `it asks in round ${round}`);
+      answerGate(factory, run, round < rounds ? "Look further" : answer);
+    }
+    assert.equal(await runCard(factory, run), stop);
+    assert.deepEqual(run.handoffs.map(({ step }) => step), [...Array(rounds).fill("research"), ...after]);
+  });
+}
+
 test("what the watch saw sends a finished card back to its last step, which has its own five runs to settle it", async (t) => {
   const claude = fakeClaude(t, [pr]);
   const run = newRun("A card", claude.folder);
@@ -156,8 +176,13 @@ for (const [what, last, why] of REFUSED) {
   });
 }
 
-test("a run whose step is gone can't go on", () => {
-  const run = newRun("A card", ".");
-  run.handoffs.push({ step: "ship", text: "", next: END, session: "s1", answers: [] });
-  assert.throws(() => position(factory, run), /no step ship any more/);
-});
+/** Each row is a run that names the step `ship`, which the factory doesn't have. */
+const GONE: [what: string, differs: Partial<Run>][] = [
+  ["a step that ran", { handoffs: [handoff("ship", END)] }],
+  ["the step it starts at", { start: "ship" }],
+];
+for (const [what, differs] of GONE) {
+  test(`a run can't go on when ${what} is gone`, () => {
+    assert.throws(() => position(factory, { ...newRun("A card", "."), ...differs }), /no step ship any more/);
+  });
+}

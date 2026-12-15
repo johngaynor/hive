@@ -1,6 +1,6 @@
 # Plan a card
 
-Plan is the first step. It takes a card that holds a title and a sentence or two, and leaves a Plan of about one page that says what is wanted, how anyone can tell it is done, and how it will be built.
+Plan is the first step, except on a card that asks a question and was researched first. It takes a card that holds a title and a sentence or two, and leaves a Plan of about one page that says what is wanted, how anyone can tell it is done, and how it will be built.
 
 Everything after this step is checked against the Plan. The build step follows it and the reviewer starts with nothing else, so the Plan has to be exact enough to build from cold. The human isn't asked to approve it, so a doubt you don't raise here is one they find in the pull request. A vague Plan doesn't slow an agent down. It gets built as whatever the agent guessed.
 
@@ -9,6 +9,8 @@ Plan only reads. It writes no code.
 If the human has answered a question, take the answer into the Plan. Don't write a second one.
 
 A card that was cut from a larger one comes with its own Done when list, which comes from what the human asked for. Keep to it. Ask them before you drop an item or change what one asks for. It also says what value it gives by itself and how it is proven. Keep to those too: the value goes into the Plan's Why, and the demonstration into the Shown by line of the item it proves, beside that item's test. Where the agents can't run the demonstration, the line says that it is for the human to do.
+
+A researched card comes with a Research section, from the research step. The human has read it, and chose what the card is to do. So plan from its **Approved** list alone: that is what is wanted, in place of the question that the card asks. Leave out everything under **Turned down**, and don't offer it again. The Findings and the Material say why each thing is wanted and where it lives in the code, so build on them, and look again only at what you need for the Plan.
 
 Work in two parts, in order. Write what is wanted before you work out how, because doing it the other way round tends to leak files and design into what was asked for.
 
@@ -156,6 +158,33 @@ Then check the set:
 
 Make as many slices as the card holds. hive makes at most 20 of a card, so ask the human when it needs more.
 
+### If it depends on an open issue outside it
+
+The card, or a slice of it, may build on another issue that is still open and isn't one of its own slices. When it can't be built or merged before that issue, ask the human in place of handing off as done, whether you cut the card or it stays whole. Say why you ask: `needs` can only name a slice of the same card, so hive can't make anything wait for that issue by itself.
+
+You can't look the issue up in Linear, so go by what the card and the repo say, such as whether the issue's work is on the default branch. Run `git fetch origin` first, and look at origin's default branch, such as with `git log origin/main`, since this worktree has only what was there when the card started. Ask when you can't tell. An issue that the card only mentions, or that only changes the same files, is no reason to ask.
+
+Name the outside issue, what depends on it, which is the whole card or the slices you name, and what the human can do, with the one that you recommend first.
+
+For a card that you cut:
+
+- **Block the whole card.** The human marks the card's own issue as blocked by the outside issue, and then answers. Every slice then waits for it. Recommend this when every slice depends on it, itself or through a slice it needs.
+- **Block only what depends on it.** The human answers, and once the slices are made, marks each slice that you named as blocked by the outside issue. Recommend this otherwise, since the other slices can then go ahead.
+
+A card that stays whole is running already, so marking it as blocked now doesn't stop it:
+
+- **Wait.** The human answers once the outside issue is closed. Recommend this.
+- **Go on without it.** The human says so, and the card is built on what is there now.
+
+Once they have answered, go by that, and don't ask about the same issue again. Say what they answered in the Plan, or in the text of each slice that depends on the issue, so that no later step asks again.
+
+When a card that stays whole depends on work that is on origin's default branch and not in this worktree, as after a wait, the card's branch has to take it in before anything is built:
+
+- **Plan from the code with that work in it.** Fetch again after a wait, and read the files as they are on origin's default branch, such as with `git show origin/main:<path>`. If the work isn't there though the issue is closed, tell the human, and ask what to build on.
+- **Have the build step merge it in.** You only read, so open the Plan's Approach with this: before it changes anything, the build step runs `git fetch origin` and merges origin's default branch into the card's, such as with `git merge origin/main`.
+
+The slices of a card that you cut need neither, since each gets a worktree of its own, from origin's default branch as it is when the slice starts.
+
 ### Hand off the slices
 
 The human doesn't approve the slices, so don't ask them only because you cut the card. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off what the smallest version that works end to end is and why you cut the rest where you did, then the card's type, its Done when list and the approach in a sentence or two. Then give each slice a line that says why it needs each slice it names, or why it needs none, so that the human can see whether the order is right. These reasons go only here, not in a slice's text.
@@ -164,7 +193,7 @@ With a doubt, ask first, as section 9 says, and name the slices you would make i
 
 Where the end of this step has no place for slices, ask the human too, with the slices in full in your question, so that they can make a card of each.
 
-Each slice is planned and built by a session that sees the slice's text and the card's, and none of what you found. So whatever it needs from your Plan goes into its text, in this form. Value, Done when and Proven by are always there. Leave out another part that has nothing in it.
+Each slice is planned and built by a session that sees the slice's text and the card's, and none of what you found. So whatever it needs from your Plan, and from the Research section of a researched card, goes into its text, in this form. Value, Done when and Proven by are always there. Leave out another part that has nothing in it.
 
 ```
 <One or two sentences on what this slice delivers, and who for.>
