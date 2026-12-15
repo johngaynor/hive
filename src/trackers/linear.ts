@@ -1,4 +1,4 @@
-// Linear, read, added to and closed through its GraphQL API with a personal API
+// Linear, read, added to, started and closed through its GraphQL API with a personal API
 // key. The key is taken from the environment for each request, or else from the
 // macOS keychain. It is never put in the environment, and no message ever holds
 // it.
@@ -39,11 +39,11 @@ const ADD = `mutation ($home: String!, $parent: String!, $title: String!, $text:
 const BLOCK = `mutation ($issue: String!, $blocker: String!) {
   issueRelationCreate(input: { issueId: $blocker, relatedIssueId: $issue, type: blocks }) { success }
 }`;
-/** A team can have more than one status for done. */
-const DONE = `query ($team: String!) {
-  team(id: $team) { states(first: 50, filter: { type: { eq: "completed" } }) { nodes { id position } } }
+/** A team can have more than one status of a type, such as for done, or for work in hand. */
+const STATES = `query ($team: String!, $type: String!) {
+  team(id: $team) { states(first: 50, filter: { type: { eq: $type } }) { nodes { id name position } } }
 }`;
-const CLOSE = `mutation ($issue: String!, $state: String!) {
+const MOVE = `mutation ($issue: String!, $state: String!) {
   issueUpdate(id: $issue, input: { stateId: $state }) { success }
 }`;
 /** How long Linear gets to answer, in milliseconds, and the keychain too, which may ask the human first. */
@@ -76,16 +76,24 @@ export const linear: Tracker = {
   async block(issue, blocker) {
     await ask(`mark ${issue.name} as blocked by ${blocker.name}`, canChange, BLOCK, { issue: issue.id, blocker: blocker.id });
   },
-  async close({ id, name, home }) {
-    const what = `close ${name}`;
-    const { team } = await ask<{ team: { states: { nodes: { id: string; position: number }[] } } }>(what, canChange, DONE, { team: home });
-    // The first one, as the team has them in order, since those after it can mean more, such as that it is released.
-    const [done] = team.states.nodes.sort((a, b) => a.position - b.position);
-    if (done === undefined) throw new HiveError(`Linear couldn't ${what}: its team has no status that counts as completed.`);
-    const { issueUpdate, place } = await ask<{ issueUpdate: { success: boolean } }>(what, canChange, CLOSE, { issue: id, state: done.id });
-    if (!issueUpdate.success) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
+  async close(issue) {
+    await moveTo(issue, `close ${issue.name}`, "completed", "counts as completed");
+  },
+  /** Both In Progress and In Review are of the type started, so this is the team's first of them, as the team has them in order. */
+  start(issue) {
+    return moveTo(issue, `move ${issue.name} to In Progress`, "started", "is for work in hand");
   },
 };
+
+/** Moves `issue` to the team's first status of the type `type`, as the team has them in order, since those after it can mean more, such as that it is released. Gives back its name. */
+async function moveTo({ id, home }: IssueName & { home: string }, what: string, type: string, kind: string): Promise<string> {
+  const { team } = await ask<{ team: { states: { nodes: { id: string; name: string; position: number }[] } } }>(what, canChange, STATES, { team: home, type });
+  const [first] = team.states.nodes.sort((a, b) => a.position - b.position);
+  if (first === undefined) throw new HiveError(`Linear couldn't ${what}: its team has no status that ${kind}.`);
+  const { issueUpdate, place } = await ask<{ issueUpdate: { success: boolean } }>(what, canChange, MOVE, { issue: id, state: first.id });
+  if (!issueUpdate.success) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
+  return first.name;
+}
 
 /** The parts of an issue that are read. */
 interface Name {
@@ -131,6 +139,7 @@ async function readIssue(id: string, workspace?: string): Promise<Issue> {
     home: issue.team.id,
     canAdd: true, // A key reads only its own workspace, and Linear says whether it may write when it is asked to.
     closed: isClosed(issue),
+    unstarted: ["triage", "backlog", "unstarted"].includes(issue.state.type),
     description: issue.description ?? "",
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },

@@ -16,6 +16,8 @@ export interface Tracker {
   block(issue: IssueName, blocker: IssueName): Promise<void>;
   /** Closes `issue` as done. */
   close(issue: Issue): Promise<void>;
+  /** Moves `issue` to the status for work in hand, and gives back that status's name. A tracker with no such status leaves this out. */
+  start?(issue: Issue): Promise<string>;
 }
 
 /** An issue, as far as another one names it. */
@@ -34,6 +36,8 @@ export interface Issue extends IssueName {
   /** Whether sub-issues can be made of it, as far as the tracker says. */
   canAdd: boolean;
   closed: boolean;
+  /** Whether its status says that no one is at work on it yet, as in a backlog. */
+  unstarted: boolean;
   /** Empty when it has none. */
   description: string;
   /** The open issues that have to be closed before it can start. */
