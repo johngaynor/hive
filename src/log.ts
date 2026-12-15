@@ -72,6 +72,8 @@ export interface Tested {
   on?: string;
   /** How long they took, without their wait in line. */
   seconds: number;
+  /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. */
+  waited?: number;
   /** The processor time they took, with all that they started, in seconds. It may not be known when they were stopped. */
   cpu?: number | undefined;
 }

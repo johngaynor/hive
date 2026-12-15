@@ -26,7 +26,7 @@ export function machinesOf(others, ran) {
 }
 
 /** The words and the rows of the tab. `usage` is what runs.ts prints, with at least one run, and `others` the machines that HIVE_TESTS_ON names. */
-export function usedOf({ since, hours, runs, rent, machines, last }, others) {
+export function usedOf({ since, hours, runs, waited, rent, machines, last }, others) {
   const most = Math.max(...machines.map(({ hours }) => hours));
   const all = machinesOf(others, machines.map(({ on }) => on));
   const counted = `${figure(runs)} ${runs === 1 ? "run" : "runs"}`;
@@ -40,11 +40,12 @@ export function usedOf({ since, hours, runs, rent, machines, last }, others) {
       const share = most === 0 ? 0 : (100 * its.hours) / most;
       return [{ name, full, color, share, total: figure(its.hours, 2), day: figure(its.day, 2), runs: figure(its.runs), cpu: `${figure(its.cpu)}s` }];
     }),
-    count: last.length < runs ? `the last ${last.length} of ${figure(runs)}` : counted,
-    last: last.map(({ time, repo, on, seconds, cpu, passed, tests, card }) => {
+    count: `${last.length < runs ? `the last ${last.length} of ${figure(runs)}` : counted}, ${figure(waited)} waited for a machine`,
+    last: last.map(({ time, repo, on, waited, waitedLong, seconds, cpu, passed, tests, card }) => {
       const { name, full, color } = all.find((machine) => machine.on === on);
       return {
-        ended: timeOf(new Date(time)), id: card?.id ?? "", title: card?.title ?? repo, name, full, color, took: `${figure(seconds)}s`, cpu: `${figure(cpu)}s`,
+        ended: timeOf(new Date(time)), id: card?.id ?? "", title: card?.title ?? repo, name, full, color,
+        waited: waited === null ? NONE : `${figure(waited)}s`, waitedLong, took: `${figure(seconds)}s`, cpu: `${figure(cpu)}s`,
         tests: tests === null ? NONE : figure(tests), result: passed === null ? NONE : passed ? "passed" : "failed",
       };
     }),
