@@ -1,5 +1,6 @@
 // The Issues tab of the Agents section: the open issues of the Linear team that
-// the space you are in has, the newest first. A click on one opens it in Linear.
+// the space you are in has, by status, with the sub-issues under their parents.
+// One that has a card in the repo is marked. A click on one opens it in Linear.
 //
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. They
 // are read when the tab opens, and again when you go to a space with another
@@ -7,7 +8,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces } from "herdr";
-import { issuesNote, teamOf, withTeam } from "./teams.js";
+import { foundIssues } from "./find.js";
+import { groupsOf } from "./groups.js";
+import { issuesNote, noMatch, teamOf, withTeam } from "./teams.js";
 
 /** What Herdr keeps of the teams: the key of each space's, by the space's id. */
 const TEAMS = "hive-teams";
@@ -19,6 +22,8 @@ const activeSpace = () => spaces().find((space) => space.active);
  * Linear, one after the other, so that it gets to say why before this stops it.
  */
 export const READ_MS = 90_000;
+/** How much further in a sub-issue starts than its parent. */
+const INDENT = 20;
 
 /** The key of the team of the space with the id `id`, or null. */
 export function teamFor(id) {
@@ -37,16 +42,23 @@ export function setTeam(key, id) {
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const ISSUES = [
-  { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", url: "https://linear.app/acme/issue/LAB-131", state: { name: "In Progress", type: "started", position: 1.5 } },
-  { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", url: "https://linear.app/acme/issue/LAB-130", state: { name: "Todo", type: "unstarted", position: 1 } },
-  { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", url: "https://linear.app/acme/issue/LAB-1234", state: { name: "Backlog", type: "backlog", position: 0 } },
-];
+  { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null },
+  { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i1" } },
+  { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" } },
+  { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null },
+].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, ...issue }));
 export const SAMPLES = [
   { team: "LAB", list: ISSUES, problem: null },
   { team: "LAB", list: [], problem: null },
   { team: "LAB", list: null, problem: null },
   { team: "LAB", list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." },
   { team: null, list: null, problem: null },
+];
+/** The same for a search: one that finds a sub-issue without its parent, and one that finds nothing, also in a list from an earlier read. */
+export const SEARCHED_SAMPLES = [
+  [SAMPLES[0], "csv"],
+  [SAMPLES[0], "no such issue"],
+  [{ ...SAMPLES[0], problem: "Couldn't reach Linear. Check your connection, and try again." }, "no such issue"],
 ];
 
 export class Issues {
@@ -100,20 +112,32 @@ export class Issues {
   }
 }
 
-/** The list, or why there is none. */
-export function body(t, { team, list, problem }) {
-  const note = issuesNote({ team, count: list === null ? null : list.length, problem });
+/** What the search finds of the list, or why there is nothing to show. `cards` are the repo's. */
+export function body(t, { team, list, problem }, search, cards) {
+  const count = list === null ? null : list.length;
+  const shown = foundIssues(list ?? [], search);
+  const note = issuesNote({ team, count, problem });
+  const none = noMatch({ count, found: shown.length });
   return v_flex().flex_1().min_h(0).w_full()
-    .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(problem ? t.ansi1 : t.muted).child(note)))
+    .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
+    .when(none !== null, (el) => el.child(line(none, t.muted)))
     .child(v_flex().id("issues").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
-      .children((list ?? []).map((issue) => row(t, issue))));
+      .children(groupsOf(shown, cards).flatMap(({ name, rows }) => [
+        div().flex_none().px(10).pt(8).pb(2).truncate().text_size(11).font_semibold().text_color(t.muted).child(name),
+        ...rows.map((one) => row(t, one)),
+      ])));
 }
 
-function row(t, { id, identifier, title, url, state }) {
-  return h_flex().id(`issue-${id}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
+function line(text, color) {
+  return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
+}
+
+function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard }) {
+  return h_flex().id(`issue-${id}`).flex_none().w_full().min_h(36).pl(10 + depth * INDENT).pr(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .hover((s) => s.bg(t.hover))
     .on_click((_event, cx) => cx.open_url(url))
     .child(div().flex_none().w(64).truncate().text_color(t.dim).child(identifier))
     .child(div().id(`issue-title-${id}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title))
+    .when(hasCard, (el) => el.child(div().id(`issue-card-${id}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip("It has a card in this repo already").child("card")))
     .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name));
 }

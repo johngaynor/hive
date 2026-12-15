@@ -13,7 +13,7 @@ import { shownAs } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { Issues, SAMPLES, body as issuesBody } from "./issues.js";
+import { Issues, SAMPLES, SEARCHED_SAMPLES, body as issuesBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { age, goTo, tabFor } from "./tabs.js";
 
@@ -83,7 +83,7 @@ export class AgentsSection {
       [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: SAMPLES[4] }],
       [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
       [{ repo: null, cards: [] }, "", agents],
-      ...SAMPLES.map((issues) => [{ repo: "/code/api", cards: CARDS }, "", { tab: "issues", issues, pick: none }]),
+      ...[...SAMPLES.map((issues) => [issues, ""]), ...SEARCHED_SAMPLES].map(([issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab: "issues", issues, pick: none }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
 }
@@ -93,7 +93,7 @@ function section(t, box, at, search, steps, clear, view) {
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
   const count = view.issues.list?.length ?? 0;
   const top = head(t, box, cards.length, count, search, clear, view);
-  if (view.tab === "issues") return v_flex().size_full().bg(t.background).child(top).child(issuesBody(t, view.issues));
+  if (view.tab === "issues") return v_flex().size_full().bg(t.background).child(top).child(issuesBody(t, view.issues, search, cards));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
   return v_flex().size_full().bg(t.background)
@@ -126,13 +126,12 @@ function pill(t, name, shows, count, click) {
     .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
 }
 
-/** The search box is for the cards. It is not shown with the issues. */
+/** The two tabs, and the search box, which is for the list that shows. What is typed in it stays when the other one is picked. */
 function head(t, box, count, issues, search, clear, { tab, pick }) {
   return h_flex().h(40).flex_none().pl(besideLights()).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
     .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
     .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
-    .when(tab === "issues", (el) => el.child(div().flex_1()))
-    .when(tab === "agents", (el) => el.child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
+    .child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
       .on_key_down((event, cx) => {
         if (event.key !== "escape" || search === "") return;
         cx.stop_propagation();
@@ -140,7 +139,7 @@ function head(t, box, count, issues, search, clear, { tab, pick }) {
       })
       .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground))
       .when(search !== "", (el) => el.child(div().id("agents-clear").flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .tooltip("Clear the search").on_click((_event, cx) => clear(cx)).child("×")))));
+        .tooltip("Clear the search").on_click((_event, cx) => clear(cx)).child("×"))));
 }
 
 /** Where the head can start. With the sidebar hidden, the window's own buttons are over its left end. */
