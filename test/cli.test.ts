@@ -820,6 +820,15 @@ const UNSTOPPABLE: [where: string, folderOf: (checkout: string) => string, says:
     },
     /^This card isn't running, so there is nothing to stop\.\n$/,
   ],
+  [
+    "the worktree of a card that asks you something",
+    (checkout) => {
+      const { folder } = makeWorktree(checkout, "A card");
+      saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "Which one?", next: null, needsHuman: true, session: "main", answers: [] }] });
+      return folder;
+    },
+    /^This card isn't running, so there is nothing to stop\.\n$/,
+  ],
 ];
 for (const [where, folderOf, says] of UNSTOPPABLE) {
   test(`hive stop is refused in ${where}`, (t) => {
@@ -828,6 +837,59 @@ for (const [where, folderOf, says] of UNSTOPPABLE) {
     assert.match(stderr, says);
   });
 }
+
+/** A card that has been through all its steps, with what GitHub says of its pull request. */
+function ended(t: TestContext, pull: object | string) {
+  const claude = fakeClaude(t, [asks]);
+  const gh = fakeGh(t);
+  gh.set({ "card/a-card": pull });
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  return { checkout, folder, calls: claude.calls, merges: () => gh.merges().map(({ asked }) => asked) };
+}
+
+const AUTO_MERGE = { autoMergeRequest: { mergeMethod: "SQUASH" } };
+const TURN_OFF = "https://gh.test/1 --disable-auto";
+const HELD = `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n  node ${CLI} resume\n`;
+
+/** Each row is how the pull request of a card at its end stands as hive stop holds the card, what GitHub is asked to do, and why it may still merge it, if it may. */
+const HOLDS: [what: string, pull: object | string, onBranch: boolean, asked: string[], why: string | null][] = [
+  ["waits for you to merge it", ghPull(), true, [], null],
+  ["has auto-merge on", ghPull(AUTO_MERGE), true, [TURN_OFF], null],
+  ["has auto-merge on that can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), true, [TURN_OFF], "auto-merge couldn't be turned off: HTTP 502"],
+  ["can't be asked about", "error connecting to api.github.com", true, [], "GitHub couldn't be asked about its pull request: error connecting to api.github.com"],
+  ["can't be found, as its worktree is on no branch", ghPull(AUTO_MERGE), false, [], "its worktree is on no branch, and needs to go back to card/a-card"],
+];
+for (const [what, pull, onBranch, asked, why] of HOLDS) {
+  test(`hive stop holds a card whose pull request ${what}, until hive resume`, (t) => {
+    const { folder, calls, merges } = ended(t, pull);
+    if (!onBranch) git(folder, "checkout", "--quiet", "--detach");
+    const { status, stdout, stderr } = hive(folder, "stop");
+    assert.equal(stdout, HELD);
+    assert.equal(stderr, why === null ? "" : `GitHub may still merge its pull request by itself, since ${why}\nOnce that is put right, run this again:\n  node ${CLI} stop\n`);
+    assert.equal(status, why === null ? 0 : 1);
+    assert.equal(holdOf(folder).isOn(), true);
+    assert.deepEqual(merges(), asked);
+
+    assert.match(hive(folder, "resume").stdout, /^\S*The run ended after pr\./);
+    assert.equal(holdOf(folder).isOn(), false);
+    assert.equal(calls().length, 0);
+  });
+}
+
+test("hive stop holds a card at its end that the watch has for a moment, once the watch lets go of it", async (t) => {
+  const { checkout, folder, merges } = ended(t, ghPull(AUTO_MERGE));
+  // These tests stand in for the watch, which has the card's run and no agent.
+  t.after(lockWatch(checkout)!);
+  const free = lockRun(folder)!;
+  const stopping = promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
+  stopping.catch(() => {}); // What fails before it is awaited is what there is to say.
+  await until("it has begun to stop the card", holdOf(folder).isOn);
+  free();
+  assert.deepEqual(await stopping, { stdout: HELD, stderr: "" });
+  assert.deepEqual(merges(), [TURN_OFF]);
+});
 
 test("hive with no command lists hive stop", () => {
   const { status, stderr } = hive(import.meta.dirname);
@@ -942,7 +1004,7 @@ test("hive stop ends one card that the watch is running, and no watch runs it ag
     };
     return { watching, stop, printed: () => printed };
   };
-  const held = `\nNeeds you:\n- one: stopped by you before pr was done\n  cd "${one}"\n  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\nIn hand:\n- two: pr is running, `;
+  const held = `\nNeeds you:\n- one: stopped by you before pr was done, https://gh.test/1\n  cd "${one}"\n  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\nIn hand:\n- two: pr is running, `;
 
   const first = watch();
   await until("both sessions run", () => times("one", "started") === 1 && times("two", "started") === 1);
