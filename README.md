@@ -168,6 +168,12 @@ Click a card that is running to go to the tab its hive runs in, if that is in He
 
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
+**Issues**, the tab beside Agents, lists the open issues of a Linear team: those in triage, the backlog, to do and started, the newest first. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many it lists, and the search box is for Agents only.
+
+Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
+
+The list is read when the tab opens, and again when you go to a space with another team. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. It shows Linear's first page of issues, which is the newest 50.
+
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
 The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. This is an instruction, and doesn't block the chat from doing either.
