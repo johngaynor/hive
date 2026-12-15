@@ -80,7 +80,15 @@ A spec can also have a gate, which asks after a step every time.
 There, `hive answer approve` goes on, and anything else runs the step again with what to change.
 
 A run also stops when a step fails, or when one step has run five times with no word from you in between.
-`hive resume`, also from the card's worktree, picks it up from there, and each step then has its five runs again.
+`hive resume`, also from the card's worktree, picks it up from there as it was. `hive answer` runs the same step with what you want it to do differently:
+
+```sh
+hive answer "Leave the old export alone, and add a new one beside it"
+```
+
+Either way, each step then has its five runs again. The steps after that one see what you wrote too.
+This is also how to go on when a step's session gave no answer, or hive was stopped in the middle of one.
+`hive answer` is refused, with the reason, for a card that is running, has been through all its steps, or was broken down.
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card.
@@ -144,7 +152,7 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 **Agents** lists the cards of the repo that your terminal is in, and looks again every five seconds. Those that need you come first:
 
-- **Stuck:** it failed, or stopped before its step was done. The line under its title says why.
+- **Stuck:** it failed, or stopped before its step was done. The line under its title says why, and a click shows all of it.
 - **Approve?** and **Asking:** it waits for what you say.
 - **See PR:** it has been through all its steps, and its pull request needs you, such as to merge it, or since it was closed without merging.
 - **No PR:** it has been through all its steps, but there is no pull request.
@@ -164,10 +172,18 @@ Click a card that asks you something to go to its question in the **Dashboard**,
 
 An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the Dashboard says why, and keeps what you typed.
 
-Below the questions, **Also needs you** lists every card that waits for you with nothing to answer: **See PR**, **No PR** and **Stuck**, each with its name, title, status and the line that says why. Finished cards aren't listed.
+Below the questions, **Also needs you** lists every card that waits for you with no question: **See PR**, **No PR** and **Stuck**, each with its name, title, status and the line that says why. Finished cards aren't listed.
 
 - **Open PR** is on a card whose line names a pull request, and opens it in the browser. It is the one that `hive watch` saw while a watch runs, since the Dashboard asks GitHub nothing.
 - **Resume** is on a card that `hive resume` goes on with, which is any that is stuck and whose run can be read. It runs `hive resume` in a new tab in the card's folder, which stays in the background, and the card then shows as working. It can't be sent twice meanwhile. If hive hasn't taken it after about 20 seconds, or it can't be sent, the Dashboard says why, and a card that gets stuck again can be resumed again.
+
+Click a **Stuck** card in Agents to go to it in the Dashboard, where it then comes first. Beside Resume, it has:
+
+- **All that its last step said,** or why that step's session gave no answer, and not only the first line. When the step had a session, `claude --resume <session>` is there too, which opens it from the card's folder.
+- **A box and Send,** for what the step is to do differently. Send runs `hive answer` with it in a new tab in the background, as it does for a question, and only one of Send and Resume can be on its way at a time. If it can't be sent, or hive hasn't taken it after about 20 seconds, the Dashboard says why, and keeps what you typed. A card that has been broken down, and waits only for its worktree to be cleared away, has Resume and no box.
+- **Open a terminal,** which goes to a shell in the card's folder: that of the card's own tab when it waits at its prompt there, or else a new one.
+
+A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer.
 
 After the cards, the same list has what `hive watch` says needs you that isn't a card:
 
@@ -185,7 +201,7 @@ Neither can be pressed again here while it is at work, wherever it was pressed.
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
-Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other, including one that is listed under **Also needs you**, opens a tab in its folder, where `hive resume` works.
+Click a card that is running to go to the tab its hive runs in, if that is in Herdr. A click on any other that asks nothing and isn't stuck, such as one on **See PR**, opens a tab in its folder.
 
 The panel closes the tabs called `hive: <card>` that it opened, once nothing runs in them. Something runs in a tab while its foreground process is anything but a shell with no command under it, so a step, or a Claude Code session that you started there, keeps its tab, and so does a shell that runs a script or a command, or has a job in the background. One thing it can't tell from a shell at its prompt is a script that you `source` and that waits for you, so don't leave one in a card's tab. It looks every five seconds, in the space you are in:
 

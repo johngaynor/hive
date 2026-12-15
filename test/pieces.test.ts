@@ -29,14 +29,18 @@ for (const [what, states, working, pieces] of STANDS) {
 }
 
 const ASKING = { status: "Asking", asks: { key: "plan-1" } };
-const COUNTS: [what: string, cards: object[], sent: string[], count: number][] = [
-  ["no card", [], [], 0],
-  ["cards that aren't working", ["Stuck", "No PR", "Approve?", "See PR", "On PR", "Finished"].map((status) => ({ status, asks: null })), [], 0],
-  ["each card that is working", [{ status: "Working", asks: null }, { status: "Stuck", asks: null }, { status: "Working", asks: null }], [], 2],
-  ["a card whose answer is on its way, as working", [ASKING, { status: "Asking", asks: { key: "plan-2" } }], ["plan-1"], 1],
+const STUCK = { status: "Stuck", asks: null, resume: { key: "build-1" }, answer: { key: "build-1" } };
+/** Each row has what was sent as the views give it: the text by its key, or null for a resume. */
+const COUNTS: [what: string, cards: object[], sent: Record<string, string | null>, count: number][] = [
+  ["no card", [], {}, 0],
+  ["cards that aren't working", ["Stuck", "No PR", "Approve?", "See PR", "On PR", "Finished"].map((status) => ({ status, asks: null })), {}, 0],
+  ["each card that is working", [{ status: "Working", asks: null }, { status: "Stuck", asks: null }, { status: "Working", asks: null }], {}, 2],
+  ["a card whose answer is on its way, as working", [ASKING, { status: "Asking", asks: { key: "plan-2" } }], { "plan-1": "yes" }, 1],
+  ["a stuck card whose resume is on its way, as working", [STUCK, ASKING], { "build-1": null }, 1],
+  ["a stuck card whose answer is on its way, as working", [STUCK, ASKING], { "build-1": "Sort by date" }, 1],
 ];
 for (const [what, cards, sent, count] of COUNTS) {
-  test(`the pixel hive counts ${what} as ${count} working`, () => assert.equal(workingCount(cards, new Set(sent)), count));
+  test(`the pixel hive counts ${what} as ${count} working`, () => assert.equal(workingCount(cards, sent), count));
 }
 
 test("each piece of the pixel hive has a GIF that is twice the size of its place and the edge round it, inside the picture", () => {

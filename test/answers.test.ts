@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { maySend, mayResume, needing, shownAs, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "../herdr/mods/hive/answers.js";
+import { maySend, mayResume, mayTell, needing, shownAs, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "../herdr/mods/hive/answers.js";
 
 const asks = (key = "q1") => ({ key, text: "Should it have a header line?\nI recommend yes.", quick: "yes", command: ["node", "cli.ts", "answer"] });
 /** A card that asks something, as cards.ts gives it. */
@@ -17,7 +17,7 @@ const SHOWN: [what: string, read: object, sent: string[], status: string, canAns
 ];
 for (const [what, read, sent, status, canAnswer] of SHOWN) {
   test(`a card ${what} shows as ${status}, and ${canAnswer ? "can" : "can't"} be answered`, () => {
-    const shown = shownAs(card(read), new Set(sent));
+    const shown = shownAs(card(read), new Map(sent.map((key) => [key, "yes"])));
     assert.deepEqual([shown.status, shown.asks !== null], [status, canAnswer]);
     assert.equal(maySend(card(read), new Set(sent), "yes"), canAnswer);
   });
@@ -46,36 +46,46 @@ for (const [what, read, before, after] of LOOKS) {
 }
 
 const resumes = (key = "r1") => ({ key, command: ["node", "cli.ts", "resume"] });
+const tells = (key = "r1") => ({ key, command: ["node", "cli.ts", "answer"] });
 /** A card that is stuck, as cards.ts gives it. */
-const stuck = (more: object = {}) => ({ name: "sort", folder: "/code/sort", status: "Stuck", text: "build failed: No.", asks: null, resume: resumes(), ...more });
+const stuck = (more: object = {}) => ({ name: "sort", folder: "/code/sort", status: "Stuck", text: "build failed: No.", asks: null, resume: resumes(), answer: tells(), ...more });
 
-/** Each row is a stuck card as it is read, after a resume of r1 was sent or not. */
-const RESUMED: [what: string, read: object, sent: string[], status: string, canResume: boolean][] = [
-  ["that is stuck", {}, [], "Stuck", true],
-  ["whose resume is on its way", {}, ["r1"], "Working", false],
-  ["that gets stuck again after a resume", { resume: resumes("r2") }, ["r1"], "Stuck", true],
-  ["that no resume goes on with", { resume: null }, [], "Stuck", false],
-  ["that an older panel read, with no resume", { resume: undefined }, [], "Stuck", false],
+/** Each row is a stuck card as it is read, what was sent to it with the key r1, if anything, where null is a resume, how it shows, and whether it can be resumed, and told what to do differently. */
+const RESUMED: [what: string, read: object, sent: (string | null)[], status: string, text: string, canResume: boolean, canTell: boolean][] = [
+  ["that is stuck", {}, [], "Stuck", "build failed: No.", true, true],
+  ["whose resume is on its way", {}, [null], "Working", "hive resume is on its way", false, false],
+  ["whose answer is on its way", {}, ["resume"], "Working", "your answer is on its way", false, false],
+  ["that gets stuck again after one was sent", { resume: resumes("r2"), answer: tells("r2") }, ["Sort by date"], "Stuck", "build failed: No.", true, true],
+  ["that only a resume goes on with", { answer: null }, [], "Stuck", "build failed: No.", true, false],
+  ["that no resume goes on with", { resume: null, answer: null }, [], "Stuck", "build failed: No.", false, false],
+  ["that an older panel read, with neither", { resume: undefined, answer: undefined }, [], "Stuck", "build failed: No.", false, false],
 ];
-for (const [what, read, sent, status, canResume] of RESUMED) {
-  test(`a card ${what} shows as ${status}, and ${canResume ? "can" : "can't"} be resumed`, () => {
-    assert.equal(shownAs(stuck(read), new Set(sent)).status, status);
-    assert.equal(mayResume(stuck(read), new Set(sent)), canResume);
+for (const [what, read, sent, status, text, canResume, canTell] of RESUMED) {
+  test(`a card ${what} shows as ${status}, and ${canResume ? "can" : "can't"} be resumed, and ${canTell ? "can" : "can't"} be told what to do differently`, () => {
+    const keys = new Map(sent.map((said) => ["r1", said]));
+    const shown = shownAs(stuck(read), keys);
+    assert.deepEqual([shown.status, shown.text], [status, text]);
+    assert.equal(mayResume(stuck(read), keys), canResume);
+    assert.equal(mayTell(stuck(read), keys, "Sort by date"), canTell);
+    assert.equal(mayTell(stuck(read), keys, " \n"), false, "nothing was typed");
   });
 }
 
-/** Each row is what a fresh look finds of a card that was stuck as r1, what it says against sending a resume, and what it says of one that was sent a while ago. */
-const RESUME_LOOKS: [what: string, read: any, whyNot: RegExp | null, whyNotYet: RegExp | null][] = [
-  ["is stuck the same", { cards: [stuck()] }, null, /^hive hasn't resumed the card.*hive: sort/],
-  ["is gone", { cards: [] }, /is gone/, null],
-  ["is running", { cards: [stuck({ status: "Working", text: "build", resume: null })] }, /is running already/, null],
-  ["can't be resumed any more", { cards: [stuck({ status: "See PR", text: "ready to merge", resume: null })] }, /can't be resumed now.*See PR: ready to merge/, null],
-  ["is stuck anew", { cards: [stuck({ resume: resumes("r2") })] }, /has run since/, null],
-  ["can't be read", { cards: [], problem: "node ended with 1" }, /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive resumed the card: node ended with 1/],
+/** Each row is what a fresh look finds of a card that was stuck as r1, and what it says against sending a resume, or an answer, and of one that was sent a while ago. */
+const RESUME_LOOKS: [what: string, read: any, of: "resume" | "answer", whyNot: RegExp | null, whyNotYet: RegExp | null][] = [
+  ["is stuck the same", { cards: [stuck()] }, "resume", null, /^hive hasn't resumed the card.*hive: sort/],
+  ["is stuck the same", { cards: [stuck()] }, "answer", null, /^hive hasn't taken the answer.*hive: sort/],
+  ["is gone", { cards: [] }, "resume", /is gone/, null],
+  ["is running", { cards: [stuck({ status: "Working", text: "build", resume: null })] }, "resume", /is running already/, null],
+  ["can't be resumed any more", { cards: [stuck({ status: "See PR", text: "ready to merge", resume: null })] }, "resume", /can't be resumed now.*See PR: ready to merge/, null],
+  ["can only be resumed", { cards: [stuck({ text: "broken down", answer: null })] }, "answer", /can't be answered now.*Stuck: broken down/, null],
+  ["is stuck anew", { cards: [stuck({ resume: resumes("r2") })] }, "resume", /has run since/, null],
+  ["can't be read", { cards: [], problem: "node ended with 1" }, "resume", /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive resumed the card: node ended with 1/],
+  ["can't be read", { cards: [], problem: "node ended with 1" }, "answer", /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive took the answer: node ended with 1/],
 ];
-for (const [what, read, before, after] of RESUME_LOOKS) {
-  test(`the panel says why a resume isn't sent, or wasn't taken, when its card ${what}`, () => {
-    for (const [said, expected] of [[whyNotResumed(read, stuck()), before], [whyNotResumedYet(read, stuck()), after]] as const) {
+for (const [what, read, of, before, after] of RESUME_LOOKS) {
+  test(`the panel says why ${of === "resume" ? "a resume" : "what to do differently"} isn't sent, or wasn't taken, when its stuck card ${what}`, () => {
+    for (const [said, expected] of [[whyNotResumed(read, stuck(), of), before], [whyNotResumedYet(read, stuck(), of), after]] as const) {
       if (expected === null) assert.equal(said, null);
       else assert.match(said!, expected);
     }
@@ -83,6 +93,22 @@ for (const [what, read, before, after] of RESUME_LOOKS) {
 }
 
 const other = (status: string, more: object = {}) => ({ name: status, folder: `/code/${status}`, status, text: "", asks: null, resume: null, ...more });
+
+/** Each row is the folder of the card that was picked, if any, and the names of the one that shows first, the questions below it, and the other cards. */
+const PICKED: [what: string, folder: string | null, first: string | null, questions: string[], also: string[]][] = [
+  ["no card", null, null, ["export-orders", "q"], ["See PR", "sort"]],
+  ["a card that asks", "/code/q", "q", ["export-orders"], ["See PR", "sort"]],
+  ["a stuck card", "/code/sort", "sort", ["export-orders", "q"], ["See PR"]],
+  ["a card that needs nothing any more", "/code/gone", null, ["export-orders", "q"], ["See PR", "sort"]],
+];
+for (const [what, folder, first, questions, also] of PICKED) {
+  test(`the Dashboard lists each card once, with the one that was picked first, when that is ${what}`, () => {
+    const cards = [card(), card({ name: "q", folder: "/code/q", asks: asks("q2") }), other("See PR"), stuck()];
+    const got = withFirst(needing(cards as any[], new Set()), folder);
+    const names = (cards: any[]) => cards.map(({ name }) => name);
+    assert.deepEqual([got.first?.name ?? null, names(got.questions), names(got.also)], [first, questions, also]);
+  });
+}
 
 const MACHINE = { kind: "machine", name: "mini", text: "Operation timed out" };
 const REPO = { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" };

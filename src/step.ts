@@ -7,7 +7,7 @@ import { COMMANDS_FILE, readCommands } from "./commands.ts";
 import { designLinks, designPrompt, ignoreDesign } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Factory, Step } from "./factory.ts";
-import type { Run } from "./store.ts";
+import type { Run, Told } from "./store.ts";
 
 /** How a step ended. */
 export interface Handoff {
@@ -45,7 +45,7 @@ export interface Note {
 }
 
 /** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session it had. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs }: Run, doing?: (text: string) => void): Promise<Handoff> {
+export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, doing?: (text: string) => void): Promise<Handoff> {
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   // Once another step has begun on the card, there is work that breaking it down would leave behind.
@@ -61,7 +61,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
     prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${moreCommands(commands)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
-    message: stepMessage(step, card, handoffs, canSlice),
+    message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     mayChange: isMain,
     commands,
@@ -146,7 +146,9 @@ function answerShape(step: Step, canSlice: boolean): object {
   return { type: "object", properties: canSlice ? { ...always, slices } : always, required: Object.keys(always), additionalProperties: false };
 }
 
-function stepMessage(step: Step, card: string, handoffs: Handoff[], canSlice: boolean): string {
+function stepMessage(step: Step, card: string, handoffs: Handoff[], told: Told[], canSlice: boolean): string {
+  /** What the human said to do differently to the step that made the hand-off at `index`, or that runs now. */
+  const toldAt = (index: number) => told.filter(({ after }) => after === index);
   const parts = [
     `# The card
 
@@ -157,7 +159,9 @@ ${card}`,
   if (handoffs.length > 0) {
     parts.push("# What the steps before this one handed off", "In the order they ran. Where a step ran more than once, its last one counts.");
     for (const [i, { step: name, text, next, needsHuman, answers, note }] of handoffs.entries()) {
-      parts.push(`## ${i + 1}. ${name}${needsHuman ? " (asked the human)" : next === null ? " (could not be done)" : ""}`, text);
+      parts.push(`## ${i + 1}. ${name}${needsHuman ? " (asked the human)" : next === null ? " (could not be done)" : ""}`);
+      for (const told of toldAt(i)) parts.push(`**The human had said what to do differently:** ${told.text}`);
+      parts.push(text);
       for (const answer of answers) parts.push(`**The human answered:** ${answer}`);
       if (note !== undefined) parts.push(`**The watch saw:** ${note.text}`);
     }
@@ -174,6 +178,11 @@ ${card}`,
         ? "It stopped to ask the human, who has answered. Go on from there, and hand off the whole of the step, not only what the answer settled."
         : "The human read its last hand-off and answered with what to change. Take that in, and hand off the whole of it again, not only what changed.",
     );
+  }
+  const now = toldAt(handoffs.length);
+  if (now.length > 0) {
+    parts.push("The card was stuck at this step, and the human has said what to do differently. Do as they say, and hand off the whole of the step, not only what that changes.");
+    for (const { text } of now) parts.push(`**The human said:** ${text}`);
   }
   parts.push(step.prompt);
   if (step.inputs !== "") parts.push(`This step is given: ${step.inputs}`);

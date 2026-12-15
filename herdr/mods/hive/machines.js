@@ -122,7 +122,7 @@ export class MachinesView {
   cards() {
     const cards = seen().cards ?? [];
     const stands = machines();
-    const mine = thisMac(this.data, workingCount(cards, new Set(Object.keys(sent()))), stands[0]?.state === "busy" || runningTests(cards));
+    const mine = thisMac(this.data, workingCount(cards, sent()), stands[0]?.state === "busy" || runningTests(cards));
     return machineCards(mine, otherNames(), reads(), stands.slice(1), Date.now());
   }
 

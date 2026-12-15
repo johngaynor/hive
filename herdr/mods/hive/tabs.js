@@ -1,7 +1,7 @@
 // The tabs of Herdr that cards run in, and how long a card has stood as it does,
 // for the Agents section and the Dashboard.
 import { appHome, exec, panes, run, spaces, terminals } from "herdr";
-import { claim, hiveTabs, replaced, tabName, toClose } from "./closing.js";
+import { claim, hiveTabs, replaced, shellOf, tabName, toClose } from "./closing.js";
 import { answerTabs, tabOf, tellAnswerTabs } from "./seen.js";
 import { show } from "./views.js";
 import { age } from "./watching.js";
@@ -98,6 +98,24 @@ export function goTo(card) {
   const tab = tabFor(card);
   if (tab === null) run("tab.new", { name: tabName(card.name), folder: card.folder });
   else run("tab.select", { id: tab.id });
+}
+
+/**
+ * Goes to a shell in the folder of a stuck card: that of the card's own idle tab,
+ * or else a new one. The card's tab may be one whose command has ended, which
+ * takes no typing, or one that a `cd` has taken elsewhere, so its name isn't enough.
+ */
+export async function openShell(card) {
+  show("work");
+  const space = spaces().find((space) => space.active);
+  let id = null;
+  if (space !== undefined && !space.machine) {
+    const tabs = hiveTabs(space, panes(), terminals());
+    const { idle } = await probe(tabs);
+    id = shellOf({ tabs: unchanged(space.id, tabs), card, idle });
+  }
+  if (id === null) await run("tab.new", { name: tabName(card.name), space: space?.id, folder: card.folder });
+  else await run("tab.select", { id });
 }
 
 /** The tab that hive runs the card in, or else the one that was opened in its folder, and whether it is the one you are in. Null when there is none. */

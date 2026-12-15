@@ -25,6 +25,15 @@ export interface Run {
   /** What became of its issue when it merged. It is kept only when the worktree couldn't be removed, so that the issue isn't seen to again. */
   closing?: Closing;
   handoffs: Handoff[];
+  /** What the human said to do differently each time it was stuck. It isn't kept with a hand-off, since a step that crashed has none. */
+  told?: Told[];
+}
+
+/** What the human said to do differently to a step that the card was stuck at. */
+export interface Told {
+  text: string;
+  /** How many hand-offs there were then. The next one is of the step that it was said to. */
+  after: number;
 }
 
 /** The checkout that `folder` is in, or null when it isn't in one. */
