@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -78,6 +78,8 @@ export interface Told {
   closed?: boolean;
   /** The type of its state in Linear, when it isn't that of an issue in hand, or a completed one. */
   state?: string;
+  /** The id of its team in Linear, when it isn't the one that most are in. */
+  team?: string;
   blockers?: Told[];
   parent?: Told;
   subIssues?: Told[];
@@ -109,12 +111,12 @@ export const KEY = "lin_api_secret";
 /** An open issue that others name. */
 export const OTHER = { id: "id-999", identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
 
-/** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. */
-export function linearIssue({ number, title, text = "", closed = false, state, blockers = [], parent, subIssues = [], labels = [] }: Told): object {
+/** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. It blocks nothing. */
+export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [] }: Told): object {
   const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
   return {
     id: `id-${number}`,
-    team: { id: "home" },
+    team: { id: team },
     identifier: `LAB-${number}`,
     title,
     url: `https://linear.app/acme/issue/LAB-${number}`,
@@ -122,6 +124,7 @@ export function linearIssue({ number, title, text = "", closed = false, state, b
     trashed: null,
     state: { type: state ?? (closed ? "completed" : "started") },
     inverseRelations: all(relations),
+    relations: all([]),
     parent: parent === undefined ? null : linearIssue(parent),
     children: all(subIssues.map(linearIssue)),
     labels: { nodes: labels.map(({ name, group }) => ({ name, parent: group === undefined ? null : { name: group } })) },
@@ -163,8 +166,39 @@ export function closing(told: Told): (query: string, variables?: Record<string, 
 /** Stands in for Linear as `closing` has it. `changes` is what each change it was asked for was given. */
 export function closingLinear(t: TestContext, told: Told): { requests: object[]; changes: () => object[] } {
   const requests = fakeLinear(t, closing(told));
-  const asked = () => requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
-  return { requests, changes: () => asked().filter(({ query }) => query.startsWith("mutation")).map(({ variables }) => variables) };
+  return { requests, changes: () => changesIn(requests) };
+}
+
+/** What each change among the requests that Linear got was given. */
+function changesIn(requests: { init: RequestInit }[]): object[] {
+  const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
+  return asked.filter(({ query }) => query.startsWith("mutation")).map(({ variables }) => variables);
+}
+
+/**
+ * Stands in for Linear with all of `issues`, each asked for by its name or its
+ * id. An issue blocks those that name it in their `blockers`, and once it is
+ * closed, it is closed wherever it is named. The queries that `fails` finds get
+ * an error. `requests` and `changes` are as in closingLinear.
+ */
+export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { requests: object[]; changes: () => object[] } {
+  const done = new Set(issues.filter(({ closed }) => closed).map(({ number }) => number));
+  const now = (told: Told): Told => {
+    const { blockers = [], parent, subIssues = [] } = told;
+    const closed = done.has(told.number) ? { closed: true, state: "completed" } : {};
+    return { ...told, ...closed, blockers: blockers.map(now), subIssues: subIssues.map(now), ...(parent === undefined ? {} : { parent: now(parent) }) };
+  };
+  const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
+    if (fails?.test(query)) return { errors: [{ message: "It is down." }] };
+    const number = Number(/\d+$/.exec(variables.issue ?? variables.id ?? "")?.[0]);
+    if (variables.state === "done") done.add(number);
+    const told = issues.find((issue) => issue.number === number);
+    if (told === undefined || variables.issue !== undefined) return closing(issues[0]!)(query, variables);
+    const blocked = issues.filter(({ blockers = [] }) => blockers.some((blocker) => blocker.number === number));
+    const relations = [{ type: "related", relatedIssue: { ...OTHER, team: { id: "home" } } }, ...blocked.map((issue) => ({ type: "blocks", relatedIssue: linearIssue(now(issue)) }))];
+    return { data: { issue: { ...linearIssue(now(told)), relations: all(relations) } } };
+  });
+  return { requests, changes: () => changesIn(requests) };
 }
 
 /** Puts a macOS keychain first on the PATH that holds `key`. Gives back what it was asked, a line for each time. */
@@ -338,6 +372,19 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
     return hash;
   };
   return { origin, checkout, commitToOrigin };
+}
+
+/** A clonedRepo that is hive's own: it has a copy of this hive in it, which can be run from the checkout. */
+export function clonedHive(t: TestContext): ReturnType<typeof clonedRepo> {
+  const repo = clonedRepo(t);
+  const root = path.join(import.meta.dirname, "..");
+  const other = path.join(path.dirname(repo.checkout), "other"); // What commitToOrigin pushes from.
+  for (const name of ["src", "schemas", "bin", "factories", "package.json"]) cpSync(path.join(root, name), path.join(other, name), { recursive: true, verbatimSymlinks: true });
+  git(other, "add", "--all");
+  repo.commitToOrigin();
+  git(repo.checkout, "pull", "--quiet", "--ff-only");
+  symlinkSync(path.join(root, "node_modules"), path.join(repo.checkout, "node_modules"));
+  return repo;
 }
 
 /** Commits all that is in `folder`. */

@@ -35,13 +35,19 @@ interface Stand {
   resume?: Way | null;
   /** How `hive answer` does, with what to do differently, when it does. */
   answer?: Way | null;
+  /** How `hive stop` stops it, when it is running. */
+  stop?: Way | null;
   /** What the last step to say anything said, when the card is stuck. */
   said?: Said | null;
 }
 
-/** A way to go on with a stuck card. */
+/** A way to go on with a stuck card, or to stop one that is running. */
 export interface Way {
-  /** Tells this stop from any other, of this card or another. A resume that crashes again leaves the same hand-offs, so it has the card's `since` too. All the ways from one stop have the same key, since only one of them can be taken. */
+  /**
+   * Of a stuck card, it tells this stop from any other, of this card or another. A resume that crashes again leaves the same hand-offs, so it has the card's `since` too. All the ways from one stop have the same key, since only one of them can be taken.
+   *
+   * Of one that is running, it is the card's alone, whichever hive runs it. That hive ends before its agent does, so a key with its pid would change while hive stop still waits.
+   */
   key: string;
   /** The command that does it, in the card's folder. `hive answer` takes the answer at its end. */
   command: string[];
@@ -74,6 +80,8 @@ export interface Card extends Stand {
   resume: Way | null;
   /** What tells it what to do differently, or null when it isn't stuck, or `hive answer` doesn't take that. */
   answer: Way | null;
+  /** What stops it, or null when it isn't running. */
+  stop: Way | null;
   /** What the last step to say anything said, or null when the card isn't stuck, or none has. */
   said: Said | null;
   /** The commands that clear it away, for the human to run, or null when its start wasn't cut off. */
@@ -142,7 +150,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null, answer: null, said: null, clear: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null, answer: null, stop: null, said: null, clear: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -170,7 +178,9 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
+    // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
+    const stop = { key: folder, command: [...HIVE, "stop"] };
+    const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });

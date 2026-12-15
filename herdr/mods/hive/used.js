@@ -1,7 +1,7 @@
 // What the Tests tab says of what the tests used: the total, over how many runs,
-// the rent, and a row for each machine, with the machines' order and colours. It
-// imports nothing of Herdr's, so that the tests can run it. runs.ts reads the
-// runs, runs.js draws.
+// the rent, a row for each machine, with the machines' order and colours, and one
+// for each of the last runs. It imports nothing of Herdr's, so that the tests can
+// run it. runs.ts reads the runs, runs.js draws.
 import { short } from "./readings.js";
 
 /** The machines' colours, in their order. After the last they start again. */
@@ -24,23 +24,33 @@ export function machinesOf(others, ran) {
 }
 
 /** The words and the rows of the tab. `usage` is what runs.ts prints, with at least one run, and `others` the machines that HIVE_TESTS_ON names. */
-export function usedOf({ since, hours, runs, rent, machines }, others) {
+export function usedOf({ since, hours, runs, rent, machines, last }, others) {
   const most = Math.max(...machines.map(({ hours }) => hours));
+  const all = machinesOf(others, machines.map(({ on }) => on));
+  const counted = `${figure(runs)} ${runs === 1 ? "run" : "runs"}`;
   return {
     since: `since ${dayOf(new Date(since))}`,
     total: figure(hours, 2),
-    about: `over ${figure(runs)} ${runs === 1 ? "run" : "runs"}, ${dollars(rent)} to rent`,
-    rows: machinesOf(others, machines.map(({ on }) => on)).flatMap(({ on, name, full, color }) => {
+    about: `over ${counted}, ${dollars(rent)} to rent`,
+    rows: all.flatMap(({ on, name, full, color }) => {
       const its = machines.find((machine) => machine.on === on);
       if (its === undefined) return [];
       const share = most === 0 ? 0 : (100 * its.hours) / most;
       return [{ name, full, color, share, total: figure(its.hours, 2), day: figure(its.day, 2), runs: figure(its.runs), cpu: `${figure(its.cpu)}s` }];
+    }),
+    count: last.length < runs ? `the last ${last.length} of ${figure(runs)}` : counted,
+    last: last.map(({ time, repo, on, seconds, cpu }) => {
+      const { name, full, color } = all.find((machine) => machine.on === on);
+      return { ended: timeOf(new Date(time)), repo, name, full, color, took: `${figure(seconds)}s`, cpu: `${figure(cpu)}s` };
     }),
   };
 }
 
 /** 14 Dec. */
 export const dayOf = (date) => `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+
+/** Such as 03:06, in local time. */
+const timeOf = (date) => [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
 
 /** 5,122 and 1,205.37. */
 function figure(amount, digits = 0) {

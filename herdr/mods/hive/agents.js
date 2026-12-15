@@ -6,22 +6,28 @@
 // space's Linear team by status, and the Block Chains tab by what blocks them.
 // issues.js reads and draws both.
 //
+// A card that is running has Stop, which runs `hive stop` in its folder. What
+// that says when it fails is under the card's line.
+//
 // main.js reads the cards. This only draws them.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { checking, layout, settings, window } from "herdr";
-import { shownAs } from "./answers.js";
+import { checking, exec, layout, settings, window } from "herdr";
+import { shownAs, stopOf } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
 import { Issues, SAMPLES, SEARCHED_SAMPLES, body as issuesBody, chainsBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { age, goTo, tabFor } from "./tabs.js";
+import { small } from "./watch.js";
 
 /** How often a card's time is drawn again, which counts in minutes. */
 const AGE_MS = 30_000;
 /** How often the open issues are read again, whichever tab shows, since the Issues tab always has their count. */
 const ISSUES_MS = 60_000;
+/** How long `hive stop` gets. It gives up by itself after about 20 seconds, and says why, so this is well over that. */
+const STOP_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
 /** What draws each tab that lists the open issues. */
@@ -32,10 +38,13 @@ export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked
 
 /** What `herdr-app check` draws, so that a mistake in a row fails it. */
 const STEPS = ["plan", "build", "review", "pr"];
+const stops = (key) => ({ key, command: ["node", "cli.ts", "stop"] });
 const CARDS = [
   { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } },
   { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, model: "fable" },
-  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345, model: "sonnet" },
+  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345, model: "sonnet", stop: stops("s1") },
+  { id: "LAB-132", title: "Count the orders", name: "count-the-orders", status: "Working", text: "plan", at: 0, cost: null, stop: stops("s2") },
+  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review", at: 2, cost: 4.2, stop: stops("s3") },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
   { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2, link: "https://github.com/acme/api/pull/31" },
   { id: "LAB-127", title: "Drop the old export", name: "drop-the-export", status: "See PR", text: "its pull request was closed without merging, https://github.com/acme/api/pull/32", at: 4, cost: 2.5 },
@@ -45,7 +54,9 @@ const CARDS = [
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read.", steps: [], at: 0, cost: null },
   { id: "LAB-130", title: "Group the orders", name: "group-the-orders", status: "Stuck", text: "its worktree is on no branch, and needs to go back to card/group-the-orders", at: 4, cost: 2.2 },
   { id: null, title: "cut-off", name: "cut-off", status: "Stuck", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, cost: null },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, ...card }));
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, ...card }));
+/** One of them is being stopped, and one couldn't be. */
+const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 
 export class AgentsSection {
   constructor(cx) {
@@ -54,6 +65,8 @@ export class AgentsSection {
     /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team, by status ("issues") or by what blocks them ("chains"). */
     this.tab = "agents";
     this.issues = new Issues();
+    /** The presses of Stop, as stopOf in answers.js has them. */
+    this.presses = new Map();
     if (checking()) return;
     tellSent({}); // Herdr has just started, so no answer is on its way.
     cx.timer.every(AGE_MS, (cx) => {
@@ -74,6 +87,8 @@ export class AgentsSection {
         if (tab in ISSUE_TABS) this.issues.open(cx);
         cx.notify();
       },
+      presses: this.presses,
+      stop: (card, cx) => this.stop(card, cx),
     };
     return section(t, this.search, at, search, width >= NO_STEPS, (cx) => {
       this.search.set_value("");
@@ -81,9 +96,29 @@ export class AgentsSection {
     }, view);
   }
 
+  /** Runs hive stop for the card, unless that was pressed already, since a click can come before the button is drawn as dimmed. */
+  stop(card, cx) {
+    if (!stopOf(card, this.presses).can) return;
+    const { key, command: [file, ...args] } = card.stop;
+    const press = { pid: card.pid };
+    this.presses.set(key, press);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let why = null;
+      try {
+        const { code, stderr } = await exec(file, args, { cwd: card.folder, timeout: STOP_MS });
+        if (code !== 0) why = stderr.trim() || `Couldn't stop it: hive stop ended with ${code}`;
+      } catch (error) {
+        why = `Couldn't stop it: ${error.message}`;
+      }
+      Object.assign(press, { ended: Date.now(), why }); // Another hive may run the card by now, with a press of its own in the map.
+      cx.notify();
+    });
+  }
+
   samples(t) {
     const none = () => {};
-    const agents = { tab: "agents", issues: SAMPLES[0], pick: none };
+    const agents = { tab: "agents", issues: SAMPLES[0], pick: none, presses: PRESSES, stop: none };
     return [
       [{ repo: "/code/api", cards: CARDS }, "", agents],
       [{ repo: "/code/api", cards: CARDS }, "csv", agents],
@@ -108,7 +143,7 @@ function section(t, box, at, search, steps, clear, view) {
     .child(top)
     .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .child(v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
-      .children(shown.map((card) => row(t, card, cards.some(({ id }) => id !== null), steps))));
+      .children(shown.map((card) => row(t, card, cards.some(({ id }) => id !== null), steps, view))));
 }
 
 /** What is in place of the cards, or above them when they are from an earlier look. */
@@ -158,22 +193,28 @@ function besideLights() {
   return covered ? 76 / settings().zoom : 12;
 }
 
-/** `withIds` says whether any card has an ID, so that the titles line up, and `withSteps` whether there is room for the steps. */
-function row(t, card, withIds, withSteps) {
+/** `withIds` says whether any card has an ID, so that the titles line up, and `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
+function row(t, card, withIds, withSteps, { presses, stop }) {
   const { id, title, folder, status, since, steps, at, cost, asks } = card;
   const text = lineOf(card);
   const tab = tabFor(card);
   const color = t[COLORS[status]];
+  const { can, why } = stopOf(card, presses);
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click(() => (asks || status === "Stuck" ? openDashboard(folder) : goTo(card)))
     .when(withIds, (el) => el.child(div().flex_none().w(54).truncate().text_color(t.dim).child(id ?? "")))
     .child(v_flex().flex_1().min_w(0)
       .child(div().id(`title-${folder}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title))
-      .child(div().id(`text-${folder}`).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text)))
+      .child(div().id(`text-${folder}`).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text))
+      .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(withSteps && steps.length > 0, (el) => el.child(h_flex().id(`steps-${folder}`).flex_none().gap(3).items_center().tooltip(at < steps.length ? `On ${steps[at]}, step ${at + 1} of ${steps.length}` : `Past all ${steps.length} steps`)
       .children(steps.map((_step, i) => div().flex_none().w(10).h(4).rounded(2).bg(i < at ? t.dim : i === at ? color : t.border)))))
-    .child(div().flex_none().w(58).truncate().font_semibold().text_color(color).child(status))
+    .child(v_flex().flex_none().w(58).gap(2).items_start()
+      .child(div().w_full().truncate().font_semibold().text_color(color).child(status))
+      // The box keeps a click from the row, also one on the dimmed button, such as the second of a double click.
+      .when(status === "Working", (el) => el.child(div().id(`stop-box-${folder}`).on_click((_event, cx) => cx.stop_propagation())
+        .child(small(t, `stop-${folder}`, "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stop(card, cx)] : []))))))
     .child(v_flex().flex_none().w(46).items_end().text_size(11).text_color(t.dim)
       .child(div().child(age(since)))
       .when(cost !== null, (el) => el.child(div().id(`cost-${folder}`).tooltip("What its steps have cost so far, as Claude Code works it out").child(money(cost)))));

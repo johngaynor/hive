@@ -1,10 +1,11 @@
 // Gives a card a worktree and a branch of its own, so that it touches nothing
 // in the checkout it was started from, and other cards can run beside it.
 // Takes them away again once the card has merged, and keeps the checkout's own
-// copy of the default branch up to date with what merges.
+// copy of the default branch up to date with what merges. Also makes and
+// removes the checkout of a routine, which has no branch.
 
 import { execFile } from "node:child_process";
-import { existsSync, rmdirSync } from "node:fs";
+import { existsSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readRepo } from "./commands.ts";
@@ -224,6 +225,38 @@ export function dropWorktree(folder: string): string | null {
   }
 }
 
+/** The folder for a checkout called `name` that is thrown away after use, beside the worktrees of the repo's cards. */
+export function throwawayOf(checkout: string, name: string): string {
+  return path.join(besides(worktreesOf(checkout).repo), name);
+}
+
+/** Makes a worktree in `folder` at `commit`, on no branch. What a failure leaves of it is for removeThrowaway too. */
+export function makeThrowaway(checkout: string, folder: string, commit: string): void {
+  attempt(`Couldn't make a worktree at ${folder}`, () => git(checkout, "worktree", "add", "--quiet", "--detach", folder, commit));
+}
+
+/** How often a git that a signal ended is run again, as by a Ctrl-C while the worktree goes. */
+const MOST_REMOVALS = 5;
+
+/** Removes the worktree in `folder` with all that is in it, however far the making of it got. Gives back why when it can't. */
+export function removeThrowaway(checkout: string, folder: string, tries = MOST_REMOVALS): string | null {
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3 }); // Not by git, which a signal could end halfway.
+    const isListed = git(checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${folder}`);
+    // Forced twice, as git takes a worktree that it was stopped in the middle of making for a locked one.
+    if (isListed) git(checkout, "worktree", "remove", "--force", "--force", folder);
+  } catch (error) {
+    if (tries > 1 && (error as { signal?: string | null }).signal) return removeThrowaway(checkout, folder, tries - 1);
+    return saidBy(error);
+  }
+  try {
+    rmdirSync(path.dirname(folder));
+  } catch {
+    // It holds the repo's cards, or was never made.
+  }
+  return null;
+}
+
 /**
  * Brings the default branch in the repo's main folder up to date with
  * origin's, as a pull would. Gives back its name when that moved it. When it
@@ -248,13 +281,15 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
   const on = git(repo, "branch", "--show-current");
   if (on !== branch) throw behind(`the checkout is on ${on || "no branch"}`);
   if (!works(repo, "merge-base", "--is-ancestor", own, commit)) throw behind("it has commits that aren't on GitHub");
+  const before = git(repo, "rev-parse", own); // Only here, since the repo may have no such branch while it is on another.
   try {
     // Left to itself, git overwrites an ignored file that is in the way, such as a .env, and may stash edits and fail to put them back.
     git(repo, "merge", "--ff-only", "--quiet", "--no-overwrite-ignore", "--no-autostash", commit);
   } catch (error) {
     throw behind(`git can't pull it: ${saidBy(error)}`);
   }
-  return branch;
+  // A Ctrl-C that ends the git above makes it seem that there was something to bring in.
+  return git(repo, "rev-parse", own) === before ? null : branch;
 }
 
 /** Runs git commands that may fail for reasons only git knows, and passes on what git said. */

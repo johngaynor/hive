@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,7 +14,7 @@ import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
+import { agentNote, git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { all, clonedRepo, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
@@ -89,6 +90,33 @@ for (const [what, handoffs, of, more] of COMMANDS) {
     assert.match(stderr, /^This card is running already/);
   });
 }
+
+test("the panel has the command that stops a card only while the card runs, with the same key on its next step and once only its agent is left", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", []);
+  const stop = () => cardsOf([folder]).cards[0]!.stop;
+  assert.equal(stop(), null);
+  const free = lockRun(folder)!;
+  const { key, command } = stop()!;
+  assert.equal(key, folder);
+  await logStep(run, "plan", async () => handoff("plan", "build"));
+  assert.equal(stop()!.key, key);
+
+  const agent = spawn("sleep", ["60"]);
+  t.after(() => agent.kill());
+  agentNote(folder)(agent.pid!);
+  free(); // As a hive that was interrupted or killed, which is gone before its agent.
+  assert.deepEqual([cardsOf([folder]).cards[0]!.pid, stop()], [null, { key, command }]);
+  // It is run only from here on, since it would have interrupted these tests, which had the lock.
+  const stopIt = () => spawnSync(command[0]!, command.slice(1), { cwd: folder, encoding: "utf8" });
+  assert.ok(stopIt().stderr.endsWith(`or stop it with:\n  kill ${agent.pid}\n`));
+
+  agent.kill();
+  await once(agent, "exit");
+  assert.equal(stop(), null);
+  const { status, stderr } = stopIt();
+  assert.deepEqual([status, stderr], [1, "This card isn't running, so there is nothing to stop.\n"]);
+});
 
 test("the panel tells a stop from the stop before, also when the step crashes again with the same hand-offs", async (t) => {
   const { checkout } = clonedRepo(t);

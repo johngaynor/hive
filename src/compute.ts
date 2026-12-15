@@ -30,6 +30,9 @@ const HOUR = 3600;
 /** The columns, each with how many days it goes back, today included. */
 const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["30 days", 30]];
 
+/** How many of the last runs the Tests tab in Herdr lists. */
+const LAST = 15;
+
 /** Counts a run of the tests of `checkout`. */
 export function countUse(checkout: string, { on, seconds, cpu }: Pick<Use, "on" | "seconds" | "cpu">): void {
   const use: Use = { time: new Date().toISOString(), repo: path.basename(worktreesOf(checkout).repo), on, seconds, cpu };
@@ -83,8 +86,15 @@ export interface Usage {
   rent: number;
   /** Those that have run tests, in the order of their first run. */
   machines: MachineUsage[];
+  /** The runs that ended last, the newest first. */
+  last: LastRun[];
   /** The runs that ended in the last 5 days, in the order that they did. */
   ran: Ran[];
+}
+
+export interface LastRun extends Omit<Use, "on"> {
+  /** The machine's name, or null for this one. */
+  on: string | null;
 }
 
 /** A run of the tests, for the charts of when each machine ran them. */
@@ -108,7 +118,7 @@ export interface MachineUsage {
   cpu: number;
 }
 
-/** Sums up every run that was counted, by machine. It throws when they can't be read, so that this isn't taken for no runs. */
+/** Sums up every run that was counted, by machine, and gives the last ones. It throws when they can't be read, so that this isn't taken for no runs. */
 export function usage(now = new Date()): Usage {
   const uses = readUses().sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
   const inLast = (days: number) => uses.filter(({ time }) => now.getTime() - Date.parse(time) < days * 24 * HOUR * 1000);
@@ -118,8 +128,9 @@ export function usage(now = new Date()): Usage {
     const its = uses.filter(isIts);
     return { on, hours: hours(its), day: hours(day.filter(isIts)), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
   });
+  const last = uses.slice(-LAST).reverse().map(({ time, repo, on, seconds, cpu }) => ({ time, repo, on: on ?? null, seconds, cpu }));
   const ran = inLast(5).map(({ on = null, time, seconds }) => ({ on, ended: time, seconds }));
-  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, rent: hours(uses) * RENT, machines, ran };
+  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, rent: hours(uses) * RENT, machines, last, ran };
 }
 
 function readUses(): Use[] {
@@ -133,10 +144,10 @@ function readUses(): Use[] {
   return linesIn<unknown>(text).filter(isUse);
 }
 
-/** Whether a line has what the sums and the chart need. A damaged one can still be JSON. */
+/** Whether a line has all that a run has, for the sums, the chart and the list. A damaged one can still be JSON. */
 function isUse(line: unknown): line is Use {
-  const { time, on, seconds, cpu } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
-  return typeof time === "string" && !Number.isNaN(Date.parse(time)) && Number.isFinite(seconds) && Number.isFinite(cpu) && (on === undefined || typeof on === "string");
+  const { time, repo, on, seconds, cpu } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
+  return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu);
 }
 
 function file(): string {

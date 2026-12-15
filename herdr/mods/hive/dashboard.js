@@ -107,6 +107,11 @@ const DID = [
   ["LAB-126", "Sent back to pr, since #30 conflicts with main", "#30"],
   ["api", "Has the latest main"],
   ["LAB-125", "Merged, #29. Its worktree and branch are gone.", "#29"],
+  ["LAB-133", "Started, since LAB-125 has merged"],
+  ["LAB-132", "Not started after LAB-125 merged, since it waits for LAB-130"],
+  ["LAB-134", "Couldn't be started after LAB-125 merged: There is a branch card/lab-134-sort-the-orders already."],
+  ["LAB-124", "Couldn't read what it blocks, so nothing was started: Couldn't reach Linear."],
+  ["LAB-123", "Couldn't be closed, so nothing that it blocks was started"],
   ["LAB-131", "review asks you"],
   ["LAB-131", "build failed: There is no orders table."],
   ["LAB-131", "plan is done, and waits for your answer"],
@@ -117,6 +122,7 @@ const DID = [
   ["mini-3", "Can't run the tests"],
   ["api", "The watch started"],
   ["api", "The watch stopped"],
+  ["api", "hive itself has changed, so the watch starts again"],
 ].map(([name, text, pull], i) => ({ time: new Date(NOW - i * 120_000).toISOString(), name, text, pull }));
 /** One that isn't from today, and one that has no room. */
 const OLD = [

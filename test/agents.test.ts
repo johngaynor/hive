@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
+
+const FOLDER = "/code/api-worktrees/export";
+/** A card that the hive with this `pid` runs, as cards.ts gives it. With null, only its agent is left. */
+const working = ({ folder = FOLDER, pid = 7, ...more }: { folder?: string; pid?: number | null; [more: string]: unknown } = {}) => ({ id: "LAB-1", title: "Export orders", name: "export", folder, status: "Working", text: "build", since: 1000, steps: ["plan", "build"], at: 1, model: "", cost: null, pid, asks: null, link: null, resume: null, answer: null, said: null, clear: null, stop: { key: folder, command: ["node", "cli.ts", "stop"] }, ...more });
+const other = (name: string, status: string, more: object = {}) => working({ name, folder: `/code/${name}`, status, pid: null, stop: null, ...more });
+const STOPPED = { code: 0, stdout: "The card has stopped.\n", stderr: "" };
+
+/** The Agents section with these cards read, and what a person does to it. */
+async function panel(...cards: object[]) {
+  newWorld();
+  fakeHerdr();
+  const { AgentsSection } = await import("../herdr/mods/hive/agents.js");
+  const start = context();
+  const section: any = new AgentsSection(start);
+  start.open = false;
+  let spawned: Promise<unknown>[] = [];
+  const see = (...cards: object[]) => void (world.kept["hive-seen"] = { repo: "/code/api", cards });
+  see(...cards);
+  const draw = () => {
+    const cx = context();
+    const drawn = read(section.draw(THEME, false, 600, 400, cx));
+    cx.open = false;
+    return drawn;
+  };
+  return {
+    see,
+    draw,
+    /** Whether a card's Stop can be pressed, or null when it has none. */
+    can: (folder = FOLDER) => {
+      const button = draw().ids.get(`stop-${folder}`);
+      return button === undefined ? null : "click" in button;
+    },
+    /** A click on Stop as it was `drawn`, which goes on to what it is in until something stops it, as Herdr's does. */
+    click: (drawn = draw()) => {
+      const cx = context();
+      for (const id of ["stop", "stop-box", "card"]) {
+        const element = drawn.ids.get(`${id}-${FOLDER}`);
+        assert.ok(element !== undefined, `there is a ${id}`);
+        if (!cx.stopped && "click" in element) element.click({}, cx);
+      }
+      cx.open = false;
+      spawned.push(...cx.spawned);
+    },
+    /** The one command that is under way ends. */
+    end: async (said: unknown) => {
+      assert.equal(world.reads.length, 1, "one command is under way");
+      world.reads.shift()(said);
+      await Promise.all(spawned);
+      spawned = [];
+    },
+  };
+}
+
+test("only a card that a hive runs can be stopped, and one click on Stop runs its command in its folder, and opens no tab", async () => {
+  const { can, click } = await panel(working(), other("stuck", "Stuck", { resume: { key: "r1", command: [] } }), other("resumed", "Stuck", { resume: { key: "r2", command: [] } }), other("pull", "On PR"), working({ folder: "/code/killed", pid: null }));
+  world.kept["hive-answers"] = { r2: null };
+  assert.deepEqual([can(), can("/code/stuck"), can("/code/pull")], [true, null, null]);
+  assert.equal(can("/code/killed"), true, "its hive was killed, and its agent is left");
+  assert.equal(can("/code/resumed"), false, "it shows as Working, but no hive runs it yet");
+  click();
+  assert.deepEqual(world.asked.map(([file, args, { cwd }]: any[]) => [file, args, cwd]), [["node", ["cli.ts", "stop"], FOLDER]]);
+  assert.deepEqual(world.runs, []);
+});
+
+test("Stop can't be pressed again until the card runs anew", async () => {
+  const { see, draw, can, click, end } = await panel(working());
+  const before = draw();
+  click(before);
+  assert.equal(can(), false);
+  click(before); // It can come before the button is drawn as dimmed.
+  click();
+  see(working({ since: Date.now() + 60_000, text: "review" }));
+  assert.equal(can(), false, "a step that ends meanwhile changes nothing");
+  see(working({ pid: null }));
+  assert.equal(can(), false, "nor does its hive ending before its agent");
+  see(working());
+  assert.equal(world.asked.length, 1);
+  assert.deepEqual(world.runs, [], "nor does a click on the dimmed button open a tab");
+
+  await end(STOPPED);
+  assert.equal(can(), false, "the panel has yet to read that it stopped");
+  click(before);
+  assert.equal(world.asked.length, 1);
+
+  see(other("export", "Stuck", { folder: FOLDER }));
+  assert.equal(can(), null);
+  see(working({ pid: 8 }));
+  assert.equal(can(), true, "another hive runs it");
+  see(working({ since: Date.now() + 60_000 }));
+  assert.equal(can(), true, "the same process runs it again, as a watch does");
+});
+
+/** Each row is how hive stop ends when it fails, what the card then says, and the hive that runs it by then, which is none when only its agent is left. */
+const FAILED: [what: string, ends: () => unknown, says: string, pid: number | null][] = [
+  [
+    "is refused since the watch runs the card",
+    () => ({ code: 1, stdout: "", stderr: "hive watch is running this card, so it stops only with the watch.\n" }),
+    "hive watch is running this card, so it stops only with the watch.",
+    7,
+  ],
+  [
+    "finds the agent still at work",
+    () => ({ code: 1, stdout: "", stderr: "Its agent is still at work. Wait until it ends, or stop it with:\n  kill 41\n" }),
+    "Its agent is still at work. Wait until it ends, or stop it with:\n  kill 41",
+    null,
+  ],
+  ["can't be run", () => Promise.reject(new Error("no such folder")), "Couldn't stop it: no such folder", 7],
+];
+for (const [what, ends, says, pid] of FAILED) {
+  test(`a card says why when hive stop ${what}, until Stop is pressed again or its next step begins`, async () => {
+    const { see, draw, can, click, end } = await panel(working());
+    const why = () => draw().texts.filter(({ color }) => color === "ansi1").map(({ text }) => text);
+    click();
+    see(working({ pid }));
+    await end(ends());
+    assert.deepEqual(why(), [says]);
+    assert.equal(can(), true);
+
+    see(working({ pid, since: Date.now() + 60_000 }));
+    assert.deepEqual(why(), []);
+    see(working({ pid }));
+    click();
+    assert.deepEqual([why(), can(), world.asked.length], [[], false, 2]);
+  });
+}

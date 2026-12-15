@@ -8,7 +8,7 @@ import { HiveError } from "../src/error.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { KEY, answered, breakPs, clonedRepo, commitAll, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -125,6 +125,7 @@ test("the main agent is allowed each git and gh command that its steps tell it t
 
 /** Each row is a step, and what its agent may run in a repo that names the commands `just lint` and `gh api user`. */
 const ALLOWED: [step: string, tools: string][] = [
+  ["research", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user),WebSearch,WebFetch`],
   ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
   ["build", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
   ["review", "Bash(just lint),Bash(gh api user)"],
@@ -141,9 +142,23 @@ for (const [step, tools] of ALLOWED) {
     assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), [`--allowedTools=${tools}`]);
     const blocked = args.filter((arg) => arg.startsWith("--disallowedTools"));
     assert.ok(!blocked.some((arg) => arg.includes("Bash")), "no command is blocked, as that would go before what the repo allows");
-    assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("`just lint`, `gh api user`")));
+    const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+    assert.ok(prompt.includes("`just lint`, `gh api user`"));
+    assert.equal(prompt.includes("You may search the web"), tools.includes("WebSearch"), "only an agent that can search the web is told so");
   });
 }
+
+test("an agent that may only read can use the web too, at a step that has it", async (t) => {
+  const folder = copyOfDefault(t);
+  swap(folder, "factory.yaml", "worker: reviewer ", "x-web: true\n      worker: reviewer ");
+  const withWeb = readFactory(folder);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);
+  await runStep(withWeb, withWeb.steps.review!, newRun("A card", claude.folder));
+  const { args } = claude.calls()[0]!;
+  assert.ok(args.includes("--allowedTools=WebSearch,WebFetch"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
+  assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("You may search the web")));
+});
 
 test("no session starts when GitHub can't be asked what the repo allows", async (t) => {
   const { checkout } = clonedRepo(t);

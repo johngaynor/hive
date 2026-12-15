@@ -9,19 +9,21 @@ import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { HiveError } from "./error.ts";
-import { firstStep, readFactory } from "./factory.ts";
+import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { plain } from "./plain.ts";
+import { howEnded, routines, runRoutine } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { agentLeftIn, checkoutOf, lockRun, lockStart, lockWatch, readRun, saveRun } from "./store.ts";
+import { checkoutOf, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
+import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
-import { agentLeft, hearInterrupt, stopRun } from "./stop.ts";
+import { hearInterrupt, stopRun } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
-import { cardName, dropWorktree, makeWorktree, worktreesOf } from "./worktree.ts";
+import { dropWorktree, worktreesOf } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -36,6 +38,8 @@ const USAGE = `Usage:
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in. Resume or answer goes on with it
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+  hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
+                              With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
 
@@ -50,7 +54,10 @@ try {
   else if (command === "answer" && args.length > 0) await answer(args.join(" "));
   else if (command === "resume" && args.length === 0) await resume();
   else if (command === "stop" && args.length === 0) await stop();
-  else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
+  else if (command === "test" && args.length === 0) {
+    process.exitCode = await runTests(checkout());
+    process.send?.("ran", () => {}); // Tells the routine that started this, if one did, that the exit code is the tests' own. It may have been killed meanwhile.
+  } else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) console.log(compute());
   else if (command === "watch" && args.length === 0) await watch();
   else fail(USAGE, 2);
@@ -71,6 +78,7 @@ function show(factory: Factory): string {
     const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
     lines.push("", `${step.name} (${step.agent}, ${own})`);
     if (step.model !== "") lines.push(`  runs on ${step.model}`);
+    if (step.web) lines.push("  can search the web and read pages");
     for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}`);
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
@@ -80,36 +88,14 @@ function show(factory: Factory): string {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
-  const { card, labels, issue, begin } = await readCard(text);
-  // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
-  const started = lockStart(from, cardName(card));
-  if (started === null) throw new HiveError("This card is being started already, in another terminal.");
+  const card = await readCard(text);
+  const { run, branch, free } = startCard(from, folder, card);
   try {
-    const worktree = makeWorktree(from, card);
-    const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), start: firstStep(factory, labels), handoffs: [] };
-    try {
-      await alone(run.folder, async () => {
-        saveRun(run);
-        started();
-        console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
-        if (begin !== undefined) console.log(await begin()); // Only now, so that a card that doesn't start moves nothing.
-        await goOn(factory, run);
-      });
-    } catch (error) {
-      dropUnstarted(run.folder);
-      throw error;
-    }
+    console.log(`The card runs in ${run.folder}, on the branch ${branch}.`);
+    if (card.begin !== undefined) console.log(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
+    await goOn(factory, run);
   } finally {
-    started();
-  }
-}
-
-/** Removes the worktree of a card that didn't get as far as a run, since it would keep the same card from being started again. */
-function dropUnstarted(folder: string): void {
-  try {
-    if (readRun(folder) === null) dropWorktree(folder);
-  } catch {
-    // Such as a git that can't be started either. Why the card didn't start is what there is to say.
+    free();
   }
 }
 
@@ -138,6 +124,29 @@ async function stop(): Promise<void> {
   console.log(`The card has stopped. To go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
 }
 
+async function doRoutine(name?: string): Promise<void> {
+  const folder = routines().find((folder) => path.basename(folder) === name);
+  if (name === undefined) return console.log(listRoutines());
+  if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
+  let left = "";
+  try {
+    const report = await runRoutine(folder, checkout(), {
+      ended: (run) => console.log(`Run ${run.n} of ${run.of} ${howEnded(run)}.`),
+      left: (own, why) => (left = `The routine's own checkout is still there, since it can't be removed: ${why}\nTo remove it:\n  git worktree remove --force --force "${own}"`),
+    });
+    if (report === null) process.exitCode = 130;
+    else console.log(`\n${report.text}\nThe report is kept in ${report.file}\nThe output of each run is beside it.`);
+  } finally {
+    if (left !== "") console.error(left);
+  }
+}
+
+function listRoutines(): string {
+  const all = routines().map(readRoutine);
+  const width = Math.max(...all.map(({ name }) => name.length));
+  return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
+}
+
 async function watch(): Promise<void> {
   const own = newWatch(checkout(), {
     handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
@@ -146,7 +155,9 @@ async function watch(): Promise<void> {
       console.log(`\n${card} has merged, so its worktree and branch are gone${closed}: ${url}`);
       if (closing?.closed === null) console.log(leftOpen(closing));
     },
+    chained: (text) => console.log(`\n${text}`),
     updated: (branch) => console.log(`\n${own.repo} has the latest ${branch}.`),
+    outOfDate: (cards) => console.log(`\nhive itself has changed, so the watch starts again${cards.length === 0 ? "" : ` once these cards have stopped: ${cards.join(", ")}`}.`),
   });
   const free = lockWatch(own.repo);
   if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
@@ -156,15 +167,18 @@ async function watch(): Promise<void> {
   process.once("SIGINT", () => stop.abort());
   console.log(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
   let before = "";
+  let again: boolean;
   try {
-    await keepWatch(own, (cards) => {
+    again = await keepWatch(own, (cards) => {
       const now = list(cards);
       if (now !== before) console.log(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
       before = now;
     }, stop.signal);
   } finally {
-    free();
+    free(); // Also before it starts again, since the new code would take the lock for that of another watch.
   }
+  // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
+  if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
   process.exit(130);
 }
 
@@ -181,12 +195,7 @@ function list(cards: Status[]): string {
 
 /** Does `work` on the run in `folder` with no other hive, such as the watch, at it too. */
 async function alone(folder: string, work: () => Promise<void>): Promise<void> {
-  const free = lockRun(folder);
-  if (free === null) {
-    const agent = agentLeftIn(folder);
-    if (agent === null) throw new HiveError("This card is running already, in another terminal or in hive watch. Wait until it stops.");
-    throw agentLeft(agent);
-  }
+  const free = holdRun(folder);
   try {
     await work();
   } finally {
