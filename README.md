@@ -40,6 +40,7 @@ hive run <hive>/factories/default LAB-123
 `LAB-123` is an issue in the Linear workspace that your key is for.
 
 The card is then the issue's title, link and description, without its comments. hive reads it when the run starts, and goes back to it only to move it as the card starts, to break the card down, or to close it once the card has merged, as below.
+hive also reads the issue's labels in Linear, only then, since a factory can have [a card with a label start at another step](#starting-at-another-step-by-a-label). A change of label after that moves nothing.
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
@@ -67,6 +68,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 [`hive watch`](#watching-the-cards) closes a card's issue as done once the card's pull request has merged, so that whatever it blocks can start. With no watch running, the issue stays open until the next one sees the merge. An issue that was broken down is yours to close once its last sub-issue is, or whatever it blocks stays blocked.
 
 The run goes from step to step as the spec says, and prints what each one hands off.
+A control character in a hand-off shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
 It stops for you only when a step needs you, with a question and the answer it recommends.
 Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
@@ -106,10 +108,12 @@ If that hive is killed, its agent goes on alone. hive starts no other beside it,
 
 ### Breaking a card down
 
-A card's first step can break it down into parts that are each a card of their own.
+The step that a card with no label starts at can break it down into parts that are each a card of their own. It still can when the card came to it from [a step that only a label leads to](#starting-at-another-step-by-a-label). No other step can.
 hive then makes each part a sub-issue of the card's issue, blocked by the parts it needs, without asking you first. A step still asks when it has a doubt.
 
 The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. The step's hand-off says why each part needs the parts it does, or why it needs none, so you can check their order. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
+
+It also asks when the card, or a part of it, has to wait for an open issue that isn't one of its parts, whether it breaks the card down or not. hive links the parts only to each other, so the question names that issue, what depends on it and what you can do, such as marking the card's issue as blocked by it.
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
@@ -133,13 +137,13 @@ For each card's pull request, it does what GitHub's answer calls for:
 |---|---|
 | Its checks are running | Waits |
 | It conflicts, or a check failed | Sends the card back to its last step, once for each commit |
-| Its checks passed | Lists it as ready for you to merge |
+| Its checks passed | Lists it as ready for you to merge, unless [GitHub merges it by itself](#merging-without-you) |
 | It was closed without merging | Lists it for you |
 | It merged | Closes the issue the card came from, and removes the card's worktree, and its branch here and on GitHub |
 
 It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
 
-- **It never merges a pull request.** You do.
+- **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you). The watch then has GitHub merge each one once its required checks pass.
 - **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent stays open when a sub-issue closes.
@@ -153,6 +157,30 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It lists a card whose start was cut off,** such as by Ctrl-C while git made the worktree, with the commands that clear it away. It doesn't run them itself. Until you do, starting the card again gives you the same commands. When they would lose work, it says so.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
+
+### Merging without you
+
+A repo can have its cards' pull requests merge by themselves, with this in `hive.yaml` at its root:
+
+```yaml
+automerge: true
+```
+
+`hive watch` then turns on GitHub's auto-merge, as a squash, for each card's open pull request, and GitHub merges it once its required checks pass. `automerge` is `true` or `false`, and `false` when it isn't there. As with [`commands`](#more-commands-for-the-agents), only the file on the default branch on GitHub counts, so a card's agent can't set it for itself.
+
+**First have the repo require a check on its default branch,** in a branch protection rule or a ruleset on GitHub. With no required check, GitHub merges a pull request at once, even while its other checks run. hive doesn't check this.
+
+GitHub has to allow auto-merge and squash merges in the repo too. With admin rights on it, run this once from a checkout of it:
+
+```sh
+gh repo edit --enable-auto-merge --enable-squash-merge
+```
+
+- **Some pull requests still wait for you:** those that change `hive.yaml`, or anything in `.claude/` or `.github/workflows/`. Those files say what the agents may do and what checks their work, so a change to them counts only once you have merged it. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
+- **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
+- **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
+- **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, or when the pull request needs a review or is behind its base.
+- **Taking the key out turns nothing off.** A pull request that has auto-merge on already keeps it, until you turn it off on GitHub.
 
 ### Your cards in Herdr
 
@@ -176,7 +204,7 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 The line under a card's title starts with the model of the step it is on, such as `Fable · plan`, when its factory [names one](#setting-a-steps-model). It is the name that the factory has, not what Claude Code makes of it.
 
-Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
+Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. A step that [only a label leads to](#starting-at-another-step-by-a-label) has a box only on a card that started there. Search looks in all the words of a card's row. Escape clears it.
 
 Click a card that asks you something to go to its question in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
 
@@ -242,15 +270,28 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 - **They are grouped by status:** the started ones first, then to do, the backlog and triage. Several statuses of one kind, such as In Progress and In Review, are in the team's own order. In a group, the newest issue is first.
 - **A sub-issue is indented under its parent,** in the parent's group, whatever its own status. One whose parent isn't listed, such as a closed one, shows as any other issue.
 - **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
-- **The search box is for the list that shows,** Agents or Issues, and keeps its words when you go to the other. It finds an issue that has every word in its identifier, its title or its status.
+- **The search box is for the list that shows,** Agents, Issues or Block Chains, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
+
+**Block Chains**, the tab after Issues, lists the same issues by what blocks them, so that you can see what can start now and what that frees up. Its rows are those of Issues, in one list with no groups, the newest first.
+
+- **An issue is indented under the one that blocks it,** to any depth. One with several blockers is there once, under the first of them that is listed, in Linear's order.
+- **Every other issue is at the top level:** one that nothing blocks, and one whose blockers are all closed or in another team.
+- **Of issues that block each other in a loop,** the newest is at the top level, with the others under it.
+- **A search leaves out what it doesn't find,** so an issue whose blocker it leaves out may show at the top level.
 
 Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
-The list has all of the team's open issues, however many there are. It is read whichever of the two tabs shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on the tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
+Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
-The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. This is an instruction, and doesn't block the chat from doing either.
+The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes.
+
+The prompt also has the chat check the team's open issues, before it proposes a card, for any that the card has to wait for, or that have to wait for it. The proposal says which issue blocks which, or that there are none, so your yes covers that too. The chat sets those relations in Linear when it creates the card, and its reply says which ones it set, and any that it couldn't set. For a card that you ask for yourself, it sets what it finds without asking again.
+
+When the chat proposes several cards together, it gives the order between them in the same way: the proposal says which card blocks which, or that none of them waits for another. It sets each of these relations once both of its cards exist, and names it in its reply with the others. If you say yes to only some of the cards, the reply also says which relations it left out.
+
+All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations are right.
 
 The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change. With the file empty or gone, a chat has no prompt from hive.
 
@@ -285,8 +326,12 @@ It never opens by itself. **Terminals** closes it, and so does a second click on
 
 The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
 
-**Tests**, the fourth tab, says how much processor time the tests used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
+**Tests**, the fourth tab, says when each machine ran tests and how much processor time they used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
 
+- **The chart** has a bar for each half hour of the last 24, up to now, with the minutes that each machine ran tests stacked in its colour, and this Mac at the bottom. The key above it has the colours. Point at a bar to see its times, such as `10:07 to 10:37 · 28m · This Mac 19m · mini-1 9m`.
+  - A run counts in each half hour that it went on in, for as long as it did there. Runs that go on at once add up, also on one machine, so a bar can have more than 30 minutes.
+  - A run is there once it has ended. One that was stopped never is.
+  - Where the chart starts before the first run that was counted, it says so if there is room, such as `nothing counted before 14 Dec`.
 - **The total** is in [vCPU-hours](#what-the-tests-use), since the day of the first run that was counted. Beside it are how many runs that is over, and what as much would cost to rent, such as `over 170 runs, $0.24 to rent`.
 - **A row for each machine that has run tests,** with yours first, then those that `HIVE_TESTS_ON` names, in its order, then any others. The bar is full for the machine with the highest total. After it are the machine's total, its last 24 hours, its runs, and how many seconds of processor time a run took on average.
 - **Test runs** lists the last 15 runs, the newest first, and says how many of all there are, such as `the last 15 of 170`. Each has when it ended, in your local time, its repo, its machine in the colour that it has above, how long it took without its wait in line, and its seconds of processor time. In a narrow tab, the list scrolls sideways.
@@ -442,7 +487,7 @@ Rent        $0.20     $1.22     $4.48
 
 Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It stays on the computer that started the run.
 
-The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours.
+The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, and a chart of when each machine ran them.
 
 ### The log
 
@@ -497,7 +542,7 @@ commands:
 
 - **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
 - **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
-- **`commands` is all that the file holds.** When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
+- **`commands` and [`automerge`](#merging-without-you) are all that the file holds.** Either can be left out, but not both. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
 - **Only the file on the default branch on GitHub counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it. Each time a step starts, hive asks origin which commit is the newest on its default branch, and reads the file from that commit. What the repo's own refs say, such as `origin/HEAD`, doesn't count, since an agent can change those. A new card starts from that same commit, and `hive watch` brings your checkout up to it.
 - **No step starts when GitHub can't be asked.** hive says so and stops there, also for `hive answer`, which then keeps no answer. Once GitHub can be reached again, `hive resume` goes on.
 - **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.
@@ -572,6 +617,25 @@ The main agent carries on its one session when the model changes between two of 
 Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
 When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
 
+### Starting at another step by a label
+
+The start of a factory can lead to more than one step, when each edge but one has an `x-label`, hive's own key as `x-model` is:
+
+```yaml
+start:
+  to:
+    - { stage: research, when: The card has the label research of the group Flow., x-label: Flow/research }
+    - { stage: plan, when: Any other card. }
+```
+
+A card starts at the first of these whose label its issue has, or else at the one with no `x-label`. `hive show` prints which label leads where.
+
+- **hive goes by `x-label` alone, and no agent has a say.** The Open Factory Spec asks for a `when` on each edge, and it is there for people to read.
+- **A label in a group is the group's name, `/` and its own,** such as `Flow/research`, and one in no group is only its name. Both are as Linear has them, capitals too.
+- **Only the issue's own labels count,** not those of the issue it is a part of. A GitHub issue and a card that is only text have none, as far as hive goes.
+- **It is settled once, as the run starts,** and kept with the run.
+- **It works only on the edges of the start.** On any other edge hive doesn't look at it.
+
 ### The code
 
 It needs Node 24 or newer, and there is nothing to build.
@@ -585,9 +649,15 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
-4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
+4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
 
-Each step [names its model](#setting-a-steps-model): plan, build and review run on Opus, and pr on Sonnet.
+**A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. hive makes neither the label nor the group. The card then starts at one more step, before plan:
+
+- **research** answers the question from the repo, with what the answer rests on, and lists what is worth doing. It can't search the web, and says what only the web could settle. It changes nothing.
+- **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
+- **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
+
+Each step [names its model](#setting-a-steps-model): research, plan, build and review run on Opus, and pr on Sonnet.
 The session changes its model only once, from build to pr.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.

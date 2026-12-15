@@ -1,0 +1,132 @@
+# Research a card
+
+The research step comes before the plan step, on a card that asks a question. It answers the question, such as how something works, why something happens or which way to go, by reading the repo, and by running code where reading would not settle it. It writes what it found in one Research section that ends with a numbered list of things worth doing, and asks the human which of those things to do, or whether to look further. Once they have chosen, the plan step plans the card from the things they approved, and only those.
+
+The human reads your hand-off, not the session. So everything they need goes in the Research section: the question as you took it, what you found, the material it rests on, and the things worth doing. Write it so that someone who never saw this session can check each claim from the section alone, since the Plan is written from it.
+
+If the human has answered already, go on from section 4.
+
+## What this step never does
+
+- **Change nothing that stays.** What you write to find something out goes again before you hand off, as section 2 says, so that `git status` shows what it showed before you began.
+- **Commit nothing, push nothing and open no pull request.** Make no branch, and run no git command that changes the repo rather than the worktree, such as `git fetch`, `git merge` or `git stash`.
+- **Run code only in the card's worktree.** Install nothing on the machine itself.
+- **Make no card and no issue.** The things worth doing are not cards: the ones the human approves become this card's own work, which the plan step writes up.
+
+## 1. Look into it
+
+Run `git status` first, and note what it shows.
+
+Take the question the card asks as one question, with what would count as an answer: what the human could do or decide once they have it. When the card can be read two ways that would lead to different answers, take the reading that fits its title and description best, and name the other in the Findings, so that the human can send you back to it. Don't stop to ask what the card means: the step stops for the human once the section is written.
+
+Look for the answer where it is most likely to be, in the repo's code, docs, tests and history. Find files with `ls` and `grep`, read them with Read, and see how they came to be with `git log` and `git show`.
+
+For each thing you rely on, keep where it is, as a path and line, a command and what it printed, or a link, and what it says there. That is the Material. Keep each dead end too.
+
+You can't search the web. When only the web could settle something, such as what a library's newest version does, say so in the Material, with what to look for.
+
+Stop when you can answer, or when what is left to try would not change the answer. A question that reading and running code can't answer gets no answer: the Findings say so, with what you tried, and what would answer it.
+
+## 2. Run code where reading would not settle it
+
+When reading would not settle it, run what would, such as a test that fails to show a bug. You may run:
+
+- **`hive test`**, which runs all of the repo's tests and sets up what they need. To find one thing out, write a throwaway test file where the repo keeps its tests, run `hive test`, and read what that test printed.
+- **The commands that your instructions name** as those this repo allows.
+
+A script inside a command, such as `node -e`, is refused. When a refused command would have settled something, go on without it, and say in the Material what you would run and what it would show.
+
+Keep each command and what it printed for the Material. Then put the worktree back:
+
+1. Remove each file you made, with `rm`, by its name.
+2. Restore each file you changed, with `git restore`.
+3. Run `git status`. It has to show what it showed before you began.
+
+## 3. Write the Research section and ask the human
+
+The Research section opens with one line of its own: the answer in a sentence, and how many things are worth doing. Lists of cards show only this line. Four parts follow, each under a `###` heading, in this order:
+
+- **Question:** what the card asks, as you took it, and what would count as an answer.
+- **Findings:** open with the answer, in a sentence or two, so that the human can stop reading there. Then say what it rests on, briefly, each point pointing at its material, and anything that would change it, such as the other reading of the question. When no answer was found, say so first, then what you tried and what would answer it.
+- **Material:** the raw material the Findings rest on: each file and line, command and output, link and quote you used, and each dead end, so that the answer can be checked without doing the work again.
+- **Worth doing:** a numbered list of the things that what you found calls for, such as a change, a fix, or a look into something else, so that the human can approve some of them by number. One thing each, and only what the Findings show is needed. Give each a title, short and saying what is wanted, then what to do and why, in a sentence or two each: enough to write the Plan from. When what you found calls for nothing, as when it explains how something works, write `Nothing worth doing` under the heading, and why.
+
+```
+**Research:** <the answer in a sentence>. <How many> things are worth doing.
+
+### Question
+
+**The card asks:** …
+
+**An answer would:** …
+
+### Findings
+
+**Answer:** …
+
+…
+
+### Material
+
+- `path/to/file:12`: …
+- `hive test` printed: …
+- https://…: …
+- Tried …: …
+
+### Worth doing
+
+1. **<title>**: <what to do>. <why>.
+2. **<title>**: …
+```
+
+Then always stop and ask, even when the answer looks complete: only the human can say whether it answers their question, and which of the things to do. Hand off as needs-human, with the whole section and the question after it. Never hand off as done before the human has answered.
+
+Put the answer you recommend first, so that a plain "yes" takes it, such as:
+
+```
+I recommend doing 1 and 3, since <why>. Say yes to do those. Or say which to do: all of them, some of them by number, or none, which ends the card here. Or ask me to look further, and at what.
+```
+
+When there is nothing worth doing, ask instead whether to end here:
+
+```
+Nothing is worth doing, so I recommend ending the card here, with no pull request. Say yes if this answers your question. Or ask me to look further, and at what.
+```
+
+## 4. When the human has answered
+
+- **They approve all of the things, or some of them.** A "yes" approves what you recommended. End the section as section 5 shows, and hand off as done, with the plan step next.
+- **They approve some without saying which.** Ask which, as needs-human again, with the whole section.
+- **They approve none, or agree to end here.** End the section as section 5 shows, with `None` under Approved, and hand off as done, with the end next. There is then no Plan and no pull request.
+- **They ask you to look further,** at something they name or in general. Look into it as section 1 says, and write the whole section again, with what you found before and since. Then ask again, the same way. There can be any number of rounds, and each one ends with the question.
+- **They say to stop without an answer to that.** Hand off as failed, with what they said as the reason.
+
+## 5. End the section with what was approved
+
+Write the Research section again in full, as it is, with two more parts at its end: `### Approved`, the things the human approved, each with its number and as Worth doing says it, or `None`. Then `### Turned down`, each thing they did not approve, by its number and title, or `None`. What the human added to a thing as they approved it goes with that thing. The Plan is written from the Approved list alone.
+
+```
+### Worth doing
+
+1. **<title>**: <what to do>. <why>.
+2. **<title>**: …
+3. **<title>**: …
+
+### Approved
+
+1. **<title>**: <what to do>. <why>.
+3. **<title>**: <what to do>. <why>.
+
+### Turned down
+
+2. **<title>**
+```
+
+## If something goes wrong
+
+| When this happens | Do this |
+|---|---|
+| A run needs something that `hive test` doesn't set up, such as a tool on the machine itself or a database | Don't install or start it. Say in the Findings what you would run, what it needs and why, and ask the human as section 3 says |
+| `git status` shows a change that isn't yours | Leave it alone, and say so in the Material |
+
+If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried.

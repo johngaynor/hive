@@ -9,8 +9,9 @@ import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { HiveError } from "./error.ts";
-import { readFactory } from "./factory.ts";
+import { firstStep, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
+import { plain } from "./plain.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { agentLeftIn, checkoutOf, lockRun, lockStart, lockWatch, readRun, saveRun } from "./store.ts";
@@ -65,6 +66,7 @@ function fail(message: string, code = 1): void {
 
 function show(factory: Factory): string {
   const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
+  for (const { label, step } of factory.labelled) lines.push(`Starts at ${step}, for a card with the label ${label}`);
   for (const step of Object.values(factory.steps)) {
     const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
     lines.push("", `${step.name} (${step.agent}, ${own})`);
@@ -78,13 +80,13 @@ function show(factory: Factory): string {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
-  const { card, issue, begin } = await readCard(text);
+  const { card, labels, issue, begin } = await readCard(text);
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
   const started = lockStart(from, cardName(card));
   if (started === null) throw new HiveError("This card is being started already, in another terminal.");
   try {
     const worktree = makeWorktree(from, card);
-    const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
+    const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), start: firstStep(factory, labels), handoffs: [] };
     try {
       await alone(run.folder, async () => {
         saveRun(run);
@@ -124,7 +126,7 @@ async function resume(): Promise<void> {
   await alone(checkout(), async () => {
     const run = keptRun();
     const factory = readFactory(run.factory);
-    if (position(factory, run).gate !== undefined) console.log(run.handoffs.at(-1)!.text);
+    if (position(factory, run).gate !== undefined) console.log(plain(run.handoffs.at(-1)!.text));
     else resumeRun(run);
     await goOn(factory, run);
   });
@@ -218,7 +220,7 @@ function commands(folder: string, ...own: string[]): string {
 }
 
 function printHandoff({ step, text, next, needsHuman, session }: Handoff, card = ""): void {
-  console.log(`\n## ${card}${step}\n\n${text}\n`);
+  console.log(`\n## ${card}${step}\n\n${plain(text)}\n`);
   console.log(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
 }
 

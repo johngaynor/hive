@@ -7,8 +7,8 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fak
 
 /** What runs.ts prints, for machines that each used 1 vCPU-hour in one run, with `more` on top. */
 const machine = (on: string | null, more: object = {}) => ({ on, hours: 1, day: 0, runs: 1, cpu: 3600, ...more });
-const ran = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, seconds: 60, cpu: 3600, ...more });
-const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, rent: 0.04, machines: [machine(null)], last: [ran()], ...more });
+const lastRun = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, seconds: 60, cpu: 3600, ...more });
+const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, rent: 0.04, machines: [machine(null)], last: [lastRun()], ran: [], ...more });
 
 /** Each row is the vCPU-hours, the runs and the rent, how the tab has them, and how many runs it says that it lists. */
 const TOTALS: [hours: number, runs: number, rent: number, total: string, about: string, count: string][] = [
@@ -21,7 +21,7 @@ const TOTALS: [hours: number, runs: number, rent: number, total: string, about: 
 ];
 for (const [hours, runs, rent, total, about, count] of TOTALS) {
   test(`${runs} runs show as ${total} vCPU-hours ${about}, and the list has ${count}`, () => {
-    const used = usedOf(usage({ hours, runs, rent, last: Array.from({ length: Math.min(runs, 15) }, () => ran()) }), []);
+    const used = usedOf(usage({ hours, runs, rent, last: Array.from({ length: Math.min(runs, 15) }, () => lastRun()) }), []);
     assert.deepEqual([used.since, used.total, used.about, used.count], ["since 14 Dec", total, about, count]);
   });
 }
@@ -29,7 +29,7 @@ for (const [hours, runs, rent, total, about, count] of TOTALS) {
 test("a run's row has when it ended in local time, its repo, its machine as in the row above, and its whole seconds", () => {
   const { rows, last } = usedOf(usage({
     machines: [machine("gone"), machine("you@mini-1")],
-    last: [ran("you@mini-1", { time: new Date(2026, 11, 14, 3, 6).toISOString(), repo: "web", seconds: 70, cpu: 125.6 }), ran("gone", { seconds: 1205, cpu: 2410.2 })],
+    last: [lastRun("you@mini-1", { time: new Date(2026, 11, 14, 3, 6).toISOString(), repo: "web", seconds: 70, cpu: 125.6 }), lastRun("gone", { seconds: 1205, cpu: 2410.2 })],
   }), ["you@mini-1"]);
   assert.deepEqual(last, [
     { ended: "03:06", repo: "web", name: "mini-1", full: "you@mini-1", color: "#875f00", took: "70s", cpu: "126s" },
@@ -80,14 +80,15 @@ test("the row of tabs has Tests between Hive and Machines, each has its part of 
   assert.deepEqual(find(layout, "runs").content, { mod: "hive", props: { part: "runs" } });
 });
 
-/** The tab, as it is when Herdr starts, over the terminals. `draw` draws it and gives its words, and `tick` is its timer. */
+/** The tab, as it is when Herdr starts, over the terminals. `see` draws it, `draw` does too and gives its words, and `tick` is its timer. */
 async function tab() {
   fakeHerdr();
   newWorld({ layout: stack("work"), tabs: [{ id: "t1", active: true }] });
   const { RunsView }: any = await import("../herdr/mods/hive/runs.js"); // TypeScript takes it for runs.ts, which is beside it.
   const start = context();
   const view = new RunsView(start);
-  const draw = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx)).texts.map(({ text }) => text);
+  const see = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx));
+  const draw = (cx = context()) => see(cx).texts.map(({ text }) => text);
   const answer = async (said: object) => {
     const cx = context();
     draw(cx);
@@ -95,8 +96,49 @@ async function tab() {
     await Promise.all(cx.spawned);
     return draw();
   };
-  return { draw, answer, tick: () => start.timers[0]!.tick(context()) };
+  return { see, draw, answer, tick: (cx = context()) => start.timers[0]!.tick(cx) };
 }
+
+const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+
+test("the Tests tab draws the chart above the vCPU-hours, with a key and each machine's colour, this Mac at the bottom", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
+  const { see, answer } = await tab();
+  world.layout = stack("runs");
+  const ended = new Date(2026, 11, 15, 10, 36).toISOString();
+  const ran = [{ on: "you@mini-1", ended, seconds: 9 * 60 }, { on: null, ended, seconds: 19 * 60 }];
+  const words = await answer(says(usage({ since: ended, machines: [machine("you@mini-1"), machine(null)], ran })));
+  assert.deepEqual(words.slice(0, words.indexOf("vCPU-hours used") + 1), [
+    "When each machine was running tests", "This Mac", "mini-1",
+    "Last 24 hours", "minutes in each half hour",
+    "0", "10", "20", "30", "40", "nothing counted before 15 Dec",
+    "24h ago", "10:37", "18h ago", "16:37", "12h ago", "22:37", "6h ago", "04:37", "now", "10:37",
+    "vCPU-hours used",
+  ]);
+  const { ids } = see();
+  assert.equal([...ids.keys()].filter((id) => /^runs-bar-\d+$/.test(id)).length, 48);
+  const last = ids.get("runs-bar-47");
+  assert.equal(last.tip, "10:07 to now · 28m · This Mac 19m · mini-1 9m");
+  assert.deepEqual(drawn(last).fills, ["#ffaf00", "#875f00"], "from the bottom up");
+});
+
+test("the chart goes on to now once a minute has passed, also with no new run, and isn't drawn again before", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
+  const { draw, answer, tick } = await tab();
+  world.layout = stack("runs");
+  await answer(says(usage()));
+  /** The tab's timer, after so many seconds. Gives how often that had it drawn again, and the time at the chart's end. */
+  const after = async (seconds: number) => {
+    t.mock.timers.tick(seconds * 1000);
+    const cx = context();
+    tick(cx);
+    world.reads.at(-1)(says(usage()));
+    await Promise.all(cx.spawned);
+    return [cx.later.notified, draw()[draw().indexOf("now") + 1]];
+  };
+  assert.deepEqual(await after(55), [0, "10:37"]);
+  assert.deepEqual(await after(5), [1, "10:38"]);
+});
 
 test("the Tests tab reads the runs as it is opened and then by its timer, but not while another shows or the window is hidden", async () => {
   const { draw, tick } = await tab();
@@ -123,8 +165,8 @@ test("the Tests tab reads the runs as it is opened and then by its timer, but no
 test("the Tests tab lists the last runs below the machines, in the order that runs.ts has them", async () => {
   const { answer } = await tab();
   world.layout = stack("runs");
-  const last = [ran(null, { repo: "web", seconds: 70, cpu: 126 }), ran(null, { time: new Date(2026, 11, 14, 3, 6).toISOString(), seconds: 124, cpu: 162 })];
-  const texts = await answer({ code: 0, stdout: JSON.stringify(usage({ runs: 170, last })), stderr: "" });
+  const last = [lastRun(null, { repo: "web", seconds: 70, cpu: 126 }), lastRun(null, { time: new Date(2026, 11, 14, 3, 6).toISOString(), seconds: 124, cpu: 162 })];
+  const texts = await answer(says(usage({ runs: 170, last })));
   assert.deepEqual(texts.slice(texts.indexOf("Test runs")), [
     "Test runs", "the last 2 of 170",
     "Ended", "Repo", "Machine", "Took", "CPU",
@@ -133,16 +175,17 @@ test("the Tests tab lists the last runs below the machines, in the order that ru
   ]);
 });
 
-/** Each row is how runs.ts ended, and what the tab says. */
-const SAYS: [what: string, said: object, says: string][] = [
-  ["no run has been counted", { code: 0, stdout: JSON.stringify(usage({ since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [] })), stderr: "" }, "No run of the tests has been counted yet. From now on, each hive test is."],
-  ["the runs can't be read", { code: 1, stdout: "", stderr: "node:fs:1\n\nError: EACCES: permission denied, open 'compute.jsonl'\n    at open" }, "Couldn't read the runs: EACCES: permission denied, open 'compute.jsonl'"],
+/** Each row is how runs.ts ended, what the tab says, and whether it has the chart, which would pass for idle machines when the runs couldn't be read. */
+const SAYS: [what: string, said: object, text: string, chart: boolean][] = [
+  ["no run has been counted", says(usage({ since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [] })), "No run of the tests has been counted yet. From now on, each hive test is.", true],
+  ["the runs can't be read", { code: 1, stdout: "", stderr: "node:fs:1\n\nError: EACCES: permission denied, open 'compute.jsonl'\n    at open" }, "Couldn't read the runs: EACCES: permission denied, open 'compute.jsonl'", false],
 ];
-for (const [what, said, says] of SAYS) {
+for (const [what, said, text, chart] of SAYS) {
   test(`the Tests tab says so when ${what}`, async () => {
-    const { answer } = await tab();
+    const { see, answer } = await tab();
     world.layout = stack("runs");
-    assert.deepEqual((await answer(said)).slice(-1), [says]);
+    assert.deepEqual((await answer(said)).slice(-1), [text]);
+    assert.equal(see().ids.has("runs-bar-47"), chart);
   });
 }
 

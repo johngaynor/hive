@@ -88,11 +88,23 @@ export interface Usage {
   machines: MachineUsage[];
   /** The runs that ended last, the newest first. */
   last: LastRun[];
+  /** The runs that ended in the last 24 hours, in the order that they did. */
+  ran: Ran[];
 }
 
 export interface LastRun extends Omit<Use, "on"> {
   /** The machine's name, or null for this one. */
   on: string | null;
+}
+
+/** A run of the tests, for the chart of when each machine ran them. */
+export interface Ran {
+  /** As in MachineUsage. */
+  on: string | null;
+  /** When it ended, in UTC. */
+  ended: string;
+  /** How long it took, which says when it began. */
+  seconds: number;
 }
 
 export interface MachineUsage {
@@ -109,13 +121,14 @@ export interface MachineUsage {
 /** Sums up every run that was counted, by machine, and gives the last ones. It throws when they can't be read, so that this isn't taken for no runs. */
 export function usage(now = new Date()): Usage {
   const uses = readUses().sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  const inDay = ({ time }: Use) => now.getTime() - Date.parse(time) < 24 * HOUR * 1000;
   const machines = [...new Set(uses.map(({ on }) => on ?? null))].map((on) => {
     const its = uses.filter((use) => (use.on ?? null) === on);
-    const day = its.filter(({ time }) => now.getTime() - Date.parse(time) < 24 * HOUR * 1000);
-    return { on, hours: hours(its), day: hours(day), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
+    return { on, hours: hours(its), day: hours(its.filter(inDay)), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
   });
   const last = uses.slice(-LAST).reverse().map(({ time, repo, on, seconds, cpu }) => ({ time, repo, on: on ?? null, seconds, cpu }));
-  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, rent: hours(uses) * RENT, machines, last };
+  const ran = uses.filter(inDay).map(({ on = null, time, seconds }) => ({ on, ended: time, seconds }));
+  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, rent: hours(uses) * RENT, machines, last, ran };
 }
 
 function readUses(): Use[] {
@@ -129,7 +142,7 @@ function readUses(): Use[] {
   return linesIn<unknown>(text).filter(isUse);
 }
 
-/** Whether a line has all that a run has. A damaged one can still be JSON. */
+/** Whether a line has all that a run has, for the sums, the chart and the list. A damaged one can still be JSON. */
 function isUse(line: unknown): line is Use {
   const { time, repo, on, seconds, cpu } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
   return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu);

@@ -22,6 +22,8 @@ export interface Run {
   folder: string;
   /** When it began, in UTC. A run saved before hive kept this has none. */
   started?: string;
+  /** The step it starts at, which its card's labels settled as it began. A run saved before hive kept this has none, and starts at the factory's `first`. */
+  start?: string;
   /** What became of its issue when it merged. It is kept only when the worktree couldn't be removed, so that the issue isn't seen to again. */
   closing?: Closing;
   handoffs: Handoff[];
@@ -363,4 +365,15 @@ for (const name of REPO_VARIABLES) delete process.env[name];
  */
 export function git(folder: string, ...args: string[]): string {
   return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, gave no answer, so that is an error and not a no. */
+export function works(folder: string, ...args: string[]): boolean {
+  try {
+    git(folder, ...args);
+    return true;
+  } catch (error) {
+    if ((error as { signal?: string | null }).signal) throw error;
+    return false;
+  }
 }

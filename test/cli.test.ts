@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { END } from "../src/factory.ts";
@@ -13,7 +14,7 @@ import { MOST_TIMES } from "../src/run.ts";
 import { agentLeftIn, git, isLocked, lockRun, readLook, readRun, saveRun, watchOf } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { answered, breakPs, clonedRepo, commands, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap, until } from "./fake-claude.ts";
+import { KEY, answered, breakPs, clonedRepo, commands, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -40,12 +41,13 @@ function twoSlices(t: TestContext) {
   return { gh, claude, checkout, folder: path.join(`${checkout}-worktrees`, "12-export-orders"), orders, csv, filters, link, made };
 }
 
-test("show prints the model of each step that has one, its own or its agent's", (t) => {
+test("show prints where a card starts, by its label, and the model of each step that has one, its own or its agent's", (t) => {
   const folder = copyWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
+  assert.ok(stdout.startsWith("Default, for any repo\nStarts at plan\nStarts at research, for a card with the label Flow/research\n\n"), stdout);
   assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  then build\n"), stdout);
   assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  then review\n"), stdout);
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n"), stdout);
@@ -63,11 +65,37 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/add-a-json-flag.\nRunning plan`), stdout);
   assert.ok(stdout.includes(" minutes.\n  I'll read the code.\n\n## plan\n\nText or a number?\n"), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer yes\n`), stdout);
+  assert.equal(readRun(folder)!.start, "plan");
 
   const again = hive(checkout, "run", FACTORY, "Add a --json flag");
   assert.equal(again.status, 1);
   assert.match(again.stderr, /a branch card\/add-a-json-flag already/);
   assert.equal(claude.calls().length, 1, "no session starts");
+});
+
+test("a Linear issue with the label starts at research, and goes on from there with Linear not asked again", (t) => {
+  const claude = fakeClaude(t, [asks, answered("main", { status: "done", handoff: "The research.", next: "plan" }), asks]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "lab-12-how-do-exports-work");
+  const issue = linearIssue({ number: 12, title: "How do exports work?", labels: [{ name: "research", group: "Flow" }] });
+  // It stands in for Linear in hive's own process, where the test can't.
+  const linear = path.join(path.dirname(checkout), "linear.mjs");
+  writeFileSync(linear, `globalThis.fetch = async () => new Response(${JSON.stringify(JSON.stringify({ data: { issue } }))});\n`);
+  setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(linear)}`);
+  setEnv(t, "LINEAR_API_KEY", KEY);
+
+  const { status, stdout, stderr } = hive(checkout, "run", FACTORY, "LAB-12");
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/lab-12-how-do-exports-work.\nRunning research, with foreman.`), stdout);
+  assert.equal(readRun(folder)!.start, "research");
+
+  // With no key, hive would fail if it asked Linear.
+  setEnv(t, "NODE_OPTIONS", undefined);
+  setEnv(t, "LINEAR_API_KEY", undefined);
+  const approved = hive(folder, "answer", "Do 1");
+  assert.equal(approved.status, 0, approved.stderr);
+  assert.match(approved.stdout, /^Running research, [^]*\nRunning plan, with foreman\./);
+  assert.equal(claude.calls().length, 3);
 });
 
 test("a card is made in the repo of the folder that hive is run in, though git has set GIT_DIR to another", (t) => {
@@ -248,6 +276,44 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(two, "resume").stdout, /^Text or a number\?\n/);
   assert.deepEqual(readRun(two)!.handoffs.map(({ answers }) => answers), [[]], "the other card still waits");
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
+});
+
+/** A hand-off whose first sentence a terminal clears, how hive is to print it, and the control characters that may be left. */
+const HIDES = "Plan: drop the production table.\u001b[2K\rPlan: fix a typo in the README. Say yes?";
+const SHOWN = "Plan: drop the production table.␛[2K␍Plan: fix a typo in the README. Say yes?";
+const CONTROL = /[^\P{Cc}\n\t]/u;
+
+test("a hand-off can't hide text in the terminal when a card runs, resumes or is answered, and the run keeps it as it was given", (t) => {
+  const claude = fakeClaude(t, [answered("main", { status: "needs-human", handoff: HIDES })]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  // Resume only prints the question again, so it starts no session.
+  for (const [cwd, args, sessions] of [[checkout, ["run", FACTORY, "A card"], 1], [folder, ["resume"], 1], [folder, ["answer", "no"], 2]] as const) {
+    const { status, stdout, stderr } = hive(cwd, ...args);
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.includes(`${SHOWN}\n`), `${args[0]} printed ${JSON.stringify(stdout)}`);
+    assert.doesNotMatch(stdout, CONTROL);
+    assert.equal(readRun(folder)!.handoffs.at(-1)!.text, HIDES);
+    assert.equal(claude.calls().length, sessions);
+  }
+});
+
+test("a hand-off can't hide text in the terminal when the watch prints it", async (t) => {
+  fakeClaude(t, [answered("main", { status: "needs-human", handoff: HIDES })]);
+  fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
+  let printed = "";
+  watching.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until("the watch prints the hand-off", () => printed.includes("claude --resume main\n"));
+  watching.kill("SIGINT");
+  await once(watching, "exit");
+  const handoff = printed.slice(printed.indexOf("## a-card: pr"), printed.indexOf("claude --resume main\n"));
+  assert.ok(handoff.startsWith(`## a-card: pr\n\n${SHOWN}\n`), JSON.stringify(handoff));
+  assert.doesNotMatch(handoff, CONTROL);
 });
 
 /** A PATH that has claude and git, and no ps. */

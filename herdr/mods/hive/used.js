@@ -13,6 +13,8 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
  * colour: this Mac, whose `on` is null, the `others` that HIVE_TESTS_ON names,
  * and those in `ran` that are neither. One that has run nothing is there too, so
  * that its first run doesn't change the colours of those after it.
+ *
+ * @returns {{ on: string | null, name: string, full: string, color: string }[]}
  */
 export function machinesOf(others, ran) {
   return [...new Set([null, ...others, ...ran])].map((on, i) => {
@@ -44,7 +46,8 @@ export function usedOf({ since, hours, runs, rent, machines, last }, others) {
   };
 }
 
-const dayOf = (date) => `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+/** 14 Dec. */
+export const dayOf = (date) => `${date.getDate()} ${MONTHS[date.getMonth()]}`;
 
 /** Such as 03:06, in local time. */
 const timeOf = (date) => [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");

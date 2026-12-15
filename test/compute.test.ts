@@ -16,7 +16,7 @@ const HOUR = 3600;
 test("until a run is counted, hive compute says that there is none, in any folder, and the Tests tab has none", () => {
   const { status, stdout } = spawnSync(process.execPath, [CLI, "compute"], { cwd: tmpdir(), encoding: "utf8" });
   assert.deepEqual([status, stdout], [0, "No run of the tests has been counted yet. From now on, each hive test is.\n"]);
-  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [] });
+  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [], ran: [] });
 });
 
 test("hive compute sums up the vCPU-hours by machine and by repo, with what they would cost to rent", () => {
@@ -54,17 +54,18 @@ could be, since you also pay for a VM while it starts and while its tests wait.`
   );
 });
 
-test("the Tests tab has every run since the first, by machine, with the last 24 hours and the CPU seconds a run, and leaves out damaged lines", () => {
+test("the Tests tab has every run since the first, by machine, with the last 24 hours and the CPU seconds a run, and the runs of those hours, and leaves out damaged lines", () => {
   const now = new Date(2026, 11, 14, 9, 0);
-  const used = (hoursAgo: number, cpu: number, on?: string) => JSON.stringify({ time: new Date(now.getTime() - hoursAgo * HOUR * 1000).toISOString(), repo: "api", on, seconds: 60, cpu });
+  const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * HOUR * 1000).toISOString();
+  const used = (hoursAgo: number, cpu: number, on?: string) => JSON.stringify({ time: at(hoursAgo), repo: "api", on, seconds: 60, cpu });
   mkdirSync(path.dirname(FILE), { recursive: true });
   writeFileSync(FILE, [
     used(40 * 24, 2 * HOUR, "you@mini-1"),
     "null",
     "{}",
     '{"time":"yesterday","repo":"api","seconds":60,"cpu":60}',
-    '{"time":"2026-12-14T07:00:00.000Z","seconds":60,"cpu":60}',
-    '{"time":"2026-12-14T07:00:00.000Z","repo":"api","cpu":60}',
+    JSON.stringify({ time: at(2), seconds: 60, cpu: HOUR }), // No repo.
+    JSON.stringify({ time: at(2), repo: "api", cpu: HOUR }), // No seconds.
     used(24.1, 1 * HOUR),
     used(23.9, 0.5 * HOUR),
     used(1, 1 * HOUR, "you@mini-1"),
@@ -80,8 +81,12 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
       { on: null, hours: 1.5, day: 0.5, runs: 2, cpu: 0.75 * HOUR },
     ],
     last: [[1, 1, "you@mini-1"], [23.9, 0.5, null], [24.1, 1, null], [40 * 24, 2, "you@mini-1"]].map(([hoursAgo, hours, on]) => (
-      { time: new Date(now.getTime() - Number(hoursAgo) * HOUR * 1000).toISOString(), repo: "api", on, seconds: 60, cpu: Number(hours) * HOUR }
+      { time: at(Number(hoursAgo)), repo: "api", on, seconds: 60, cpu: Number(hours) * HOUR }
     )),
+    ran: [
+      { on: null, ended: at(23.9), seconds: 60 },
+      { on: "you@mini-1", ended: at(1), seconds: 60 },
+    ],
   });
 });
 
