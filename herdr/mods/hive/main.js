@@ -6,14 +6,15 @@
 //
 // This also reads that repo's cards and its watch, for the other sections.
 // cards.ts works out how each card stands, with hive's own code. The layout has
-// this mod eleven times, and Herdr shows it once more as the settings dialog,
-// which settings.js draws: for the word, the Agents section, which agents.js draws,
+// this mod twelve times, and Herdr shows it once more as the settings dialog,
+// which settings.js draws, with the Linear team of each space: for the word, the
+// Agents section, which agents.js draws, with the Issues tab that issues.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Usage
 // section, which limits.js draws, the Memory and CPU sections, which load.js
 // draws, the Dashboard, which dashboard.js draws, the pixel hive, which pixel.js
-// draws, and the tabs that switch between those two and your terminals, which
-// views.js draws.
+// draws, the Machines tab, which machines.js draws, and the tabs that switch
+// between those three and your terminals, which views.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -22,9 +23,11 @@ import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
 import { Dashboard, samples as dashboardSamples } from "./dashboard.js";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { LoadSection, samples as loadSamples } from "./load.js";
+import { MachinesView, samples as machinesSamples } from "./machines.js";
 import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
 import { tell } from "./seen.js";
-import { Settings, samples as settingsSamples } from "./settings.js";
+import { Settings } from "./settings.js";
+import { closeIdle } from "./tabs.js";
 import { TestsSection, samples as testsSamples } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
 import { WatchSection, samples as watchSamples } from "./watch.js";
@@ -44,6 +47,7 @@ const SECTIONS = {
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
   pixel: () => new PixelHive(),
+  machines: (cx) => new MachinesView(cx),
   views: () => new ViewsHead(),
   settings: () => new Settings(),
 };
@@ -85,7 +89,8 @@ export default class Hive extends View {
     this.busy = false;
     if (checking()) {
       this.read = { repo: "/code/api" };
-      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing.
+      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can the settings' box.
+      this.settings = new Settings();
       return;
     }
     cx.timer.every(READ_MS, (cx) => this.look(cx));
@@ -111,6 +116,8 @@ export default class Hive extends View {
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
       this.read = read;
+      // Only for cards that were read, since a failed read says nothing of what has ended.
+      if (!read.problem && space && !space.machine) closeIdle(space.id, read.cards).catch(() => {});
       // A redraw draws the whole window again, so only when something here has changed.
       const now = JSON.stringify(this.read);
       if (now === this.told) return;
@@ -124,8 +131,8 @@ export default class Hive extends View {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
-    const part = this.section === null ? this.top(t, narrow) : this.section.draw(t, narrow, this.width, this.height);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...viewsSamples(t), ...settingsSamples(t)] : [])
+    const part = this.section === null ? this.top(t, narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

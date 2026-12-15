@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
 import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
@@ -14,7 +15,7 @@ import type { Handoff } from "../src/step.ts";
 import { git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, fakeGh, ghPull, newRun } from "./fake-claude.ts";
+import { clonedRepo, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
 
@@ -30,25 +31,28 @@ const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) 
 
 const SLICE = { title: "First part", text: "Do it.", needs: [] };
 
-const STANDS: [handoffs: Handoff[], status: string, text: string][] = [
-  [[], "Stuck", "stopped before plan was done"],
-  [[handoff("plan", null, { needsHuman: true })], "Asking", "plan asks: What plan said."],
-  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done"],
-  [[handoff("build", "review")], "Stuck", "stopped before review was done"],
-  [[handoff("build", null)], "Stuck", "build failed: What build said."],
-  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`],
-  [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again."],
-  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished"],
-  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there"],
-  [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands."],
+/** Each row ends with whether `hive resume` goes on with the card. The one whose factory can't be read is stuck with none. */
+const STANDS: [handoffs: Handoff[], status: string, text: string, resumes: boolean][] = [
+  [[], "Stuck", "stopped before plan was done", true],
+  [[handoff("plan", null, { needsHuman: true })], "Asking", "plan asks: What plan said.", false],
+  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", true],
+  [[handoff("build", "review")], "Stuck", "stopped before review was done", true],
+  [[handoff("build", null)], "Stuck", "build failed: What build said.", true],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, true],
+  [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again.", false],
+  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", true],
+  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", true],
+  [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands.", false],
 ];
-for (const [handoffs, status, text] of STANDS) {
+for (const [handoffs, status, text, resumes] of STANDS) {
   test(`the panel says of a card that ${text}`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", handoffs);
     assert.deepEqual(only(checkout), [[status, text]]);
-    const { asks } = cardsOf([checkout]).cards[0]!;
+    const { asks, resume, link } = cardsOf([checkout]).cards[0]!;
     assert.deepEqual(asks && [asks.text, asks.quick], status === "Asking" ? ["What plan said.\nMore.", "yes"] : null);
+    assert.equal(resume !== null, resumes);
+    assert.equal(link, null);
   });
 }
 
@@ -62,17 +66,36 @@ test("the panel tells what a card asks from what it asked before", (t) => {
   assert.notEqual(key(), first, "the step asks again in the same words");
 });
 
-test("the panel has the command that answers a card, and none while the card runs", (t) => {
-  const { checkout } = clonedRepo(t);
-  const { folder } = cardAt(checkout, "A card", [handoff("plan", null, { needsHuman: true })]);
-  const [file, ...args] = cardsOf([folder]).cards[0]!.asks!.command;
-  t.after(lockRun(folder)!);
-  assert.equal(cardsOf([folder]).cards[0]!.asks, null);
+/** Each row is a card, the command that goes on with it, what is added at the end of the command, and the card as it is once it runs. */
+const COMMANDS: [what: string, handoffs: Handoff[], of: "asks" | "resume", more: string[]][] = [
+  ["answers", [handoff("plan", null, { needsHuman: true })], "asks", ["yes"]],
+  ["resumes", [handoff("build", "review")], "resume", []],
+];
+for (const [what, handoffs, of, more] of COMMANDS) {
+  test(`the panel has the command that ${what} a card, and none while the card runs`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", handoffs);
+    const [file, ...args] = cardsOf([folder]).cards[0]![of]!.command;
+    t.after(lockRun(folder)!);
+    assert.equal(cardsOf([folder]).cards[0]![of], null);
 
-  // It is the one for an answer, since this one is turned away and not told how hive is used.
-  const { status, stderr } = spawnSync(file!, [...args, "yes"], { cwd: folder, encoding: "utf8" });
-  assert.equal(status, 1);
-  assert.match(stderr, /^This card is running already/);
+    // It is the one for the card, since this one is turned away and not told how hive is used.
+    const { status, stderr } = spawnSync(file!, [...args, ...more], { cwd: folder, encoding: "utf8" });
+    assert.equal(status, 1);
+    assert.match(stderr, /^This card is running already/);
+  });
+}
+
+test("the panel tells a stop from the stop before, also when the step crashes again with the same hand-offs", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", []);
+  const key = () => cardsOf([folder]).cards[0]!.resume!.key;
+  await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage."))));
+  const first = key();
+  assert.equal(key(), first);
+  await setTimeout(5);
+  await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage."))));
+  assert.notEqual(key(), first, "the same step crashed again");
 });
 
 const opened = handoff("pr", END);
@@ -80,16 +103,17 @@ const opened = handoff("pr", END);
 const sentBack = (problem: string) => [{ ...opened, note: { problem, commit: "c1", text: "" } }, opened];
 
 /** Each row is a card whose steps have ended, what GitHub says of its pull request, and how the card stands once a watch has looked. */
-const PULLS: [handoffs: Handoff[], pull: object | string | null, status: string, text: string][] = [
-  [[opened], ghPull({ checks: [{ name: "tests", state: "QUEUED" }] }), "On PR", "waits for the checks on https://gh.test/1"],
-  [[opened], ghPull(), "See PR", "ready to merge, https://gh.test/1"],
-  [sentBack("has a failed check"), ghPull({ checks: [{ name: "tests", state: "FAILURE" }] }), "See PR", "its pull request still has a failed check, https://gh.test/1. pr said: What pr said."],
-  [sentBack("conflicts with main"), ghPull({ mergeable: "CONFLICTING" }), "See PR", "its pull request still conflicts with main, https://gh.test/1. pr said: What pr said."],
-  [[opened], ghPull({ state: "CLOSED" }), "See PR", "its pull request was closed without merging, https://gh.test/1"],
-  [[opened], "error connecting to api.github.com", "See PR", "GitHub couldn't be asked about its pull request: error connecting to api.github.com"],
-  [[handoff("review", END)], null, "No PR", "ended after review, with no pull request"],
+/** Each row ends with the pull request's link that the card has, which is none when there is no pull request or GitHub couldn't be asked, and no card has a resume. */
+const PULLS: [handoffs: Handoff[], pull: object | string | null, status: string, text: string, link: string | null][] = [
+  [[opened], ghPull({ checks: [{ name: "tests", state: "QUEUED" }] }), "On PR", "waits for the checks on https://gh.test/1", "https://gh.test/1"],
+  [[opened], ghPull(), "See PR", "ready to merge, https://gh.test/1", "https://gh.test/1"],
+  [sentBack("has a failed check"), ghPull({ checks: [{ name: "tests", state: "FAILURE" }] }), "See PR", "its pull request still has a failed check, https://gh.test/1. pr said: What pr said.", "https://gh.test/1"],
+  [sentBack("conflicts with main"), ghPull({ mergeable: "CONFLICTING" }), "See PR", "its pull request still conflicts with main, https://gh.test/1. pr said: What pr said.", "https://gh.test/1"],
+  [[opened], ghPull({ state: "CLOSED" }), "See PR", "its pull request was closed without merging, https://gh.test/1", "https://gh.test/1"],
+  [[opened], "error connecting to api.github.com", "See PR", "GitHub couldn't be asked about its pull request: error connecting to api.github.com", null],
+  [[handoff("review", END)], null, "No PR", "ended after review, with no pull request", null],
 ];
-for (const [handoffs, pull, status, text] of PULLS) {
+for (const [handoffs, pull, status, text, link] of PULLS) {
   test(`the panel says what the watch saw of a card: ${text}`, async (t) => {
     const gh = fakeGh(t);
     const { checkout } = clonedRepo(t);
@@ -98,6 +122,8 @@ for (const [handoffs, pull, status, text] of PULLS) {
     t.after(lockWatch(checkout)!);
     await pass(newWatch(checkout));
     assert.deepEqual(only(checkout), [[status, text]]);
+    const [card] = cardsOf([checkout]).cards;
+    assert.deepEqual([card!.link, card!.resume], [link, null]);
   });
 }
 
@@ -109,10 +135,28 @@ test("the panel doesn't repeat what an earlier watch saw of a pull request", asy
   const free = lockWatch(checkout)!;
   await pass(newWatch(checkout));
   assert.deepEqual(only(checkout), [["See PR", "ready to merge, https://gh.test/1"]]);
+  const link = () => cardsOf([checkout]).cards[0]!.link;
+  assert.equal(link(), "https://gh.test/1");
   free();
   assert.deepEqual(only(checkout), [["On PR", "ended after pr. Only hive watch can say how its pull request stands."]]);
+  assert.equal(link(), null, "no watch runs");
   t.after(lockWatch(checkout)!);
   assert.deepEqual(only(checkout), [["On PR", "ended after pr. hive watch hasn't looked at its pull request yet."]]);
+  assert.equal(link(), null, "the watch that runs hasn't looked");
+});
+
+test("the panel has no link for a card that a watch saw before links were saved", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", [opened]);
+  gh.set({ "card/a-card": ghPull() });
+  t.after(lockWatch(checkout)!);
+  await pass(newWatch(checkout));
+  const file = path.join(checkout, ".git/worktrees/a-card/hive-pull.json");
+  const { url: _url, ...before } = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify(before));
+  const [card] = cardsOf([checkout]).cards;
+  assert.deepEqual([card!.status, card!.text, card!.link], ["See PR", "ready to merge, https://gh.test/1", null]);
 });
 
 test("the panel doesn't repeat what the watch saw of a pull request before the card ran again", async (t) => {
@@ -364,6 +408,24 @@ for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was 
     assert.deepEqual(only(checkout), [["Stuck", "plan stopped: Out of usage."]], "the other lines still count");
   });
 }
+
+test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
+  const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };
+  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: { nodes: [issue] } } }));
+  assert.deepEqual(await answer(["LAB"]), { issues: [issue] });
+  assert.deepEqual(await answer(["--team", "LAB"]), { team: { key: "LAB", name: "Lab" } });
+  await assert.rejects(answer([]), /is given a team's key/);
+});
+
+test("the panel's script for the issues ends with one line that says why, whatever lines Linear's words have", (t) => {
+  assert.equal(reasonOf(new Error("Linear couldn't list the open issues of the team LAB: Not allowed\nCheck the team's key.")), "Linear couldn't list the open issues of the team LAB: Not allowed Check the team's key.");
+  setEnv(t, "LINEAR_API_KEY", undefined); // The keychain stand-in of the tests has no key either.
+  const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/issues.ts"), "LAB"], { encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.equal(stdout, "");
+  assert.match(stderr, /^Error: LINEAR_API_KEY isn't set, and hive found no key.*Create a key .*\n$/);
+  assert.equal(stderr.trim().split("\n").length, 1, "the panel reads the one line");
+});
 
 test("a panel that is newer than its link has Herdr load it again, once", (t) => {
   const home = mkdtempSync(path.join(tmpdir(), "hive-herdr-"));

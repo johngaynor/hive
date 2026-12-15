@@ -135,6 +135,8 @@ export interface Seen {
   needsYou: boolean;
   /** How many hand-offs its run had then. With another number now, the card has run since. */
   handoffs: number;
+  /** The pull request's link, or null when there is none or GitHub couldn't be asked. A file from before has none. */
+  url?: string | null;
 }
 
 export function saveSeen(checkout: string, seen: Seen): void {

@@ -2,7 +2,8 @@
 // first, each with its steps, the model of the step it is on, how it stands and
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
-// in the Dashboard.
+// in the Dashboard. The Issues tab beside it lists the open issues of the
+// space's Linear team, which issues.js reads and draws.
 //
 // main.js reads the cards. This only draws them.
 import { div } from "gpui-kit";
@@ -12,6 +13,7 @@ import { shownAs } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
+import { Issues, SAMPLES, body as issuesBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { age, goTo, tabFor } from "./tabs.js";
 
@@ -26,22 +28,25 @@ export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked
 /** What `herdr-app check` draws, so that a mistake in a row fails it. */
 const STEPS = ["plan", "build", "review", "pr"];
 const CARDS = [
-  { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4 },
+  { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } },
   { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, model: "fable" },
   { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345, model: "sonnet" },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
-  { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2 },
+  { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2, link: "https://github.com/acme/api/pull/31" },
   { id: "LAB-127", title: "Drop the old export", name: "drop-the-export", status: "See PR", text: "its pull request was closed without merging, https://github.com/acme/api/pull/32", at: 4, cost: 2.5 },
   { id: "LAB-128", title: "Filter by customer", name: "filter-by-customer", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33", at: 4, cost: 8 },
   { id: "LAB-129", title: "Round the prices", name: "round-the-prices", status: "On PR", text: "ended after pr. Only hive watch can say how its pull request stands.", at: 4, cost: 1.9 },
   { id: "#12", title: "Fix the login link", name: "fix-the-login-link", status: "Finished", text: "merged, but its worktree is still there, since it has changes that aren't committed", at: 4, cost: 123.4 },
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read.", steps: [], at: 0, cost: null },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", ...card }));
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, ...card }));
 
 export class AgentsSection {
   constructor(cx) {
     this.search = InputState.new({ placeholder: "Search" });
     this.search.on("change", (_event, cx) => cx.notify());
+    /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team ("issues"). */
+    this.tab = "agents";
+    this.issues = new Issues();
     if (checking()) return;
     tellSent({}); // Herdr has just started, so no answer is on its way.
     cx.timer.every(AGE_MS, (cx) => {
@@ -49,53 +54,85 @@ export class AgentsSection {
     });
   }
 
-  draw(t, _narrow, width) {
+  draw(t, _narrow, width, _height, cx) {
     const at = seen();
     const search = this.search.value();
+    if (this.tab === "issues") this.issues.follow(cx);
+    const view = {
+      tab: this.tab,
+      issues: this.issues.state(),
+      pick: (tab, cx) => {
+        this.tab = tab;
+        if (tab === "issues") this.issues.open(cx);
+        cx.notify();
+      },
+    };
     return section(t, this.search, at, search, width >= NO_STEPS, (cx) => {
       this.search.set_value("");
       cx.notify();
-    });
+    }, view);
   }
 
   samples(t) {
+    const none = () => {};
+    const agents = { tab: "agents", issues: SAMPLES[0], pick: none };
     return [
-      [{ repo: "/code/api", cards: CARDS }, ""],
-      [{ repo: "/code/api", cards: CARDS }, "csv"],
-      [{ repo: "/code/api", cards: CARDS }, "no such card"],
-      [{ repo: "/code/api", cards: [] }, ""],
-      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, ""],
-      [{ repo: null, cards: [] }, ""],
-    ].map(([at, search], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true)));
+      [{ repo: "/code/api", cards: CARDS }, "", agents],
+      [{ repo: "/code/api", cards: CARDS }, "csv", agents],
+      [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
+      [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: SAMPLES[4] }],
+      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
+      [{ repo: null, cards: [] }, "", agents],
+      ...SAMPLES.map((issues) => [{ repo: "/code/api", cards: CARDS }, "", { tab: "issues", issues, pick: none }]),
+    ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
 }
 
-function section(t, box, at, search, steps, clear) {
+function section(t, box, at, search, steps, clear, view) {
   const answered = new Set(Object.keys(sent()));
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
+  const count = view.issues.list?.length ?? 0;
+  const top = head(t, box, cards.length, count, search, clear, view);
+  if (view.tab === "issues") return v_flex().size_full().bg(t.background).child(top).child(issuesBody(t, view.issues));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
   return v_flex().size_full().bg(t.background)
-    .child(head(t, box, cards.length, search, clear))
+    .child(top)
     .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .child(v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
       .children(shown.map((card) => row(t, card, cards.some(({ id }) => id !== null), steps))));
 }
 
 /** What is in place of the cards, or above them when they are from an earlier look. */
-export function noteOf({ repo, cards, problem }) {
+export function noteOf(at) {
+  return unreadNote(at) ?? (at.cards.length === 0 ? "No cards yet. Start one with hive run." : null);
+}
+
+/** What is said when the cards couldn't be read, or there is no repo to read them of, or null. The Dashboard has its own words for no cards. */
+export function unreadNote({ repo, problem }) {
   if (problem) return `Couldn't read the cards: ${problem}`;
   if (repo === undefined) return "Looking for cards.";
   if (repo === null) return "Open a terminal in a repo to see its cards.";
-  return cards.length === 0 ? "No cards yet. Start one with hive run." : null;
+  return null;
 }
 
-function head(t, box, count, search, clear) {
+/** A tab of the head. The one that shows is the filled pill, with its count at its end. */
+function pill(t, name, shows, count, click) {
+  return h_flex().id(`tab-${name}`).flex_none().px(10).py(3).gap(6).items_center().rounded(6).cursor_pointer()
+    .when(shows, (el) => el.bg(t.foreground).text_color(t.background))
+    .when(!shows, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
+    .on_click((_event, cx) => click(cx))
+    .child(div().font_semibold().child(name))
+    .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
+}
+
+/** The search box is for the cards. It is not shown with the issues. */
+function head(t, box, count, issues, search, clear, { tab, pick }) {
   return h_flex().h(40).flex_none().pl(besideLights()).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
-    .child(h_flex().flex_none().px(10).py(3).gap(6).items_center().rounded(6).bg(t.foreground).text_color(t.background)
-      .child(div().font_semibold().child("Agents"))
-      .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count)))))
-    .child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
+    .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
+    .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
+    .when(tab === "issues", (el) => el.child(div().flex_1()))
+    .when(tab === "agents", (el) => el.child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
       .on_key_down((event, cx) => {
         if (event.key !== "escape" || search === "") return;
         cx.stop_propagation();
@@ -103,7 +140,7 @@ function head(t, box, count, search, clear) {
       })
       .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground))
       .when(search !== "", (el) => el.child(div().id("agents-clear").flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .tooltip("Clear the search").on_click((_event, cx) => clear(cx)).child("×"))));
+        .tooltip("Clear the search").on_click((_event, cx) => clear(cx)).child("×")))));
 }
 
 /** Where the head can start. With the sidebar hidden, the window's own buttons are over its left end. */

@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 import { breakDown, brokenDown, closeIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
+import { openIssues, teamOf } from "../src/trackers/linear.ts";
 import { cardName } from "../src/worktree.ts";
 import { KEY, OTHER, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, linearIssue, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
@@ -492,6 +493,57 @@ for (const [what, link, spoil, reason] of UNREADABLE) {
   test(`when ${what}, hive says why and what to do`, async (t) => {
     spoil(t);
     await assert.rejects(readCard(link), (error) => {
+      assert.ok(error instanceof HiveError, String(error));
+      assert.match(error.message, reason);
+      assert.ok(!error.message.includes(KEY), "the key is never shown");
+      return true;
+    });
+  });
+}
+
+const LISTED = (id: string, createdAt: string) => ({ id, identifier: `LAB-${id}`, title: `Issue ${id}`, url: `https://linear.app/acme/issue/LAB-${id}`, createdAt, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null });
+
+test("the open issues of a team are asked for by its key and the types of state in hand, and come newest first", async (t) => {
+  const older = LISTED("1", "2026-01-01T10:00:00.000Z");
+  const newest = { ...LISTED("3", "2026-03-01T10:00:00.000Z"), parent: { id: "id-1" } };
+  const middle = LISTED("2", "2026-02-01T10:00:00.000Z");
+  const requests = fakeLinear(t, { data: { issues: { nodes: [older, newest, middle] } } });
+  assert.deepEqual(await openIssues("LAB"), [newest, middle, older], "every field is kept, the newest first whatever the order of Linear's answer");
+  const { query, variables } = JSON.parse(requests[0]!.init.body as string);
+  assert.deepEqual(variables, { team: "LAB" });
+  assert.match(query, /team: \{ key: \{ eq: \$team \} \}/);
+  assert.match(query, /type: \{ in: \["triage", "backlog", "unstarted", "started"\] \}/);
+  assert.match(query, /issues\(first: 50,/, "one page");
+  assert.doesNotMatch(query, /includeArchived/, "what is archived is left out");
+  assert.match(query, /id identifier title url createdAt state \{ name type position \} parent \{ id \}/);
+});
+
+/** Each row is what Linear has of the key LAB, and the team that is found. */
+const TEAMS: [what: string, nodes: object[], found: object | null][] = [
+  ["has the team", [{ key: "LAB", name: "Lab" }], { key: "LAB", name: "Lab" }],
+  ["has no such team", [], null],
+];
+
+for (const [what, nodes, found] of TEAMS) {
+  test(`when Linear ${what}, a team is looked for by its key`, async (t) => {
+    const requests = fakeLinear(t, { data: { teams: { nodes } } });
+    assert.deepEqual(await teamOf("LAB"), found);
+    assert.deepEqual(JSON.parse(requests[0]!.init.body as string).variables, { key: "LAB" });
+  });
+}
+
+/** Each row is why the issues can't be listed: how that comes about, and what hive says. */
+const NOT_LISTED: [what: string, spoil: (t: TestContext) => void, reason: RegExp][] = [
+  ["there is no Linear key", (t) => fakeLinear(t, {}, 200, null), /LINEAR_API_KEY isn't set, .*keychain.*hive-linear.*Create a key/],
+  ["Linear refuses the key", (t) => fakeLinear(t, refused, 400), /refused the key in LINEAR_API_KEY.*Create a new one/],
+  ["Linear can't be reached", (t) => (fakeLinear(t, {}), t.mock.method(globalThis, "fetch", () => Promise.reject(new TypeError(`fetch failed ${KEY}`)))), /^Couldn't reach Linear/],
+  ["Linear gives an error", (t) => fakeLinear(t, { errors: [{ message: `Not allowed for ${KEY}` }] }), /^Linear couldn't list the open issues of the team LAB: Not allowed for <the key>\nCheck the team's key/],
+];
+
+for (const [what, spoil, reason] of NOT_LISTED) {
+  test(`when ${what}, hive says why and what to do about the open issues`, async (t) => {
+    spoil(t);
+    await assert.rejects(openIssues("LAB"), (error) => {
       assert.ok(error instanceof HiveError, String(error));
       assert.match(error.message, reason);
       assert.ok(!error.message.includes(KEY), "the key is never shown");

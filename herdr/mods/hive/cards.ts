@@ -27,6 +27,17 @@ interface Stand {
   text: string;
   /** What it asks the human, when it waits for an answer. */
   asks?: Asks | null;
+  /** The link of its pull request, when the watch that runs now saw it. */
+  link?: string | null;
+  /** How `hive resume` goes on with it, when it does. */
+  resume?: Resume | null;
+}
+
+export interface Resume {
+  /** Tells this stop from any other, of this card or another. A resume that crashes again leaves the same hand-offs, so it has the card's `since` too. */
+  key: string;
+  /** The command that resumes it, in the card's folder. */
+  command: string[];
 }
 
 export interface Card extends Stand {
@@ -50,6 +61,10 @@ export interface Card extends Stand {
   pid: number | null;
   /** What it asks the human, or null when it doesn't wait for an answer. */
   asks: Asks | null;
+  /** The link of its pull request, or null when it has none, or no watch that runs now has seen it. */
+  link: string | null;
+  /** What resumes it, or null when `hive resume` doesn't go on with it. */
+  resume: Resume | null;
 }
 
 export interface Asks {
@@ -93,7 +108,7 @@ function readWatch(repo: string): Watch {
 function look(folder: string, log: Entry[], watch: Watch["running"]): Card | null {
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -116,7 +131,7 @@ function look(folder: string, log: Entry[], watch: Watch["running"]): Card | nul
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    return { ...card, ...(merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices }, watch))) };
+    return { ...card, ...(merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices }, watch, card.since))) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     return made === undefined ? null : { ...card, since: card.since || made.mtimeMs, text: firstLine((error as Error).message) };
@@ -161,13 +176,14 @@ function ended(run: Run, watch: Watch["running"]): Stand {
     const why = watch === null ? "Only hive watch can say how its pull request stands." : "hive watch hasn't looked at its pull request yet.";
     return { status: "On PR", text: `ended after ${run.handoffs.at(-1)!.step}. ${why}` };
   }
-  return { status: seen.pull === "none" ? "No PR" : seen.needsYou ? "See PR" : "On PR", text: seen.text };
+  return { status: seen.pull === "none" ? "No PR" : seen.needsYou ? "See PR" : "On PR", text: seen.text, link: seen.url ?? null };
 }
 
 /** Why a card isn't running: it has reached the end, or it waits for the human. */
-function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"]): Stand {
+function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"], since: number): Stand {
   const last = run.handoffs.at(-1);
-  const stuck = (text: string): Stand => ({ status: "Stuck", text });
+  const resume = { key: [run.folder, run.started, run.handoffs.length, since].join(" "), command: [...HIVE, "resume"] };
+  const stuck = (text: string): Stand => ({ status: "Stuck", text, resume });
   if (gate !== undefined) {
     const { step, text, needsHuman, answers } = last!;
     const asks = { key: [run.folder, run.started, run.handoffs.length, answers.length].join(" "), command: [...HIVE, "answer"] };

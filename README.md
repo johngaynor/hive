@@ -155,18 +155,37 @@ The line under a card's title starts with the model of the step it is on, such a
 
 Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
 
-Click a card that waits for you to go to it in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
+Click a card that asks you something to go to its question in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
 
 - **Yes** takes what the step recommends, and **Approve** has the card go on.
 - **Send** answers with what you typed, such as what to change.
 - **Open a terminal** goes to a tab in its folder, where `hive answer` works too.
 
 An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the Dashboard says why, and keeps what you typed.
-The Dashboard's tab says how many cards wait for an answer. Another space shows the questions of its own repo there, and going to another tab of the same space shows your terminals again.
 
-Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive resume` works.
+Below the questions, **Also needs you** lists every card that waits for you with nothing to answer: **See PR**, **No PR** and **Stuck**, each with its name, title, status and the line that says why. Finished cards aren't listed.
+
+- **Open PR** is on a card whose line names a pull request, and opens it in the browser. It is the one that `hive watch` saw while a watch runs, since the Dashboard asks GitHub nothing.
+- **Resume** is on a card that `hive resume` goes on with, which is any that is stuck and whose run can be read. It runs `hive resume` in a new tab in the card's folder, which stays in the background, and the card then shows as working. It can't be sent twice meanwhile. If hive hasn't taken it after about 20 seconds, or it can't be sent, the Dashboard says why, and a card that gets stuck again can be resumed again.
+
+The Dashboard's tab says how many questions and other cards need you, without those whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
+
+Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other, including one that is listed under **Also needs you**, opens a tab in its folder, where `hive resume` works.
+
+The panel closes the tabs called `hive: <card>` that it opened, once nothing runs in them. Something runs in a tab while its foreground process is anything but a shell with no command under it, so a step, or a Claude Code session that you started there, keeps its tab, and so does a shell that runs a script or a command, or has a job in the background. One thing it can't tell from a shell at its prompt is a script that you `source` and that waits for you, so don't leave one in a card's tab. It looks every five seconds, in the space you are in:
+
+- **When a card's worktree has been cleared away,** such as after its pull request merged, its tabs close, since the folder they are in is gone.
+- **When the step that an answer started has ended,** the answer's tab closes, unless the card is **Stuck** or still asks the same question, since hive didn't take the answer. The tab then stays, so that you can read why.
+- **A new answer reuses the card's idle tab,** in place of opening another: it closes that tab and opens a new one, so a card has one idle tab at most.
+- **It never closes the `hive watch` tab,** or a tab with another name, or a tab in another computer's space.
 
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
+
+**Issues**, the tab beside Agents, lists the open issues of a Linear team: those in triage, the backlog, to do and started, the newest first. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many it lists, and the search box is for Agents only.
+
+Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
+
+The list is read when the tab opens, and again when you go to a space with another team. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. It shows Linear's first page of issues, which is the newest 50.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
@@ -194,7 +213,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard** and **Hive**, switch between the three. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard**, **Hive** and **Machines**, switch between the four. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
 
 - **A bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, up to 8, so with more it shows 8, and with none no bee flies around the hive. The count follows the cards within 5 seconds, which is how often the panel reads them.
 - **A bee that flies to a mini is a test run that went there.** The bees and the path to a mini show while it runs tests. One that can't be reached is dark.
@@ -202,6 +221,20 @@ A run that another computer sent shows as `running tests`, since hive knows noth
 The hive sleeps only while no card is working and none of the machines runs tests.
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
+
+**Machines**, the fourth tab, has a card for this Mac, with all its readings and what needs doing. It is read every 5 seconds, also while another tab shows. It has no card for the machines in `HIVE_TESTS_ON`, and needs a Mac:
+
+- **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the same N, in the same colour, and nothing at 0.
+- **The line under it** says how many cards are working in the repo you are in, such as `3 agents working`, and `running tests` while this Mac runs tests, or `idle`.
+- **The tags** are the chip, the processor cores, the GPU's cores, the memory and the size of the disk.
+- **Five readings** each have a figure, what it is out of, and a meter:
+  - **CPU** and **GPU** are in percent, on that many cores.
+  - **MEM** is the memory in use, as the sidebar counts it, in GB of all of it.
+  - **SWAP** is the swap in use, in GB, of what macOS has set aside for it.
+  - **DISK** is how much of the volume that holds your files is used, with how much is free of its size.
+- **The meters have a tick at 75% and 90%.** A reading from 75% is orange, and from 90% red, in its figure and its meter. SWAP has no limits.
+- **The last line** says the version of macOS and how long the Mac has been up, such as `macOS 27.2.1 · up 7h 53m`. When an update is ready it says which, such as `macOS 27.1 · 27.2.1 ready · up 23d`, in orange.
+- **A reading that can't be taken** says why in place of what it is out of, with a dash for its figure and an empty meter. The others still show. It is never the last figure that was read.
 
 Further down, **Watch** says whether `hive watch` is running for that repo. The section is one row high in every state, with the status on the left and the buttons on the right. Hover the status for more: when it is Off, that the repo's pull requests wait until the watch runs, or why there is nothing to watch.
 

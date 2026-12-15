@@ -5,6 +5,8 @@ import { panes, setShared, shared, terminals } from "herdr";
 const KEY = "hive-seen";
 /** What was answered in the Dashboard, by the key of its question, for the other sections to show too. */
 const SENT = "hive-answers";
+/** The tabs that those answers run in, for tabs.js to close once they have done. */
+const TABS = "hive-answer-tabs";
 
 /** The repo, its cards and its watch, as cards.ts gives them, and why they couldn't be read, if so. Nothing until the first look. */
 export function seen() {
@@ -21,6 +23,26 @@ export function sent() {
 
 export function tellSent(answers) {
   setShared(SENT, answers);
+}
+
+const VERDICT = "hive-this-mac";
+
+/** How this Mac stands, as readings.js's verdictOf gives it, for the Machines tab to count. Shared, so that the tab and the card say the same. */
+export function verdict() {
+  return shared(VERDICT) ?? { count: 0, level: "pending", text: "reading…" };
+}
+
+export function tellVerdict(now) {
+  if (JSON.stringify(now) !== JSON.stringify(verdict())) setShared(VERDICT, now); // It has every part of Herdr drawn again.
+}
+
+/** The tabs that answers opened, as closing.js's `claim` has them. */
+export function answerTabs() {
+  return shared(TABS) ?? { pending: [], tabs: {} };
+}
+
+export function tellAnswerTabs(answers) {
+  setShared(TABS, answers);
 }
 
 /** The tab that the process runs in, or null when that is no tab of this Herdr. */
