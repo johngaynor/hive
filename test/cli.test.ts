@@ -497,6 +497,8 @@ for (const { at, git: words, began, log, goOn } of INTERRUPTED) {
     assert.deepEqual(readLog(path.join(checkout, ".git/hive-log.jsonl")).map(({ step, event }) => [step, event]), log.map((event) => ["plan", event]));
     assert.equal(existsSync(told), began, "no claude starts after the interrupt");
     assert.equal(holdOf(folder).isOn(), true, "no watch is to run it either");
+    const [card] = cardsOf([folder]).cards;
+    assert.deepEqual([card!.status, card!.text, card!.resume !== null, card!.stop], ["Stuck", "stopped before plan was done", true, null]);
 
     rmSync(told, { force: true });
     assert.match(hive(folder, ...goOn).stdout, /^Running plan,/);

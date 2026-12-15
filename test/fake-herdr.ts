@@ -6,12 +6,12 @@ import { registerHooks } from "node:module";
 
 const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `layout` the layout, and `visible` whether the window can be seen. */
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `layout` the layout, and `visible` whether the window can be seen. */
 export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], runs: [], sets: [], kept: {}, space: "s1", tabs: [], layout: null, visible: true }, more);
+  Object.assign(world, { reads: [], asked: [], runs: [], sets: [], kept: {}, space: "s1", tabs: [], layout: null, visible: true }, more);
 }
 
 /** An element that takes every method of the kit's, and keeps its text, colour, background, id, opacity, tooltip and what a click does. */
@@ -88,7 +88,10 @@ const STUBS: Record<string, () => object> = {
     hc() {},
     window: () => ({ visible: world.visible, platform: "macos", fullscreen: true }),
     spaces: () => [{ id: world.space, name: "api", active: true, tabs: world.tabs }],
-    exec: () => new Promise((resolve) => world.reads.push(resolve)),
+    exec: (...asked: unknown[]) => {
+      world.asked.push(asked);
+      return new Promise((resolve) => world.reads.push(resolve));
+    },
     shared: (key: string) => world.kept[key],
     setShared(key: string, value: unknown) {
       world.sets.push([key, value]);
@@ -112,7 +115,7 @@ export function fakeHerdr(): void {
   });
 }
 
-/** A `cx` for one call: Herdr refuses it once the call has returned. Its `spawn` hands the body a `cx` that stays good. `timers` are those it was asked for. */
+/** A `cx` for one call: Herdr refuses it once the call has returned. Its `spawn` hands the body a `cx` that stays good. `timers` are those it was asked for, and `stopped` says whether an event was kept from what is around the element. */
 export function context() {
   const cx: any = { open: true, notified: 0, spawned: [] as Promise<unknown>[], later: { notified: 0 }, timers: [] as { ms: number; tick: (cx: object) => void }[] };
   cx.notify = () => {
@@ -120,6 +123,7 @@ export function context() {
     cx.notified++;
   };
   cx.spawn = (body: (cx: object) => Promise<unknown>) => cx.spawned.push(body({ notify: () => cx.later.notified++, spawn: cx.spawn }));
+  cx.stop_propagation = () => void (cx.stopped = true);
   cx.timer = { every: (ms: number, tick: (cx: object) => void) => cx.timers.push({ ms, tick }) };
   return cx;
 }

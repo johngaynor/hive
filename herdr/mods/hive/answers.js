@@ -15,7 +15,25 @@ export function shownAs(card, sent) {
   if (!isSent(card, sent)) return card;
   const resumed = !card.asks && sent.get(card.resume.key) === null;
   const text = resumed ? "hive resume is on its way" : "your answer is on its way";
-  return { ...card, status: "Working", text, asks: null, resume: null, answer: null };
+  return { ...card, status: "Working", text, asks: null, resume: null, answer: null, stop: null };
+}
+
+/**
+ * Whether the card can be stopped now, and why its last stop failed, or null.
+ * `presses` is a map of the last press of Stop on each card, by the card's key:
+ * the `pid` of the hive that ran it then, and once hive stop has ended, when it
+ * `ended`, and `why` if it failed.
+ *
+ * A press counts for the hive it was made under, and once that is gone for the
+ * agent it left, which takes longer to end. A stop that has ended counts only
+ * until the card's next step begins, since a watch runs the card again as the
+ * same process.
+ */
+export function stopOf({ stop, pid, since }, presses) {
+  const press = stop ? presses.get(stop.key) : undefined;
+  const counts = press !== undefined && (pid === press.pid || pid === null) && !(press.ended < since);
+  if (!counts) return { can: Boolean(stop), why: null };
+  return { can: Boolean(press.why), why: press.why ?? null };
 }
 
 /** Whether `card` can be resumed, which is when hive resume goes on with it and nothing is on its way. */
