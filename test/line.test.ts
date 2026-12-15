@@ -6,11 +6,11 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { lineOf } from "../herdr/mods/hive/tests.ts";
 import type { Row, SeenMac } from "../herdr/mods/hive/tests.ts";
-import { joinLine, takeMachine, waiting } from "../src/line.ts";
+import { isTaken, joinLine, takeMachine, waiting } from "../src/line.ts";
 import { logTests } from "../src/log.ts";
 import { lock, lockRun, noteTests, reportTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, newRun, setEnv } from "./fake-claude.ts";
+import { breakPs, clonedRepo, newRun, setEnv } from "./fake-claude.ts";
 
 /** Gives the line a home folder of its own, and gives back the folder it is kept in. */
 function ownLine(t: TestContext): string {
@@ -114,7 +114,7 @@ test("a machine whose run has just ended is idle, though it said that it was run
 test("a machine that an older hive took is busy, though not with the run that had it before", (t) => {
   const folder = ownLine(t);
   takeMachine("mini", "/code/api")!();
-  t.after(lock(path.join(folder, "machines/mini"))!);
+  t.after(lock(path.join(folder, "machines/mini"), "a run has it")!);
   const { state, text, more, tests } = miniRow("idle");
   assert.deepEqual([state, text, more, tests], ["busy", "running tests", null, null]);
 });
@@ -134,6 +134,20 @@ test("a run whose note can't be saved still gets its machine, and gives it back"
   assert.equal(miniRow("idle").state, "busy");
   free();
   assert.equal(miniRow("idle").state, "idle");
+});
+
+test("a run stays in the line, and keeps its machine, when ps fails", (t) => {
+  const folder = ownLine(t);
+  joinLine(1000);
+  const { ahead } = joinLine(2000);
+  takeMachine("mini", "/code/api");
+  breakPs(t);
+  assert.equal(waiting(), 2);
+  assert.equal(ahead(), 1);
+  assert.equal(takeMachine("mini", "/code/web"), null);
+  assert.ok(isTaken("mini"));
+  assert.equal(miniRow("idle").state, "busy");
+  for (const file of [`line/1000-${process.pid}`, `line/2000-${process.pid}`, "machines/mini"]) assert.ok(existsSync(path.join(folder, file)), file);
 });
 
 test("the panel says how many runs are in the line, without one whose hive was killed", (t) => {

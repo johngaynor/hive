@@ -91,7 +91,7 @@ This is also how to go on when a step's session gave no answer, or hive was stop
 `hive answer` is refused, with the reason, for a card that is running, has been through all its steps, or was broken down.
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
-Only one `hive` at a time can run a card.
+Only one `hive` at a time can run a card. When hive can't tell whether one is running it already, such as when the computer can start no more processes, it starts nothing and says why.
 If that hive is killed, its agent goes on alone. hive starts no other beside it, and tells you how to stop it.
 
 ### Breaking a card down
