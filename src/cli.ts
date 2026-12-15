@@ -71,12 +71,13 @@ function show(factory: Factory): string {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
-  const { card, issue } = await readCard(text);
+  const { card, issue, begin } = await readCard(text);
   const worktree = makeWorktree(from, card);
   const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
   await alone(run.folder, async () => {
     saveRun(run);
     console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
+    if (begin !== undefined) console.log(await begin()); // Only now, so that a card that doesn't start moves nothing.
     await goOn(factory, run);
   });
 }

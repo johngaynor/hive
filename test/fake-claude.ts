@@ -60,6 +60,8 @@ export interface Told {
   title: string;
   text?: string;
   closed?: boolean;
+  /** The type of its state in Linear, when it isn't that of an issue in hand, or a completed one. */
+  state?: string;
   blockers?: Told[];
   parent?: Told;
   subIssues?: Told[];
@@ -90,7 +92,7 @@ export const KEY = "lin_api_secret";
 export const OTHER = { id: "id-999", identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
 
 /** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. */
-export function linearIssue({ number, title, text = "", closed = false, blockers = [], parent, subIssues = [] }: Told): object {
+export function linearIssue({ number, title, text = "", closed = false, state, blockers = [], parent, subIssues = [] }: Told): object {
   const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
   return {
     id: `id-${number}`,
@@ -100,7 +102,7 @@ export function linearIssue({ number, title, text = "", closed = false, blockers
     url: `https://linear.app/acme/issue/LAB-${number}`,
     description: text,
     trashed: null,
-    state: { type: closed ? "completed" : "started" },
+    state: { type: state ?? (closed ? "completed" : "started") },
     inverseRelations: all(relations),
     parent: parent === undefined ? null : linearIssue(parent),
     children: all(subIssues.map(linearIssue)),
@@ -119,16 +121,24 @@ export function fakeLinear(t: TestContext, body: unknown, status = 200, key: str
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     new Headers(init.headers); // As the real one, it refuses a header that can't be sent, and quotes it.
     requests.push({ url, init });
-    const answer = typeof body === "function" ? body(JSON.parse(init.body as string).query) : body;
+    const asked = JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
+    const answer = typeof body === "function" ? body(asked.query, asked.variables) : body;
     return new Response(typeof answer === "string" ? answer : JSON.stringify(answer), { status });
   });
   return requests;
 }
 
-/** What Linear answers to each query as it tells of an issue, whose team has two states for done, and then closes it. */
-export function closing(told: Told): (query: string) => object {
-  const states = { nodes: [{ id: "released", position: 5 }, { id: "done", position: 3.5 }] };
-  return (query) => ({ data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states } } : { issue: linearIssue(told) } });
+/** The states that a team has of each type, each type with two, given out of order. */
+const STATES: Record<string, { id: string; name: string; position: number }[]> = {
+  completed: [{ id: "released", name: "Released", position: 5 }, { id: "done", name: "Done", position: 3.5 }],
+  started: [{ id: "review", name: "In Review", position: 2.5 }, { id: "progress", name: "In Progress", position: 1.5 }],
+};
+
+/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. */
+export function closing(told: Told): (query: string, variables?: Record<string, string>) => object {
+  return (query, variables) => ({
+    data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: STATES[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
+  });
 }
 
 /** Stands in for Linear as `closing` has it. `changes` is what each change it was asked for was given. */

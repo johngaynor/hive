@@ -97,6 +97,7 @@ async function readIssue(number: string, ...repo: string[]): Promise<Issue> {
     // Anyone can open an issue in a public repo, and hive shouldn't in one that someone else runs.
     canAdd: ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"].includes(issue.repository.viewerPermission ?? ""),
     closed: issue.state === "CLOSED",
+    unstarted: false, // GitHub has only open and closed.
     description: issue.body,
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.body, blockers: blockersOf(parent) },

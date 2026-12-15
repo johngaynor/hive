@@ -1,6 +1,7 @@
 // Gives a card's text, from what the person wrote: the text itself, or the
 // link or the name of the issue that holds it. Breaks that issue down when the
-// card is too big, and closes it once the card has merged.
+// card is too big, moves it to In Progress as the card starts, and closes it
+// once the card has merged.
 
 import { HiveError } from "./error.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -12,6 +13,12 @@ export interface Card {
   card: string;
   /** The link to the issue it came from, when that can be broken down into sub-issues. */
   issue?: string;
+  /**
+   * Moves the issue to the status for work in hand, once the card has started.
+   * Only for an issue that no one is at work on yet, in a tracker that has such
+   * a status. It never throws, and gives the line to say what became of it.
+   */
+  begin?: () => Promise<string>;
 }
 
 /** A part of a card that is too big, to be made a sub-issue and then a card of its own. */
@@ -47,14 +54,27 @@ export async function readCard(text: string): Promise<Card> {
   const found = await findIssue(text.trim());
   if (found === null) return { card: text };
 
-  const { issue } = found;
+  const { tracker, issue } = found;
   if (issue.subIssues.length > 0) throw new HiveError(brokenDown(issue));
   // It is easy to mistype a number, and get an issue that was done long ago.
   if (issue.closed) throw new HiveError(`${title(issue)} is closed, so hive doesn't start it: ${issue.link}\nIf it is to be built after all, reopen it, and then start this again.`);
   const blocked = whyBlocked(issue);
   if (blocked !== null) throw new HiveError(blocked);
   // Issues are broken down only once, so that a family is easy to follow.
-  return { card: cardOf(issue), ...(issue.parent === null && issue.canAdd ? { issue: issue.link } : {}) };
+  return {
+    card: cardOf(issue),
+    ...(issue.parent === null && issue.canAdd ? { issue: issue.link } : {}),
+    ...(issue.unstarted && tracker.start !== undefined ? { begin: () => begin(tracker, issue) } : {}),
+  };
+}
+
+/** Moves the issue to the status for work in hand, and says so in a line, or says in one line why it couldn't. */
+async function begin(tracker: Tracker, issue: Issue): Promise<string> {
+  try {
+    return `${issue.name} is now ${await tracker.start!(issue)}.`;
+  } catch (error) {
+    return `hive couldn't move ${issue.name} to In Progress, so move it yourself: ${issue.link}. ${wrongWith(error).replace(/\s+/g, " ")}`;
+  }
 }
 
 /**

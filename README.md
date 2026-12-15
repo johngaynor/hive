@@ -39,12 +39,12 @@ hive run <hive>/factories/default LAB-123
 `#12` is the issue of that number in the GitHub repo you run hive from, so one in another repo needs its link. In a fork with a remote called `upstream`, it is the issue in that repo. Keep the quotes, since some shells drop whatever comes after a bare `#`.
 `LAB-123` is an issue in the Linear workspace that your key is for.
 
-The card is then the issue's title, link and description, without its comments. hive reads it when the run starts, and goes back to it only to break the card down, or to close it once the card has merged, as below.
+The card is then the issue's title, link and description, without its comments. hive reads it when the run starts, and goes back to it only to move it as the card starts, to break the card down, or to close it once the card has merged, as below.
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in.
-- **Linear** needs a personal API key, one that may write, so that hive can break cards down and close their issues. Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
+- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down and close their issues. Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
 
   ```sh
   security add-generic-password -U -s hive-linear -a "$USER" -w
@@ -53,6 +53,8 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
   Or set it in the environment variable `LINEAR_API_KEY`, which goes before the keychain. hive doesn't save the key, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, use the keychain, or set it only in the terminals you run hive in. An agent may not read the keychain itself, but a repo's tests run as you, so they could.
 
   Each new [chat in Herdr](#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key.
+
+**When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it. An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
 
 An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both.
 

@@ -5,7 +5,7 @@ import { breakDown, brokenDown, closeIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { cardName } from "../src/worktree.ts";
-import { KEY, OTHER, all, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, linearIssue, setEnv } from "./fake-claude.ts";
+import { KEY, OTHER, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, linearIssue, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 const GITHUB = "https://github.com/acme/api/issues/12";
@@ -48,6 +48,7 @@ test("a GitHub issue's number gives the card of that issue in the repo hive is r
   const byLink = await readCard(GITHUB);
   assert.deepEqual(await readCard(" #12\n"), byLink);
   assert.equal(byLink.issue, GITHUB, "what is kept is the link, which is good from any folder");
+  assert.equal(byLink.begin, undefined, "GitHub has no status for work in hand");
   const given = gh.calls().map(({ args }) => args.filter((arg) => /^(owner|repo|number)=/.test(arg)));
   assert.deepEqual(given, [["owner=acme", "repo=api", "number=12"], ["owner={owner}", "repo={repo}", "number=12"]]);
   const { args } = gh.calls()[1]!;
@@ -377,6 +378,70 @@ for (const [what, differs] of CLOSED) {
   test(`a Linear issue that is ${what} doesn't start`, async (t) => {
     fakeLinear(t, { data: { issue: { ...ISSUE, ...differs } } });
     await assert.rejects(readCard(LINEAR), { message: /^LAB-123 Export orders is closed, so hive doesn't start it/ });
+  });
+}
+
+const BEGUN: Told = { number: 12, title: "Keep the filters" };
+
+/** Each row is an issue that no one is at work on, and what differs in it. The issue is moved to the first of the team's started states by position, which the fake has second. */
+const UNSTARTED: [what: string, differs: Partial<Told>][] = [
+  ["in triage", { state: "triage" }],
+  ["in the backlog", { state: "backlog" }],
+  ["to do", { state: "unstarted" }],
+  ["a sub-issue", { state: "backlog", parent: { number: 10, title: "Export orders" } }],
+];
+
+for (const [what, differs] of UNSTARTED) {
+  test(`beginning a card of a Linear issue that is ${what} moves it to the team's In Progress`, async (t) => {
+    const { changes } = closingLinear(t, { ...BEGUN, ...differs });
+    const { begin } = await readCard("LAB-12");
+    assert.deepEqual(changes(), [], "reading moves nothing");
+    assert.equal(await begin!(), "LAB-12 is now In Progress.");
+    assert.deepEqual(changes(), [{ issue: "id-12", state: "progress" }]);
+  });
+}
+
+/** Each row is an issue that is in hand already, or is a card that isn't started. */
+const NOT_BEGUN: [what: string, told: Told, link: string][] = [
+  ["in progress or in review", { ...BEGUN, state: "started" }, "LAB-12"],
+  ["free, and only read", { ...BEGUN, state: "backlog" }, "LAB-12"],
+];
+
+for (const [what, told, link] of NOT_BEGUN) {
+  test(`reading a Linear issue that is ${what} moves nothing${told.state === "started" ? ", and gives nothing to begin" : ""}`, async (t) => {
+    const { requests, changes } = closingLinear(t, told);
+    const { begin } = await readCard(link);
+    assert.equal(begin === undefined, told.state === "started");
+    assert.deepEqual([requests.length, changes()], [1, []]);
+  });
+}
+
+test("a blocked Linear issue in the backlog is refused, and moves nothing", async (t) => {
+  const { requests, changes } = closingLinear(t, { ...BEGUN, state: "backlog", blockers: [{ number: 9, title: "Export orders" }] });
+  await assert.rejects(readCard("LAB-12"), { message: /is blocked/ });
+  assert.deepEqual([requests.length, changes()], [1, []]);
+});
+
+const begun = (query: RegExp, answer: object) => (asked: string, variables?: Record<string, string>) => (query.test(asked) ? answer : closing({ ...BEGUN, state: "backlog" })(asked, variables));
+
+/** Each row is why an issue can't be moved: how that comes about, and what the one line says after the issue's name. */
+const NOT_MOVED: [what: string, spoil: (t: TestContext) => void, reason: RegExp][] = [
+  ["the key may not write, and Linear quotes it", (t) => fakeLinear(t, begun(/^mutation/, { errors: [{ message: `Invalid scope for ${KEY}` }] })), /Invalid scope for <the key> Check that the key in LINEAR_API_KEY may write/],
+  ["there is no network", (t) => t.mock.method(globalThis, "fetch", () => Promise.reject(new TypeError(`fetch failed ${KEY}`))), /Couldn't reach Linear/],
+  ["the team has no started status", (t) => fakeLinear(t, begun(/team\(/, { data: { team: { states: { nodes: [] } } } })), /no status that is for work in hand/],
+  ["Linear doesn't do it", (t) => fakeLinear(t, begun(/^mutation/, { data: { issueUpdate: { success: false } } })), /it gave no reason/],
+];
+
+for (const [what, spoil, reason] of NOT_MOVED) {
+  test(`when ${what}, a card can begin all the same, and one line says why the issue is not moved`, async (t) => {
+    closingLinear(t, { ...BEGUN, state: "backlog" });
+    const { begin } = await readCard("LAB-12");
+    spoil(t);
+    const line = await begin!();
+    assert.match(line, /^hive couldn't move LAB-12 to In Progress, so move it yourself: https:\/\/linear\.app\/acme\/issue\/LAB-12\. /);
+    assert.match(line, reason);
+    assert.doesNotMatch(line, /\n/);
+    assert.ok(!line.includes(KEY), line);
   });
 }
 
