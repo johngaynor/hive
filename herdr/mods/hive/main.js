@@ -26,6 +26,7 @@ import { MachinesView, samples as machinesSamples } from "./machines.js";
 import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
 import { tell } from "./seen.js";
 import { Settings, samples as settingsSamples } from "./settings.js";
+import { closeIdle } from "./tabs.js";
 import { TestsSection, samples as testsSamples } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
 import { WatchSection, samples as watchSamples } from "./watch.js";
@@ -113,6 +114,8 @@ export default class Hive extends View {
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
       this.read = read;
+      // Only for cards that were read, since a failed read says nothing of what has ended.
+      if (!read.problem && space && !space.machine) closeIdle(space.id, read.cards).catch(() => {});
       // A redraw draws the whole window again, so only when something here has changed.
       const now = JSON.stringify(this.read);
       if (now === this.told) return;
