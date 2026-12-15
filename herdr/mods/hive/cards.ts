@@ -8,11 +8,11 @@ import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "nod
 import path from "node:path";
 import { headOf } from "../../../src/card.ts";
 import { END, readFactory } from "../../../src/factory.ts";
-import { readDid, readLog } from "../../../src/log.ts";
+import { linesOf, readDid, stepsLogged } from "../../../src/log.ts";
 import type { Did, Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
-import { checkoutOf, git, isLocked, readLook, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
+import { checkoutOf, isLocked, readLook, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
 import type { OffBranch, Worktree } from "../../../src/worktree.ts";
@@ -163,7 +163,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
     Object.assign(card, headOf(run.card));
-    const entries = log.filter((line) => line.card === name && line.run === run.started);
+    const entries = linesOf(run, log);
     const entry = entries.at(-1);
     card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
     const costs = entries.flatMap(({ cost }) => cost ?? []);
@@ -252,14 +252,9 @@ function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: 
   if (next === END) return ended(run, watch);
   if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
   if (entry?.event === "crashed") return { ...stuck(`${next} stopped: ${firstLine(entry.why!)}`), said: { step: next, text: entry.why!, session: entry.session ?? null } };
+  if (entry?.event === "killed") return stuck(`hive was killed during ${next}`);
   if (last?.next === null && !last.needsHuman && last.note === undefined) return stuck(`${last.step} failed: ${firstLine(last.text)}`);
   return stuck(`stopped before ${next} was done`);
-}
-
-/** The log's lines on steps, without those on the tests a step ran. */
-function stepsLogged(repo: string): Entry[] {
-  const file = path.join(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
-  return readLog(file).filter(({ step }) => !step.includes("/"));
 }
 
 function firstLine(text: string): string {

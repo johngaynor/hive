@@ -1,14 +1,17 @@
 // Keeps a log of the steps that the repo's cards run, and of each time a step
 // or a routine runs the tests, with a line as each one starts and as it ends.
 // It is one file for the whole repo, inside git's own folder, so it stays when
-// a card's worktree or a routine's checkout goes. A second file beside it has what the repo's watches did, for
-// the Dashboard in Herdr, which shows only the newest of that. hive decides
-// nothing by either.
+// a card's worktree or a routine's checkout goes. A second file beside it has
+// what the repo's watches did, for the Dashboard in Herdr, which shows only the
+// newest of that. hive goes by the log only to say why a card has stopped, and
+// leaves one whose hive was killed to the human. It decides nothing by the
+// second file.
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "./claude.ts";
 import type { Handoff } from "./step.ts";
+import { whenKilled } from "./stop.ts";
 import { countTests, git, holdOf, save, sharedFile } from "./store.ts";
 import type { Run } from "./store.ts";
 
@@ -22,8 +25,8 @@ export interface Entry {
   run?: string | undefined;
   /** The step's name, with /tests after it when the line is about the tests it ran. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
   step: string;
-  /** A step crashed when its session gave no answer. One that only started was stopped, or is still running. Tests pass or fail. */
-  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "passed";
+  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. */
+  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed";
   /** Where the card goes next, when the step is done. */
   next?: string | undefined;
   /** How long it took. */
@@ -48,6 +51,9 @@ export interface Entry {
 export async function logStep(run: Run, step: string, work: () => Promise<Handoff>): Promise<Handoff> {
   const hold = holdOf(run.folder);
   const { file, write, seconds } = begin(run.folder, run, step);
+  const ended = whenKilled(() => {
+    if (!hold.isOn()) write({ event: "killed", seconds: seconds() }); // With the hold on, the human had stopped it already.
+  });
   try {
     const handoff = await work();
     const { next, needsHuman, session, sessionCost } = handoff;
@@ -59,6 +65,8 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
     const { message, session } = error as SessionError;
     write({ event: "crashed", seconds: seconds(), cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message });
     throw error;
+  } finally {
+    ended();
   }
 }
 
@@ -72,6 +80,8 @@ export interface Tested {
   on?: string;
   /** How long they took, without their wait in line. */
   seconds: number;
+  /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. */
+  waited?: number;
   /** The processor time they took, with all that they started, in seconds. It may not be known when they were stopped. */
   cpu?: number | undefined;
 }
@@ -127,6 +137,16 @@ function stepCost(file: string, session: string | undefined, sessionCost: number
 /** The lines of the log in `file`, as readLines reads them. */
 export function readLog(file: string): Entry[] {
   return readLines<Entry>(file);
+}
+
+/** The log's lines on steps, for every card of the repo that `checkout` is of, without those on the tests a step ran. */
+export function stepsLogged(checkout: string): Entry[] {
+  return readLog(logOf(checkout)).filter(({ step }) => !step.includes("/"));
+}
+
+/** Those of `log` that are of `run`, and not of another card of the same name. */
+export function linesOf(run: Run, log: Entry[]): Entry[] {
+  return log.filter((line) => line.card === path.basename(run.folder) && line.run === run.started);
 }
 
 /** One thing that a watch did, for the Dashboard in Herdr to list. */

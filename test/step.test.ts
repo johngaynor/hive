@@ -6,9 +6,10 @@ import { readCard } from "../src/card.ts";
 import { SessionError } from "../src/claude.ts";
 import { HiveError } from "../src/error.ts";
 import { END, readFactory } from "../src/factory.ts";
+import { runRoutine } from "../src/routine.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, breakPs, clonedRepo, commands, commitAll, copyOfDefault, copyOfRoutine, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -30,6 +31,23 @@ function rulesIn(args: string[]): string[] {
 /** Whether one of the rules allows the command, as Claude Code reads them: `git log:*` is git log with any arguments, and one with no `:*` is that command alone. */
 function allows(rules: string[], command: string): boolean {
   return rules.some((rule) => (rule.endsWith(":*") ? `${command} `.startsWith(`${rule.slice(0, -2)} `) : command === rule));
+}
+
+/** Checks that what an agent is told it may do, by what claude was given, is what Claude Code allows it. Gives back its prompt. */
+function toldAsAllowed(args: string[]): string {
+  const given = (flag: string) => args.find((arg) => arg.startsWith(`--${flag}=`))?.slice(flag.length + 3) ?? "";
+  const prompt = given("append-system-prompt");
+  const told = /You may run [^.]*\./.exec(prompt);
+  assert.ok(told, "it says what the agent may run");
+  const [exact = "", withAny = ""] = told[0].split("with any arguments");
+  const namedIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
+  const named = [...namedIn(exact), ...namedIn(withAny).map((command) => `${command}:*`)];
+  assert.deepEqual(named.sort(), rulesIn(args).sort(), "it names the commands that are allowed, and no others, and says which take any arguments");
+
+  const mayEdit = given("permission-mode") === "acceptEdits" && !/Edit|Write/.test(given("disallowedTools"));
+  assert.equal(prompt.includes("You may read and change files in this folder"), mayEdit);
+  assert.equal(/\b(Edit|Write)\b/.test(prompt), mayEdit, "only an agent that has the edit tools is told to use them");
+  return prompt;
 }
 
 test("the main agent is told the step, the card and how to end, and may change files", async (t) => {
@@ -69,24 +87,32 @@ for (const [step, instead] of TOLD) {
   test(`the agent of ${step} is told what it may run, as Claude Code is, and what to do instead of what is refused`, async (t) => {
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
     await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
-    const { args } = claude.calls()[0]!;
-    const given = (flag: string) => args.find((arg) => arg.startsWith(`--${flag}=`))?.slice(flag.length + 3) ?? "";
-    const prompt = given("append-system-prompt");
-
-    const told = /You may run [^.]*\./.exec(prompt);
-    assert.ok(told, "it says what the agent may run");
-    const [exact = "", withAny = ""] = told[0].split("with any arguments");
-    const namedIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
-    const named = [...namedIn(exact), ...namedIn(withAny).map((command) => `${command}:*`)];
-    assert.deepEqual(named.sort(), rulesIn(args).sort(), "it names the commands that are allowed, and no others, and says which take any arguments");
-
-    const mayEdit = given("permission-mode") === "acceptEdits" && !/Edit|Write/.test(given("disallowedTools"));
-    assert.equal(prompt.includes("You may read and change files in this folder"), mayEdit);
-    assert.equal(/\b(Edit|Write)\b/.test(prompt), mayEdit, "only an agent that has the edit tools is told to use them");
-
+    const prompt = toldAsAllowed(claude.calls()[0]!.args);
     for (const text of [...instead, /refused, unless you are told that this repo allows it/, /A refusal is no reason to stop, unless the step's own rules say to ask the human about it/]) assert.match(prompt, text);
   });
 }
+
+test("a routine's agent may only read and run the tests, is told so, and gets the repo's settings and CLAUDE.md but not its commands", async (t) => {
+  setEnv(t, "LINEAR_API_KEY", KEY);
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml", "commands: [just lint]");
+  commitToOrigin("CLAUDE.md", "Indent with three spaces.");
+  commitToOrigin(".claude/settings.json", JSON.stringify({ permissions: { allow: ["Bash(just deploy)"], deny: ["Read(secrets)"] } }));
+  commands(t, { just: "exit 0" });
+  const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
+  await runRoutine(copyOfRoutine(t), checkout);
+
+  const { args, message, hadKey } = claude.calls()[0]!;
+  const prompt = toldAsAllowed(args);
+  assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), ["--allowedTools=Bash(hive test)"]);
+  for (const flag of ["--permission-mode=manual", "--permission-prompts=none", "--disallowedTools=Edit,Write,NotebookEdit"]) assert.ok(args.includes(flag), flag);
+  const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
+  assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if: string }[] }) => entry.hooks[0]!.if), ["Bash(hive test)"], "the tests have no time limit");
+  assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"] });
+  assert.equal(hadKey, false);
+  assert.ok(prompt.includes("Indent with three spaces."));
+  assert.doesNotMatch(prompt + message, /just lint|hive\.yaml/);
+});
 
 /** Each row is a git or gh command that changes more than the card's own work, or gives away a secret. */
 const NOT_ALLOWED: [what: string, command: string][] = [

@@ -40,6 +40,7 @@ const RUN_COLUMNS = [
   { head: "Card", key: "id" },
   { head: "", key: "title", least: 240 },
   { head: "Machine", key: "machine" },
+  { head: "Waited", key: "waited", width: 56, right: true },
   { head: "Took", key: "took", width: 56, right: true },
   { head: "CPU", key: "cpu", width: 56, right: true },
   { head: "Tests", key: "tests", width: 48, right: true },
@@ -73,13 +74,13 @@ const run = (on, ago, minutes) => ({ on, ended: new Date(NOW - ago * 60_000).toI
 const LONG = [1, 2, 3, 4].map((i) => `you@a-mini-with-a-long-name-${i}.local`);
 // One of a card from an issue, one of a card from none, whose title and machine are both long, and one from before hive kept more of a run, whose repo is long.
 const LAST = [
-  [null, { passed: true, tests: 668, card: { id: "LAB-764", title: "A test that fails partway leaves nothing running, so the suite ends" } }],
-  [LONG[0], { passed: false, tests: 1670, card: { id: null, title: "Tell a stuck card what to do differently, from the Dashboard in Herdr or with hive answer, and see what it says" } }],
-  [null, { passed: null, tests: null, card: null, repo: "a-repo-with-a-name-that-is-far-too-long-for-a-narrow-tab-to-show-all-of-it-in-one-line" }],
-].map(([on, more], i) => ({ time: new Date(NOW - i * 60_000).toISOString(), repo: "hive", on, seconds: 70 + i, cpu: 126 + 4000 * i, ...more }));
+  [null, { waited: 0, passed: true, tests: 668, card: { id: "LAB-764", title: "A test that fails partway leaves nothing running, so the suite ends" } }],
+  [LONG[0], { waited: 1012, waitedLong: true, passed: false, tests: 1670, card: { id: null, title: "Tell a stuck card what to do differently, from the Dashboard in Herdr or with hive answer, and see what it says" } }],
+  [null, { waited: null, passed: null, tests: null, card: null, repo: "a-repo-with-a-name-that-is-far-too-long-for-a-narrow-tab-to-show-all-of-it-in-one-line" }],
+].map(([on, more], i) => ({ time: new Date(NOW - i * 60_000).toISOString(), repo: "hive", on, waitedLong: false, seconds: 70 + i, cpu: 126 + 4000 * i, ...more }));
 // Herdr's check gives all the samples together little time, so two have all the states with runs: BUSY has full charts and many machines, and FEW has the note of since when runs are counted and more than one run in its list.
 const BUSY = {
-  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, rent: 8.2148, last: LAST.slice(1, 2),
+  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, waited: 460, rent: 8.2148, last: LAST.slice(1, 2),
   machines: [
     machine(null, 94.17, 19.21, 2374, 143), machine("m6b", 31.36, 6.53, 962, 117), machine("you@older-mini", 49.41, 10.66, 847, 210), machine("m6a", 30.43, 6.78, 939, 117),
     ...LONG.map((on, i) => machine(on, i + 1, 0, i + 1, 3600)),
@@ -96,7 +97,7 @@ const FEW = {
 // Each is what was read, and how wide the tab is.
 const SAMPLES = [
   [null, 890],
-  [{ since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [], ran: [] }, 890],
+  [{ since: null, hours: 0, runs: 0, waited: 0, rent: 0, machines: [], last: [], ran: [] }, 890],
   [{ problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }, 890],
   [BUSY, 890],
   [FEW, 300],
@@ -177,11 +178,12 @@ function page(t, id, data, others, now, width) {
     .when(used !== null, (el) => el.child(card(t, "Test runs", used.count).gap(8).child(runsTable(t, id, used.last))));
 }
 
+/** A card with its heading. What it says beside the title goes on a line below it when there isn't room for both. */
 function card(t, title, about, x = PAD, y = 14) {
   return v_flex().flex_none().w_full().px(x).py(y).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted)
-    .child(h_flex().gap(8).items_baseline()
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(title))
-      .child(div().flex_none().text_color(t.dim).child(about)));
+    .child(h_flex().w_full().flex_wrap().gap_x(8).gap_y(2).items_baseline()
+      .child(div().flex_auto().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(title))
+      .child(div().min_w(0).text_color(t.dim).child(about)));
 }
 
 /** The heading with the key to the machines' colours, and the charts, side by side or one above the other. `width` is what they have together. */
@@ -292,6 +294,9 @@ function runsTable(t, id, rows) {
     const text = row[column.key];
     if (column.key === "id" || column.key === "title") {
       return cell(column).child(div().id(`${id}-run-${i}-${column.key}`).flex_1().min_w(0).truncate().text_color(column.key === "id" ? t.dim : t.foreground).when(text !== "", (el) => el.tooltip(text)).child(text));
+    }
+    if (column.key === "waited") {
+      return cell(column).id(`${id}-run-${i}-waited`).when(text !== NONE, (el) => el.font_family(MONO)).text_color(row.waitedLong ? t.foreground : t.dim).when(row.waitedLong, (el) => el.font_semibold()).child(text);
     }
     if (text === NONE) return cell(column).text_color(t.dim).child(text);
     if (column.key === "result") return cell(column).gap(6).child(resultLight(t, `${id}-run-${i}-light`, text === "passed")).child(text);
