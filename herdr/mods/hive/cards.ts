@@ -42,6 +42,8 @@ export interface Card extends Stand {
   /** Its factory's steps, in order, and how many of them are behind it. It stands on the one after those. */
   steps: string[];
   at: number;
+  /** The model that the step it stands on runs on, as its factory names it. Empty when the factory names none, or it stands on no step. */
+  model: string;
   /** What its steps have cost so far, in US dollars, as Claude Code works it out, or null when the log doesn't say. */
   cost: number | null;
   /** The process of the hive that runs it, or null when none does. */
@@ -91,7 +93,7 @@ function readWatch(repo: string): Watch {
 function look(folder: string, log: Entry[], watch: Watch["running"]): Card | null {
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, cost: null, pid: null, asks: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -112,6 +114,8 @@ function look(folder: string, log: Entry[], watch: Watch["running"]): Card | nul
     card.at = on === END ? card.steps.length : card.steps.indexOf(on);
     // The watch has the run while it clears a merged card away, so this comes before whether one is running.
     const merged = next === END || !running ? mergedStand(run, watch) : null;
+    // One that has merged or was broken down stands on no step any more.
+    if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
     return { ...card, ...(merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices }, watch))) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
