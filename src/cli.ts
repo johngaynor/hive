@@ -12,6 +12,7 @@ import { isInChat, startApart, underWay } from "./detach.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
+import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
 import { howEnded, routines, runRoutine } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
@@ -20,7 +21,7 @@ import { checkoutOf, holdOf, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
-import { hearInterrupt, stopRun } from "./stop.ts";
+import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
@@ -37,7 +38,8 @@ const USAGE = `Usage:
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
-                              No watch runs it again until resume or answer goes on with it
+                              No watch runs it again until resume or answer goes on with it.
+                              One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
@@ -148,8 +150,11 @@ async function resume(): Promise<void> {
 
 async function stop(): Promise<void> {
   const { folder } = runHere();
-  await stopRun(folder);
-  say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+  const { atEnd, mayMerge } = await stopCard(folder);
+  if (atEnd) {
+    say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
+    if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
+  } else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
 }
 
 async function doRoutine(name?: string): Promise<void> {
@@ -195,7 +200,7 @@ async function watch(): Promise<void> {
     },
     chained: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
-    outOfDate: (cards) => say(`\nhive itself has changed, so the watch starts again${cards.length === 0 ? "" : ` once these cards have stopped: ${cards.join(", ")}`}.`),
+    outOfDate: (cards) => say(`\nhive itself has changed, so the watch ${cards.length === 0 ? "starts again" : `is restarting, and waits for ${listed(cards)}`}.`),
   });
   const free = lockWatch(own.repo);
   if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
@@ -218,6 +223,11 @@ async function watch(): Promise<void> {
   // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
   if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
   process.exit(130);
+}
+
+/** The names in a sentence, such as LAB-1, LAB-2 and LAB-3. The Dashboard's Watch row has them the same way. */
+function listed(names: string[]): string {
+  return names.join(", ").replace(/, ([^,]*)$/, " and $1");
 }
 
 /** How the cards stand, with those that wait for the human first. */

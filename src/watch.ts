@@ -7,7 +7,7 @@
 // the tests. It merges no pull request itself, but has GitHub do it once the
 // checks pass, when the repo's hive.yaml asks for that and the pull request
 // leaves alone what only a human may change. It runs no card that the human has
-// stopped until they go on with it.
+// stopped, and keeps GitHub from merging it, until they go on with it.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
 // time, and the next one goes on from there. That is also how it goes on when a
@@ -29,6 +29,7 @@ import { END, FactoryError, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { readPull, turnOffAutoMerge, turnOnAutoMerge } from "./github.ts";
 import type { Pull } from "./github.ts";
+import { keepUnmerged } from "./hold.ts";
 import { linesOf, noteDid, stepsLogged } from "./log.ts";
 import { filesChanged, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
@@ -70,6 +71,8 @@ export interface Watch {
   stuck: Map<string, string>;
   /** Whether its own code has changed, so that it starts again once its sessions have ended. Until then it starts no other, and leaves what needs one to the new watch. Once on, it stays on. */
   restarting: boolean;
+  /** Once it is restarting, the name of the issue of each card that it waits for, by folder, or the card's own name when it came from none. */
+  waits: Map<string, string>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
@@ -78,7 +81,7 @@ export interface Watch {
     chained?: (text: string) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
-    /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended. */
+    /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended, each named by its issue, or by its own name when it came from none. It is said again with those that are left each time that one ends, but not once none is. */
     outOfDate?: (cards: string[]) => void;
   };
 }
@@ -90,7 +93,7 @@ const HIVE = path.join(import.meta.dirname, "..");
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? { folder: hive, commit: git(hive, "rev-parse", "HEAD") } : null;
-  return { repo, code, working: new Map(), stuck: new Map(), restarting: false, on };
+  return { repo, code, working: new Map(), stuck: new Map(), restarting: false, waits: new Map(), on };
 }
 
 /** What a hive loads once, as it starts. It reads the rest, such as a factory, each time that it needs it. */
@@ -120,13 +123,27 @@ const CHECKS_START = 3 * MINUTE;
  */
 export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<boolean> {
   const repo = path.basename(watch.repo);
+  let said: string[] = []; // The cards that it last said it waits for.
   const startsAgain = () => {
     if (!watch.restarting && isOutOfDate(watch)) {
       watch.restarting = true;
+      // Asked for now, since a card that was broken down takes its worktree with it before its session counts as ended.
+      for (const folder of watch.working.keys()) watch.waits.set(folder, issueIn(folder));
       noteDid(watch.repo, { name: repo, text: "hive itself has changed, so the watch starts again" });
-      watch.on.outOfDate?.([...watch.working.keys()].map((folder) => path.basename(folder)));
+      said = waitingFor(watch);
+      tellWaits(watch, said);
+      watch.on.outOfDate?.(said);
+    } else if (watch.restarting) {
+      const left = waitingFor(watch);
+      if (left.length > 0 && left.join() !== said.join()) {
+        said = left;
+        tellWaits(watch, left);
+        watch.on.outOfDate?.(left);
+      }
     }
-    return watch.restarting && watch.working.size === 0;
+    if (!watch.restarting || watch.working.size > 0) return false;
+    tellWaits(watch, []); // With none left, there is nothing to say: the new watch has its own first line.
+    return true;
   };
   noteDid(watch.repo, { name: repo, text: "The watch started" });
   try {
@@ -145,6 +162,20 @@ export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, s
     await Promise.allSettled(watch.working.values());
     noteDid(watch.repo, { name: repo, text: "The watch stopped" });
   }
+}
+
+/** The names of the cards whose sessions the watch still waits for before it starts again, or none while it isn't restarting. */
+function waitingFor({ waits, working }: Watch): string[] {
+  return [...waits].filter(([folder]) => working.has(folder)).map(([, name]) => name);
+}
+
+/** The name of the issue that the card in `folder` came from, as issueOf has it, or the folder's when the card's run can't be read. */
+function issueIn(folder: string): string {
+  try {
+    const run = readRun(folder);
+    if (run !== null) return issueOf(run);
+  } catch {}
+  return path.basename(folder);
 }
 
 /** Whether the watch was told to stop. Ctrl-C reaches a git or an ssh that a pass is running too, and what goes wrong by that can come just before the stop is heard of here, so this waits a moment first. */
@@ -210,9 +241,17 @@ function noteMachines({ repo }: Watch, asked: Machine[]): void {
 }
 
 /** Saves that the watch has looked, and what needs the human that isn't a card, for the Herdr panel. The watch goes on without it when that fails, as on a full disk. */
-function tellPanel({ repo }: Watch, needs: Need[]): void {
+function tellPanel(watch: Watch, needs: Need[]): void {
   try {
-    saveLook(repo, needs);
+    saveLook(watch.repo, needs, waitingFor(watch));
+  } catch {}
+}
+
+/** Saves which cards the watch waits for before it starts again, for the Herdr panel. The rest stays as the last look left it, since nothing is looked at here. The watch goes on without it when that fails, as tellPanel does. */
+function tellWaits({ repo }: Watch, cards: string[]): void {
+  try {
+    const look = readLook(repo);
+    if (look !== null) saveLook(repo, look.needs, cards, look.at);
   } catch {}
 }
 
@@ -295,27 +334,32 @@ function leftOff(watch: Watch, card: OffBranch, run: Run): Status {
   return { ...stands, text: `${stands.text} (${offBranch(card.folder)})` };
 }
 
-/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `killed` says so when its hive was killed during the step it is at, and `failed` is what its last step said when that failed, which may be before that. */
+/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `held` whether that is since they stopped it, `killed` says so when its hive was killed during the step it is at, and `failed` is what its last step said when that failed, which may be before that. */
 function stopOf(card: Worktree | OffBranch, run: Run) {
   const { needsResume, stuck } = standsOf(card);
   const { next, gate, slices } = position(readFactory(run.factory), run);
   const last = run.handoffs.at(-1);
+  const held = holdOf(card.folder).isOn();
   const waits = () => {
-    if (holdOf(card.folder).isOn()) return next === END ? needsResume(`stopped by you after ${last!.step} was done`) : stuck(`stopped by you before ${next} was done`);
+    if (held) return next === END ? needsResume(`stopped by you after ${last!.step} was done`) : stuck(`stopped by you before ${next} was done`);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
     if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
     return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
   };
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
   const killed = linesOf(run, stepsLogged(card.folder)).at(-1)?.event === "killed" ? `hive was killed during ${next}` : null;
-  return { waits: waits(), next, last, killed, failed };
+  return { waits: waits(), held, next, last, killed, failed };
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. Once `stop` has come, it leaves a card that was stopped partway to the next watch, since this one would wait for its session. A watch that is to start again leaves every card that needs a session to the new one, and puts no note on its run, so that the new one finds the same. */
 async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks, stop?: AbortSignal): Promise<Status> {
   const { inHand, needsYou, stuck } = standsOf(card);
-  const { waits, next, last, killed, failed } = stopOf(card, run);
-  if (waits !== null) return waits;
+  const { waits, held, next, last, killed, failed } = stopOf(card, run);
+  if (waits !== null) {
+    if (!held || pull === null) return waits;
+    const mayMerge = await keepUnmerged(card, pull);
+    return { ...waits, text: `${waits.text}${mayMerge === null ? "" : `, but GitHub may still merge it, since ${mayMerge}`}, ${pull.url}` };
+  }
   // One that a watch started or sent back goes on below, unless its step had failed since.
   if (killed !== null && (failed !== null || (run.byWatch !== true && sentFor(run) === undefined))) return stuck(killed);
   if (last === undefined || (failed === null && next !== END)) {
@@ -389,6 +433,7 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, faile
   let why = "";
   try {
     why = whyYours(repo, pull, asks.latest);
+    if (holdOf(card.folder).isOn()) why = JUST_STOPPED;
     if (why === "" && failed === null) {
       if (!pull.autoMerge) await turnOnAutoMerge(card, pull);
       return { on: true, why: "" };
@@ -454,10 +499,17 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
   return null;
 }
 
+/** How a card stands that the human stopped after this pass had seen that it wasn't. The next pass lists it as stopped. */
+const JUST_STOPPED = "you have just stopped it";
+
 /** Runs the card on, from its last step with the note of `back` for it when there is a new one, which is on that pull request. Gives back how the card stands then, and doesn't wait for it. */
 function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; pull: Pull }): string {
   const free = lockRun(card.folder);
   if (free === null) return running(card);
+  if (holdOf(card.folder).isOn()) {
+    free();
+    return JUST_STOPPED; // Looked at under the lock, since hive stop looks for that once the hold is on.
+  }
   const run = readRun(card.folder)!;
   if (!isDeepStrictEqual(run, seen)) {
     free();
