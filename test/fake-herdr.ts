@@ -14,7 +14,7 @@ export function newWorld(more: object = {}): void {
   Object.assign(world, { reads: [], sets: [], kept: {}, space: "s1", visible: true }, more);
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, id, opacity and what a click does. */
+/** An element that takes every method of the kit's, and keeps its text, colour, background, id, opacity and what a click does. */
 function element(): any {
   const node: any = { texts: [], kids: [] };
   const proxy: any = new Proxy(node, {
@@ -26,6 +26,7 @@ function element(): any {
       if (name === "id") return (id: string) => ((target.elementId = id), proxy);
       if (name === "opacity") return (value: number) => ((target.alpha = value), proxy);
       if (name === "text_color") return (color: string) => ((target.color = color), proxy);
+      if (name === "bg") return (color: string) => ((target.fill = color), proxy);
       if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
       return () => proxy;
     },
@@ -33,11 +34,12 @@ function element(): any {
   return proxy;
 }
 
-/** Every piece of text of the tree, with the colour of the element it is in, and every element by its id. */
-export function read(tree: any, color?: string, found: { texts: { text: string; color?: string }[]; ids: Map<string, any> } = { texts: [], ids: new Map() }) {
+/** Every piece of text of the tree, with the colour of the element it is in, every element by its id, and the backgrounds in the order they are drawn. */
+export function read(tree: any, color?: string, found: { texts: { text: string; color?: string }[]; ids: Map<string, any>; fills: string[] } = { texts: [], ids: new Map(), fills: [] }) {
   if (typeof tree === "string") found.texts.push({ text: tree, color });
   else if (tree !== null && typeof tree === "object") {
     if (tree.elementId !== undefined) found.ids.set(tree.elementId, tree);
+    if ("fill" in tree) found.fills.push(tree.fill); // Any name that isn't there reads as a method of the kit's.
     for (const kid of tree.kids) read(kid, tree.color ?? color, found);
   }
   return found;

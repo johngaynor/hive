@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { emailIn, limitsIn } from "../herdr/mods/hive/limits.ts";
 import type { Account } from "../herdr/mods/hive/limits.ts";
 import { fakeClaude, setEnv } from "./fake-claude.ts";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fake-herdr.ts";
 
 const NOW = new Date(2026, 11, 14, 9, 30); // A Monday.
 
@@ -128,3 +129,29 @@ test("the panel is told when there is no claude", (t) => {
   setEnv(t, "PATH", "/usr/bin:/bin");
   assert.deepEqual(read(), [{ name: null, limits: null, problem: "claude isn't installed, or isn't on your PATH" }]);
 });
+
+/** Each row is how much of a limit is used, or null for one with no figure, and the colour of its bar. */
+const BARS: [used: number | null, color: string][] = [
+  [null, "accent"],
+  [0, "accent"],
+  [74, "accent"],
+  [75, "blocked"], // Herdr's orange.
+  [89, "blocked"],
+  [90, "ansi1"],
+  [100, "ansi1"],
+];
+for (const [used, color] of BARS) {
+  test(`the bar of a limit ${used === null ? "with no figure" : `that is ${used}% used`} is in the theme's ${color}`, async () => {
+    fakeHerdr();
+    newWorld();
+    const { LimitsSection }: any = await import("../herdr/mods/hive/limits.js"); // TypeScript takes it for limits.ts, which is beside it.
+    const start = context();
+    const section = new LimitsSection(start);
+    const limit = used === null ? null : { used, resets: "3pm", resetsAt: new Date(2100, 0, 1).getTime() };
+    world.reads.shift()({ code: 0, stdout: JSON.stringify([{ name: "me@acme.test", limits: { asOf: Date.now(), fiveHour: limit, weekly: limit }, problem: null }]), stderr: "" });
+    await Promise.all(start.spawned);
+    const { texts, fills } = drawn(section.draw(THEME, false));
+    assert.equal(texts.filter(({ text }) => text === (used === null ? "–" : `${used}%`)).length, 2, "both limits are drawn");
+    assert.deepEqual(fills.filter((fill) => fill !== "chrome" && fill !== "surface"), [color, color]); // Without the section's own, and the bars' tracks.
+  });
+}
