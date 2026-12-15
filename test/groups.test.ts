@@ -62,36 +62,68 @@ function blocked(id: string, state: keyof typeof STATES, ...blockers: string[]) 
   return { ...issue(id, state), blockers: blockers.map((id) => ({ id })) };
 }
 
-/** Each row is a list, the newest issue first, and the rows that it shows, written as above. Only 2 has a card. */
-const CHAINS: [what: string, issues: object[], rows: string[]][] = [
+/** Each section of Block Chains, with its rows written as above, and after each the blockers that it names. Only 2 has a card. */
+function sections(found: object[], all: object[]): [name: string, rows: string[]][] {
+  return chainsOf(found, all, [{ id: "2" }]).map(({ name, rows }: { name: string; rows: (Row & { blockers: { identifier: string }[] })[] }) => [
+    name,
+    rows.map((row) => [...written([row]), ...row.blockers.map(({ identifier }) => `<${identifier}`)].join(" ")),
+  ]);
+}
+
+/** Each row is a list, the newest issue first, and the sections that it shows. */
+const CHAINS: [what: string, issues: object[], groups: [name: string, rows: string[]][]][] = [
   [
-    "an issue is one level further in than the one that blocks it, to any depth, and keeps its card's mark",
+    "a blocked issue is one level further in than a blocked one that blocks it, to any depth, and keeps its card's mark",
     [blocked("4", "Todo", "3"), blocked("3", "Todo", "2"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
-    ["1", "  2*", "    3", "      4"],
+    [["Blocked", ["2* <1", "  3 <2", "    4 <3"]], ["Unblocked", ["1"]]],
   ],
   [
     "one with several blockers is there once, under the first of them in Linear's order",
-    [blocked("9", "Todo", "1", "5"), blocked("5", "Todo"), blocked("1", "Todo")],
-    ["5", "1", "  9"],
+    [blocked("9", "Todo", "2", "5"), blocked("5", "Todo", "1"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
+    [["Blocked", ["5 <1", "2* <1", "  9 <2 <5"]], ["Unblocked", ["1"]]],
   ],
-  ["those that nothing blocks and that block nothing are all at the top level", [blocked("3", "Todo"), blocked("1", "Todo")], ["3", "1"]],
-  ["one whose blockers aren't in the list is at the top level", [blocked("3", "Todo", "gone", "lost"), blocked("1", "Todo")], ["3", "1"]],
-  ["one whose first blocker isn't in the list is under the next that is", [blocked("3", "Todo", "gone", "1"), blocked("1", "Todo")], ["1", "  3"]],
   [
-    "issues that block each other in a loop are under the first listed of them, with what they block",
+    "one whose first blocker is unblocked is at the top level, also when the next is blocked",
+    [blocked("9", "Todo", "1", "2"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
+    [["Blocked", ["9 <1 <2", "2* <1"]], ["Unblocked", ["1"]]],
+  ],
+  ["there is no Blocked section when nothing is blocked", [blocked("3", "Todo"), blocked("1", "Todo")], [["Unblocked", ["3", "1"]]]],
+  ["one whose blockers aren't in the list is unblocked", [blocked("3", "Todo", "gone", "lost"), blocked("1", "Todo")], [["Unblocked", ["3", "1"]]]],
+  [
+    "one whose first blocker isn't in the list names only the next that is",
+    [blocked("3", "Todo", "gone", "1"), blocked("1", "Todo")],
+    [["Blocked", ["3 <1"]], ["Unblocked", ["1"]]],
+  ],
+  [
+    "issues that block each other in a loop are all blocked, under the first listed of them, with what they block",
     [blocked("9", "Todo", "5"), blocked("7", "Todo", "5"), blocked("6", "Todo", "7"), blocked("5", "Todo", "6")],
-    ["7", "  6", "    5", "      9"],
+    [["Blocked", ["7 <5", "  6 <7", "    5 <6", "      9 <5"]]],
   ],
   [
-    "the newest is first at the top level and under a blocker, whatever the statuses",
-    [blocked("9", "Triage"), blocked("8", "Backlog", "2"), blocked("7", "In Progress"), blocked("6", "In Review", "2"), blocked("2", "Todo")],
-    ["9", "7", "2*", "  8", "  6"],
+    "the newest is first in both sections and under a blocker, whatever the statuses",
+    [blocked("9", "Triage"), blocked("8", "Backlog", "2"), blocked("7", "In Progress"), blocked("6", "In Review", "2"), blocked("4", "Backlog", "1"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
+    [["Blocked", ["4 <1", "2* <1", "  8 <2", "  6 <2"]], ["Unblocked", ["9", "7", "1"]]],
   ],
-  ["a sub-issue isn't put under its parent", [{ ...issue("3", "Todo", "1"), blockers: [] }, blocked("1", "Todo")], ["3", "1"]],
+  ["a sub-issue isn't put under its parent", [{ ...issue("3", "Todo", "1"), blockers: [] }, blocked("1", "Todo")], [["Unblocked", ["3", "1"]]]],
+  ["no issues have no sections", [], []],
 ];
-for (const [what, issues, rows] of CHAINS) {
+for (const [what, issues, groups] of CHAINS) {
   test(`in the Block Chains tab, ${what}`, () => {
-    assert.deepEqual(written(chainsOf(issues, [{ id: "2" }])), rows);
+    assert.deepEqual(sections(issues, issues), groups);
+  });
+}
+
+const CHAIN = [blocked("3", "Todo", "2"), blocked("2", "Todo", "1"), blocked("1", "Todo")];
+const LOOP = [blocked("7", "Todo", "5"), blocked("6", "Todo", "7"), blocked("5", "Todo", "6")];
+/** Each row is a whole list, the ids of those that a search finds, and the sections that it then shows. */
+const SEARCHED: [what: string, issues: { id: string }[], finds: string[], groups: [name: string, rows: string[]][]][] = [
+  ["only a blocked issue stays blocked, at the top level, and names its blocker", CHAIN, ["3"], [["Blocked", ["3 <2"]]]],
+  ["only the blocker at the top of a chain shows it as unblocked", CHAIN, ["1"], [["Unblocked", ["1"]]]],
+  ["only one of a loop shows it as blocked", LOOP, ["5"], [["Blocked", ["5 <6"]]]],
+];
+for (const [what, issues, finds, groups] of SEARCHED) {
+  test(`in the Block Chains tab, a search that finds ${what}`, () => {
+    assert.deepEqual(sections(issues.filter(({ id }) => finds.includes(id)), issues), groups);
   });
 }
 
