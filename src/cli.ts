@@ -11,6 +11,7 @@ import { compute } from "./compute.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
+import { plain } from "./plain.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { checkoutOf, lockWatch, readRun, saveRun } from "./store.ts";
@@ -66,6 +67,7 @@ function fail(message: string, code = 1): void {
 
 function show(factory: Factory): string {
   const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
+  for (const { label, step } of factory.labelled) lines.push(`Starts at ${step}, for a card with the label ${label}`);
   for (const step of Object.values(factory.steps)) {
     const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
     lines.push("", `${step.name} (${step.agent}, ${own})`);
@@ -103,7 +105,7 @@ async function resume(): Promise<void> {
   await alone(checkout(), async () => {
     const run = keptRun();
     const factory = readFactory(run.factory);
-    if (position(factory, run).gate !== undefined) console.log(run.handoffs.at(-1)!.text);
+    if (position(factory, run).gate !== undefined) console.log(plain(run.handoffs.at(-1)!.text));
     else resumeRun(run);
     await goOn(factory, run);
   });
@@ -125,6 +127,7 @@ async function watch(): Promise<void> {
     },
     chained: (text) => console.log(`\n${text}`),
     updated: (branch) => console.log(`\n${own.repo} has the latest ${branch}.`),
+    outOfDate: (cards) => console.log(`\nhive itself has changed, so the watch starts again${cards.length === 0 ? "" : ` once these cards have stopped: ${cards.join(", ")}`}.`),
   });
   const free = lockWatch(own.repo);
   if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
@@ -134,15 +137,18 @@ async function watch(): Promise<void> {
   process.once("SIGINT", () => stop.abort());
   console.log(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
   let before = "";
+  let again: boolean;
   try {
-    await keepWatch(own, (cards) => {
+    again = await keepWatch(own, (cards) => {
       const now = list(cards);
       if (now !== before) console.log(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
       before = now;
     }, stop.signal);
   } finally {
-    free();
+    free(); // Also before it starts again, since the new code would take the lock for that of another watch.
   }
+  // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
+  if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
   process.exit(130);
 }
 
@@ -193,7 +199,7 @@ function commands(folder: string, ...own: string[]): string {
 }
 
 function printHandoff({ step, text, next, needsHuman, session }: Handoff, card = ""): void {
-  console.log(`\n## ${card}${step}\n\n${text}\n`);
+  console.log(`\n## ${card}${step}\n\n${plain(text)}\n`);
   console.log(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
 }
 

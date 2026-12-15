@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -10,10 +10,10 @@ import { readDid } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
 import { git, lockRun, readRun, saveRun } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { isOutOfDate, newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { answered, breakPs, clonedRepo, closing, closingLinear, commands, copyOfDefault, cutOffGit, didOf, fakeClaude, fakeGh, fakeLinear, ghPull, linearWith, newRun, setEnv, swap } from "./fake-claude.ts";
+import { answered, breakPs, clonedRepo, closing, closingLinear, commands, commitAll, copyOfDefault, cutOffGit, didOf, fakeClaude, fakeGh, fakeLinear, ghPull, linearWith, newRun, setEnv, swap } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 const BRANCH = "card/a-card";
@@ -40,10 +40,10 @@ const sentBack = (times: number) => Array.from({ length: times }, (_, i) => hand
 function watched(t: TestContext, handoffs: Handoff[], claude: string[] = [fixed], code = 0) {
   const calls = fakeClaude(t, claude, code).calls;
   const gh = fakeGh(t);
-  const { checkout } = clonedRepo(t);
+  const { checkout, commitToOrigin } = clonedRepo(t);
   const { folder } = makeWorktree(checkout, "A card");
   saveRun({ ...newRun("A card", folder), handoffs });
-  return { checkout, folder, gh, calls, watch: newWatch(checkout) };
+  return { checkout, folder, gh, calls, watch: newWatch(checkout), commitToOrigin };
 }
 
 const idle = (watch: Watch) => Promise.all(watch.working.values());
@@ -192,6 +192,136 @@ test("a conflict and a failed check each send the card back once for each commit
   const [conflict, failed, done] = ["Sent back to pr, since #1 conflicts with main", "Sent back to pr, since a check failed on #1: tests", "pr is done"].map((text) => `a-card: ${text}`);
   assert.deepEqual(didOf(checkout), [conflict, done, failed, done, conflict, done]);
   assert.deepEqual(readDid(checkout).map(({ pull }) => pull), ["#1", undefined, "#1", undefined, "#1", undefined]);
+});
+
+const RUNS = { checks: [{ name: "tests", state: "IN_PROGRESS" }] };
+const ON = { autoMergeRequest: { mergeMethod: "SQUASH" } };
+const TURN_OFF = `${URL} --disable-auto`;
+const turnOn = (commit: string) => `${URL} --auto --squash --match-head-commit ${commit}`;
+const MERGES_ITSELF = `GitHub merges it once its required checks pass, ${URL}`;
+
+/** Commits a file of each of these names in `folder`, and gives back the commit. */
+function commitFiles(folder: string, ...files: string[]): string {
+  for (const file of files) {
+    mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+    writeFileSync(path.join(folder, file), "Mine");
+  }
+  commitAll(folder);
+  return git(folder, "rev-parse", "HEAD");
+}
+
+/** Each row is a repo's hive.yaml, what GitHub says of a card's pull request, whether the watch turns auto-merge on, and how the card stands then. */
+const AUTOMERGE: [what: string, hiveFile: string, pull: object, turnsOn: boolean, text: string | RegExp, needsYou: boolean][] = [
+  ["is turned on while its checks run", "automerge: true", RUNS, true, MERGES_ITSELF, false],
+  ["is turned on once its checks have passed", "automerge: true", {}, true, MERGES_ITSELF, false],
+  ["is left as it is when it is on", "automerge: true", { ...RUNS, ...ON }, false, MERGES_ITSELF, false],
+  ["isn't turned on when hive.yaml doesn't ask for it", "commands: []", {}, false, `ready to merge, ${URL}`, true],
+  ["isn't turned on for a pull request into another branch", "automerge: true", { baseRefName: "next" }, false, `ready to merge, ${URL}, but it goes into next and not main, so it waits for you to merge it`, true],
+  ["can't be turned on", "automerge: true", { refuses: "Auto merge is not allowed for this repository" }, true, `ready to merge, ${URL}, but auto-merge couldn't be turned on: Auto merge is not allowed for this repository`, true],
+  ["isn't turned on when hive.yaml can't be read", "automerge: maybe", {}, false, /^ready to merge, .*, but hive\.yaml on origin's default branch can't be used:\n- automerge has to be true or false/, true],
+  ["is on, but the pull request is blocked", "automerge: true", { ...ON, mergeStateStatus: "BLOCKED" }, false, `auto-merge is on, but GitHub says that the pull request is blocked, such as by a review that it needs, ${URL}`, true],
+  ["is on, but the pull request is behind", "automerge: true", { ...ON, mergeStateStatus: "BEHIND" }, false, `auto-merge is on, but GitHub says that the pull request is behind main, ${URL}`, true],
+  ["is on, and the pull request is blocked by a check that runs", "automerge: true", { ...RUNS, ...ON, mergeStateStatus: "BLOCKED" }, false, MERGES_ITSELF, false],
+];
+
+for (const [what, hiveFile, pull, turnsOn, text, needsYou] of AUTOMERGE) {
+  test(`auto-merge ${what}`, async (t) => {
+    const { folder, gh, calls, watch, commitToOrigin } = watched(t, [opened]);
+    commitToOrigin("hive.yaml", hiveFile); // After the card began, so the card's branch doesn't have it. That isn't a change of the card's.
+    const commit = commitFiles(folder, "a.txt");
+    gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...pull }) });
+    const [status] = await pass(watch);
+    if (typeof text === "string") assert.equal(status!.text, text);
+    else assert.match(status!.text, text);
+    assert.equal(status!.needsYou, needsYou);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), turnsOn ? [turnOn(commit)] : []);
+    if (!needsYou) assert.equal((await pass(watch))[0]!.text, text);
+    if (!needsYou) assert.equal(gh.merges().length, turnsOn ? 1 : 0, "only once");
+    assert.equal(calls().length, 0);
+  });
+}
+
+test("auto-merge isn't left on for a card whose last step failed, which may run again", async (t) => {
+  const { folder, gh, watch, commitToOrigin } = watched(t, [handoff("pr", null)]);
+  commitToOrigin("hive.yaml", "automerge: true");
+  gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...ON }) });
+  assert.equal((await pass(watch))[0]!.text, `ready to merge, ${URL}, but pr failed: What pr said.`);
+  assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
+});
+
+/** Each row is what a card's pull request does to the repo's files, which are hive.yaml and a script to start with, and the protected file among them, or null with none. */
+const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean][] = [
+  ["changes hive.yaml", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml"],
+  ["changes hive.yaml, with auto-merge on", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", true],
+  ["deletes hive.yaml", (folder) => (rmSync(path.join(folder, "hive.yaml")), commitAll(folder)), "hive.yaml"],
+  ["renames hive.yaml", (folder) => (git(folder, "mv", "hive.yaml", "other.yaml"), commitAll(folder)), "hive.yaml"],
+  ["adds to .claude", (folder) => commitFiles(folder, ".claude/hooks/a.sh"), ".claude/hooks/a.sh"],
+  ["makes .claude a link", (folder) => (symlinkSync("scripts", path.join(folder, ".claude")), commitAll(folder)), ".claude"],
+  ["adds a workflow after 200 other files", (folder) => commitFiles(folder, ...Array.from({ length: 200 }, (_, i) => `.a/${i}.txt`), ".github/workflows/a b.yml"), ".github/workflows/a b.yml"],
+  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md"), null],
+];
+
+for (const [what, change, file, on = false] of TOUCHES) {
+  test(`a pull request that ${what} ${file === null ? "merges by itself" : "is the human's to merge"}`, async (t) => {
+    const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+    commitToOrigin("hive.yaml", "automerge: true\n");
+    git(folder, "pull", "--quiet", "--ff-only", "origin", "main");
+    change(folder);
+    const commit = git(folder, "rev-parse", "HEAD");
+    const stands = async (pull: object) => {
+      gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...(on ? ON : {}), ...pull }) });
+      const [status] = await pass(watch);
+      return [status!.text, status!.needsYou];
+    };
+    assert.deepEqual(await stands(RUNS), file === null ? [MERGES_ITSELF, false] : [`waits for the checks on ${URL}`, false]);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), file === null ? [turnOn(commit)] : on ? [TURN_OFF] : []);
+    if (file !== null) assert.deepEqual(await stands({ autoMergeRequest: null }), [`ready to merge, ${URL}, but it changes ${file}, so it waits for you to merge it`, true]);
+  });
+}
+
+test("a pull request with a protected file that auto-merge can't be turned off for is told of at once", async (t) => {
+  const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+  commitToOrigin("hive.yaml", "automerge: true");
+  gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, ".claude/a.md"), ...RUNS, ...ON, refuses: "HTTP 502" }) });
+  const [status] = await pass(watch);
+  assert.deepEqual([status!.text, status!.needsYou], [`it changes .claude/a.md, so it waits for you to merge it, but auto-merge couldn't be turned off: HTTP 502, ${URL}`, true]);
+});
+
+/** Each row is what a card with auto-merge on is sent back for, and a file that its fix changes. */
+const FIXES: [what: string, problem: object, file: string, merges: boolean][] = [
+  ["a conflict", CONFLICT, "b.txt", true],
+  ["a conflict", CONFLICT, "hive.yaml", false],
+  ["a failed check", FAILED, "b.txt", true],
+  ["a failed check", FAILED, ".github/workflows/tests.yml", false],
+];
+
+for (const [what, problem, file, merges] of FIXES) {
+  test(`auto-merge is off while a card is sent back for ${what}, and ${merges ? "on again" : "stays off"} after a fix in ${file}`, async (t) => {
+    const { folder, gh, calls, watch, commitToOrigin } = watched(t, [opened]);
+    commitToOrigin("hive.yaml", "automerge: true");
+    gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...ON, ...problem }) });
+    await pass(watch);
+    await idle(watch);
+    assert.equal(calls().length, 1);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
+    assert.ok(gh.merges()[0]!.at <= calls()[0]!.at, "before the session starts");
+
+    const commit = commitFiles(folder, file);
+    gh.set({ [BRANCH]: ghPull({ headRefOid: commit }) });
+    const [status] = await pass(watch);
+    assert.equal(status!.text, merges ? MERGES_ITSELF : `ready to merge, ${URL}, but it changes ${file}, so it waits for you to merge it`);
+    assert.deepEqual(gh.merges().slice(1).map(({ asked }) => asked), merges ? [turnOn(commit)] : []);
+  });
+}
+
+test("a card isn't sent back while auto-merge can't be turned off", async (t) => {
+  const { folder, gh, calls, watch } = watched(t, [opened]);
+  gh.set({ [BRANCH]: ghPull({ ...FAILED, ...ON, refuses: "HTTP 502" }) });
+  const [status] = await pass(watch);
+  await idle(watch);
+  assert.deepEqual([status!.text, status!.needsYou], [`its pull request has a failed check, ${URL}, and the card isn't sent back, since auto-merge couldn't be turned off: HTTP 502`, true]);
+  assert.equal(calls().length, 0);
+  assert.equal(readRun(folder)!.handoffs.at(-1)!.note, undefined);
 });
 
 /** Puts a gate on the pr step of the factory in `folder`. */
@@ -722,6 +852,29 @@ test("the checkout's main follows origin's, whoever merged what, and keeps edits
   assert.deepEqual(await pass(watch), [], "a commit of yours with nothing new on origin is no trouble");
   assert.deepEqual(didOf(checkout), ["repo: Has the latest main"]);
 });
+
+/** Each row is a change to a repo with hive's code in it, whether the watch runs that code, and whether it is out of date once it has looked. */
+const CHANGES: [what: string, change: (repo: ReturnType<typeof clonedRepo>) => void, own: boolean, outOfDate: boolean][] = [
+  ["a merge that changes src", ({ commitToOrigin }) => commitToOrigin("src/a.ts"), true, true],
+  ["a merge that changes schemas", ({ commitToOrigin }) => commitToOrigin("schemas/a.json"), true, true],
+  ["a merge that changes src, which the human pulled", ({ checkout, commitToOrigin }) => (commitToOrigin("src/a.ts"), git(checkout, "pull", "--quiet", "--ff-only")), true, true],
+  ["a merge that changes only the README", ({ commitToOrigin }) => commitToOrigin("README.md"), true, false],
+  ["an edit in src that isn't committed", ({ checkout }) => writeFileSync(path.join(checkout, "src/a.ts"), "Mine"), true, false],
+  ["a merge that changes src, in a repo that its code isn't from,", ({ commitToOrigin }) => commitToOrigin("src/a.ts"), false, false],
+];
+
+for (const [what, change, own, outOfDate] of CHANGES) {
+  test(`a watch is ${outOfDate ? "" : "not "}out of date after ${what}`, async (t) => {
+    const repo = clonedRepo(t);
+    repo.commitToOrigin("src/a.ts", "Before");
+    git(repo.checkout, "pull", "--quiet", "--ff-only");
+    const watch = own ? newWatch(repo.checkout, {}, repo.checkout) : newWatch(repo.checkout);
+    assert.equal(isOutOfDate(watch), false);
+    change(repo);
+    assert.deepEqual(await pass(watch), []);
+    assert.equal(isOutOfDate(watch), outOfDate);
+  });
+}
 
 /** Each row is a git command that asks whether main is up to date, where a failure means no. */
 for (const command of ["cat-file -e", "merge-base --is-ancestor"]) {

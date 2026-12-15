@@ -14,10 +14,18 @@ export interface Factory {
   /** The agent that keeps one session for the whole card. Every other agent gets a fresh one. */
   mainAgent: string;
   agents: Record<string, Agent>;
-  /** The step a card starts at. */
+  /** The step a card starts at that has none of the labels in `labelled`. */
   first: string;
+  /** The steps that a card with a label starts at, in the factory's order. */
+  labelled: Labelled[];
   /** The steps by name, in the order the factory lists them. */
   steps: Record<string, Step>;
+}
+
+/** A label, as a tracker gives it, and the step that a card with it starts at. */
+export interface Labelled {
+  label: string;
+  step: string;
 }
 
 export interface Agent {
@@ -117,10 +125,19 @@ export function readFactory(folder: string): Factory {
     };
   }
 
-  const starts = edges(blueprint.start.to);
-  const first = starts[0]!.step;
-  if (starts.length > 1) problems.push(`${SPEC} start: it has more than one first step, which hive can't choose between yet`);
-  else if (!Object.hasOwn(steps, first)) problems.push(`${SPEC} start: it goes to ${first}, which isn't a step`);
+  const { to } = blueprint.start;
+  const starts = typeof to === "string" ? [{ stage: to }] : to;
+  const others = starts.filter((edge) => !(LABEL in edge));
+  if (others.length !== 1) problems.push(`${SPEC} start: it needs exactly one edge without an ${LABEL}, for a card with none of the labels, and has ${others.length}`);
+  const labelled = starts.flatMap((edge): Labelled[] => {
+    if (!Object.hasOwn(steps, edge.stage)) problems.push(`${SPEC} start: it goes to ${edge.stage}, which isn't a step`);
+    if (!(LABEL in edge)) return [];
+    const label = edge[LABEL];
+    // OFS's schema lets a tool's own keys hold anything.
+    if (typeof label === "string" && label.trim() !== "") return [{ label, step: edge.stage }];
+    problems.push(`${SPEC} start: the ${LABEL} of its edge to ${edge.stage} must be the name of a label`);
+    return [];
+  });
 
   if (problems.length > 0) throw new FactoryError(folder, problems);
   return {
@@ -128,9 +145,15 @@ export function readFactory(folder: string): Factory {
     repos: repositories.map((repo) => `${repo.owner}/${repo.name}`),
     mainAgent: blueprint.worker,
     agents,
-    first,
+    first: others[0]!.stage,
+    labelled,
     steps,
   };
+}
+
+/** The step that a card with `labels` starts at: that of the first label in the factory's order that it has, or else `first`. */
+export function firstStep({ first, labelled }: Factory, labels: string[]): string {
+  return labelled.find(({ label }) => labels.includes(label))?.step ?? first;
 }
 
 // The files
@@ -204,7 +227,10 @@ interface OfsStage {
   stages?: unknown;
 }
 
-type OfsEdges = string | { stage: string; when: string }[];
+/** hive's own key on an edge of the start: the label of the cards that take it. */
+const LABEL = "x-label";
+
+type OfsEdges = string | { stage: string; when: string; [LABEL]?: unknown }[];
 
 function edges(to: OfsEdges): Next[] {
   return typeof to === "string" ? [{ step: to }] : to.map(({ stage, when }) => ({ step: stage, when }));

@@ -4,27 +4,34 @@
 // merged, starts the issues that it was the last blocker of, clears the merged
 // card away, and says how each card stands. It also keeps the default branch in
 // the repo's main folder up to date, and says when another machine can't run
-// the tests. It never merges a pull request.
+// the tests. It merges no pull request itself, but has GitHub do it once the
+// checks pass, when the repo's hive.yaml asks for that and the pull request
+// leaves alone what only a human may change.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
-// time, and the next one goes on from there. It also notes what it did in a
-// file for the Dashboard in Herdr to list. Nothing here goes by that.
+// time, and the next one goes on from there. That is also how it goes on when a
+// merge changes hive's own code: it ends, and starts again with the new code,
+// since the old may not be able to read what has come in. It also notes what it
+// did in a file for the Dashboard in Herdr to list. Nothing here goes by that.
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { NotACard, closeIssue, headOf, readCard, sourceOf } from "./card.ts";
 import type { Closing, Dependent } from "./card.ts";
+import { readAutomerge } from "./commands.ts";
 import { END, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { readPull } from "./github.ts";
+import { readPull, turnOffAutoMerge, turnOnAutoMerge } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { noteDid } from "./log.ts";
+import { filesChanged, latestOf } from "./origin.ts";
+import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
 import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
-import { isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { checkoutOf, git, isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import type { Machine } from "./tests.ts";
@@ -50,6 +57,8 @@ export interface Status {
 export interface Watch {
   /** The repo's main folder. */
   repo: string;
+  /** The hive that runs the watch, and the commit its code is from, or null when that isn't in the repo's main folder, so that no merge there changes it. */
+  code: { folder: string; commit: string } | null;
   /** The cards this watch has started or sent back to a step, by folder, until each stops again. */
   working: Map<string, Promise<void>>;
   /** The cards whose session ended with no answer, by folder, with why. They aren't tried again each minute. */
@@ -62,11 +71,32 @@ export interface Watch {
     chained?: (text: string) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
+    /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended. */
+    outOfDate?: (cards: string[]) => void;
   };
 }
 
-export function newWatch(checkout: string, on: Watch["on"] = {}): Watch {
-  return { repo: worktreesOf(checkout).repo, working: new Map(), stuck: new Map(), on };
+/** The folder that this hive is in. */
+const HIVE = path.join(import.meta.dirname, "..");
+
+/** `hive` is the folder of the hive that runs the watch. */
+export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
+  const { repo } = worktreesOf(checkout);
+  const code = checkoutOf(hive) === repo ? { folder: hive, commit: git(hive, "rev-parse", "HEAD") } : null;
+  return { repo, code, working: new Map(), stuck: new Map(), on };
+}
+
+/** What a hive loads once, as it starts. It reads the rest, such as a factory, each time that it needs it. */
+const LOADED = ["src", "schemas"];
+
+/** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
+export function isOutOfDate({ code }: Watch): boolean {
+  if (code === null) return false;
+  try {
+    return git(code.folder, "diff", "--name-only", code.commit, "HEAD", "--", ...LOADED) !== "";
+  } catch {
+    return false;
+  }
 }
 
 const MINUTE = 60_000;
@@ -77,18 +107,27 @@ const CHECKS_START = 3 * MINUTE;
  * Makes a pass each minute, and at once when a card it sent back stops, and
  * shows how the cards stand. It goes on until `stop`. However it ends, it
  * waits for its sessions first, so that the next watch runs none beside them.
+ * It also ends when its own code has changed, and gives back whether the watch
+ * is to start again for that.
  */
-export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<void> {
+export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<boolean> {
   const repo = path.basename(watch.repo);
   noteDid(watch.repo, { name: repo, text: "The watch started" });
   try {
-    while (!stop.aborted) {
+    while (!stop.aborted && !isOutOfDate(watch)) {
       const stands = await pass(watch, stop);
       if (!stop.aborted) show(stands);
+      if (isOutOfDate(watch)) break;
       await Promise.race([setTimeout(MINUTE, undefined, { signal: stop }), ...watch.working.values()]);
     }
+    if (stop.aborted) return false;
+    noteDid(watch.repo, { name: repo, text: "hive itself has changed, so the watch starts again" });
+    watch.on.outOfDate?.([...watch.working.keys()].map((folder) => path.basename(folder)));
+    await Promise.allSettled(watch.working.values());
+    return !(await isStopped(stop)); // The stop may be what ended the sessions.
   } catch (error) {
     if (!(await isStopped(stop))) throw error;
+    return false;
   } finally {
     await Promise.allSettled(watch.working.values());
     noteDid(watch.repo, { name: repo, text: "The watch stopped" });
@@ -108,11 +147,13 @@ async function isStopped(stop: AbortSignal): Promise<boolean> {
  */
 export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
   const machines = askMachines(); // Asked meanwhile, since one that is off takes a while to find out about.
+  let asks: Asks | undefined;
+  const asksOnce = () => (asks ??= readAsks(watch.repo));
   const { worktrees } = worktreesOf(watch.repo);
-  const stands = await Promise.all(worktrees.map((worktree) => look(watch, worktree, stop)));
+  const stands = await Promise.all(worktrees.map((worktree) => look(watch, worktree, asksOnce, stop)));
   // A card that merged may have had others started, which are to be listed with the rest.
   const started = worktreesOf(watch.repo).worktrees.filter(({ folder }) => !worktrees.some((before) => before.folder === folder));
-  stands.push(...(await Promise.all(started.map((worktree) => look(watch, worktree, stop)))));
+  stands.push(...(await Promise.all(started.map((worktree) => look(watch, worktree, asksOnce, stop)))));
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
   const asked = await machines;
@@ -169,7 +210,7 @@ function standsOf(card: Worktree | OffBranch) {
  * Whatever goes wrong is told as how this card stands, so that the watch goes
  * on for the others. What it saw is saved for the Herdr panel.
  */
-async function look(watch: Watch, card: Worktree | OffBranch, stop?: AbortSignal): Promise<Status | null> {
+async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, stop?: AbortSignal): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
   try {
     if (readRun(card.folder) === null) {
@@ -198,7 +239,7 @@ async function look(watch: Watch, card: Worktree | OffBranch, stop?: AbortSignal
       const kept = await clearAway(watch, card, pull, stop);
       return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`), pull.url);
     }
-    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", seeTo(watch, card, run, pull), pull?.url ?? null);
+    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks), pull?.url ?? null);
   } catch (error) {
     return isWorktree(card.folder) ? needsYou(wrongWith(error)) : null; // A hive that broke the card down has removed it meanwhile, or a human has.
   }
@@ -231,7 +272,7 @@ function stopOf(card: Worktree | OffBranch, run: Run) {
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. */
-function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Status {
+async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks): Promise<Status> {
   const { inHand, needsYou, stuck } = standsOf(card);
   const { waits, next, last, failed } = stopOf(card, run);
   if (waits !== null) return waits;
@@ -253,12 +294,77 @@ function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Statu
     );
     if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
     if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${MOST_TIMES} tries haven't put it right`);
+    try {
+      // First, or GitHub could merge what the step pushes before its files are read.
+      if (pull.autoMerge) await turnOffAutoMerge(card, pull);
+    } catch (error) {
+      return needsYou(`its pull request ${note.problem}, ${pull.url}, and the card isn't sent back, since ${wrongWith(error)}`);
+    }
     return inHand(sendBack(watch, card, run, { note, pull }));
   }
-  if (pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return inHand(`waits for checks to start on ${pull.url}`);
-  if (pull.checks === "running") return inHand(`waits for the checks on ${pull.url}`);
-  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? ""].filter((text) => text !== "").join(", and ");
+
+  const auto = await seeToAutoMerge(watch, card, pull, failed, asks());
+  if (auto.stays) return needsYou(`${auto.why}, ${pull.url}`);
+  const starting = pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
+  const checking = starting || pull.checks === "running";
+  if (auto.on) {
+    if (checking || pull.held === null) return inHand(`GitHub merges it once its required checks pass, ${pull.url}`);
+    return needsYou(`auto-merge is on, but GitHub says that the pull request is ${pull.held === "behind" ? `behind ${pull.base}` : "blocked, such as by a review that it needs"}, ${pull.url}`);
+  }
+  if (checking) return inHand(`waits for ${starting ? "checks to start" : "the checks"} on ${pull.url}`);
+  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
+}
+
+/** What the repo asks for on origin's default branch, with that branch's newest commit, or why that can't be told. */
+type Asks = { automerge: boolean; latest: Latest; why: null } | { why: string };
+
+function readAsks(repo: string): Asks {
+  try {
+    const latest = latestOf(repo);
+    return { automerge: readAutomerge(repo, latest), latest, why: null };
+  } catch (error) {
+    return { why: wrongWith(error) };
+  }
+}
+
+/** What says what the agents may do, or runs on GitHub. A change to these counts only once a human has merged it. One of the folders can also be a link, with no path under it. */
+const PROTECTED = /^(hive\.yaml|\.claude|\.github\/workflows)(\/|$)/;
+
+/**
+ * Turns GitHub's auto-merge on for an open pull request with nothing wrong,
+ * when the repo asks for it, or off when this one is the human's to merge.
+ * Gives back whether it is on, or else why not, which is empty when the repo
+ * doesn't ask for it or `failed` says why. `stays` is when it is on, shouldn't
+ * be, and can't be turned off.
+ */
+async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, failed: string | null, asks: Asks): Promise<{ on: boolean; why: string; stays?: true }> {
+  if (asks.why !== null) return { on: false, why: asks.why };
+  if (!asks.automerge) return { on: false, why: "" };
+  let why = "";
+  try {
+    why = whyYours(repo, pull, asks.latest);
+    if (why === "" && failed === null) {
+      if (!pull.autoMerge) await turnOnAutoMerge(card, pull);
+      return { on: true, why: "" };
+    }
+  } catch (error) {
+    why = wrongWith(error);
+  }
+  if (!pull.autoMerge) return { on: false, why };
+  try {
+    await turnOffAutoMerge(card, pull);
+    return { on: false, why };
+  } catch (error) {
+    return { on: false, why: `${why || failed}, but ${wrongWith(error)}`, stays: true };
+  }
+}
+
+/** Why a pull request is the human's to merge whatever the repo asks for, or an empty text when it isn't. */
+function whyYours(repo: string, { base, commit }: Pull, latest: Latest): string {
+  if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
+  const file = filesChanged(repo, latest, commit).find((name) => PROTECTED.test(name));
+  return file === undefined ? "" : `it changes ${file}, so it waits for you to merge it`;
 }
 
 const FAILED_CHECK = "has a failed check";
@@ -438,7 +544,6 @@ async function startNext(watch: Watch, merged: Run, { closing, dependents }: Awa
         leave("it has a card already");
         continue;
       }
-      readFactory(merged.factory); // When it can't be read, nothing is made.
       const started = startCard(watch.repo, merged.factory, card);
       const { folder } = started.run;
       tell(issue.name, `Started, since ${name} has merged`, `${issue.name} has started, since ${name} has merged and nothing blocks it any more. It runs in ${folder}, on the branch ${started.branch}.`);

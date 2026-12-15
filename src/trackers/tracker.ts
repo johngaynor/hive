@@ -42,6 +42,8 @@ export interface Issue extends IssueName {
   unstarted: boolean;
   /** Empty when it has none. */
   description: string;
+  /** Its own labels, each as `Group/name`, or only its name when it is in no group. Empty for a tracker whose labels have no groups. */
+  labels: string[];
   /** The open issues that have to be closed before it can start. */
   blockers: IssueName[];
   /** The issue it is a part of, or null. */

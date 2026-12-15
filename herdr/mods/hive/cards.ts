@@ -57,7 +57,7 @@ export interface Card extends Stand {
   folder: string;
   /** Since when, in milliseconds since 1970. */
   since: number;
-  /** Its factory's steps, in order, and how many of them are behind it. It stands on the one after those. */
+  /** Its factory's steps, in order, less those that only a label it doesn't have leads to, and how many of them are behind it. It stands on the one after those. */
   steps: string[];
   at: number;
   /** The model that the step it stands on runs on, as its factory names it. Empty when the factory names none, or it stands on no step. */
@@ -160,9 +160,11 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
 
     const factory = readFactory(run.factory);
     const { next, gate, slices } = position(factory, run);
-    card.steps = Object.keys(factory.steps);
     // At a gate it still stands on the step that the gate is of, and one that is broken down ends there.
     const on = gate !== undefined || slices !== undefined ? run.handoffs.at(-1)!.step : next;
+    // A step that only a label leads to is left out of a card that has nothing to do with it.
+    const own = [factory.first, run.start, on, ...run.handoffs.map(({ step }) => step)];
+    card.steps = Object.keys(factory.steps).filter((name) => own.includes(name) || !factory.labelled.some(({ step }) => step === name));
     card.at = on === END ? card.steps.length : card.steps.indexOf(on);
     // The watch has the run while it clears a merged card away, so this comes before whether one is running.
     const merged = next === END || !running ? mergedStand(run, watch) : null;

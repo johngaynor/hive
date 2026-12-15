@@ -5,6 +5,7 @@
 import path from "node:path";
 import type { Card } from "./card.ts";
 import { HiveError } from "./error.ts";
+import { firstStep, readFactory } from "./factory.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
@@ -24,13 +25,14 @@ export interface Started {
  * nothing behind. Nothing else runs in this process meanwhile, so that two
  * that start the same card can't get in each other's way.
  */
-export function startCard(checkout: string, factory: string, { card, issue }: Card): Started {
+export function startCard(checkout: string, factory: string, { card, labels, issue }: Card): Started {
+  const start = firstStep(readFactory(factory), labels); // When the factory can't be read, nothing is made.
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
   const started = lockStart(checkout, cardName(card));
   if (started === null) throw new HiveError("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card);
-    const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), handoffs: [] };
+    const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, handoffs: [] };
     let free: (() => void) | undefined;
     try {
       free = holdRun(folder);
