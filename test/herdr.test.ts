@@ -11,7 +11,7 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
 import { SessionError } from "../src/claude.ts";
 import { END } from "../src/factory.ts";
-import { logStep } from "../src/log.ts";
+import { logStep, logTests } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
 import { agentNote, git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
@@ -259,6 +259,32 @@ test("the panel says which step of a card is running, since when, and whether it
     return handoff("build", "review");
   });
   free();
+});
+
+test("a routine's lines in the log change nothing of a card in the panel or the watch", async (t) => {
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+  t.after(lockRun(folder)!);
+  t.after(lockTests(folder)!);
+  await logStep(run, "plan", async () => handoff("plan", "build", { sessionCost: 0.5 }));
+  /** Logs a run that passed, with as many tests as `passed`. */
+  const passes = (where: string, ...by: [typeof run | null, string]) => (passed: number) => logTests(where, ...by, async () => {
+    reportTests(where, { passed, failed: 0 });
+    return { code: 0, stopped: false, seconds: 1 };
+  });
+  await passes(folder, run, "build")(185);
+  noteTests(folder, "running the tests");
+  reportTests(folder, { passed: 143, failed: 0 });
+  const watch = newWatch(checkout);
+  const look = async () => ({ cards: cardsOf([checkout]).cards, watch: (await pass(watch)).map(({ text }) => text) });
+
+  const before = await look();
+  assert.deepEqual(before.cards.map(({ text, cost }) => [text, cost]), [["build, running the tests: 143 of about 185", 0.5]]);
+  assert.match(before.watch.join("\n"), /^build is running the tests, since \d\d:\d\d: 143 of about 185$/);
+  await setTimeout(5); // So that the routine's lines have a later time than the card's.
+  await passes(checkout, null, "flaky-tests")(200);
+  assert.deepEqual(await look(), before);
 });
 
 const HEADS: [card: string, id: string | null, title: string][] = [
