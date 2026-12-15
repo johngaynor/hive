@@ -35,14 +35,22 @@ export function isIdle({ pids }, idle) {
 
 /**
  * The answers' tabs, as `{ pending, tabs }`: `pending` has answers whose tab
- * hasn't shown in Herdr yet, each with the ids of the tabs from before it, and
- * `tabs` has the tabs that were taken for an answer's, by id, with the card's folder
- * and the key of the question. `live` has the id of every tab that there is.
+ * hasn't shown in Herdr yet, each with the space it was opened in and the ids of
+ * that space's tabs from before it, and `tabs` has the tabs that were taken for
+ * an answer's, by id, with the card's folder and the key of the question.
+ *
+ * `tabs` are those of the space with the id `space`, which is the only one that an
+ * answer is looked for in, and the only one where it can be given up. `live` has
+ * the id of every tab that there is, and `spaces` that of every space.
  */
-export function claim(answers, tabs, now, live) {
+export function claim(answers, { space, tabs, now, live, spaces }) {
   const known = Object.fromEntries(Object.entries(answers.tabs).filter(([id]) => live.includes(id)));
   const pending = [];
   for (const wait of answers.pending) {
+    if (wait.space !== space) {
+      if (spaces.includes(wait.space)) pending.push(wait);
+      continue;
+    }
     const tab = tabs.find(({ id, name }) => name === wait.name && !wait.before.includes(id) && !(id in known));
     if (tab !== undefined) known[tab.id] = { folder: wait.folder, key: wait.key };
     else if (now - wait.at < SHOWS_MS) pending.push(wait);
@@ -70,7 +78,7 @@ export function toClose({ tabs, cards, idle, gone, answers }) {
   }).map(({ id }) => id);
 }
 
-/** The tabs that a new answer to the card replaces: those named for it, with nothing running in them, that are in its folder and no other. */
+/** The tabs that a new answer to the card replaces: those named for it, with nothing running in them, in whatever folder a `cd` has taken them to. */
 export function replaced({ tabs, card, idle }) {
-  return tabs.filter((tab) => tab.name === tabName(card.name) && isIdle(tab, idle) && tab.folders.every((folder) => folder === card.folder)).map(({ id }) => id);
+  return tabs.filter((tab) => tab.name === tabName(card.name) && isIdle(tab, idle)).map(({ id }) => id);
 }

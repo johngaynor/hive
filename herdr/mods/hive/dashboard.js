@@ -17,7 +17,7 @@ import { appHome, checking, exec, spaces } from "herdr";
 import { COLORS, noteOf } from "./agents.js";
 import { maySend, whyNot, whyNotTaken } from "./answers.js";
 import { seen, sent, tellSent } from "./seen.js";
-import { age, goTo, openAnswer } from "./tabs.js";
+import { age, closedHere, goTo, openAnswer } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { small } from "./watch.js";
 
@@ -137,7 +137,7 @@ export class Dashboard {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over } = this;
     this.over = now;
-    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab) show("work");
+    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, send: this.send.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }

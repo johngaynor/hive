@@ -11,6 +11,7 @@ import { div, image } from "gpui-kit";
 import { spaces } from "herdr";
 import { PICTURE, PIECES, piecesOf, scaleFor, workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
+import { closedHere } from "./tabs.js";
 import { machines } from "./tests.js";
 import { asked, show, shown } from "./views.js";
 
@@ -45,6 +46,7 @@ export class PixelHive {
     if (this.opened !== asked) this.over = undefined;
     this.opened = asked;
     this.over ??= tab;
+    if (closedHere(this.over)) this.over = tab; // Herdr shows another tab in place of one that the panel closed.
     if (shown() === "pixel" && tab !== this.over) show("work"); // It is also drawn while it doesn't show.
     // Drawn again whenever main.js has read a change in the cards, which it does every 5 seconds, so the bees follow them.
     return scene(machines(), workingCount(seen().cards ?? [], new Set(Object.keys(sent()))), width, height);

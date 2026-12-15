@@ -24,12 +24,27 @@ async function probe(tabs) {
   }
 }
 
+/** The tabs that this closed. Herdr shows another tab in place of one that was closed, which isn't you going to look at another. */
+const closed = new Set();
+
+/** Whether the panel closed the tab, so that the Dashboard and the pixel hive that were over it needn't give way. */
+export function closedHere(id) {
+  return closed.has(id);
+}
+
 async function close(ids) {
   for (const id of ids) {
+    closed.add(id);
     try {
       await run("tab.close", { id, confirmed: true });
     } catch {} // It may have closed already.
   }
+}
+
+/** Those of `tabs`, of the space with the id, that are still as they were: nothing else has started in one, or has been moved to another folder, while others were looked at. */
+function unchanged(spaceId, tabs) {
+  const now = hiveTabs(spaces().find((space) => space.id === spaceId) ?? { tabs: [] }, panes(), terminals());
+  return tabs.filter((tab) => JSON.stringify(now.find((each) => each.id === tab.id)) === JSON.stringify(tab));
 }
 
 /**
@@ -44,14 +59,11 @@ export async function closeIdle(id, cards) {
     const space = spaces().find((space) => space.id === id);
     if (space === undefined || space.machine) return;
     const tabs = hiveTabs(space, panes(), terminals());
-    const answers = claim(answerTabs(), tabs, Date.now(), spaces().flatMap((space) => space.tabs.map((tab) => tab.id)));
+    const answers = claim(answerTabs(), { space: id, tabs, now: Date.now(), live: spaces().flatMap((space) => space.tabs.map((tab) => tab.id)), spaces: spaces().map((space) => space.id) });
     if (JSON.stringify(answers) !== JSON.stringify(answerTabs())) tellAnswerTabs(answers);
     if (tabs.length === 0) return;
     const { idle, gone } = await probe(tabs);
-    // Something may have started in a tab while the others were looked at, so only a tab as it was is closed.
-    const now = hiveTabs(spaces().find((space) => space.id === id) ?? { tabs: [] }, panes(), terminals());
-    const same = tabs.filter((tab) => JSON.stringify(now.find((each) => each.id === tab.id)) === JSON.stringify(tab));
-    await close(toClose({ tabs: same, cards, idle, gone, answers: answers.tabs }));
+    await close(toClose({ tabs: unchanged(id, tabs), cards, idle, gone, answers: answers.tabs }));
   } finally {
     looking = false;
   }
@@ -64,12 +76,13 @@ export async function openAnswer(card, argv, key) {
   if (space !== undefined && !space.machine) {
     const tabs = hiveTabs(space, panes(), terminals());
     const { idle } = await probe(tabs);
-    const old = replaced({ tabs, card, idle });
+    const old = replaced({ tabs: unchanged(space.id, tabs), card, idle });
     await close(old);
     before = before.filter((id) => !old.includes(id));
   }
   await run("tab.new", { name: tabName(card.name), folder: card.folder, argv, focus: false });
-  const wait = { name: tabName(card.name), folder: card.folder, key, before, at: Date.now() };
+  if (space === undefined || space.machine) return; // Nothing here looks at the tabs of another computer.
+  const wait = { space: space.id, name: tabName(card.name), folder: card.folder, key, before, at: Date.now() };
   tellAnswerTabs({ ...answerTabs(), pending: [...answerTabs().pending, wait] });
 }
 

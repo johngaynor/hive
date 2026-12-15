@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { claim, hiveTabs, replaced, tabName, toClose } from "../herdr/mods/hive/closing.js";
 import { idleOf } from "../herdr/mods/hive/idle.ts";
 
@@ -53,8 +53,7 @@ const REPLACED: [what: string, tabs: object[], idle: number[], replaces: string[
   ["two idle tabs in its folder", [tab("t1", { folders: [HERE] }), tab("t2", { folders: [HERE], pids: [101] })], [100, 101], ["t1", "t2"]],
   ["a tab where something runs", [tab("t1", { folders: [HERE] })], [], []],
   ["the idle tab of another card", [tab("t1", { folders: [HERE], name: tabName("sort") })], [100], []],
-  ["an idle tab in another folder", [tab("t1", { folders: [GONE] })], [100], []],
-  ["an idle tab of which one pane is in another folder", [tab("t1", { folders: [HERE, GONE], pids: [100, 101] })], [100, 101], []],
+  ["an idle tab that a cd took to another folder", [tab("t1", { folders: [GONE] })], [100], ["t1"]],
 ];
 for (const [what, tabs, idle, replaces] of REPLACED) {
   test(`a new answer ${replaces.length > 0 ? "replaces" : "leaves"} ${what}`, () => {
@@ -79,20 +78,33 @@ test("the tabs of a space are those whose names start with hive:, with the folde
 });
 
 test("the tab that an answer opened is the new one of its name, once it shows, and is forgotten once it is gone", () => {
-  const wait = { name: tabName("export"), folder: HERE, key: "q1", before: ["t1"], at: 1000 };
+  const wait = { space: "s1", name: tabName("export"), folder: HERE, key: "q1", before: ["t1"], at: 1000 };
   const tabs = [tab("t1"), tab("t2")];
-  const none = { pending: [], tabs: {} };
-  assert.deepEqual(claim({ pending: [wait], tabs: {} }, tabs, 2000, ["t1", "t2"]), { pending: [], tabs: { t2: ANSWER } });
-  assert.deepEqual(claim({ pending: [wait], tabs: {} }, [tab("t1")], 2000, ["t1"]), { pending: [wait], tabs: {} }, "it doesn't show yet");
-  assert.deepEqual(claim({ pending: [wait], tabs: {} }, [tab("t1")], 100_000, ["t1"]), none, "it never does");
-  assert.deepEqual(claim({ pending: [], tabs: { t2: ANSWER, t9: ANSWER } }, tabs, 2000, ["t1", "t2"]), { pending: [], tabs: { t2: ANSWER } });
-  assert.deepEqual(claim({ pending: [wait], tabs: { t2: ANSWER } }, tabs, 2000, ["t1", "t2"]), { pending: [wait], tabs: { t2: ANSWER } }, "a tab that is taken is not taken twice");
+  /** What a look at the space with the id finds, with all that there is in Herdr. */
+  const look = (answers: object, tabs: object[], more: object = {}) => claim(answers as never, { space: "s1", tabs, now: 2000, live: ["t1", "t2"], spaces: ["s1", "s2"], ...more });
+  assert.deepEqual(look({ pending: [wait], tabs: {} }, tabs), { pending: [], tabs: { t2: ANSWER } });
+  assert.deepEqual(look({ pending: [wait], tabs: {} }, [tab("t1")]), { pending: [wait], tabs: {} }, "it doesn't show yet");
+  assert.deepEqual(look({ pending: [wait], tabs: {} }, [tab("t1")], { now: 100_000 }), { pending: [], tabs: {} }, "it never does");
+  assert.deepEqual(look({ pending: [], tabs: { t2: ANSWER, t9: ANSWER } }, tabs), { pending: [], tabs: { t2: ANSWER } });
+  assert.deepEqual(look({ pending: [wait], tabs: { t2: ANSWER } }, tabs), { pending: [wait], tabs: { t2: ANSWER } }, "a tab that is taken is not taken twice");
+  // You answered in s1 and went to s2, which has a tab of that name of its own, and stayed there a while.
+  const elsewhere = { space: "s2", now: 100_000 };
+  assert.deepEqual(look({ pending: [wait], tabs: {} }, [tab("t1"), tab("t5")], elsewhere), { pending: [wait], tabs: {} }, "a look at another space neither takes its tabs nor gives the answer up");
+  assert.deepEqual(look({ pending: [wait], tabs: {} }, tabs, { ...elsewhere, spaces: ["s2"] }), { pending: [], tabs: {} }, "but the answer of a space that is gone is");
 });
 
 /** Each row is a process, started as `file` with `args`, and whether it is a shell with nothing under it. */
+const SCRIPTS = mkdtempSync(path.join(tmpdir(), "hive-"));
+after(() => rmSync(SCRIPTS, { recursive: true }));
+const SCRIPT = path.join(SCRIPTS, "deploy.sh");
+writeFileSync(SCRIPT, "#!/bin/sh\nread answer\n");
+
 const PROCESSES: [what: string, file: string, args: string[], idle: boolean][] = [
   ["a shell waiting for input", "sh", [], true],
+  ["an interactive shell", "sh", ["-i"], true],
   ["a shell with a command running under it", "sh", ["-c", "sleep 30; true"], false],
+  ["a shell that was given a command, which waits at a read", "sh", ["-c", "read answer"], false],
+  ["a shell that runs a script, which waits at a read", "sh", [SCRIPT], false],
   ["a command that is no shell", "sleep", ["30"], false],
 ];
 for (const [what, file, args, idle] of PROCESSES) {
