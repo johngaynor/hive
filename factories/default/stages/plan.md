@@ -156,6 +156,26 @@ Then check the set:
 
 Make as many slices as the card holds. hive makes at most 20 of a card, so ask the human when it needs more.
 
+### If it depends on an open issue outside it
+
+The card, or a slice of it, may build on another issue that is still open and isn't one of its own slices. When it can't be built or merged before that issue, ask the human in place of handing off as done, whether you cut the card or it stays whole. Say why you ask: `needs` can only name a slice of the same card, so hive can't make anything wait for that issue by itself.
+
+You can't look the issue up in Linear, so go by what the card and the repo say, such as whether the issue's work is on the default branch. Ask when you can't tell. An issue that the card only mentions, or that only changes the same files, is no reason to ask.
+
+Name the outside issue, what depends on it, which is the whole card or the slices you name, and what the human can do, with the one that you recommend first.
+
+For a card that you cut:
+
+- **Block the whole card.** The human marks the card's own issue as blocked by the outside issue, and then answers. Every slice then waits for it. Recommend this when every slice depends on it, itself or through a slice it needs.
+- **Block only what depends on it.** The human answers, and once the slices are made, marks each slice that you named as blocked by the outside issue. Recommend this otherwise, since the other slices can then go ahead.
+
+A card that stays whole is running already, so marking it as blocked now doesn't stop it:
+
+- **Wait.** The human answers once the outside issue is closed. Recommend this.
+- **Go on without it.** The human says so, and the card is built on what is there now.
+
+Once they have answered, go by that, and don't ask about the same issue again. Say what they answered in the Plan, or in the text of each slice that depends on the issue, so that no later step asks again.
+
 ### Hand off the slices
 
 The human doesn't approve the slices, so don't ask them only because you cut the card. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off what the smallest version that works end to end is and why you cut the rest where you did, then the card's type, its Done when list and the approach in a sentence or two.
