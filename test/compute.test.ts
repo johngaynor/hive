@@ -16,7 +16,7 @@ const HOUR = 3600;
 test("until a run is counted, hive compute says that there is none, in any folder, and the Tests tab has none", () => {
   const { status, stdout } = spawnSync(process.execPath, [CLI, "compute"], { cwd: tmpdir(), encoding: "utf8" });
   assert.deepEqual([status, stdout], [0, "No run of the tests has been counted yet. From now on, each hive test is.\n"]);
-  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, rent: 0, machines: [], ran: [] });
+  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [], ran: [] });
 });
 
 test("hive compute sums up the vCPU-hours by machine and by repo, with what they would cost to rent", () => {
@@ -63,8 +63,9 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
     used(40 * 24, 2 * HOUR, "you@mini-1"),
     "null",
     "{}",
-    '{"time":"yesterday","seconds":60,"cpu":60}',
-    JSON.stringify({ time: at(2), repo: "api", cpu: HOUR }),
+    '{"time":"yesterday","repo":"api","seconds":60,"cpu":60}',
+    JSON.stringify({ time: at(2), seconds: 60, cpu: HOUR }), // No repo.
+    JSON.stringify({ time: at(2), repo: "api", cpu: HOUR }), // No seconds.
     used(24.1, 1 * HOUR),
     used(23.9, 0.5 * HOUR),
     used(1, 1 * HOUR, "you@mini-1"),
@@ -79,11 +80,24 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
       { on: "you@mini-1", hours: 3, day: 1, runs: 2, cpu: 1.5 * HOUR },
       { on: null, hours: 1.5, day: 0.5, runs: 2, cpu: 0.75 * HOUR },
     ],
+    last: [[1, 1, "you@mini-1"], [23.9, 0.5, null], [24.1, 1, null], [40 * 24, 2, "you@mini-1"]].map(([hoursAgo, hours, on]) => (
+      { time: at(Number(hoursAgo)), repo: "api", on, seconds: 60, cpu: Number(hours) * HOUR }
+    )),
     ran: [
       { on: null, ended: at(23.9), seconds: 60 },
       { on: "you@mini-1", ended: at(1), seconds: 60 },
     ],
   });
+});
+
+test("the Tests tab has the 15 runs that ended last, newest first, wherever their lines are, and counts them all", () => {
+  const ended = (minute: number) => new Date(2026, 11, 14, 8, minute).toISOString();
+  const minutes = [9, 3, 16, 0, 12, 7, 1, 14, 5, 10, 2, 15, 8, 4, 13, 6, 11];
+  mkdirSync(path.dirname(FILE), { recursive: true });
+  writeFileSync(FILE, minutes.map((minute) => `${JSON.stringify({ time: ended(minute), repo: `repo-${minute}`, seconds: 60, cpu: 120 })}\n`).join(""));
+  const { runs, last } = usage();
+  assert.equal(runs, 17);
+  assert.deepEqual(last.map(({ time, repo }) => [time, repo]), [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map((minute) => [ended(minute), `repo-${minute}`]));
 });
 
 test("when the runs can't be read, the Tests tab's script says why", () => {
