@@ -3,7 +3,7 @@
 // doing on this Mac, as machines.js works it out. It looks like the row of chats, which chat.js
 // draws. The gear at its end opens the settings, which settings.js draws.
 //
-// The layout has it above the stack with the three, so it is there in all of
+// The layout has it above the stack with the four, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 import { div, svg } from "gpui-kit";

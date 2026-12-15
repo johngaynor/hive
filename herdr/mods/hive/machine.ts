@@ -132,7 +132,9 @@ export function updateOf(defaults: string, os: string): string | null {
   const field = (block: string, name: string) => new RegExp(`"?Display ${name}"?\\s*=\\s*"?([^";]+)"?;`).exec(block)?.[1]?.trim();
   for (const block of defaults.match(/\{[^{}]*\}/g) ?? []) {
     const [name, version] = [field(block, "Name"), field(block, "Version")];
-    if (version === os || (name === undefined && version === undefined)) continue;
+    if (name === undefined && version === undefined) continue;
+    // The version that runs is no update, but another program may have the same number.
+    if (version === os && (name === undefined || /^macOS/.test(name))) continue;
     if (name === undefined) return version!;
     if (version === undefined || name.endsWith(version)) return /^macOS/.test(name) ? (version ?? name) : name;
     return /^macOS/.test(name) ? version : `${name} ${version}`;

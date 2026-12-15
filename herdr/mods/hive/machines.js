@@ -11,6 +11,7 @@ import { appHome, checking, exec, spaces, window } from "herdr";
 import { workingCount } from "./pieces.js";
 import { CRITICAL, WARNING, aboutOf, lastLineOf, readingsOf, runningTests, specTagsOf, verdictOf } from "./readings.js";
 import { seen, sent, tellVerdict } from "./seen.js";
+import { closedHere } from "./tabs.js";
 import { light, machines } from "./tests.js";
 import { asked, show, shown } from "./views.js";
 
@@ -75,7 +76,7 @@ export class MachinesView {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over } = this;
     this.over = now;
-    if (shown() === "machines" && over.asked === asked && over.space === now.space && over.tab !== now.tab) show("work");
+    if (shown() === "machines" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     const cards = seen().cards ?? [];
     return page(t, "machines", this.data, workingCount(cards, new Set(Object.keys(sent()))), machines()[0]?.state === "busy" || runningTests(cards), width);
   }

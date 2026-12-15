@@ -67,6 +67,7 @@ const UPDATES: [what: string, text: string, os: string, update: string | null][]
   ["none is ready when the list is empty", "(\n)\n", "27.1", null],
   ["none is ready when the key has nothing", "", "27.1", null],
   ["none is ready when it is the version that runs", UPDATE, "27.2.1", null],
+  ["an update of another program is ready when its version is that of macOS", SAFARI, "27.2", "Safari 27.2"],
 ];
 for (const [what, text, os, update] of UPDATES) {
   test(`${what}`, () => assert.equal(updateOf(text, os), update));

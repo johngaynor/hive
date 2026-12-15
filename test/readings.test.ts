@@ -107,17 +107,15 @@ const ABOUT: [working: number, tests: boolean, text: string][] = [
 ];
 for (const [working, tests, text] of ABOUT) test(`this Mac with ${working} working and tests ${tests ? "running" : "not running"} says ${text}`, () => assert.equal(aboutOf(working, tests), text));
 
-// Each row is a card, and whether its tests run on this Mac, by what its text says.
-const RUNS: [text: string, runs: boolean][] = [
-  ["build, running the tests", true],
-  ["build, running the tests: 143 so far, 1 failed", true],
-  ["pr, running the tests, as its pull request conflicts with main", true],
-  ["build, running the tests on mini", false],
-  ["build, running the tests on mini: 143 so far", false],
-  ["build", false],
+// Each row is a card's status and text, and whether its tests run on this Mac, by what its text says. Only a card that works runs any.
+const RUNS: [status: string, text: string, runs: boolean][] = [
+  ["Working", "build, running the tests", true],
+  ["Working", "build, running the tests: 143 so far, 1 failed", true],
+  ["Working", "pr, running the tests, as its pull request conflicts with main", true],
+  ["Working", "build, running the tests on mini", false],
+  ["Working", "build, running the tests on mini: 143 so far", false],
+  ["Working", "build", false],
+  ["Stuck", "running the tests", false],
+  ["Finished", "running the tests", false],
 ];
-for (const [text, runs] of RUNS) test(`a working card whose text is "${text}" ${runs ? "runs" : "doesn't run"} its tests here`, () => assert.equal(runningTests([CARD("Working", text)]), runs));
-
-test("a card that isn't working doesn't run tests, whatever its text says", () => {
-  assert.equal(runningTests([CARD("Stuck", "running the tests"), CARD("Finished", "running the tests")]), false);
-});
+for (const [status, text, runs] of RUNS) test(`a card that is ${status} and whose text is "${text}" ${runs ? "runs" : "doesn't run"} its tests here`, () => assert.equal(runningTests([CARD(status, text)]), runs));
