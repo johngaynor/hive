@@ -83,7 +83,7 @@
               "id": "hive",
               "type": "block",
               "size": {
-                "px": 160
+                "px": 152
               },
               "min": 90,
               "content": {
@@ -91,18 +91,37 @@
               }
             },
             {
-              "id": "spaces",
-              "type": "block",
+              "id": "spaces-box",
+              "type": "column",
               "size": {
                 "weight": 1
               },
-              "min": 90,
-              "content": {
-                "mod": "sheet-side",
-                "props": {
-                  "part": "spaces"
+              "min": 98,
+              "resizable": false,
+              "children": [
+                {
+                  "id": "spaces-top",
+                  "type": "row",
+                  "size": {
+                    "px": 8
+                  },
+                  "children": []
+                },
+                {
+                  "id": "spaces",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 90,
+                  "content": {
+                    "mod": "sheet-side",
+                    "props": {
+                      "part": "spaces"
+                    }
+                  }
                 }
-              }
+              ]
             }
           ]
         },
