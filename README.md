@@ -112,6 +112,8 @@ hive then makes each part a sub-issue of the card's issue, blocked by the parts 
 
 The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. The step's hand-off says why each part needs the parts it does, or why it needs none, so you can check their order. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
 
+It also asks when the card, or a part of it, has to wait for an open issue that isn't one of its parts, whether it breaks the card down or not. hive links the parts only to each other, so the question names that issue, what depends on it and what you can do, such as marking the card's issue as blocked by it.
+
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
 - **It makes at most 20 sub-issues.** A step that gives more parts than that fails, and none is made.
