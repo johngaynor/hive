@@ -60,6 +60,20 @@ for (const [what, script, expected] of ENDS) {
   });
 }
 
+test("hive test gives the tests none of the variables that git sets to say which repo it is in", (t) => {
+  const { checkout } = clonedRepo(t);
+  const names = git(checkout, "rev-parse", "--local-env-vars").split("\n");
+  commands(t, { just: `for name in ${names.join(" ")}; do if printenv "$name" > /dev/null; then echo "$name"; fi; done` });
+  // They name this same repo, so that hive would get as far as the tests with them.
+  const set = Object.fromEntries(names.map((name) => [name, path.join(checkout, ".git")]));
+  // These two are on git's list, but hold settings, which someone may have set on purpose.
+  const settings = { GIT_CONFIG_COUNT: "0", GIT_CONFIG_PARAMETERS: "'hive.test=yes'" };
+  const env = { ...process.env, ...set, GIT_WORK_TREE: checkout, ...settings };
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, env, encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.trim().split("\n").sort(), Object.keys(settings));
+});
+
 test("while a step runs the tests, the watch says so, and the log has when they started and how they ended", async (t) => {
   const answer = answered("main", { status: "needs-human", handoff: "Which one?" });
   // The agent's session runs the tests twice, with the hive that its PATH gives it. They fail, then pass.
