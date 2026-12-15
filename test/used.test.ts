@@ -7,7 +7,7 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fak
 
 /** What runs.ts prints, for machines that each used 1 vCPU-hour in one run, with `more` on top. */
 const machine = (on: string | null, more: object = {}) => ({ on, hours: 1, day: 0, runs: 1, cpu: 3600, ...more });
-const lastRun = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, seconds: 60, cpu: 3600, ...more });
+const lastRun = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, seconds: 60, cpu: 3600, passed: null, tests: null, card: null, ...more });
 const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, rent: 0.04, machines: [machine(null)], last: [lastRun()], ran: [], ...more });
 
 /** Each row is the vCPU-hours, the runs and the rent, how the tab has them, and how many runs it says that it lists. */
@@ -26,14 +26,19 @@ for (const [hours, runs, rent, total, about, count] of TOTALS) {
   });
 }
 
-test("a run's row has when it ended in local time, its repo, its machine as in the row above, and its whole seconds", () => {
+test("a run's row has when it ended in local time, its card or else its repo, its machine as in the row above, its whole seconds, its tests and its result", () => {
   const { rows, last } = usedOf(usage({
     machines: [machine("gone"), machine("you@mini-1")],
-    last: [lastRun("you@mini-1", { time: new Date(2026, 11, 14, 3, 6).toISOString(), repo: "web", seconds: 70, cpu: 125.6 }), lastRun("gone", { seconds: 1205, cpu: 2410.2 })],
+    last: [
+      lastRun("you@mini-1", { time: new Date(2026, 11, 14, 3, 6).toISOString(), repo: "web", seconds: 70, cpu: 125.6, passed: true, tests: 1668, card: { id: "LAB-1", title: "A title" } }),
+      lastRun("gone", { passed: false, card: { id: null, title: "A card of my own" } }),
+      lastRun("gone", { seconds: 1205, cpu: 2410.2 }),
+    ],
   }), ["you@mini-1"]);
   assert.deepEqual(last, [
-    { ended: "03:06", repo: "web", name: "mini-1", full: "you@mini-1", color: "#875f00", took: "70s", cpu: "126s" },
-    { ended: "09:00", repo: "api", name: "gone", full: "gone", color: "#ffffd7", took: "1,205s", cpu: "2,410s" },
+    { ended: "03:06", id: "LAB-1", title: "A title", name: "mini-1", full: "you@mini-1", color: "#875f00", took: "70s", cpu: "126s", tests: "1,668", result: "passed" },
+    { ended: "09:00", id: "", title: "A card of my own", name: "gone", full: "gone", color: "#ffffd7", took: "60s", cpu: "3,600s", tests: "–", result: "failed" },
+    { ended: "09:00", id: "", title: "api", name: "gone", full: "gone", color: "#ffffd7", took: "1,205s", cpu: "2,410s", tests: "–", result: "–" },
   ]);
   assert.deepEqual(rows.map(({ name, color }) => [name, color]), [["mini-1", "#875f00"], ["gone", "#ffffd7"]]);
 });
@@ -185,16 +190,24 @@ test("the Tests tab reads the runs as it is opened and then by its timer, but no
 });
 
 test("the Tests tab lists the last runs below the machines, in the order that runs.ts has them", async () => {
-  const { answer } = await tab();
+  const { see, answer } = await tab();
   world.layout = stack("runs");
-  const last = [lastRun(null, { repo: "web", seconds: 70, cpu: 126 }), lastRun(null, { time: new Date(2026, 11, 14, 3, 6).toISOString(), seconds: 124, cpu: 162 })];
+  const last = [
+    lastRun(null, { seconds: 70, cpu: 126, passed: true, tests: 668, card: { id: "LAB-1", title: "A title" } }),
+    lastRun(null, { seconds: 80, cpu: 130, passed: false, tests: 670, card: { id: null, title: "A card of my own" } }),
+    lastRun(null, { time: new Date(2026, 11, 14, 3, 6).toISOString(), seconds: 124, cpu: 162 }),
+  ];
   const texts = await answer(says(usage({ runs: 170, last })));
   assert.deepEqual(texts.slice(texts.indexOf("Test runs")), [
-    "Test runs", "the last 2 of 170",
-    "Ended", "Repo", "Machine", "Took", "CPU",
-    "09:00", "web", "This Mac", "70s", "126s",
-    "03:06", "api", "This Mac", "124s", "162s",
+    "Test runs", "the last 3 of 170",
+    "Ended", "Card", "", "Machine", "Took", "CPU", "Tests", "Result",
+    "09:00", "LAB-1", "A title", "This Mac", "70s", "126s", "668", "passed",
+    "09:00", "", "A card of my own", "This Mac", "80s", "130s", "670", "failed",
+    "03:06", "", "api", "This Mac", "124s", "162s", "–", "–",
   ]);
+  const { ids } = see();
+  const lights = [0, 1, 2].map((i) => ids.get(`runs-run-${i}-light`)).map((light) => light && drawn(light).fills);
+  assert.deepEqual(lights, [["accent"], [], undefined], "filled, empty, and none");
 });
 
 /** Each row is how runs.ts ended, what the tab says, and whether it has the chart, which would pass for idle machines when the runs couldn't be read. */

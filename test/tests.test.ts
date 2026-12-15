@@ -692,16 +692,27 @@ test("the panel gets how busy each machine's processors and memory are, and one 
 /** A command that keeps a processor busy for half a second, in a process that another one waits for. */
 const BUSY = `sh -c '"${process.execPath}" -e "while (Object.values(process.cpuUsage()).reduce((a, b) => a + b) < 500_000);"; true'`;
 
-test("hive counts the processor time of each run, with all that it started, and where it ran", (t) => {
-  otherMachine(t, `${BUSY}; sleep 1`);
+test("hive counts the processor time of each run, with all that it started, where it ran, how it ended, and the card when a step ran it", (t) => {
+  otherMachine(t, `${BUSY}; sleep 1; printf "passed one\\npassed two\\n" >> "$HIVE_TESTS_REPORT"`);
   const { checkout } = repoWithFile(t);
   const card = makeWorktree(checkout, "A card");
+  saveRun(newRun("LAB-1 A title\n\nLink: https://linear.app/team/issue/LAB-1/a-title", card.folder));
+  let free = lockRun(card.folder)!;
   assert.equal(hiveTest(card.folder).status, 0);
+  free();
   freeHere();
   commands(t, { just: `${BUSY}; sleep 1; exit 1` });
-  assert.equal(hiveTest(checkout).status, 1);
+  saveRun(newRun("A card of my own\n\nWith more to say.", card.folder));
+  free = lockRun(card.folder)!;
+  assert.equal(hiveTest(card.folder).status, 1);
+  free();
+  assert.equal(hiveTest(card.folder).status, 1); // By hand, since no step is running there.
 
-  assert.deepEqual(uses().map(({ repo, on }) => [repo, on]), [["repo", "mini"], ["repo", undefined]]);
+  assert.deepEqual(uses().map(({ repo, on, passed, tests, card: its }) => [repo, on, passed, tests, its]), [
+    ["repo", "mini", true, 2, { id: "LAB-1", title: "A title" }],
+    ["repo", undefined, false, undefined, { id: null, title: "A card of my own" }],
+    ["repo", undefined, false, undefined, undefined],
+  ]);
   for (const { time, seconds, cpu } of uses()) {
     assert.equal(new Date(time).toISOString(), time);
     assert.ok(cpu > 0.45, `${cpu} seconds of processor time`); // Linux's sh rounds down, which can make it less than the half a second.
