@@ -24,6 +24,7 @@ test("the default factory reads as plan, build, review, pr, with research first 
   );
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
   assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
+  assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
 });
 
 /** Each row is the labels of a card, and the step of the default factory that it starts at. */
@@ -70,6 +71,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["a prompt outside the factory", "factory.yaml", "stages/pr.md", "../../README.md", "factory.yaml pr: its prompt ../../README.md is outside the factory"],
   ["a list for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", "worker: foreman\n      x-model: [opus]", "factory.yaml research: its x-model must be the name of a model"],
   ["an empty name for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", 'worker: foreman\n      x-model: ""', "factory.yaml research: its x-model must be the name of a model"],
+  ["text for whether a step has the web", "factory.yaml", "to: build\n", 'to: build\n      x-web: "true"\n', "factory.yaml plan: its x-web must be true or false"],
+  ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];

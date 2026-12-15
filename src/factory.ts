@@ -41,6 +41,8 @@ export interface Step {
   agent: string;
   /** The model it runs on: its own, or else its agent's. Empty leaves the choice to Claude Code. */
   model: string;
+  /** Whether its agent can search the web and read pages. */
+  web: boolean;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -113,10 +115,13 @@ export function readFactory(folder: string): Factory {
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
+    const { "x-web": web = false } = stage;
+    if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
     steps[stageName] = {
       name: stageName,
       agent: stage.worker,
       model: String(model),
+      web: web === true,
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -224,6 +229,8 @@ interface OfsStage {
   to: OfsEdges;
   /** hive's own key, since OFS has no model for a stage. */
   "x-model"?: unknown;
+  /** hive's own key too: whether the stage's agent can use the web. */
+  "x-web"?: unknown;
   stages?: unknown;
 }
 

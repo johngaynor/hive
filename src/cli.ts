@@ -70,6 +70,7 @@ function show(factory: Factory): string {
     const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
     lines.push("", `${step.name} (${step.agent}, ${own})`);
     if (step.model !== "") lines.push(`  runs on ${step.model}`);
+    if (step.web) lines.push("  can search the web and read pages");
     for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}`);
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
