@@ -192,7 +192,12 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard** and **Hive**, switch between the three. The hive is your own computer, and the three minis around it are the first three others. Bees fly to those that run tests, one that can't be reached is dark, and the hive sleeps while nothing runs.
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard** and **Hive**, switch between the three. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
+
+- **A bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, up to 8, so with more it shows 8, and with none no bee flies around the hive. The count follows the cards within 5 seconds, which is how often the panel reads them.
+- **A bee that flies to a mini is a test run that went there.** The bees and the path to a mini show while it runs tests. One that can't be reached is dark.
+
+The hive sleeps only while no card is working and none of the machines runs tests.
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
