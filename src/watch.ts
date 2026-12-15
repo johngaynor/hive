@@ -3,7 +3,8 @@
 // its last step when something went wrong there, closes the issue of what has
 // merged and clears that away, and says how each card stands. It also keeps the
 // default branch in the repo's main folder up to date, and says when another
-// machine can't run the tests. It never merges a pull request.
+// machine can't run the tests. It never merges a pull request, and it runs no
+// card that the human has stopped until they go on with it.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
 // time, and the next one goes on from there. It also notes what it did in a
@@ -22,7 +23,7 @@ import { noteDid } from "./log.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
-import { isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { holdOf, isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import type { Machine } from "./tests.ts";
@@ -211,6 +212,7 @@ function stopOf(card: Worktree | OffBranch, run: Run) {
   const { next, gate, slices } = position(readFactory(run.factory), run);
   const last = run.handoffs.at(-1);
   const waits = () => {
+    if (holdOf(card.folder).isOn()) return next === END ? needsResume(`stopped by you after ${last!.step} was done`) : stuck(`stopped by you before ${next} was done`);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
     if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
     return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
@@ -295,6 +297,7 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
 /** Runs the card on, from its last step with the note of `back` for it when there is a new one, which is on that pull request. Gives back how the card stands then, and doesn't wait for it. */
 function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; pull: Pull }): string {
   const name = issueOf(card, seen);
+  const hold = holdOf(card.folder);
   const free = lockRun(card.folder);
   if (free === null) return running(card);
   const run = readRun(card.folder)!;
@@ -318,7 +321,9 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; 
     await runCard(factory, run, { handoff });
   };
   const work = go()
-    .catch((error: unknown) => void watch.stuck.set(card.folder, wrongWith(error)))
+    .catch((error: unknown) => {
+      if (!hold.isOn()) watch.stuck.set(card.folder, wrongWith(error)); // One that the human stopped isn't stuck once they go on with it.
+    })
     .finally(() => {
       free();
       watch.working.delete(card.folder);

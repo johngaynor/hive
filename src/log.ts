@@ -9,7 +9,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "./claude.ts";
 import type { Handoff } from "./step.ts";
-import { countTests, git, save, sharedFile } from "./store.ts";
+import { countTests, git, holdOf, save, sharedFile } from "./store.ts";
 import type { Run } from "./store.ts";
 
 /** One line of the log. */
@@ -42,6 +42,7 @@ export interface Entry {
 
 /** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
 export async function logStep(run: Run, step: string, work: () => Promise<Handoff>): Promise<Handoff> {
+  const hold = holdOf(run.folder);
   const { file, write, seconds } = begin(run, step);
   try {
     const handoff = await work();
@@ -50,6 +51,7 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
     write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), session });
     return handoff;
   } catch (error) {
+    if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.
     const { message, session } = error as SessionError;
     write({ event: "crashed", seconds: seconds(), cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message });
     throw error;

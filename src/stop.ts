@@ -1,10 +1,12 @@
 // Stops what a hive runs from another process, by interrupting it as Ctrl-C does
-// in its terminal.
+// in its terminal. A card that is stopped so is held until the human goes on
+// with it, so that no watch runs it again.
 
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
-import { agentLeftIn, runnerOf, watchOf } from "./store.ts";
+import { agentIn, agentLeftIn, holdOf, runnerOf, watchOf } from "./store.ts";
 
 /** How long a hive and its agent get to end. The Dashboard gives a watch as long. */
 const MOST_SECONDS = 20;
@@ -25,30 +27,68 @@ export async function hearInterrupt(): Promise<void> {
   await setTimeout(100);
 }
 
-/** Interrupts the hive that runs the card in `checkout`, and waits until it and its agent have ended. Throws a HiveError with the reason when it can't. */
+/**
+ * Holds the card in `checkout`, interrupts what runs it, and waits until that
+ * has ended. That is its own hive with its agent, or only its agent when the
+ * watch runs it, since the watch and its other cards go on. Throws a HiveError
+ * with the reason when it can't.
+ */
 export async function stopRun(checkout: string): Promise<void> {
   const pid = runnerOf(checkout);
   if (pid === null) throw notRunning(checkout);
-  if (pid === watchOf(checkout)?.pid) {
-    throw new HiveError("hive watch is running this card, so it stops only with the watch: press Ctrl-C in the watch's terminal, or Stop in Herdr.");
-  }
+  const byWatch = pid === watchOf(checkout)?.pid;
+  const hold = holdOf(checkout);
+  const wasOn = hold.isOn();
+  const stopAgent = agentStopper(checkout);
   try {
-    interrupt(pid);
+    hold.put(); // First, so that the watch neither goes on to the next step nor sends the card back meanwhile.
+    if (byWatch) stopAgent();
+    else interrupt(pid);
   } catch (error) {
+    if (!wasOn) hold.lift();
     if (runnerOf(checkout) !== pid) throw notRunning(checkout); // It ended by itself just now.
     throw new HiveError(`This card couldn't be stopped: ${(error as Error).message.split("\n")[0]}`);
   }
 
-  const end = Date.now() + MOST_SECONDS * 1000;
-  // Another hive may take the card up as soon as this one has let go of it, and that one isn't to be waited for.
-  const isGoing = () => runnerOf(checkout) === pid || agentLeftIn(checkout) !== null;
-  while (isGoing()) {
-    if (Date.now() > end) {
-      const agent = agentLeftIn(checkout);
-      throw agent === null ? new HiveError(`The hive that runs this card was interrupted, but it hasn't ended. Wait until it does, or stop it with:\n  kill ${pid}`) : agentLeft(agent);
+  try {
+    const end = Date.now() + MOST_SECONDS * 1000;
+    // Another hive may take the card up as soon as this one has let go of it, and that one isn't to be waited for.
+    const isGoing = () => runnerOf(checkout) === pid || agentLeftIn(checkout) !== null;
+    while (isGoing()) {
+      if (Date.now() > end) throw stillGoing(checkout, pid, byWatch);
+      if (byWatch) stopAgent(); // The watch may have been just about to start one.
+      await setTimeout(100);
     }
-    await setTimeout(100);
+  } catch (error) {
+    await setTimeout(100); // Git may be only partway through removing the worktree.
+    if (existsSync(checkout)) throw error;
+    throw new HiveError("This card's worktree has gone meanwhile, as when its pull request has merged, so there is nothing left to stop.");
   }
+}
+
+/** Gives a function that interrupts the agent at work in `checkout`, if there is one, and each agent only once. It leaves the agent's process group alone, which is that of the hive that runs it. */
+function agentStopper(checkout: string): () => void {
+  const told = new Set<number>();
+  return () => {
+    const agent = agentIn(checkout);
+    if (agent === null || told.has(agent)) return;
+    told.add(agent);
+    try {
+      process.kill(agent, "SIGINT");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; // With that one, it ended by itself just now.
+    }
+  };
+}
+
+/** Says what hasn't ended in time, and how to stop it. Under the watch that is never the watch itself, `pid`, which has other cards. */
+function stillGoing(checkout: string, pid: number, byWatch: boolean): HiveError {
+  const left = agentLeftIn(checkout);
+  if (left !== null) return agentLeft(left);
+  if (!byWatch) return new HiveError(`The hive that runs this card was interrupted, but it hasn't ended. Wait until it does, or stop it with:\n  kill ${pid}`);
+  const agent = agentIn(checkout);
+  if (agent === null) return new HiveError("hive watch hasn't let go of this card yet. Wait until it does. It runs no more steps of it.");
+  return new HiveError(`This card's agent was interrupted, but it hasn't ended. hive watch runs no more steps of the card. Wait until the agent ends, or stop it with:\n  kill ${agent}`);
 }
 
 /** Why nothing can be stopped in `checkout`, where no hive runs the card. */

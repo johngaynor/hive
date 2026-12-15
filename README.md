@@ -91,15 +91,18 @@ Either way, each step then has its five runs again. The steps after that one see
 This is also how to go on when a step's session gave no answer, or hive was stopped in the middle of one.
 `hive answer` is refused, with the reason, for a card that is running, has been through all its steps, or was broken down.
 
-To stop a card that is running, press Ctrl-C in its terminal, or run this in the card's worktree, from any terminal:
+To stop a card that is running, run this in the card's worktree, from any terminal:
 
 ```sh
 hive stop
 ```
 
-It interrupts the hive that runs the card, waits until its agent has ended too, and says that the card has stopped. The step it was on isn't done, and `hive resume` or `hive answer` runs it again.
+It interrupts the hive that runs the card, waits until its agent has ended too, and says that the card has stopped. When [`hive watch`](#watching-the-cards) is running the card, only that card's agent is interrupted, and the watch goes on with its other cards.
+The step it was on isn't done, and `hive resume` or `hive answer` runs it again. Until then the card stays stopped: no watch runs it, also one that you start later.
 If the agent hasn't ended after 20 seconds, it says so, and how to stop it.
-`hive stop` is refused, with the reason, in a checkout with no run, for a card that isn't running, and for one that `hive watch` is running, which stops only with the watch.
+`hive stop` is refused, with the reason, in a checkout with no run, and for a card that isn't running.
+
+Ctrl-C in the terminal of the card's own `hive run` stops it too, but doesn't keep a watch from it: one that had sent the card back before runs it again.
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card. When hive can't tell whether one is running it already, such as when the computer can start no more processes, it starts nothing and says why.
@@ -150,6 +153,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
 - **Start it again after a change to hive itself.** A watch on hive's own repo brings the change in, but goes on running the code it started with.
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through.
+- **You can stop one card and keep the watch,** with `hive stop` in the card's worktree. The watch then lists the card under what needs you, as stopped by you, and never sends it back to a step, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away.
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
 - **What goes wrong with one card doesn't stop it for the others.** It lists that card for you, with what went wrong.
 - **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
@@ -461,7 +465,7 @@ Each line has the time, the card, when its run began, the step and what happened
 
 | Event | Meaning |
 |---|---|
-| `started` | The step began. With no other line after it, it is still running, or hive was stopped |
+| `started` | The step began. With no other line after it, it is still running, or it was stopped |
 | `done` | It handed off, and `next` is where the card went |
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
