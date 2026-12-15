@@ -4,7 +4,7 @@
 // worktree is removed. A repo's watch is kept to one hive in the same way.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Closing } from "./card.ts";
 import { HiveError } from "./error.ts";
@@ -287,6 +287,32 @@ function isNeed(need: Partial<Need> | null): boolean {
   return (need?.kind === "machine" || need?.kind === "repo") && typeof need.name === "string" && typeof need.text === "string";
 }
 
+/** A card that merged and was cleared away while the watch waited to start again, so that what its issue blocked is still to be started. */
+export type Merged = Pick<Run, "factory" | "card">;
+
+/** Saves what the next watch needs to start what the card of `run` blocked. Each card has a file of its own, so that it can be dropped on a full disk too. */
+export function saveMerged(checkout: string, { folder, factory, card }: Run): void {
+  save(sharedFile(checkout, `${MERGED}${path.basename(folder)}.json`), JSON.stringify({ factory, card } satisfies Merged));
+}
+
+/** The cards that saveMerged has saved in the repo that `checkout` is of, by name. `read` throws a HiveError when the file is damaged, and `drop` is for once all that the card blocked is seen to. */
+export function mergedIn(checkout: string): { name: string; read: () => Merged; drop: () => void }[] {
+  const shared = sharedFile(checkout, "");
+  // One that ends in .new was never saved whole.
+  const files = readdirSync(shared).filter((file) => file.startsWith(MERGED) && file.endsWith(".json"));
+  return files.map((name) => {
+    const file = path.join(shared, name);
+    const read = () => {
+      try {
+        return JSON.parse(readFileSync(file, "utf8")) as Merged;
+      } catch (error) {
+        throw new HiveError(`merged, but hive can't read what to start after it from ${file}. Start what its issue blocked with hive run, and delete that file. ${(error as Error).message}`);
+      }
+    };
+    return { name: name.slice(MERGED.length, -".json".length), read, drop: () => rmSync(file, { force: true }) };
+  });
+}
+
 /** What is so while each lock is held. A card whose agent is at work is running too. */
 const RUNNING = "this card is running";
 const STARTING = "this card is being started";
@@ -303,6 +329,8 @@ const TESTS_REPORT = "hive-tests-report.txt";
 const ROUTINE = "hive-routine.txt";
 const SEEN = "hive-pull.json";
 const LOOK = "hive-watch.json";
+/** What the name of each file that saveMerged makes starts with. */
+const MERGED = "hive-merged-";
 
 /**
  * Makes `file` name this process, until the function it gives back is called.
