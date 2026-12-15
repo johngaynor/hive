@@ -11,6 +11,7 @@ import { compute } from "./compute.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
+import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
 import { howEnded, routines, runRoutine } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
@@ -19,7 +20,7 @@ import { checkoutOf, holdOf, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
-import { hearInterrupt, stopRun } from "./stop.ts";
+import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
@@ -36,7 +37,8 @@ const USAGE = `Usage:
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
-                              No watch runs it again until resume or answer goes on with it
+                              No watch runs it again until resume or answer goes on with it.
+                              One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
@@ -123,8 +125,11 @@ async function resume(): Promise<void> {
 
 async function stop(): Promise<void> {
   const { folder } = runHere();
-  await stopRun(folder);
-  console.log(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+  const { atEnd, mayMerge } = await stopCard(folder);
+  if (atEnd) {
+    console.log(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
+    if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
+  } else console.log(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
 }
 
 async function doRoutine(name?: string): Promise<void> {

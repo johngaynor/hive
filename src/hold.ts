@@ -1,0 +1,81 @@
+// What `hive stop` does with a card. One that is running is stopped, and one
+// that has been through all its steps is held while it waits on its pull
+// request, so that no watch sends it back and GitHub doesn't merge it by
+// itself. Any other is stopped already.
+
+import { existsSync } from "node:fs";
+import { HiveError } from "./error.ts";
+import { END, readFactory } from "./factory.ts";
+import { readPull, turnOffAutoMerge } from "./github.ts";
+import type { Pull } from "./github.ts";
+import { position } from "./run.ts";
+import { stopRun } from "./stop.ts";
+import { holdOf, isLocked, readRun } from "./store.ts";
+import { offBranch, worktreesOf, wrongWith } from "./worktree.ts";
+import type { Worktree } from "./worktree.ts";
+
+/** How a card stands once it is stopped. */
+export interface Stopped {
+  /** Whether it has been through all its steps, so that only its pull request is left. */
+  atEnd: boolean;
+  /** Why GitHub may still merge that by itself, or null when it doesn't. */
+  mayMerge: string | null;
+}
+
+/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither. */
+export async function stopCard(checkout: string): Promise<Stopped> {
+  if (!isWaiting(checkout)) await stopRunning(checkout);
+  if (!isAtEnd(checkout)) return { atEnd: false, mayMerge: null };
+  holdOf(checkout).put();
+  if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
+  return isAtEnd(checkout) ? { atEnd: true, mayMerge: await findAndKeep(checkout) } : { atEnd: false, mayMerge: null };
+}
+
+/** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold. */
+async function stopRunning(checkout: string): Promise<void> {
+  try {
+    await stopRun(checkout);
+  } catch (error) {
+    if (!existsSync(checkout) || !isWaiting(checkout)) throw error;
+  }
+}
+
+/** Whether the card is at its end, with no hive at work on it. */
+function isWaiting(checkout: string): boolean {
+  return !isLocked(checkout) && isAtEnd(checkout);
+}
+
+/** Whether the card has been through all its steps, and neither asks anything nor is to be broken down. One whose factory can't be read isn't known to be. */
+function isAtEnd(checkout: string): boolean {
+  const run = readRun(checkout)!;
+  try {
+    const { next, gate, slices } = position(readFactory(run.factory), run);
+    return next === END && gate === undefined && slices === undefined;
+  } catch (error) {
+    if (error instanceof HiveError) return false;
+    throw error;
+  }
+}
+
+/** Finds the pull request of the card in `checkout`, and keeps it unmerged. Gives back why GitHub may still merge it, or null. */
+async function findAndKeep(checkout: string): Promise<string | null> {
+  const card = worktreesOf(checkout).worktrees.find(({ folder }) => folder === checkout)!;
+  if (card.branch === null) return offBranch(checkout);
+  try {
+    const pull = await readPull(card, readRun(checkout)!.started);
+    return pull && (await keepUnmerged(card, pull));
+  } catch (error) {
+    return wrongWith(error);
+  }
+}
+
+/** Turns auto-merge off on the open pull request of a card that the human stopped, when it is on. Gives back why it can't, or null. */
+export async function keepUnmerged(card: Worktree, pull: Pull): Promise<string | null> {
+  if (pull.state !== "OPEN" || !pull.autoMerge) return null;
+  try {
+    await turnOffAutoMerge(card, pull);
+    return null;
+  } catch (error) {
+    return wrongWith(error);
+  }
+}

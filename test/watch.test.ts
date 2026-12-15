@@ -114,17 +114,18 @@ for (const [handoffs, running, text, goesOn] of OFF_BRANCH) {
   });
 }
 
-/** Each row is where a card had got to that the human has stopped, whether it is on its branch, how it stands, and whether `hive answer` goes on with it too. */
-const HELD: [where: string, handoffs: Handoff[], onBranch: boolean, text: string, answer: boolean][] = [
-  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], true, "stopped by you before review was done", true],
-  ["at its end, with a conflict", [opened], true, "stopped by you after pr was done", false],
-  ["partway through a fix, on no branch", [...sentBack(1), handoff("pr", "review")], false, `stopped by you before review was done ${NOTE}`, true],
+/** Each row is where a card had got to that the human has stopped, what is wrong with its pull request, whether it is on its branch, how it stands, and whether `hive answer` goes on with it too. */
+const HELD: [where: string, handoffs: Handoff[], problem: object, onBranch: boolean, text: string, answer: boolean][] = [
+  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], CONFLICT, true, `stopped by you before review was done, ${URL}`, true],
+  ["at its end, with a conflict", [opened], CONFLICT, true, `stopped by you after pr was done, ${URL}`, false],
+  ["at its end, with a failed check", [opened], FAILED, true, `stopped by you after pr was done, ${URL}`, false],
+  ["partway through a fix, on no branch", [...sentBack(1), handoff("pr", "review")], CONFLICT, false, `stopped by you before review was done ${NOTE}`, true],
 ];
 
-for (const [where, handoffs, onBranch, text, answer] of HELD) {
+for (const [where, handoffs, problem, onBranch, text, answer] of HELD) {
   test(`a card that the human stopped ${where} is left stopped`, async (t) => {
     const { folder, gh, calls, watch } = watched(t, handoffs);
-    gh.set({ [BRANCH]: ghPull(CONFLICT) });
+    gh.set({ [BRANCH]: ghPull(problem) });
     if (!onBranch) detach(folder);
     holdOf(folder).put();
     const stands = await pass(watch);
@@ -155,6 +156,20 @@ test("a session that a stop ended doesn't keep the watch from the card once the 
   await idle(watch);
   assert.match(status!.text, /^pr is running/);
   assert.equal(calls().length, 2);
+});
+
+test("a card that was stopped at its end is sent back for a conflict once the stop is lifted", async (t) => {
+  const { folder, gh, calls, watch } = watched(t, [opened]);
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  holdOf(folder).put();
+  await pass(watch);
+  await idle(watch);
+  assert.equal(calls().length, 0);
+  holdOf(folder).lift();
+  const [status] = await pass(watch);
+  await idle(watch);
+  assert.match(status!.text, /^pr is running, .* conflicts with main$/);
+  assert.equal(calls().length, 1);
 });
 
 /** Each row is what GitHub says of the pull request of a card on no branch, and what the watch does once the card is back on its branch. */
@@ -328,6 +343,26 @@ test("a pull request with a protected file that auto-merge can't be turned off f
   gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, ".claude/a.md"), ...RUNS, ...ON, refuses: "HTTP 502" }) });
   const [status] = await pass(watch);
   assert.deepEqual([status!.text, status!.needsYou], [`it changes .claude/a.md, so it waits for you to merge it, but auto-merge couldn't be turned off: HTTP 502, ${URL}`, true]);
+});
+
+test("auto-merge is turned off for a card that the human stopped, and on again once the stop is lifted", async (t) => {
+  const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+  commitToOrigin("hive.yaml", "automerge: true");
+  const commit = commitFiles(folder, "a.txt");
+  const stands = async () => (await pass(watch)).map(({ text, needsYou }) => [text, needsYou]);
+  const asked = () => gh.merges().map(({ asked }) => asked);
+  const held = `stopped by you after pr was done, ${URL}`;
+  holdOf(folder).put();
+
+  gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...ON, refuses: "HTTP 502" }) });
+  assert.deepEqual(await stands(), [[`stopped by you after pr was done, but GitHub may still merge it, since auto-merge couldn't be turned off: HTTP 502, ${URL}`, true]]);
+  gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...ON }) });
+  assert.deepEqual([await stands(), await stands()], [[[held, true]], [[held, true]]]);
+  assert.deepEqual(asked(), [TURN_OFF, TURN_OFF], "not again once it is off, and not on");
+
+  holdOf(folder).lift();
+  assert.deepEqual(await stands(), [[MERGES_ITSELF, false]]);
+  assert.deepEqual(asked().slice(2), [turnOn(commit)]);
 });
 
 /** Each row is what a card with auto-merge on is sent back for, and a file that its fix changes. */
@@ -566,15 +601,18 @@ function fromIssue(t: TestContext, state: "MERGED" | "CLOSED", claude = [fixed],
   return { ...card, told };
 }
 
-test("the issue of a card that merged is closed, and no other", async (t) => {
-  const { checkout, folder, watch, told } = fromIssue(t, "MERGED");
-  const { changes } = closingLinear(t, ISSUE);
-  assert.deepEqual(await pass(watch), []);
-  assert.deepEqual(didOf(checkout), ["LAB-12: Merged, #1. Its worktree and branch are gone."], "the card goes by its issue's name");
-  assert.deepEqual(changes(), [{ issue: "id-12", state: "done" }]);
-  assert.deepEqual(told, [{ ...LAB, closed: "now" }]);
-  assert.equal(existsSync(folder), false);
-});
+for (const held of [false, true]) {
+  test(`the issue of a card that merged${held ? " while the human had it stopped" : ""} is closed, and no other`, async (t) => {
+    const { checkout, folder, watch, told } = fromIssue(t, "MERGED");
+    const { changes } = closingLinear(t, ISSUE);
+    if (held) holdOf(folder).put();
+    assert.deepEqual(await pass(watch), []);
+    assert.deepEqual(didOf(checkout), ["LAB-12: Merged, #1. Its worktree and branch are gone."], "the card goes by its issue's name");
+    assert.deepEqual(changes(), [{ issue: "id-12", state: "done" }]);
+    assert.deepEqual(told, [{ ...LAB, closed: "now" }]);
+    assert.equal(existsSync(folder), false);
+  });
+}
 
 test("the issue of a card whose pull request was closed without merging is left alone", async (t) => {
   const { watch, told } = fromIssue(t, "CLOSED");
