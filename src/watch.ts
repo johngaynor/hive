@@ -9,8 +9,10 @@
 // the human has stopped until they go on with it.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
-// time, and the next one goes on from there. It also notes what it did in a
-// file for the Dashboard in Herdr to list. Nothing here goes by that.
+// time, and the next one goes on from there. That is also how it goes on when a
+// merge changes hive's own code: it ends, and starts again with the new code,
+// since the old may not be able to read what has come in. It also notes what it
+// did in a file for the Dashboard in Herdr to list. Nothing here goes by that.
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -28,7 +30,7 @@ import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
-import { holdOf, isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { checkoutOf, git, holdOf, isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import type { Machine } from "./tests.ts";
@@ -54,6 +56,8 @@ export interface Status {
 export interface Watch {
   /** The repo's main folder. */
   repo: string;
+  /** The hive that runs the watch, and the commit its code is from, or null when that isn't in the repo's main folder, so that no merge there changes it. */
+  code: { folder: string; commit: string } | null;
   /** The cards this watch has sent back to a step, by folder, until each stops again. */
   working: Map<string, Promise<void>>;
   /** The cards whose session ended with no answer, by folder, with why. They aren't tried again each minute. */
@@ -64,11 +68,32 @@ export interface Watch {
     merged?: (card: string, pull: Pull, closing: Closing | null) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
+    /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended. */
+    outOfDate?: (cards: string[]) => void;
   };
 }
 
-export function newWatch(checkout: string, on: Watch["on"] = {}): Watch {
-  return { repo: worktreesOf(checkout).repo, working: new Map(), stuck: new Map(), on };
+/** The folder that this hive is in. */
+const HIVE = path.join(import.meta.dirname, "..");
+
+/** `hive` is the folder of the hive that runs the watch. */
+export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
+  const { repo } = worktreesOf(checkout);
+  const code = checkoutOf(hive) === repo ? { folder: hive, commit: git(hive, "rev-parse", "HEAD") } : null;
+  return { repo, code, working: new Map(), stuck: new Map(), on };
+}
+
+/** What a hive loads once, as it starts. It reads the rest, such as a factory, each time that it needs it. */
+const LOADED = ["src", "schemas"];
+
+/** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
+export function isOutOfDate({ code }: Watch): boolean {
+  if (code === null) return false;
+  try {
+    return git(code.folder, "diff", "--name-only", code.commit, "HEAD", "--", ...LOADED) !== "";
+  } catch {
+    return false;
+  }
 }
 
 const MINUTE = 60_000;
@@ -79,18 +104,27 @@ const CHECKS_START = 3 * MINUTE;
  * Makes a pass each minute, and at once when a card it sent back stops, and
  * shows how the cards stand. It goes on until `stop`. However it ends, it
  * waits for its sessions first, so that the next watch runs none beside them.
+ * It also ends when its own code has changed, and gives back whether the watch
+ * is to start again for that.
  */
-export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<void> {
+export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<boolean> {
   const repo = path.basename(watch.repo);
   noteDid(watch.repo, { name: repo, text: "The watch started" });
   try {
-    while (!stop.aborted) {
+    while (!stop.aborted && !isOutOfDate(watch)) {
       const stands = await pass(watch, stop);
       if (!stop.aborted) show(stands);
+      if (isOutOfDate(watch)) break;
       await Promise.race([setTimeout(MINUTE, undefined, { signal: stop }), ...watch.working.values()]);
     }
+    if (stop.aborted) return false;
+    noteDid(watch.repo, { name: repo, text: "hive itself has changed, so the watch starts again" });
+    watch.on.outOfDate?.([...watch.working.keys()].map((folder) => path.basename(folder)));
+    await Promise.allSettled(watch.working.values());
+    return !(await isStopped(stop)); // The stop may be what ended the sessions.
   } catch (error) {
     if (!(await isStopped(stop))) throw error;
+    return false;
   } finally {
     await Promise.allSettled(watch.working.values());
     noteDid(watch.repo, { name: repo, text: "The watch stopped" });

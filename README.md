@@ -152,7 +152,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent stays open when a sub-issue closes.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
-- **Start it again after a change to hive itself.** A watch on hive's own repo brings the change in, but goes on running the code it started with.
+- **It starts itself again after a change to hive's own code.** That is only so for a watch on hive's own repo, run from the repo's main folder, once that folder has the commit. It says so, waits until the cards it is running have stopped, and goes on in the same terminal with the new code. It looks at no card while it waits. Ctrl-C then ends it for good. When the new code can't start, such as when it needs a package that isn't installed, the watch ends with the reason, and is yours to start again.
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through.
 - **You can stop one card and keep the watch,** with `hive stop` in the card's worktree. The watch then lists the card under what needs you, as stopped by you, and never sends it back to a step, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away.
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
@@ -252,7 +252,7 @@ Under it is what the watch did, the newest first, each with its time, or the day
 - **A pull request that merged,** once its card's worktree and branch are gone.
 - **The repo's default branch,** when the main folder got the latest of it.
 - **A machine that can't run the tests,** once and not each time the watch looks, and when it can again.
-- **The watch itself,** when it started and stopped. One that was killed has no line for that.
+- **The watch itself,** when it started and stopped, and when it starts again because hive's own code has changed. One that was killed has no line for that.
 
 The newest 100 lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again. With no watch running they are dimmed.
 

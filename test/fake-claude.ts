@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -338,6 +338,19 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
     return hash;
   };
   return { origin, checkout, commitToOrigin };
+}
+
+/** A clonedRepo that is hive's own: it has a copy of this hive in it, which can be run from the checkout. */
+export function clonedHive(t: TestContext): ReturnType<typeof clonedRepo> {
+  const repo = clonedRepo(t);
+  const root = path.join(import.meta.dirname, "..");
+  const other = path.join(path.dirname(repo.checkout), "other"); // What commitToOrigin pushes from.
+  for (const name of ["src", "schemas", "bin", "factories", "package.json"]) cpSync(path.join(root, name), path.join(other, name), { recursive: true, verbatimSymlinks: true });
+  git(other, "add", "--all");
+  repo.commitToOrigin();
+  git(repo.checkout, "pull", "--quiet", "--ff-only");
+  symlinkSync(path.join(root, "node_modules"), path.join(repo.checkout, "node_modules"));
+  return repo;
 }
 
 /** Commits all that is in `folder`. */

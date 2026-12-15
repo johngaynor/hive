@@ -10,7 +10,7 @@ import { readDid } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
 import { git, holdOf, lockRun, readRun, saveRun } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { isOutOfDate, newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { answered, breakPs, clonedRepo, closing, closingLinear, commitAll, copyOfDefault, cutOffGit, didOf, fakeClaude, fakeGh, fakeLinear, ghPull, newRun, setEnv, swap } from "./fake-claude.ts";
@@ -714,6 +714,29 @@ test("the checkout's main follows origin's, whoever merged what, and keeps edits
   assert.deepEqual(await pass(watch), [], "a commit of yours with nothing new on origin is no trouble");
   assert.deepEqual(didOf(checkout), ["repo: Has the latest main"]);
 });
+
+/** Each row is a change to a repo with hive's code in it, whether the watch runs that code, and whether it is out of date once it has looked. */
+const CHANGES: [what: string, change: (repo: ReturnType<typeof clonedRepo>) => void, own: boolean, outOfDate: boolean][] = [
+  ["a merge that changes src", ({ commitToOrigin }) => commitToOrigin("src/a.ts"), true, true],
+  ["a merge that changes schemas", ({ commitToOrigin }) => commitToOrigin("schemas/a.json"), true, true],
+  ["a merge that changes src, which the human pulled", ({ checkout, commitToOrigin }) => (commitToOrigin("src/a.ts"), git(checkout, "pull", "--quiet", "--ff-only")), true, true],
+  ["a merge that changes only the README", ({ commitToOrigin }) => commitToOrigin("README.md"), true, false],
+  ["an edit in src that isn't committed", ({ checkout }) => writeFileSync(path.join(checkout, "src/a.ts"), "Mine"), true, false],
+  ["a merge that changes src, in a repo that its code isn't from,", ({ commitToOrigin }) => commitToOrigin("src/a.ts"), false, false],
+];
+
+for (const [what, change, own, outOfDate] of CHANGES) {
+  test(`a watch is ${outOfDate ? "" : "not "}out of date after ${what}`, async (t) => {
+    const repo = clonedRepo(t);
+    repo.commitToOrigin("src/a.ts", "Before");
+    git(repo.checkout, "pull", "--quiet", "--ff-only");
+    const watch = own ? newWatch(repo.checkout, {}, repo.checkout) : newWatch(repo.checkout);
+    assert.equal(isOutOfDate(watch), false);
+    change(repo);
+    assert.deepEqual(await pass(watch), []);
+    assert.equal(isOutOfDate(watch), outOfDate);
+  });
+}
 
 /** Each row is a git command that asks whether main is up to date, where a failure means no. */
 for (const command of ["cat-file -e", "merge-base --is-ancestor"]) {
