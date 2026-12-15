@@ -45,6 +45,8 @@ interface Call {
   cwd: string;
   /** Whether its environment had LINEAR_API_KEY. */
   hadKey: boolean;
+  /** When it was called, in milliseconds. */
+  at: number;
 }
 
 /**
@@ -185,7 +187,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: fs.readFileSync(0, "utf8"), cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env };
+const call = { args: process.argv.slice(2), message: fs.readFileSync(0, "utf8"), cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");
@@ -243,23 +245,38 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * given, by branch, as `gh pr view --json` prints them, each with its `checks`
  * as `gh pr checks --json` does. A string in place of one is an error for gh
  * to fail with. It also tells of `issue`, as ghIssue gives it, and says yes to
- * any change to that.
+ * any change to that. `merges` is each `gh pr merge` it was asked for, which
+ * turns auto-merge on or off, or fails with the pull request's `refuses`.
  */
-export function fakeGh(t: TestContext, issue?: string): { set: (pulls: Record<string, object | string>) => void } {
+export function fakeGh(t: TestContext, issue?: string): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const file = path.join(folder, "pulls.json");
+  const log = path.join(folder, "merges.jsonl");
+  const merges = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { asked: string; at: number }) : []);
   const set = (pulls: Record<string, object | string>) => writeFileSync(file, JSON.stringify(pulls));
   set({});
   writeFileSync(
     path.join(folder, "gh"),
     `#!${process.execPath}
-const [pr, command, which] = process.argv.slice(2);
+const fs = require("node:fs");
+const [pr, command, which, ...options] = process.argv.slice(2);
 const issue = ${JSON.stringify(issue ?? null)};
 if (pr === "api" && issue !== null) {
   console.log(process.argv.some((arg) => arg.startsWith("query=mutation")) ? "{}" : issue);
   process.exit();
 }
-const pulls = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8"));
+const pulls = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8"));
+if (pr === "pr" && command === "merge") {
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ asked: [which, ...options].join(" "), at: Date.now() }) + "\\n");
+  const pull = Object.values(pulls).find(({ url }) => url === which);
+  if (pull.refuses !== undefined) {
+    console.error(pull.refuses);
+    process.exit(1);
+  }
+  pull.autoMergeRequest = options.includes("--disable-auto") ? null : { mergeMethod: "SQUASH" };
+  fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify(pulls));
+  process.exit();
+}
 const answers = {
   view: () => pulls[which] ?? \`no pull requests found for branch "\${which}"\`,
   checks: () => {
@@ -267,7 +284,7 @@ const answers = {
     return checks.length > 0 ? checks : "no checks reported on the 'card/a' branch";
   },
 };
-if (pr !== "pr" || !Object.hasOwn(answers, command)) throw new Error("this gh can only view a pull request and its checks");
+if (pr !== "pr" || !Object.hasOwn(answers, command)) throw new Error("this gh can only view a pull request and its checks, and turn auto-merge on and off");
 const answer = answers[command]();
 if (typeof answer === "string") {
   console.error(answer);
@@ -282,12 +299,12 @@ if (typeof answer === "string") {
     process.env.PATH = before;
     rmSync(folder, { recursive: true });
   });
-  return { set };
+  return { set, merges };
 }
 
 /** An open pull request that is ready to merge, opened just now, as gh prints it, changed by `change`. */
 export function ghPull(change: object = {}): object {
-  return { url: "https://gh.test/1", createdAt: new Date().toISOString(), state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", checks: [{ name: "tests", state: "SUCCESS" }], ...change };
+  return { url: "https://gh.test/1", createdAt: new Date().toISOString(), state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", autoMergeRequest: null, checks: [{ name: "tests", state: "SUCCESS" }], ...change };
 }
 
 /**
