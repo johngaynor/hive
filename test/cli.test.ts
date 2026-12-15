@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { promisify } from "node:util";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { END } from "../src/factory.ts";
-import { readDid } from "../src/log.ts";
+import { readDid, readLog } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import { agentLeftIn, git, isLocked, lockRun, readLook, readRun, saveRun, watchOf } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
@@ -359,14 +360,107 @@ test("when hive is killed, its agent goes on alone, and no second one starts bes
   await once(running, "exit");
 
   const pid = readFileSync(agent, "utf8").trim();
-  const { status, stderr } = hive(folder, "resume");
-  assert.equal(status, 1);
-  assert.ok(stderr.endsWith(`Wait until it ends, or stop it with:\n  kill ${pid}\n`), stderr);
+  for (const command of ["resume", "stop"]) {
+    const { status, stderr } = hive(folder, command);
+    assert.equal(status, 1);
+    assert.ok(stderr.endsWith(`Wait until it ends, or stop it with:\n  kill ${pid}\n`), stderr);
+  }
   assert.equal(readFileSync(agent, "utf8").trim(), pid, "no other agent started");
 
   process.kill(Number(pid));
   await until("the agent has ended", () => agentLeftIn(folder) === null);
   assert.notEqual(lockRun(folder), null);
+});
+
+interface Interrupted {
+  /** What the run waits for when hive stop interrupts it. */
+  at: string;
+  /** The words of that git command, or none when it is claude. */
+  git?: string;
+  /** Whether claude has been told what to do by then. */
+  began: boolean;
+  /** What the log has of the step. */
+  log: string[];
+  /** The command that goes on with the run. */
+  goOn: string[];
+}
+const INTERRUPTED: Interrupted[] = [
+  { at: "claude", began: true, log: ["started"], goOn: ["resume"] },
+  { at: "claude", began: true, log: ["started"], goOn: ["answer", "Do it differently"] },
+  { at: "the git that asks GitHub for hive.yaml", git: "ls-remote", began: false, log: ["started"], goOn: ["resume"] },
+  { at: "the git that looks for an origin, which takes a failure for none", git: "remote get-url origin", began: false, log: ["started"], goOn: ["resume"] },
+  { at: "the git that finds the log as the step starts", git: "--git-common-dir", began: false, log: [], goOn: ["resume"] },
+  { at: "the git that finds where to save the hand-off", git: "--git-path hive-run.json", began: true, log: ["started", "needs-human"], goOn: ["resume"] },
+];
+for (const { at, git: words, began, log, goOn } of INTERRUPTED) {
+  test(`hive stop ends a run that waits for ${at}, and hive ${goOn[0]} runs its step again`, async (t) => {
+    const { PATH } = process.env;
+    const claude = fakeClaude(t, [asks]);
+    const [started, ended, told, says] = ["started", "ended", "told", "says"].map((name) => path.join(claude.folder, name)) as [string, string, string, string];
+    writeFileSync(says, asks);
+    // In the run with HOLD, it goes on until it is interrupted, and takes a moment over it.
+    const hold = `trap 'sleep 0.5; touch "${ended}"; exit 1' INT; touch "${started}"; while :; do sleep 0.1; done`;
+    writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ncat > "${told}"\n[ -n "$HOLD" ] || exit 1\n${words === undefined ? hold : `cat "${says}"`}\n`);
+    const isIt = `[ -n "$HOLD" ] && [ ! -e "${ended}" ] && [ ${began ? "" : "! "}-e "${told}" ]`; // The same git command may run before claude too.
+    const heldGit = words === undefined ? "" : `case "$* $(pwd)" in *"${words}"*-worktrees/*) if ${isIt}; then ${hold}; fi ;; esac`;
+    writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\n${heldGit}\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(`${checkout}-worktrees`, "a-card");
+
+    // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
+    const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, env: { ...process.env, HOLD: "yes" }, stdio: ["ignore", "ignore", "pipe"], detached: true });
+    let printed = "";
+    running.stderr.on("data", (text) => (printed += text));
+    await until(`it waits for ${at}`, () => existsSync(started));
+    remember();
+    const closed = once(running, "close", { signal: AbortSignal.timeout(10_000) });
+    closed.catch(() => {}); // What fails before it is awaited is what there is to say.
+    // It isn't waited for with hive(), which would keep this process from seeing that the run has ended, and ps lists the run until then.
+    const { stdout } = await promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
+    const ways = `  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\n`;
+    assert.match(stdout, /^The card has stopped\./);
+    assert.ok(stdout.endsWith(`:\n${ways}`), stdout);
+    assert.ok(existsSync(ended), `it waited for ${at} to end`);
+    assert.equal(isLocked(folder), false);
+
+    const [code] = await closed;
+    assert.equal(code, 130);
+    assert.ok(printed.endsWith(`Stopped before plan was done. To run it again, as it was or with what to do differently:\n  cd "${folder}"\n${ways}`), printed);
+    assert.deepEqual(readRun(folder)!.handoffs, []);
+    assert.deepEqual(readLog(path.join(checkout, ".git/hive-log.jsonl")).map(({ step, event }) => [step, event]), log.map((event) => ["plan", event]));
+    assert.equal(existsSync(told), began, "no claude starts after the interrupt");
+
+    rmSync(told, { force: true });
+    assert.match(hive(folder, ...goOn).stdout, /^Running plan,/);
+    assert.ok(readFileSync(told, "utf8").includes(goOn[1] ?? "A card"));
+  });
+}
+
+/** Each row is where hive stop is refused, with why. */
+const UNSTOPPABLE: [where: string, folderOf: (checkout: string) => string, says: RegExp][] = [
+  ["a checkout with no run", (checkout) => checkout, /^This checkout has no run\. /],
+  [
+    "the worktree of a card that isn't running",
+    (checkout) => {
+      const { folder } = makeWorktree(checkout, "A card");
+      saveRun(newRun("A card", folder));
+      return folder;
+    },
+    /^This card isn't running, so there is nothing to stop\.\n$/,
+  ],
+];
+for (const [where, folderOf, says] of UNSTOPPABLE) {
+  test(`hive stop is refused in ${where}`, (t) => {
+    const { status, stderr } = hive(folderOf(clonedRepo(t).checkout), "stop");
+    assert.equal(status, 1);
+    assert.match(stderr, says);
+  });
+}
+
+test("hive with no command lists hive stop", () => {
+  const { status, stderr } = hive(import.meta.dirname);
+  assert.equal(status, 2);
+  assert.match(stderr, /\n  hive stop +\S/);
 });
 
 test("the watch lists every card, those that need you first, and goes on when the folder it was started in goes", async (t) => {
@@ -433,6 +527,10 @@ for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits f
   watching.stdout.on("data", (text) => (printed += text));
   await until("the session runs", () => existsSync(started));
   remember();
+  const refused = hive(folder, "stop");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /^hive watch is running this card, so it stops only with the watch/);
+  assert.equal(existsSync(ended), false, "the session is still at work");
   stop(watching.pid!);
   // A stop that misses the session leaves the watch waiting for it, so this fails in time.
   const [code] = await once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
