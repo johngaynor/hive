@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { totalmem } from "node:os";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir, totalmem } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { diskOf, diskSizeOf, gpuOf, look, readUpdate, swapOf, updateOf } from "../herdr/mods/hive/machine.ts";
+import type { TestContext } from "node:test";
+import { TOOLS as HERE, diskOf, diskSizeOf, gpuOf, look, readMachine, readUpdate, swapOf, updateOf } from "../herdr/mods/hive/machine.ts";
 import type { Machine, Tools } from "../herdr/mods/hive/machine.ts";
+import { commands } from "./fake-claude.ts";
 
 const GB = 1024 ** 3;
 const IOREG = `+-o AGXAcceleratorG17X  <class AGXAcceleratorG17X, id 0x100000a3c, registered, matched, active, busy 0 (1 ms), retain 40>
@@ -81,6 +84,7 @@ test("a Mac that has no list of updates has none ready, and any other failure of
 });
 
 const TOOLS: Tools = {
+  facts: HERE.facts,
   ioreg: async () => IOREG,
   profiler: async () => "",
   swap: async () => SWAP,
@@ -117,7 +121,13 @@ test("this Mac tells what it is and how it stands, as JSON, on a Mac", { skip: p
   const read = JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/machine.ts")], { encoding: "utf8" })) as Machine;
   const said = JSON.stringify(read);
   assert.equal(read.memory, totalmem());
-  assert.ok(read.cores > 0 && read.up > 0 && read.chip !== "" && !read.chip.startsWith("Apple "), said);
+  assert.ok(read.cores! > 0 && read.up! > 0 && read.chip && !read.chip.startsWith("Apple "), said);
+  assertSane(read);
+});
+
+/** The readings of a real Mac, whichever it is. */
+function assertSane(read: Machine): void {
+  const said = JSON.stringify(read);
   assert.ok("value" in read.cpu && read.cpu.value >= 0 && read.cpu.value <= 100, said);
   assert.ok("value" in read.gpu && read.gpu.value.use >= 0 && read.gpu.value.use <= 100 && (read.gpu.value.cores ?? 1) > 0, said);
   assert.ok("value" in read.mem && read.mem.value.used > 0 && read.mem.value.used < read.mem.value.total, said);
@@ -126,4 +136,103 @@ test("this Mac tells what it is and how it stands, as JSON, on a Mac", { skip: p
   assert.ok(read.diskSize !== null && read.diskSize > 1e10, said);
   assert.ok("value" in read.os && /^\d+(\.\d+)+$/.test(read.os.value), said);
   assert.ok("value" in read.update, said);
+}
+
+const VM_STAT = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages wired down:                             200000.
+Pages purgeable:                               50000.
+Anonymous pages:                             1000000.
+Pages occupied by compressor:                 160720.
+`;
+const TOP = `Processes: 500 total
+CPU usage: 50.0% user, 25.0% sys, 25.0% idle
+Processes: 501 total
+CPU usage: 12.50% user, 6.25% sys, 81.25% idle
+`;
+const FACTS = "machdep.cpu.brand_string: Apple M4\nhw.ncpu: 10\nhw.memsize: 25769803776\nkern.boottime: { sec = 1767600000, usec = 17 } Mon Jan  5 03:00:00 2026\n";
+const prints = (text: string) => `cat <<'END'\n${text}END\n`;
+const FAILS = 'echo "no luck" >&2; exit 1';
+
+/** An ssh that runs what it is given here, as on a machine called mini, with an empty home folder of its own. Gives back that, and how often it was called. */
+function fakeMini(t: TestContext, first = ""): { home: string; calls: () => number } {
+  const home = mkdtempSync(path.join(tmpdir(), "hive-mini-"));
+  t.after(() => rmSync(home, { recursive: true }));
+  const folder = commands(t, { ssh: `echo call >> "$(dirname "$0")/calls"; while [ "$1" != -- ]; do shift; done; [ "$2" = mini ] || exit 9; export HOME="${home}"; ${first}\nexec sh -c "$3"` });
+  return { home, calls: () => readFileSync(path.join(folder, "calls"), "utf8").trim().split("\n").length };
+}
+
+/** The tools of macOS as the machine has them, each a shell script. */
+const MAC_TOOLS = {
+  sysctl: `if [ "$1" = vm.swapusage ]; then\n${prints(SWAP)}else\n${prints(FACTS)}fi`,
+  date: "echo 1767603600",
+  sw_vers: "echo 27.1",
+  vm_stat: prints(VM_STAT),
+  df: prints(DF),
+  diskutil: prints(DISKUTIL),
+  defaults: prints(UPDATE),
+  ioreg: prints(IOREG),
+  top: prints(TOP),
+  system_profiler: 'echo "      Total Number of Cores: 40"',
+};
+
+const MINI = {
+  chip: "M4", cores: 10, memory: 24 * GB, up: 3600, diskSize: 500277792768,
+  cpu: { value: 18.75 }, gpu: { value: { use: 9, cores: 32 } }, mem: { value: { used: 20 * GB, total: 24 * GB } },
+  swap: { value: { used: 1536 * 1024 ** 2, total: 2048 * 1024 ** 2 } }, disk: { value: { total: 482746452 * 1024, free: 367601464 * 1024 } },
+  os: { value: "27.1" }, update: { value: "27.2.1" },
+};
+const NO_LUCK = { problem: "no luck" };
+
+/** Each row is how the tools do on the machine, and what that changes of what is read. */
+const THERE: [what: string, tools: Record<string, string>, change: object][] = [
+  ["every tool works", {}, {}],
+  ["ioreg has no count of the GPU's cores", { ioreg: prints(IOREG.replace(/.*gpu-core-count.*\n/, "")) }, { gpu: { value: { use: 9, cores: 40 } } }],
+  ["it has never looked for updates", { defaults: 'echo "The domain/default pair of (x, RecommendedUpdates) does not exist" >&2; exit 1' }, { update: { value: null } }],
+  ["top fails", { top: FAILS }, { cpu: NO_LUCK }],
+  ["top says nothing of the processors", { top: "echo Processes" }, { cpu: { problem: "macOS didn't say how busy the processors are" } }],
+  ["ioreg fails", { ioreg: FAILS }, { gpu: NO_LUCK }],
+  ["vm_stat fails", { vm_stat: FAILS }, { mem: NO_LUCK }],
+  ["sysctl fails", { sysctl: FAILS }, { chip: null, cores: null, memory: null, up: null, mem: NO_LUCK, swap: NO_LUCK }],
+  ["df fails", { df: FAILS }, { disk: NO_LUCK }],
+  ["diskutil fails", { diskutil: FAILS }, { diskSize: 482746452 * 1024 }],
+  ["defaults fails", { defaults: FAILS }, { update: NO_LUCK }],
+  ["sw_vers fails without a word", { sw_vers: "exit 3" }, { os: { problem: "it ended with 3" }, update: { problem: "it ended with 3" } }],
+];
+for (const [what, tools, change] of THERE) {
+  test(`another machine is read whole with one ssh, and each reading by itself, when ${what}`, async (t) => {
+    const { calls } = fakeMini(t);
+    commands(t, { ...MAC_TOOLS, ...tools });
+    assert.deepEqual(await readMachine("mini"), { ...MINI, ...change });
+    assert.equal(calls(), 1);
+  });
+}
+
+/** Each row is why a machine can't be reached, the ssh that makes it so, and what is said of it. */
+const OUT_OF_REACH: [what: string, ssh: string, why: string][] = [
+  ["ssh can't connect", 'echo "A banner" >&2; echo "ssh: connect to host mini port 22: Connection refused" >&2; exit 255', "ssh: connect to host mini port 22: Connection refused"],
+  ["ssh loses the connection without a word", "exit 255", "ssh lost the connection"],
+  ["it never answers", "exec sleep 20", "it gave no answer in 0.5 seconds"],
+];
+for (const [what, ssh, why] of OUT_OF_REACH) {
+  test(`a machine is unreachable, with why, when ${what}`, async (t) => {
+    fakeMini(t, ssh);
+    assert.deepEqual(await readMachine("mini", 500), { unreachable: why });
+  });
+}
+
+test("a machine that is reached but can't run the script is not unreachable, and says why", async (t) => {
+  fakeMini(t, 'echo "bash: not found" >&2; exit 127');
+  await assert.rejects(readMachine("mini"), /^Error: bash: not found$/);
+});
+
+test("the script reads a Mac with the tools that macOS ships, and leaves nothing there", { skip: process.platform !== "darwin" && "it reads macOS's own tools" }, async (t) => {
+  const { home, calls } = fakeMini(t, "PATH=/usr/bin:/bin");
+  const read = await readMachine("mini");
+  assert.ok(!("unreachable" in read), JSON.stringify(read));
+  assertSane(read);
+  const here = await look();
+  assert.deepEqual([read.chip, read.cores, read.memory, read.diskSize, read.os, read.update], [here.chip, here.cores, here.memory, here.diskSize, here.os, here.update]);
+  assert.ok(Math.abs(read.up! - here.up!) < 60, `${read.up} and ${here.up}`);
+  assert.equal(calls(), 1);
+  assert.deepEqual(readdirSync(home), []);
 });

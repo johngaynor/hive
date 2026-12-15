@@ -9,6 +9,7 @@
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
+import { age, short } from "./readings.js";
 
 const KEY = "hive-macs";
 const STANDS = "hive-machines";
@@ -44,13 +45,18 @@ function keep(macs) {
   if (JSON.stringify(now) !== JSON.stringify(shared(KEY))) setShared(KEY, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive. None until they have been asked. */
+/** The machines and how each stands, this computer first, for the pixel hive and the Machines tab. None until they have been asked, or when they couldn't be. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
 
+/** The other machines that HIVE_TESTS_ON names, each once, in its order. They stay when they can't be asked. None until they have been. */
+export function otherNames() {
+  return [...new Set((shared(KEY)?.macs ?? []).map(({ name }) => name))];
+}
+
 function tell(rows = []) {
-  const now = rows.map(({ name, state }) => ({ name, state }));
+  const now = rows.map(({ name, state, text, more, since }) => ({ name, state, text, more, since }));
   if (JSON.stringify(now) !== JSON.stringify(machines())) setShared(STANDS, now);
 }
 
@@ -120,14 +126,6 @@ async function look() {
   return JSON.parse(stdout);
 }
 
-function age(since) {
-  if (since === null) return "";
-  const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  return seconds < 86_400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86_400)}d`;
-}
-
 function section(t, narrow, at) {
   const box = v_flex().id("tests").size_full().overflow_y_scrollbar().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   const rows = at?.rows ?? [];
@@ -141,9 +139,6 @@ function section(t, narrow, at) {
     // The names share a column that the longest one fits in, up to what the sidebar has room for.
     .children(rows.map((row) => machine(t, row, Math.min(84, 6 * Math.max(...rows.map(({ name }) => short(name).length))))));
 }
-
-/** Without the account that you@mini.local starts with. */
-const short = (name) => name.split("@").at(-1);
 
 /** One machine: what it does, and below that how far its run is. Every bar is as long, whether or not there is a count beside it. */
 function machine(t, { name, state, text, more, since, tests }, width) {

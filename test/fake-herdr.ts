@@ -1,0 +1,124 @@
+// Stands in for the modules that only Herdr has, just enough for parts of the
+// panel to run in the tests as they do in Herdr, with a `cx` that fails once the
+// call it was given for has returned, as Herdr's does.
+
+import { registerHooks } from "node:module";
+
+const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
+
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `kept` and `sets` what is shared, `space` the id of the active space, and `visible` whether the window can be seen. */
+export const world: any = {};
+
+/** Starts a test with nothing read or kept, in the space s1, with a window that can be seen. `more` is what differs. */
+export function newWorld(more: object = {}): void {
+  Object.assign(world, { reads: [], sets: [], kept: {}, space: "s1", visible: true }, more);
+}
+
+/** An element that takes every method of the kit's, and keeps its text, colour, id, opacity and what a click does. */
+function element(): any {
+  const node: any = { texts: [], kids: [] };
+  const proxy: any = new Proxy(node, {
+    get(target, name: string) {
+      if (name in target) return target[name];
+      if (name === "child") return (kid: any) => (target.kids.push(kid), proxy);
+      if (name === "children") return (kids: any[]) => (target.kids.push(...kids), proxy);
+      if (name === "when") return (condition: boolean, build: (el: any) => any) => (condition ? build(proxy) : proxy);
+      if (name === "id") return (id: string) => ((target.elementId = id), proxy);
+      if (name === "opacity") return (value: number) => ((target.alpha = value), proxy);
+      if (name === "text_color") return (color: string) => ((target.color = color), proxy);
+      if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
+      return () => proxy;
+    },
+  });
+  return proxy;
+}
+
+/** Every piece of text of the tree, with the colour of the element it is in, and every element by its id. */
+export function read(tree: any, color?: string, found: { texts: { text: string; color?: string }[]; ids: Map<string, any> } = { texts: [], ids: new Map() }) {
+  if (typeof tree === "string") found.texts.push({ text: tree, color });
+  else if (tree !== null && typeof tree === "object") {
+    if (tree.elementId !== undefined) found.ids.set(tree.elementId, tree);
+    for (const kid of tree.kids) read(kid, tree.color ?? color, found);
+  }
+  return found;
+}
+
+const kit = () => ({
+  div: element,
+  svg: element,
+  h_flex: element,
+  v_flex: element,
+  TextView: { new: element },
+  Input: { new: element },
+  InputState: class {
+    text = "";
+    static new() {
+      return new this();
+    }
+    value() {
+      return this.text;
+    }
+    set_value(text: string) {
+      this.text = text;
+    }
+    on() {}
+  },
+});
+
+const STUBS: Record<string, () => object> = {
+  "gpui-kit": kit,
+  "gpui-base": kit,
+  herdr: () => ({
+    appHome: () => "/home/herdr",
+    home: () => "/home",
+    checking: () => false,
+    closeOverlay() {},
+    openOverlay() {},
+    props: () => ({}),
+    settings: () => ({ zoom: 1 }),
+    layout: () => null,
+    focused: () => null,
+    panes: () => [],
+    terminals: () => [],
+    run() {},
+    hc() {},
+    window: () => ({ visible: world.visible, platform: "macos", fullscreen: true }),
+    spaces: () => [{ id: world.space, name: "api", active: true }],
+    exec: () => new Promise((resolve) => world.reads.push(resolve)),
+    shared: (key: string) => world.kept[key],
+    setShared(key: string, value: unknown) {
+      world.sets.push([key, value]);
+      world.kept[key] = value;
+      return null;
+    },
+  }),
+};
+
+/** Has the imports after it get the stand-ins. A part of the panel is imported once this has been called. */
+export function fakeHerdr(): void {
+  if ((globalThis as any).__stubs !== undefined) return;
+  (globalThis as any).__stubs = STUBS;
+  registerHooks({
+    resolve: (specifier, context, next) => (specifier in STUBS ? { url: `stub:${specifier}`, shortCircuit: true } : next(specifier, context)),
+    load: (url, context, next) => {
+      if (!url.startsWith("stub:")) return next(url, context);
+      const names = Object.keys(STUBS[url.slice(5)]!());
+      return { format: "module", shortCircuit: true, source: `const stub = globalThis.__stubs[${JSON.stringify(url.slice(5))}](); export const { ${names.join(", ")} } = stub;` };
+    },
+  });
+}
+
+/** A `cx` for one call: Herdr refuses it once the call has returned. Its `spawn` hands the body a `cx` that stays good. `timers` are those it was asked for. */
+export function context() {
+  const cx: any = { open: true, notified: 0, spawned: [] as Promise<unknown>[], later: { notified: 0 }, timers: [] as { ms: number; tick: (cx: object) => void }[] };
+  cx.notify = () => {
+    if (!cx.open) throw new Error(NO_CX);
+    cx.notified++;
+  };
+  cx.spawn = (body: (cx: object) => Promise<unknown>) => cx.spawned.push(body({ notify: () => cx.later.notified++, spawn: cx.spawn }));
+  cx.timer = { every: (ms: number, tick: (cx: object) => void) => cx.timers.push({ ms, tick }) };
+  return cx;
+}
+
+/** The colours of a theme, each by its own name. */
+export const THEME = new Proxy({}, { get: (_target, name) => String(name) });
