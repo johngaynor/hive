@@ -26,6 +26,8 @@ async function panel() {
   return {
     draw,
     texts: () => draw().texts.map(({ text }) => text),
+    /** What the Issues tab itself says: its name, and its count when it has one. */
+    pill: () => read(draw().ids.get("tab-Issues")).texts.map(({ text }) => text),
     pick: (tab: string) => {
       const pill = draw().ids.get(`tab-${tab}`);
       call((cx) => pill.click({}, cx));
@@ -42,12 +44,17 @@ async function panel() {
   };
 }
 
-test("the issues are read again every minute while their tab shows, one read at a time", async () => {
+test("the Issues tab shows its count once Herdr has started, with no click on it", async () => {
   newWorld({ kept: { ...TEAMS } });
-  const { minute, pick, answer, texts } = await panel();
-  minute();
-  assert.equal(world.reads.length, 0, "not while the Agents tab shows");
+  const { answer, pill } = await panel();
+  assert.deepEqual(pill(), ["Issues"], "nothing is read yet");
+  await answer(OK("LAB-1", "LAB-2"));
+  assert.deepEqual(pill(), ["Issues", "2"]);
+});
 
+test("the issues are read again every minute, whichever tab shows, one read at a time", async () => {
+  newWorld({ kept: { ...TEAMS } });
+  const { minute, pick, answer, pill, texts } = await panel();
   pick("Issues");
   minute();
   await answer(OK("LAB-1")); // It says that the minute started no second read.
@@ -57,19 +64,58 @@ test("the issues are read again every minute while their tab shows, one read at 
   await answer(OK("LAB-2", "LAB-3"));
   const now = texts();
   assert.ok(now.includes("LAB-2") && now.includes("LAB-3") && !now.includes("LAB-1"), "the list is as Linear has it now");
-  assert.ok(now.includes("2"), "and so is the tab's count");
+  assert.deepEqual(pill(), ["Issues", "2"], "and so is the tab's count");
 
   pick("Agents");
+  assert.equal(world.reads.length, 0, "going back to the Agents tab reads nothing by itself");
   minute();
-  assert.equal(world.reads.length, 0, "not once the Agents tab shows again");
+  minute();
+  await answer(OK("LAB-2", "LAB-3", "LAB-4"));
+  assert.deepEqual(pill(), ["Issues", "3"], "the count is kept up to date with the Agents tab showing too");
+});
+
+/** Each row is a way for the space you are in to have another team. */
+const CHANGES: [what: string, change: () => void][] = [
+  ["you go to a space with another team", () => (world.space = "s2")],
+  ["you set another team in the settings", () => (world.kept["hive-teams"] = { ...TEAMS["hive-teams"], s1: "WEB" })],
+];
+for (const [what, change] of CHANGES) {
+  test(`with the Agents tab showing, the count becomes the other team's when ${what}`, async () => {
+    newWorld({ kept: { ...TEAMS } });
+    const { draw, answer, pill } = await panel();
+    draw();
+    await answer(OK("LAB-1"));
+    assert.deepEqual(pill(), ["Issues", "1"]);
+    change();
+    assert.deepEqual(pill(), ["Issues"], "the count of the team before doesn't show");
+    await answer(OK("X-1", "X-2"));
+    assert.deepEqual(pill(), ["Issues", "2"]);
+  });
+}
+
+test("a space with no team reads nothing and shows no count, also after one that had a count", async () => {
+  newWorld({ kept: { ...TEAMS } });
+  const { draw, minute, answer, pill } = await panel();
+  draw();
+  await answer(OK("LAB-1"));
+  assert.deepEqual(pill(), ["Issues", "1"]);
+  world.space = "s3";
+  assert.deepEqual(pill(), ["Issues"]);
+  minute();
+  assert.equal(world.reads.length, 0);
 });
 
 test("the issues aren't read while Herdr's window can't be seen", async () => {
-  newWorld({ kept: { ...TEAMS } });
-  const { minute, pick, answer } = await panel();
-  pick("Issues");
+  newWorld({ kept: { ...TEAMS }, visible: false });
+  const { draw, minute, answer } = await panel();
+  draw();
+  minute();
+  assert.equal(world.reads.length, 0, "not when the panel starts in a hidden window");
+  world.visible = true;
+  draw();
   await answer(OK("LAB-1"));
   world.visible = false;
+  draw();
   minute();
   assert.equal(world.reads.length, 0);
   world.visible = true;
@@ -92,10 +138,9 @@ test("a later read that fails says so above what the last one found, and the nex
   assert.ok(!texts().includes(note));
 });
 
-/** Each row is the tab that shows when a read ends after you went to a space with another team, and how many reads that starts. */
-const LEFT: [tab: string, reads: number][] = [["Issues", 1], ["Agents", 0]];
-for (const [tab, reads] of LEFT) {
-  test(`a read that ends in another space, with the ${tab} tab showing, starts ${reads} of that space's team`, async () => {
+/** The tab that shows when a read ends after you went to a space with another team. */
+for (const tab of ["Issues", "Agents"]) {
+  test(`a read that ends in another space, with the ${tab} tab showing, starts one of that space's team`, async () => {
     newWorld({ kept: { ...TEAMS } });
     const { pick, answer, texts } = await panel();
     pick("Issues");
@@ -103,6 +148,6 @@ for (const [tab, reads] of LEFT) {
     world.space = "s2";
     await answer(OK("LAB-1"));
     assert.ok(!texts().includes("LAB-1"), "nothing of the team of the space you left shows");
-    assert.equal(world.reads.length, reads);
+    assert.equal(world.reads.length, 1);
   });
 }

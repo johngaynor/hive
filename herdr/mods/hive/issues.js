@@ -3,9 +3,11 @@
 // One that has a card in the repo is marked. A click on one opens it in Linear.
 //
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. They
-// are read when the tab opens, every minute while it shows, which agents.js
-// times, and again when you go to a space with another team, or set another one
-// in the settings. This also keeps each space's team.
+// are read whichever tab shows, since this one always has their count: when the
+// panel starts, every minute, which agents.js times, and when you go to a space
+// with another team, or set another one in the settings. A click on the tab
+// reads them too. Nothing is read while the window can't be seen, or for a space
+// with no team. This also keeps each space's team.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
@@ -78,12 +80,12 @@ export class Issues {
     return { team: now, list: mine ? this.list : null, problem: mine ? this.problem : null };
   }
 
-  /** Reads the issues again, as the tab opens, and every minute while it shows. */
+  /** Reads the issues again, as the tab is clicked, and every minute whichever tab shows. */
   open(cx) {
     if (!checking() && !this.busy && team() !== null) this.read(cx);
   }
 
-  /** Reads them when the space has a team that isn't the one they are of. It is called while drawing. */
+  /** Reads them when the space has a team that isn't the one they are of, as at the start, when they are of none. It is called while drawing. */
   follow(cx) {
     if (!checking() && !this.busy && team() !== null && team() !== this.of) this.read(cx);
   }
@@ -105,7 +107,7 @@ export class Issues {
       }
       this.busy = false;
       if (team() !== key) {
-        // You have gone to another space meanwhile, or changed its team. Nothing is of the team any more, so that coming back reads it again. Drawing the tab reads the other team's, if it still shows.
+        // You have gone to another space meanwhile, or changed its team. Nothing is of the team any more, so that coming back reads it again. The draw after this reads the other team's.
         [this.of, this.list, this.problem] = [null, null, null];
         return cx.notify();
       }
