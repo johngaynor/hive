@@ -90,6 +90,23 @@ for (const [what, handoffs, of, more] of COMMANDS) {
   });
 }
 
+test("the panel has the command that stops a card only while the card runs, with the same key on its next step", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", []);
+  const stop = () => cardsOf([folder]).cards[0]!.stop;
+  assert.equal(stop(), null);
+  const free = lockRun(folder)!;
+  const { key, command } = stop()!;
+  await logStep(run, "plan", async () => handoff("plan", "build"));
+  assert.equal(stop()!.key, key);
+  free();
+  assert.equal(stop(), null);
+
+  // It is run only now, since it would have interrupted these tests, which had the lock.
+  const { status, stderr } = spawnSync(command[0]!, command.slice(1), { cwd: folder, encoding: "utf8" });
+  assert.deepEqual([status, stderr], [1, "This card isn't running, so there is nothing to stop.\n"]);
+});
+
 test("the panel tells a stop from the stop before, also when the step crashes again with the same hand-offs", async (t) => {
   const { checkout } = clonedRepo(t);
   const { folder, run } = cardAt(checkout, "A card", []);
