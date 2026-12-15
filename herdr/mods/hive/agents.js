@@ -19,6 +19,8 @@ import { age, goTo, tabFor } from "./tabs.js";
 
 /** How often a card's time is drawn again, which counts in minutes. */
 const AGE_MS = 30_000;
+/** How often the open issues are read again while their tab shows. */
+const ISSUES_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
 
@@ -51,6 +53,9 @@ export class AgentsSection {
     tellSent({}); // Herdr has just started, so no answer is on its way.
     cx.timer.every(AGE_MS, (cx) => {
       if (window()?.visible !== false) cx.notify();
+    });
+    cx.timer.every(ISSUES_MS, (cx) => {
+      if (this.tab === "issues") this.issues.open(cx);
     });
   }
 
