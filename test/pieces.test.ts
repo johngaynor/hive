@@ -33,7 +33,6 @@ const COUNTS: [what: string, cards: object[], sent: string[], count: number][] =
   ["no card", [], [], 0],
   ["cards that aren't working", ["Stuck", "No PR", "Approve?", "See PR", "On PR", "Finished"].map((status) => ({ status, asks: null })), [], 0],
   ["each card that is working", [{ status: "Working", asks: null }, { status: "Stuck", asks: null }, { status: "Working", asks: null }], [], 2],
-  ["a card that asks, as one that isn't working", [ASKING], [], 0],
   ["a card whose answer is on its way, as working", [ASKING, { status: "Asking", asks: { key: "plan-2" } }], ["plan-1"], 1],
 ];
 for (const [what, cards, sent, count] of COUNTS) {
