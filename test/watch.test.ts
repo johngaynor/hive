@@ -138,17 +138,18 @@ for (const [where, handoffs, step, onBranch, text] of KILLED) {
   });
 }
 
-/** Each row is where a card had got to that the human has stopped, whether it is on its branch, how it stands, and whether `hive answer` goes on with it too. */
-const HELD: [where: string, handoffs: Handoff[], onBranch: boolean, text: string, answer: boolean][] = [
-  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], true, "stopped by you before review was done", true],
-  ["at its end, with a conflict", [opened], true, "stopped by you after pr was done", false],
-  ["partway through a fix, on no branch", [...sentBack(1), handoff("pr", "review")], false, `stopped by you before review was done ${NOTE}`, true],
+/** Each row is where a card had got to that the human has stopped, what is wrong with its pull request, whether it is on its branch, how it stands, and whether `hive answer` goes on with it too. */
+const HELD: [where: string, handoffs: Handoff[], problem: object, onBranch: boolean, text: string, answer: boolean][] = [
+  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], CONFLICT, true, `stopped by you before review was done, ${URL}`, true],
+  ["at its end, with a conflict", [opened], CONFLICT, true, `stopped by you after pr was done, ${URL}`, false],
+  ["at its end, with a failed check", [opened], FAILED, true, `stopped by you after pr was done, ${URL}`, false],
+  ["partway through a fix, on no branch", [...sentBack(1), handoff("pr", "review")], CONFLICT, false, `stopped by you before review was done ${NOTE}`, true],
 ];
 
-for (const [where, handoffs, onBranch, text, answer] of HELD) {
+for (const [where, handoffs, problem, onBranch, text, answer] of HELD) {
   test(`a card that the human stopped ${where} is left stopped`, async (t) => {
     const { folder, gh, calls, watch } = watched(t, handoffs);
-    gh.set({ [BRANCH]: ghPull(CONFLICT) });
+    gh.set({ [BRANCH]: ghPull(problem) });
     if (!onBranch) detach(folder);
     holdOf(folder).put();
     const stands = await pass(watch);
@@ -179,6 +180,20 @@ test("a session that a stop ended doesn't keep the watch from the card once the 
   await idle(watch);
   assert.match(status!.text, /^pr is running/);
   assert.equal(calls().length, 2);
+});
+
+test("a card that was stopped at its end is sent back for a conflict once the stop is lifted", async (t) => {
+  const { folder, gh, calls, watch } = watched(t, [opened]);
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  holdOf(folder).put();
+  await pass(watch);
+  await idle(watch);
+  assert.equal(calls().length, 0);
+  holdOf(folder).lift();
+  const [status] = await pass(watch);
+  await idle(watch);
+  assert.match(status!.text, /^pr is running, .* conflicts with main$/);
+  assert.equal(calls().length, 1);
 });
 
 /** Each row is what GitHub says of the pull request of a card on no branch, and what the watch does once the card is back on its branch. */
@@ -352,6 +367,26 @@ test("a pull request with a protected file that auto-merge can't be turned off f
   gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, ".claude/a.md"), ...RUNS, ...ON, refuses: "HTTP 502" }) });
   const [status] = await pass(watch);
   assert.deepEqual([status!.text, status!.needsYou], [`it changes .claude/a.md, so it waits for you to merge it, but auto-merge couldn't be turned off: HTTP 502, ${URL}`, true]);
+});
+
+test("auto-merge is turned off for a card that the human stopped, and on again once the stop is lifted", async (t) => {
+  const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+  commitToOrigin("hive.yaml", "automerge: true");
+  const commit = commitFiles(folder, "a.txt");
+  const stands = async () => (await pass(watch)).map(({ text, needsYou }) => [text, needsYou]);
+  const asked = () => gh.merges().map(({ asked }) => asked);
+  const held = `stopped by you after pr was done, ${URL}`;
+  holdOf(folder).put();
+
+  gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...ON, refuses: "HTTP 502" }) });
+  assert.deepEqual(await stands(), [[`stopped by you after pr was done, but GitHub may still merge it, since auto-merge couldn't be turned off: HTTP 502, ${URL}`, true]]);
+  gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...ON }) });
+  assert.deepEqual([await stands(), await stands()], [[[held, true]], [[held, true]]]);
+  assert.deepEqual(asked(), [TURN_OFF, TURN_OFF], "not again once it is off, and not on");
+
+  holdOf(folder).lift();
+  assert.deepEqual(await stands(), [[MERGES_ITSELF, false]]);
+  assert.deepEqual(asked().slice(2), [turnOn(commit)]);
 });
 
 /** Each row is what a card with auto-merge on is sent back for, and a file that its fix changes. */
@@ -590,15 +625,18 @@ function fromIssue(t: TestContext, state: "MERGED" | "CLOSED", claude = [fixed],
   return { ...card, told };
 }
 
-test("the issue of a card that merged is closed, and no other", async (t) => {
-  const { checkout, folder, watch, told } = fromIssue(t, "MERGED");
-  const { changes } = closingLinear(t, ISSUE);
-  assert.deepEqual(await pass(watch), []);
-  assert.deepEqual(didOf(checkout), ["LAB-12: Merged, #1. Its worktree and branch are gone."], "the card goes by its issue's name");
-  assert.deepEqual(changes(), [{ issue: "id-12", state: "done" }]);
-  assert.deepEqual(told, [{ ...LAB, closed: "now" }]);
-  assert.equal(existsSync(folder), false);
-});
+for (const held of [false, true]) {
+  test(`the issue of a card that merged${held ? " while the human had it stopped" : ""} is closed, and no other`, async (t) => {
+    const { checkout, folder, watch, told } = fromIssue(t, "MERGED");
+    const { changes } = closingLinear(t, ISSUE);
+    if (held) holdOf(folder).put();
+    assert.deepEqual(await pass(watch), []);
+    assert.deepEqual(didOf(checkout), ["LAB-12: Merged, #1. Its worktree and branch are gone."], "the card goes by its issue's name");
+    assert.deepEqual(changes(), [{ issue: "id-12", state: "done" }]);
+    assert.deepEqual(told, [{ ...LAB, closed: "now" }]);
+    assert.equal(existsSync(folder), false);
+  });
+}
 
 test("the issue of a card whose pull request was closed without merging is left alone", async (t) => {
   const { watch, told } = fromIssue(t, "CLOSED");
@@ -795,6 +833,69 @@ test("a watch that is stopped as it looks starts nothing, and the next one does"
   await idle(next);
   assert.equal(calls().length, 1);
   assert.equal(existsSync(folder), false);
+});
+
+test("a card that merges while the watch waits to start again is left to the new watch, with its issue and what it blocks", async (t) => {
+  const { checkout, folder, watch, said, calls, changes, go } = chain(t, [NEXT]);
+  await go();
+  watch.restarting = true;
+  const [status, ...others] = await pass(watch);
+  await idle(watch);
+  assert.deepEqual(others, []);
+  assert.deepEqual([status!.text, status!.needsYou], ["merged, and its issue, its worktree and what it blocks wait for the watch to start again", false]);
+  assert.deepEqual([said, calls(), changes(), didOf(checkout)], [[], [], [], []]);
+  assert.ok(existsSync(folder));
+
+  const next = newWatch(checkout);
+  assert.deepEqual((await pass(next)).map(({ card }) => card), ["lab-13-next-card"]);
+  await idle(next);
+  assert.equal(calls().length, 1);
+  assert.deepEqual(changes()[0], { issue: "id-12", state: "done" });
+  assert.equal(existsSync(folder), false);
+});
+
+/** Each row is a card that needs a session while the watch waits to start again: where it has got to, what GitHub says of its pull request, whether a watch started it, how it stands, and whether auto-merge is turned off. */
+const NEEDS_SESSION: [what: string, handoffs: Handoff[], pull: object, byWatch: boolean, text: string, turnsOff: boolean][] = [
+  ["whose pull request conflicts", [opened], { ...CONFLICT, ...ON }, false, `its pull request conflicts with main, ${URL}, and the card waits for the watch to start again, which sends it back`, true],
+  ["whose pull request has a failed check", [opened], { ...FAILED, ...ON }, false, `its pull request has a failed check, ${URL}, and the card waits for the watch to start again, which sends it back`, true],
+  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], CONFLICT, false, "waits for the watch to start again, which goes on with review", false],
+  ["that a watch started and left partway", [handoff("plan", "build")], {}, true, "waits for the watch to start again, which goes on with build", false],
+];
+
+for (const [what, handoffs, pull, byWatch, text, turnsOff] of NEEDS_SESSION) {
+  test(`a card ${what} is left to the new watch while the watch waits to start again`, async (t) => {
+    const { checkout, folder, gh, calls, watch } = watched(t, handoffs, [asks]);
+    if (byWatch) saveRun({ ...readRun(folder)!, byWatch });
+    gh.set({ [BRANCH]: ghPull(pull) });
+    const before = readRun(folder);
+    watch.restarting = true;
+    const [status] = await pass(watch);
+    await idle(watch);
+    assert.deepEqual([status!.text, status!.needsYou], [text, false]);
+    assert.equal(calls().length, 0);
+    assert.deepEqual(readRun(folder), before, "the new watch finds it as it was");
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), turnsOff ? [TURN_OFF] : []);
+
+    const next = newWatch(checkout);
+    await pass(next);
+    await idle(next);
+    assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
+  });
+}
+
+test("a card whose factory can't be read needs you, but not while the watch waits to start again with code that may read it", async (t) => {
+  const { folder, gh, watch } = watched(t, [opened]);
+  const factory = copyOfDefault(t);
+  const spec = path.join(factory, "factory.yaml");
+  writeFileSync(spec, `color: blue\n${readFileSync(spec, "utf8")}`);
+  saveRun({ ...readRun(folder)!, factory });
+  gh.set({ [BRANCH]: ghPull() });
+  const [before] = await pass(watch);
+  assert.match(before!.text, /can't be used:\n.*color/);
+  assert.equal(before!.needsYou, true);
+  watch.restarting = true;
+  const [status] = await pass(watch);
+  assert.deepEqual([status!.text, status!.needsYou], ["waits for the watch to start again, since only the new code may be able to read its factory", false]);
 });
 
 /** Each row is where a card that a merge started had got to when its watch was stopped, and the step that the next watch runs. */
