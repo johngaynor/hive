@@ -7,6 +7,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import type { Slice } from "../src/card.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
@@ -23,6 +24,13 @@ const bin = path.join(home, "bin");
 mkdirSync(bin);
 writeFileSync(path.join(bin, "security"), "#!/bin/sh\necho 'security: The specified item could not be found in the keychain.' >&2\nexit 44\n", { mode: 0o755 });
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+
+export async function until(what: string, isSo: () => boolean | Promise<boolean>): Promise<void> {
+  for (let tries = 0; !(await isSo()); tries++) {
+    if (tries === 200) assert.fail(`waited too long until ${what}`);
+    await setTimeout(50);
+  }
+}
 
 /** What one call to a stand-in was given. */
 interface Call {
