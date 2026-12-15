@@ -127,10 +127,15 @@ export function appendLine(file: string, line: object): void {
 /** The lines of such a file, or none when it is gone or can't be read. One that is damaged is left out, such as one that was cut off when the power went, or is still being written. */
 export function readLines<Line>(file: string): Line[] {
   try {
-    return readFileSync(file, "utf8").split("\n").flatMap((line) => lineIn<Line>(line));
+    return linesIn<Line>(readFileSync(file, "utf8"));
   } catch {
     return [];
   }
+}
+
+/** The lines in the text of such a file, without the damaged ones. */
+export function linesIn<Line>(text: string): Line[] {
+  return text.split("\n").flatMap((line) => lineIn<Line>(line));
 }
 
 function lineIn<Line>(line: string): Line[] {

@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { usedOf } from "../herdr/mods/hive/used.js";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fake-herdr.ts";
+
+/** What runs.ts prints, for machines that each used 1 vCPU-hour in one run, with `more` on top. */
+const machine = (on: string | null, more: object = {}) => ({ on, hours: 1, day: 0, runs: 1, cpu: 3600, ...more });
+const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, rent: 0.04, machines: [machine(null)], ...more });
+
+/** Each row is the vCPU-hours, the runs and the rent, and how the tab has them. */
+const TOTALS: [hours: number, runs: number, rent: number, total: string, about: string][] = [
+  [6.051, 170, 0.242, "6.05", "over 170 runs, $0.24 to rent"],
+  [205.37, 5122, 8.2148, "205.37", "over 5,122 runs, $8.21 to rent"],
+  [1234567.891, 1234567, 49382.7, "1,234,567.89", "over 1,234,567 runs, $49,382.70 to rent"],
+  [0.02, 1, 0.0008, "0.02", "over 1 run, <$0.01 to rent"],
+];
+for (const [hours, runs, rent, total, about] of TOTALS) {
+  test(`${runs} runs show as ${total} vCPU-hours ${about}`, () => {
+    const used = usedOf(usage({ hours, runs, rent }), []);
+    assert.deepEqual([used.since, used.total, used.about], ["since 14 Dec", total, about]);
+  });
+}
+
+test("a machine's row has its short name, its figures, and a bar that is full for the highest total", () => {
+  const { rows } = usedOf(usage({ machines: [machine("you@mini-1", { hours: 47.08, day: 6.53, runs: 962, cpu: 117.4 }), machine(null, { hours: 94.16, day: 19.21, runs: 2374, cpu: 142.8 })] }), ["you@mini-1"]);
+  assert.deepEqual(rows, [
+    { name: "This Mac", full: "This Mac", color: "#ffaf00", share: 100, total: "94.16", day: "19.21", runs: "2,374", cpu: "143s" },
+    { name: "mini-1", full: "you@mini-1", color: "#875f00", share: 50, total: "47.08", day: "6.53", runs: "962", cpu: "117s" },
+  ]);
+});
+
+test("the machines are this Mac, those that HIVE_TESTS_ON names and any others with runs, and a colour stays when one before it has no run", () => {
+  const others = ["mini-1", "mini-2", "mini-3"];
+  const ran = ["gone-1", "mini-3", "gone-2", null, "mini-2", "gone-3", "gone-4"];
+  const { rows } = usedOf(usage({ machines: ran.map((on) => machine(on)) }), others);
+  assert.deepEqual(rows.map(({ name, color }) => [name, color]), [
+    ["This Mac", "#ffaf00"],
+    ["mini-2", "#ffffd7"],
+    ["mini-3", "#949494"],
+    ["gone-1", "#d78700"],
+    ["gone-2", "#585858"],
+    ["gone-3", "#ffd787"],
+    ["gone-4", "#ffaf00"], // The eighth, with the colours from the start again.
+  ]);
+});
+
+const stack = (active: string) => ({ id: "right-body", active, children: [] });
+
+test("the row of tabs has Tests between Hive and Machines, each has its part of the layout, and a click on Tests asks for it", async () => {
+  fakeHerdr();
+  newWorld({ layout: stack("work") });
+  const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
+  const { texts, ids } = drawn(new ViewsHead().draw(THEME));
+  assert.deepEqual(texts.map(({ text }) => text), ["Terminals", "Dashboard", "Hive", "Tests", "Machines"]);
+  ids.get("view-runs").click();
+  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "runs" }]]);
+
+  const { find }: any = await import("../herdr/mods/hive/chat.js");
+  const layout = JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8"));
+  const parts = find(layout, "right-body").children.map(({ id }: { id: string }) => id);
+  assert.deepEqual(parts, ["work", "dashboard", "pixel", "runs", "machines"]);
+  assert.ok(parts.every((id: string) => ids.has(`view-${id}`)), "each part has a tab");
+  assert.deepEqual(find(layout, "runs").content, { mod: "hive", props: { part: "runs" } });
+});
+
+/** The tab, as it is when Herdr starts, over the terminals. `draw` draws it and gives its words, and `tick` is its timer. */
+async function tab() {
+  fakeHerdr();
+  newWorld({ layout: stack("work"), tabs: [{ id: "t1", active: true }] });
+  const { RunsView }: any = await import("../herdr/mods/hive/runs.js"); // TypeScript takes it for runs.ts, which is beside it.
+  const start = context();
+  const view = new RunsView(start);
+  const draw = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx)).texts.map(({ text }) => text);
+  const answer = async (said: object) => {
+    const cx = context();
+    draw(cx);
+    world.reads.shift()(said);
+    await Promise.all(cx.spawned);
+    return draw();
+  };
+  return { draw, answer, tick: () => start.timers[0]!.tick(context()) };
+}
+
+test("the Tests tab reads the runs as it is opened and then by its timer, but not while another shows or the window is hidden", async () => {
+  const { draw, tick } = await tab();
+  draw();
+  tick();
+  assert.equal(world.reads.length, 0, "the terminals show");
+  world.layout = stack("runs");
+  assert.ok(draw().includes("Looking…"));
+  assert.equal(world.reads.length, 1, "it was opened");
+  tick();
+  assert.equal(world.reads.length, 1, "it waits for the read that goes on");
+  world.reads[0]({ code: 0, stdout: JSON.stringify(usage()), stderr: "" });
+  await new Promise(setImmediate);
+  assert.ok(draw().includes("over 1 run, $0.04 to rent"));
+  assert.equal(world.reads.length, 1, "it only draws again");
+  world.visible = false;
+  tick();
+  assert.equal(world.reads.length, 1, "the window is hidden");
+  world.visible = true;
+  tick();
+  assert.equal(world.reads.length, 2);
+});
+
+/** Each row is how runs.ts ended, and what the tab says. */
+const SAYS: [what: string, said: object, says: string][] = [
+  ["no run has been counted", { code: 0, stdout: JSON.stringify(usage({ since: null, hours: 0, runs: 0, rent: 0, machines: [] })), stderr: "" }, "No run of the tests has been counted yet. From now on, each hive test is."],
+  ["the runs can't be read", { code: 1, stdout: "", stderr: "node:fs:1\n\nError: EACCES: permission denied, open 'compute.jsonl'\n    at open" }, "Couldn't read the runs: EACCES: permission denied, open 'compute.jsonl'"],
+];
+for (const [what, said, says] of SAYS) {
+  test(`the Tests tab says so when ${what}`, async () => {
+    const { answer } = await tab();
+    world.layout = stack("runs");
+    assert.deepEqual((await answer(said)).slice(-1), [says]);
+  });
+}
+
+test("going to another of Herdr's tabs shows the terminals again in place of the Tests tab", async () => {
+  const { draw } = await tab();
+  world.layout = stack("runs");
+  draw();
+  assert.deepEqual(world.runs, []);
+  world.tabs = [{ id: "t2", active: true }];
+  draw();
+  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "work" }]]);
+});

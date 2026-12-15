@@ -7,15 +7,16 @@
 // all. cards.ts works out how each card stands, with hive's own code, and reads
 // the version.
 //
-// The layout has this mod twelve times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod thirteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space: for the word, the
 // Agents section, which agents.js draws, with the Issues tab that issues.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Usage
 // section, which limits.js draws, the grid of Machines, which grid.js
 // draws, the Dashboard, which dashboard.js draws, the pixel hive, which pixel.js
-// draws, the Machines tab, which machines.js draws, and the tabs that switch
-// between those three and your terminals, which views.js draws.
+// draws, the Tests tab, which runs.js draws, the Machines tab, which machines.js
+// draws, and the tabs that switch between those four and your terminals, which
+// views.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -26,6 +27,7 @@ import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { MachinesGrid, samples as gridSamples } from "./grid.js";
 import { MachinesView, samples as machinesSamples } from "./machines.js";
 import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
+import { RunsView, samples as runsSamples } from "./runs.js";
 import { tell } from "./seen.js";
 import { Settings } from "./settings.js";
 import { closeIdle } from "./tabs.js";
@@ -49,6 +51,7 @@ const SECTIONS = {
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
   pixel: () => new PixelHive(),
+  runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
   views: () => new ViewsHead(),
   settings: () => new Settings(),
@@ -135,7 +138,7 @@ export default class Hive extends View {
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...runsSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

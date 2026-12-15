@@ -523,6 +523,17 @@
                   }
                 },
                 {
+                  "id": "runs",
+                  "type": "block",
+                  "background": "background",
+                  "content": {
+                    "mod": "hive",
+                    "props": {
+                      "part": "runs"
+                    }
+                  }
+                },
+                {
                   "id": "machines",
                   "type": "block",
                   "background": "background",

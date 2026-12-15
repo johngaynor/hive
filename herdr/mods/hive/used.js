@@ -1,0 +1,49 @@
+// What the Tests tab says of what the tests used: the total, over how many runs,
+// the rent, and a row for each machine, with the machines' order and colours. It
+// imports nothing of Herdr's, so that the tests can run it. runs.ts reads the
+// runs, runs.js draws.
+import { short } from "./readings.js";
+
+/** The machines' colours, in their order. After the last they start again. */
+const COLORS = ["#ffaf00", "#875f00", "#ffffd7", "#949494", "#d78700", "#585858", "#ffd787"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * The machines in the order that the tab has them, each with its names and its
+ * colour: this Mac, whose `on` is null, the `others` that HIVE_TESTS_ON names,
+ * and those in `ran` that are neither. One that has run nothing is there too, so
+ * that its first run doesn't change the colours of those after it.
+ */
+export function machinesOf(others, ran) {
+  return [...new Set([null, ...others, ...ran])].map((on, i) => {
+    const full = on ?? "This Mac";
+    return { on, name: short(full), full, color: COLORS[i % COLORS.length] };
+  });
+}
+
+/** The words and the rows of the tab. `usage` is what runs.ts prints, with at least one run, and `others` the machines that HIVE_TESTS_ON names. */
+export function usedOf({ since, hours, runs, rent, machines }, others) {
+  const most = Math.max(...machines.map(({ hours }) => hours));
+  return {
+    since: `since ${dayOf(new Date(since))}`,
+    total: figure(hours, 2),
+    about: `over ${figure(runs)} ${runs === 1 ? "run" : "runs"}, ${dollars(rent)} to rent`,
+    rows: machinesOf(others, machines.map(({ on }) => on)).flatMap(({ on, name, full, color }) => {
+      const its = machines.find((machine) => machine.on === on);
+      if (its === undefined) return [];
+      const share = most === 0 ? 0 : (100 * its.hours) / most;
+      return [{ name, full, color, share, total: figure(its.hours, 2), day: figure(its.day, 2), runs: figure(its.runs), cpu: `${figure(its.cpu)}s` }];
+    }),
+  };
+}
+
+const dayOf = (date) => `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+
+/** 5,122 and 1,205.37. */
+function figure(amount, digits = 0) {
+  const [whole, part] = amount.toFixed(digits).split(".");
+  const commas = whole.replace(/\B(?=(\d{3})+$)/g, ",");
+  return part === undefined ? commas : `${commas}.${part}`;
+}
+
+const dollars = (amount) => (amount > 0 && amount < 0.01 ? "<$0.01" : `$${figure(amount, 2)}`);
