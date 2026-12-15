@@ -1,9 +1,11 @@
 // Runs one step of a factory: tells the step's agent what to do, waits for it,
 // and gives back what it handed off. Nothing here knows what a step is for.
 
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
 import type { Slice } from "./card.ts";
 import { ALLOWED, runSession } from "./claude.ts";
-import { COMMANDS_FILE, readCommands } from "./commands.ts";
+import { COMMANDS_FILE, readRepo } from "./commands.ts";
 import { designLinks, designPrompt, ignoreDesign } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Factory, Step } from "./factory.ts";
@@ -50,7 +52,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const isMain = step.agent === factory.mainAgent;
   // Once another step has begun on the card, there is work that breaking it down would leave behind.
   const canSlice = issue !== undefined && handoffs.every((handoff) => handoff.step === step.name);
-  const commands = readCommands(folder);
+  const { commands, settings } = readRepo(folder);
   const before = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
@@ -60,11 +62,12 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${moreCommands(commands)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
+    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${moreCommands(commands)}\n\n${guidance(folder)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     mayChange: isMain,
     commands,
+    settings,
     doing,
   });
   const { status, handoff, next = step.next[0]!.step, slices = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string; slices?: Slice[] };
@@ -120,7 +123,29 @@ ${REFUSED}`;
 /** What an agent is told of the commands that its repo allows, and of how a human can allow another. */
 function moreCommands(commands: string[]): string {
   const own = commands.length === 0 ? "" : `This repo also lets you run these, each on its own and exactly as it is here: ${quoted(commands)}. `;
-  return `${own}Only a human can allow ${own === "" ? "more" : "others"}: the list \`commands\` in \`${COMMANDS_FILE}\`, at the repo's root on origin's default branch, holds exact commands, with no wildcard or anything else that means something to the shell. A change to it in this folder allows nothing. One that they merge counts from the next time a step starts, once \`git fetch\` has run.`;
+  return `${own}Only a human can allow ${own === "" ? "more" : "others"}: the list \`commands\` in \`${COMMANDS_FILE}\`, at the repo's root on origin's default branch, holds exact commands, with no wildcard or anything else that means something to the shell. A change to it in this folder allows nothing. One that they merge counts from the next time a step starts.`;
+}
+
+/** Where a repo keeps what it has to say to every agent that works in it. */
+const GUIDANCE = ["CLAUDE.md", ".claude/CLAUDE.md"];
+
+/** What an agent is told of the repo's own instructions. Claude Code reads them itself only together with the worktree's settings, which a session isn't given. */
+function guidance(folder: string): string {
+  const files = GUIDANCE.flatMap((file) => {
+    const text = readInside(folder, file);
+    return text === null ? [] : [`\n\nThis is \`${file}\`:\n\n<repo-instructions>\n${text.trim()}\n</repo-instructions>`];
+  });
+  return `Follow the repo's own instructions, which are in files called \`CLAUDE.md\`. Before you work on a file in a folder below this one, read the \`CLAUDE.md\` in that folder and in each one above it, where there is one. Where one names another file with an \`@\`, such as \`@docs/style.md\`, read that too.${files.join("")}`;
+}
+
+/** The text of a file in the worktree, or null when it isn't there, or is a link to somewhere else, since an agent may not read that. */
+function readInside(folder: string, file: string): string | null {
+  try {
+    const real = realpathSync(path.join(folder, file));
+    return real.startsWith(realpathSync(folder) + path.sep) && statSync(real).isFile() ? readFileSync(real, "utf8") : null;
+  } catch {
+    return null;
+  }
 }
 
 /** What a step is told when it may break the card down. */

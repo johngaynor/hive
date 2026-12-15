@@ -213,10 +213,7 @@ test("an answer isn't taken while hive can't take the repo's hive.yaml, and is o
   const { checkout, commitToOrigin } = clonedRepo(t);
   const folder = path.join(`${checkout}-worktrees`, "a-card");
   hive(checkout, "run", FACTORY, "A card");
-  const change = (text: string) => {
-    commitToOrigin("hive.yaml", text);
-    git(checkout, "fetch", "--quiet", "origin");
-  };
+  const change = (text: string) => void commitToOrigin("hive.yaml", text);
   const answers = () => readRun(folder)!.handoffs.map((handoff) => handoff.answers);
 
   change("commands: just lint");

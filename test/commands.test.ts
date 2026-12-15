@@ -2,19 +2,42 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { parseCommands, readCommands } from "../src/commands.ts";
+import { parseCommands, readRepo } from "../src/commands.ts";
 import { HiveError } from "../src/error.ts";
-import { git } from "../src/store.ts";
-import { clonedRepo } from "./fake-claude.ts";
+import { TAMPERED, clonedRepo, tamperedRepo } from "./fake-claude.ts";
 
 test("a repo's commands are those on origin's default branch, whatever the checkout's own file says", (t) => {
   const { checkout, commitToOrigin } = clonedRepo(t);
-  assert.deepEqual(readCommands(checkout), [], "a repo with no file names none");
+  assert.deepEqual(readRepo(checkout), { commands: [], settings: {} }, "a repo with no files names none");
   commitToOrigin("hive.yaml", "commands:\n  - just lint\n  - npm run check -- --all\n");
-  git(checkout, "fetch", "--quiet", "origin");
   writeFileSync(path.join(checkout, "hive.yaml"), "commands:\n  - just deploy\n");
-  assert.deepEqual(readCommands(checkout), ["just lint", "npm run check -- --all"]);
+  assert.deepEqual(readRepo(checkout).commands, ["just lint", "npm run check -- --all"], "with no git fetch");
 });
+
+for (const [what, tamper] of TAMPERED) {
+  test(`a repo's commands are those on origin's default branch, also after ${what}`, (t) => {
+    const { checkout } = tamperedRepo(t, tamper);
+    assert.deepEqual(readRepo(checkout).commands, ["just lint"]);
+  });
+}
+
+/** Each row is a .claude/settings.json on origin's default branch that hive can't take, and what it says is wrong. */
+const BAD_SETTINGS: [what: string, text: string, problem: RegExp][] = [
+  ["broken JSON", '{"hooks": ', /^\.claude\/settings\.json .*\n- it isn't JSON: ./],
+  ["something else than an object", "[]", /^\.claude\/settings\.json .*\n- it needs to be a JSON object\n/],
+];
+
+for (const [what, text, problem] of BAD_SETTINGS) {
+  test(`a .claude/settings.json with ${what} is refused`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin(".claude/settings.json", text);
+    assert.throws(() => readRepo(checkout), (error) => {
+      assert.ok(error instanceof HiveError);
+      assert.match(error.message, problem);
+      return true;
+    });
+  });
+}
 
 test("hive's own repo lets its agents check the Herdr panel", () => {
   const text = readFileSync(path.join(import.meta.dirname, "../hive.yaml"), "utf8");

@@ -7,8 +7,10 @@ import { execFile } from "node:child_process";
 import { existsSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { readCommands } from "./commands.ts";
-import { HiveError } from "./error.ts";
+import { readRepo } from "./commands.ts";
+import { HiveError, saidBy } from "./error.ts";
+import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
+import type { Latest } from "./origin.ts";
 import { git } from "./store.ts";
 
 export interface Worktree {
@@ -40,16 +42,16 @@ export function makeWorktree(checkout: string, card: string): Worktree {
   const reword = "If this card was started before, carry it on from its own folder. If it is another card, start it in other words.";
   if (works(checkout, "show-ref", "--verify", `refs/heads/${branch}`)) throw new HiveError(`There is a branch ${branch} already. ${reword}`);
   if (existsSync(folder)) throw new HiveError(`There is a folder ${folder} already. ${reword}`);
-  if (!works(checkout, "remote", "get-url", "origin")) {
+  if (!hasOrigin(checkout)) {
     throw new HiveError("A card starts from the default branch of the repo's origin, and this repo has no remote called origin.");
   }
 
-  attempt("Couldn't fetch from origin", () => fetch(checkout));
-  const latest = `refs/remotes/origin/${defaultBranch(checkout)}`;
-  readCommands(checkout); // No step could start with ones that hive can't take, so nothing is made then.
+  attempt("Couldn't fetch from origin", () => fetch(checkout)); // The agents compare their work with origin's branches as they are here.
+  const latest = latestOf(checkout);
+  readRepo(checkout, latest); // No step could start with what hive can't take, so nothing is made then.
 
   // The branch is made first, on its own: once that works, the branch and the folder are this card's to clear away.
-  attempt(`Couldn't make the branch ${branch}`, () => git(checkout, "branch", "--no-track", branch, latest));
+  attempt(`Couldn't make the branch ${branch}`, () => git(checkout, "branch", "--no-track", branch, latest.commit));
   attempt(`Couldn't make a worktree at ${folder}`, () => {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
@@ -82,15 +84,6 @@ function fetch(checkout: string, tries = MOST_FETCHES): void {
 /** Whether a fetch failed only since another one moved the same branch meanwhile, such as that of a card started at the same time. Tried again, it finds the branch moved. */
 function wasOvertaken(error: unknown): boolean {
   return saidBy(error).includes("cannot lock ref");
-}
-
-/** The name of origin's default branch, as git last heard it. */
-function defaultBranch(checkout: string): string {
-  try {
-    return git(checkout, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").slice("origin/".length);
-  } catch {
-    throw new HiveError("Git doesn't know which branch is origin's default. Tell it with: git remote set-head origin <branch>");
-  }
 }
 
 /** The main folder of the repo that `checkout` is of, and each worktree made from it that is on a branch. */
@@ -144,13 +137,18 @@ export function removeWorktree({ folder, branch }: Worktree, commit: string): st
  */
 export function dropWorktree(folder: string): string | null {
   const { repo } = worktreesOf(folder);
-  const main = defaultBranch(repo);
+  let main: Latest;
+  try {
+    main = latestOf(repo);
+  } catch (error) {
+    return wrongWith(error);
+  }
   const branch = CARD_BRANCH + path.basename(folder);
   const tip = git(repo, "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`);
   if (git(folder, "status", "--porcelain") !== "") return "it has changes that aren't committed";
   // The worktree may have gone off its branch, so what each is at has to be there.
   for (const commit of tip === "" ? ["HEAD"] : ["HEAD", tip]) {
-    if (!works(folder, "merge-base", "--is-ancestor", commit, `refs/remotes/origin/${main}`)) return `it has commits that aren't on ${main}`;
+    if (!works(folder, "merge-base", "--is-ancestor", commit, main.commit)) return `it has commits that aren't on ${main.branch}`;
   }
   try {
     git(repo, "worktree", "remove", folder);
@@ -168,8 +166,9 @@ export function dropWorktree(folder: string): string | null {
  * changes nothing and says why.
  */
 export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Promise<string | null> {
-  const branch = defaultBranch(repo);
-  const [own, latest] = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
+  const latest = askOrigin(repo);
+  const { branch, commit } = latest;
+  const own = `refs/heads/${branch}`;
   try {
     // A connection that was cut, as when the computer slept, could otherwise keep the watch waiting for good.
     await promisify(execFile)("git", ["fetch", "--quiet", "origin", branch], { cwd: repo, timeout: 60_000 });
@@ -177,15 +176,16 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
     if (tries > 1 && wasOvertaken(error)) return pullDefaultBranch(repo, tries - 1);
     throw new HiveError(`Couldn't fetch from origin: ${saidBy(error)}`);
   }
-  if (works(repo, "merge-base", "--is-ancestor", latest, own)) return null;
+  bringIn(repo, latest); // The fetch has it, unless the branch was moved back meanwhile.
+  if (works(repo, "merge-base", "--is-ancestor", commit, own)) return null;
 
   const behind = (why: string) => new HiveError(`${branch} isn't up to date, since ${why}`);
   const on = git(repo, "branch", "--show-current");
   if (on !== branch) throw behind(`the checkout is on ${on || "no branch"}`);
-  if (!works(repo, "merge-base", "--is-ancestor", own, latest)) throw behind("it has commits that aren't on GitHub");
+  if (!works(repo, "merge-base", "--is-ancestor", own, commit)) throw behind("it has commits that aren't on GitHub");
   try {
     // Left to itself, git overwrites an ignored file that is in the way, such as a .env, and may stash edits and fail to put them back.
-    git(repo, "merge", "--ff-only", "--quiet", "--no-overwrite-ignore", "--no-autostash", latest);
+    git(repo, "merge", "--ff-only", "--quiet", "--no-overwrite-ignore", "--no-autostash", commit);
   } catch (error) {
     throw behind(`git can't pull it: ${saidBy(error)}`);
   }
@@ -214,10 +214,4 @@ function attempt(failure: string, run: () => void): void {
 /** What to tell the human of an error. A HiveError says all that they need. Anything else is a fault in hive. */
 export function wrongWith(error: unknown): string {
   return error instanceof HiveError ? error.message : `hive itself went wrong: ${saidBy(error).split("\n")[0]}`;
-}
-
-/** What a command that failed said, or how it failed when it said nothing. */
-export function saidBy(error: unknown): string {
-  const { stderr, message } = error as Error & { stderr?: string };
-  return stderr?.trim() || message;
 }

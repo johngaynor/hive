@@ -192,7 +192,7 @@ Nobody can approve a command while a step runs, so one that is refused now is re
 
 Ask, naming the command in full and each item that can't be shown without it, with the one of these that you recommend first:
 
-- **Allow it.** The human adds the command to the repo's list, as your instructions say, runs `git fetch`, and answers yes. Recommend this when the list can hold the command and it reaches nothing outside the card, such as a check or a build.
+- **Allow it.** The human adds the command to the repo's list, as your instructions say, and answers yes. Recommend this when the list can hold the command and it reaches nothing outside the card, such as a check or a build.
 - **Go on with the item unshown.** The pull request then says that nobody has shown it, and what to run. Recommend this otherwise.
 
 Once they say that they allowed it, try the command, and ask again only if it is still refused. If they say to go on, take that into the Plan, as section 6 says.

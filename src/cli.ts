@@ -6,7 +6,7 @@ import path from "node:path";
 import { styleText } from "node:util";
 import { breakDown, brokenDown, linked, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
-import { readCommands } from "./commands.ts";
+import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { HiveError } from "./error.ts";
 import { readFactory } from "./factory.ts";
@@ -170,7 +170,7 @@ function checkout(): string {
 function keptRun(): Run {
   const run = readRun(checkout());
   if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <factory> <card>`);
-  readCommands(run.folder); // No step could start with ones that hive can't take. This says so before an answer is kept.
+  readRepo(run.folder); // No step could start when GitHub can't be asked, or with what hive can't take. This says so before an answer is kept.
   return run;
 }
 

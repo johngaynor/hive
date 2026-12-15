@@ -191,7 +191,7 @@ test("a card whose worktree goes as the watch looks at it is no longer listed", 
   const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
   const bin = path.join(path.dirname(folder), "bin");
   mkdirSync(bin);
-  writeFileSync(path.join(bin, "git"), `#!/bin/sh\n"${git}" "$@" || exit\nif [ "$3" = "--git-path" ]; then rm -rf "${folder}"; fi\n`, { mode: 0o755 });
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\n"${git}" "$@" || exit\ncase "$*" in *--git-path*) rm -rf "${folder}";; esac\n`, { mode: 0o755 });
   setEnv(t, "PATH", `${bin}${path.delimiter}${process.env.PATH}`);
   assert.deepEqual(await pass(watch), []);
   assert.equal(calls().length, 0);
@@ -465,7 +465,7 @@ const BEHIND: [what: string, spoil: (checkout: string) => void, reason: RegExp][
     },
     /^main isn't up to date, since git can't pull it: [^]*a\.txt/,
   ],
-  ["no way to reach origin", (checkout) => git(checkout, "remote", "set-url", "origin", `${checkout}-gone`), /^Couldn't fetch from origin: ./],
+  ["no way to reach origin", (checkout) => git(checkout, "remote", "set-url", "origin", `${checkout}-gone`), /^GitHub couldn't be asked for the repo's default branch: ./],
 ];
 
 for (const [what, spoil, reason] of BEHIND) {

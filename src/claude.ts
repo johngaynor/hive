@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import type { Settings } from "./commands.ts";
 import { HiveError } from "./error.ts";
 import { agentNote } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -26,6 +27,8 @@ export interface SessionSpec {
   mayChange: boolean;
   /** More commands that it may run, each exactly as it is here. */
   commands: string[];
+  /** The repo's own settings for Claude Code, from its default branch. */
+  settings: Settings;
   /** Told what the agent does while it does it, a short line at a time. */
   doing?: ((text: string) => void) | undefined;
 }
@@ -174,7 +177,23 @@ export const ALLOWED = {
   ],
 };
 
-function sessionArgs({ resume, model, prompt, answer, mayChange, commands }: SessionSpec): string[] {
+/**
+ * The settings that a session gets: the repo's own, and UNLIMITED for an agent
+ * that may run the tests. Of what the repo says on permissions, only what it
+ * refuses or asks for is kept. The rest could allow more than hive does.
+ */
+function sessionSettings(repo: Settings, mayChange: boolean): Settings {
+  const { permissions, ...settings } = repo;
+  const { deny, ask } = Object(permissions) as Settings;
+  if (deny !== undefined || ask !== undefined) settings.permissions = { deny, ask };
+  if (!mayChange) return settings;
+  const hooks = Object(settings.hooks) as Settings;
+  const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
+  return { ...settings, hooks: { ...hooks, PreToolUse: [...before, ...UNLIMITED.hooks.PreToolUse] } };
+}
+
+function sessionArgs({ resume, model, prompt, answer, mayChange, commands, settings: repo }: SessionSpec): string[] {
+  const settings = sessionSettings(repo, mayChange);
   const always = mayChange ? [...ALLOWED.exact, ...ALLOWED.withAny.map((command) => `${command}:*`)] : [];
   const allowed = [...always, ...commands].map((command) => `Bash(${command})`);
   return [
@@ -186,11 +205,13 @@ function sessionArgs({ resume, model, prompt, answer, mayChange, commands }: Ses
     `--append-system-prompt=${prompt}`,
     ...(model === "" ? [] : [`--model=${model}`]),
     // Only the factory and the repo steer an agent, never the settings, skills or connectors of whoever runs it.
-    "--setting-sources=project",
+    // Nor does Claude Code read the repo's settings itself, since it would take them from the worktree, where a card's agent can add a hook.
+    "--setting-sources=",
+    ...(Object.keys(settings).length === 0 ? [] : [`--settings=${JSON.stringify(settings)}`]),
     "--strict-mcp-config",
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
-    ...(mayChange ? ["--permission-mode=acceptEdits", `--settings=${JSON.stringify(UNLIMITED)}`] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
+    ...(mayChange ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
   ];
 }

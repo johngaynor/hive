@@ -11,14 +11,13 @@ import type { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { countUse } from "./compute.ts";
-import { HiveError } from "./error.ts";
+import { HiveError, saidBy } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { position } from "./run.ts";
 import { isLocked, lockTests, noteTests, readRun, reportTests, testsReport } from "./store.ts";
-import { saidBy } from "./worktree.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 

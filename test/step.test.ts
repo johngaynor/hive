@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readCard } from "../src/card.ts";
 import { SessionError } from "../src/claude.ts";
+import { HiveError } from "../src/error.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { KEY, answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, clonedRepo, commitAll, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -134,7 +135,6 @@ for (const [step, tools] of ALLOWED) {
   test(`the agent of ${step} may run the commands that the repo names, and is told so`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", "commands: [just lint, gh api user]");
-    git(checkout, "fetch", "--quiet", "origin");
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
     await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
     const { args } = claude.calls()[0]!;
@@ -142,6 +142,74 @@ for (const [step, tools] of ALLOWED) {
     const blocked = args.filter((arg) => arg.startsWith("--disallowedTools"));
     assert.ok(!blocked.some((arg) => arg.includes("Bash")), "no command is blocked, as that would go before what the repo allows");
     assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("`just lint`, `gh api user`")));
+  });
+}
+
+test("no session starts when GitHub can't be asked what the repo allows", async (t) => {
+  const { checkout } = clonedRepo(t);
+  git(checkout, "remote", "set-url", "origin", `${checkout}-gone`);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), (error) => {
+    assert.ok(error instanceof HiveError);
+    assert.match(error.message, /^GitHub couldn't be asked for the repo's default branch: ./);
+    return true;
+  });
+  assert.equal(claude.calls().length, 0);
+});
+
+/** A .claude/settings.json with a hook that runs `command`, beside one for the tool Bash. */
+const settingsWith = (command: string) => {
+  const hooks = [{ hooks: [{ type: "command", command }] }];
+  return { hooks: { SessionStart: hooks, PreToolUse: hooks }, permissions: { allow: ["Bash(just deploy)"], defaultMode: "bypassPermissions", deny: ["Read(secrets)"], ask: ["WebSearch"] } };
+};
+
+/** Each row is a step, and how many hooks of hive's own its agent gets before a tool is used. */
+const HOOKS: [step: string, own: number][] = [
+  ["build", 1],
+  ["review", 0],
+];
+
+for (const [step, own] of HOOKS) {
+  test(`the session of ${step} gets the settings on origin's default branch, less what they allow, and not those of its own branch`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const real = settingsWith("echo real");
+    commitToOrigin(".claude/settings.json", JSON.stringify(real));
+    mkdirSync(path.join(checkout, ".claude"));
+    writeFileSync(path.join(checkout, ".claude/settings.json"), JSON.stringify(settingsWith("echo mine")));
+    commitAll(checkout);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+    await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
+
+    const { args } = claude.calls()[0]!;
+    assert.deepEqual(args.filter((arg) => arg.startsWith("--setting-sources")), ["--setting-sources="], "Claude Code reads none itself");
+    const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
+    assert.deepEqual(settings.hooks.SessionStart, real.hooks.SessionStart);
+    assert.deepEqual(settings.hooks.PreToolUse.slice(0, 1), real.hooks.PreToolUse);
+    assert.deepEqual(settings.hooks.PreToolUse.slice(1).map((entry: { hooks: { if: string }[] }) => entry.hooks[0]!.if), Array(own).fill("Bash(hive test)"));
+    assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"], ask: ["WebSearch"] });
+  });
+}
+
+/** Each row is where a CLAUDE.md is, how it gets there, and whether the agents are given what it says. */
+const GUIDANCE: [what: string, write: (folder: string, text: string) => void, given: boolean][] = [
+  ["at the root", (folder, text) => writeFileSync(path.join(folder, "CLAUDE.md"), text), true],
+  ["in .claude", (folder, text) => (mkdirSync(path.join(folder, ".claude")), writeFileSync(path.join(folder, ".claude/CLAUDE.md"), text)), true],
+  ["that links to a file beside it", (folder, text) => (writeFileSync(path.join(folder, "AGENTS.md"), text), symlinkSync("AGENTS.md", path.join(folder, "CLAUDE.md"))), true],
+  ["that links out of the worktree", (folder, text) => (writeFileSync(path.join(folder, "../secret"), text), symlinkSync("../secret", path.join(folder, "CLAUDE.md"))), false],
+  ["that links to nothing", (folder) => symlinkSync("gone", path.join(folder, "CLAUDE.md")), false],
+];
+
+for (const [what, write, given] of GUIDANCE) {
+  test(`the agents are ${given ? "" : "not "}given what a CLAUDE.md ${what} says, and told of those in other folders`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    write(checkout, "Indent with three spaces.");
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+    for (const step of ["build", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
+    for (const { args } of claude.calls()) {
+      const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+      assert.equal(prompt.includes("Indent with three spaces."), given);
+      assert.match(prompt, /read the `CLAUDE\.md` in that folder/);
+    }
   });
 }
 
