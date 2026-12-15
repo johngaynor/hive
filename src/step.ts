@@ -4,6 +4,7 @@
 import type { Slice } from "./card.ts";
 import { runSession } from "./claude.ts";
 import { COMMANDS_FILE, readCommands } from "./commands.ts";
+import { designLinks, designPrompt, ignoreDesign } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Factory, Step } from "./factory.ts";
 import type { Run } from "./store.ts";
@@ -53,11 +54,13 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const before = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
+  const designs = designLinks(card);
+  if (designs.length > 0) ignoreDesign(folder);
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${moreCommands(commands)}`,
+    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${moreCommands(commands)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
     message: stepMessage(step, card, handoffs, canSlice),
     answer: answerShape(step, canSlice),
     mayChange: isMain,

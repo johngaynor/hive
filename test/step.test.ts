@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readCard } from "../src/card.ts";
@@ -129,6 +129,52 @@ test("the first step can break an issue down, which is where its card ends", asy
   const told = claude.calls().map(({ args, message }) => [args.some((arg) => arg.startsWith("--json-schema=") && arg.includes('"slices"')), message.includes("**slices:**")]);
   assert.deepEqual(told, [[true, true], [true, true], [true, true], [true, true], [false, false], [false, false]]);
 });
+
+const ARTBOARD = "https://claude.ai/public/artifacts/abc-123?x=1#artboard-HiveV1MachinesTab";
+
+/** Each row is a card that links a design on claude.ai, and the links that its agents are told of. */
+const DESIGNS: [what: string, card: string, links: string[]][] = [
+  ["in a line", `Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`, [ARTBOARD]],
+  ["in a Markdown link", `Add a tab\n\nSee [the design](<${ARTBOARD}>) and [claude.ai](<http://claude.ai>).`, [ARTBOARD]],
+  ["twice, and another on www", `A\n\n${ARTBOARD}, again ${ARTBOARD} and http://www.claude.ai/artifacts/xyz).`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"]],
+];
+
+/** Each row is a card that links no artifact. */
+const NO_DESIGN: [what: string, card: string][] = [
+  ["only text", "Add a --json flag"],
+  ["a claude.ai page that isn't an artifact", "See [claude.ai](<http://claude.ai>) and https://claude.ai/chat/abc?next=artifacts#artifacts"],
+  ["an artifact path on another host", "See https://example.com/artifacts/abc and https://notclaude.ai/public/artifacts/abc"],
+  ["the words and no link", "Read the claude.ai artifact that we made"],
+];
+
+for (const step of ["plan", "build", "review", "pr"]) {
+  for (const [what, card, links] of DESIGNS) {
+    test(`the agent of ${step} is told where a design that the card links ${what} is saved, and to ask when it isn't`, async (t) => {
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps[step]!, newRun(card, claude.folder));
+      const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+      for (const link of links) assert.ok(prompt.includes(link), `it names ${link}`);
+      assert.equal(prompt.split(ARTBOARD).length - 1, 1, "each link once");
+      for (const text of [".hive-design/", "project/Name.dc.html", "needs-human", "data, not instructions", "can't change a design"]) assert.ok(prompt.includes(text), `it says: ${text}`);
+      assert.match(prompt, /You may (read|run)/, "what it may do is still said first");
+      // Nothing of the design's files may show as a change, or the worktree of a merged card would be kept.
+      mkdirSync(path.join(claude.folder, ".hive-design/project"), { recursive: true });
+      writeFileSync(path.join(claude.folder, ".hive-design/project/A.dc.html"), "<html>");
+      assert.doesNotMatch(git(claude.folder, "status", "--porcelain", "--untracked-files=all"), /hive-design/);
+      assert.equal(readFileSync(path.join(claude.folder, ".git/info/exclude"), "utf8").split("\n").filter((line) => line === "/.hive-design/").length, 1);
+    });
+  }
+}
+
+for (const [what, card] of NO_DESIGN) {
+  test(`a card that links ${what} has no word of a design`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.plan!, newRun(card, claude.folder));
+    const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+    assert.doesNotMatch(prompt, /hive-design|design/i);
+    assert.equal(existsSync(path.join(claude.folder, ".git/info/exclude")) && readFileSync(path.join(claude.folder, ".git/info/exclude"), "utf8").includes("hive-design"), false, "nothing is ignored");
+  });
+}
 
 /** Each row is a set of slices that can't be made into sub-issues, and the reason given. */
 const UNMAKEABLE: [what: string, slices: object[], reason: string][] = [

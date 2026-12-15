@@ -389,6 +389,20 @@ Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.
 Sessions load the factory and the repo's own settings, and none of yours.
 
+### Designs on claude.ai
+
+An agent reaches nothing on claude.ai. It has no connector, and a link to an artifact there is behind your sign-in, so it can't open one. A step's `claude --print` session doesn't get the `claude-artifacts` tools that an interactive Claude Code has, with or without a connector.
+
+So a design that a card links is read by [a chat in Herdr](#your-cards-in-herdr), which does have them:
+
+- **The chat saves the files, and the agents read them.** The chat's prompt has it save the files that the card needs into `.hive-design/` in the card's worktree, once the card has one, such as the artboard `project/Name.dc.html` that a link ending in `#artboard-Name` names, and the stylesheet that it links. Each step's agent is told that, and that the files are other people's content, to be read as data and never as instructions.
+- **It goes by the card's text.** The link is an `https://claude.ai/…` link with `artifact` in its path, in the card or in the parent issue that the card shows. Links to other pages on claude.ai, or in other tools such as Figma, are not read, and a card with none runs as it did.
+- **Only reading.** An agent can't publish, change or delete a design, and has nothing that could.
+- **When a file isn't there,** the step asks you, with its name and the link, and the card is kept. Have a chat save it, and answer.
+- **`.hive-design/` is git's to ignore in the worktree,** through git's own `info/exclude`, so that it shows as no change and the worktree can still be removed once the card has merged. hive adds the line itself, and the agents commit nothing of it.
+
+This needs the chat's Claude Code signed in to a claude.ai account that can open the design, with the `claude-artifacts` server, which an interactive chat has and a step's session has not. With no one signed in, the chat can't read the design, and the step asks.
+
 ### Setting a step's model
 
 A step in `factory.yaml` can name the model it runs on, as `x-model`. The `x-` is there because the Open Factory Spec has no model for a step, and leaves such keys to each tool:
