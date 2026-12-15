@@ -124,8 +124,8 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     if (readRun(card.folder) === null) return null;
     if (isLocked(card.folder)) return inHand(running(card));
     const run = readRun(card.folder)!;
-    const saw = (pull: Seen["pull"], status: Status): Status => {
-      saveSeen(card.folder, { pull, text: status.text, needsYou: status.needsYou, handoffs: run.handoffs.length });
+    const saw = (pull: Seen["pull"], status: Status, url: string | null): Status => {
+      saveSeen(card.folder, { pull, text: status.text, needsYou: status.needsYou, handoffs: run.handoffs.length, url });
       return status;
     };
 
@@ -133,14 +133,14 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
     try {
       pull = await readPull(card, run.started);
     } catch (error) {
-      return saw(null, needsYou(wrongWith(error)));
+      return saw(null, needsYou(wrongWith(error)), null);
     }
     if (pull?.state === "MERGED") {
-      saw("merged", inHand("merged, and its worktree and branch are being removed"));
+      saw("merged", inHand("merged, and its worktree and branch are being removed"), pull.url);
       const kept = await clearAway(watch, card, pull);
-      return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`));
+      return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`), pull.url);
     }
-    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", seeTo(watch, card, run, pull));
+    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", seeTo(watch, card, run, pull), pull?.url ?? null);
   } catch (error) {
     return isWorktree(card.folder) ? needsYou(wrongWith(error)) : null; // A hive that broke the card down has removed it meanwhile, or a human has.
   }

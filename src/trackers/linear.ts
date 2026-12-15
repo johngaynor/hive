@@ -85,6 +85,40 @@ export const linear: Tracker = {
   },
 };
 
+/** One page of a team's issues that are in hand, the newest first. Linear leaves out the archived, and the trashed, unless asked. */
+const OPEN = `query ($team: String!) {
+  issues(first: 50, orderBy: createdAt, filter: { team: { key: { eq: $team } }, state: { type: { in: ["triage", "backlog", "unstarted", "started"] } } }) {
+    nodes { id identifier title url createdAt state { name type position } parent { id } }
+  }
+}`;
+const TEAM = `query ($key: String!) {
+  teams(first: 1, filter: { key: { eq: $key } }) { nodes { key name } }
+}`;
+const canSeeTeam = (place: string) => `Check the team's key, and that the account the key in ${place} belongs to can see the team.`;
+
+/** An issue of a team that is open, as the panel lists it. */
+export interface OpenIssue {
+  id: string;
+  identifier: string;
+  title: string;
+  url: string;
+  createdAt: string;
+  state: { name: string; type: string; position: number };
+  parent: { id: string } | null;
+}
+
+/** The open issues of the team with the key `team`, the newest first by when they were created. Only Linear's first page. */
+export async function openIssues(team: string): Promise<OpenIssue[]> {
+  const { issues } = await ask<{ issues: { nodes: OpenIssue[] } }>(`list the open issues of the team ${team}`, canSeeTeam, OPEN, { team });
+  return [...issues.nodes].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+/** The team with the key `key`, or null when Linear has none. */
+export async function teamOf(key: string): Promise<{ key: string; name: string } | null> {
+  const { teams } = await ask<{ teams: { nodes: { key: string; name: string }[] } }>(`look for the team ${key}`, canSeeTeam, TEAM, { key });
+  return teams.nodes[0] ?? null;
+}
+
 /** Moves `issue` to the team's first status of the type `type`, as the team has them in order, since those after it can mean more, such as that it is released. Gives back its name. */
 async function moveTo({ id, home }: IssueName & { home: string }, what: string, type: string, kind: string): Promise<string> {
   const { team } = await ask<{ team: { states: { nodes: { id: string; name: string; position: number }[] } } }>(what, canChange, STATES, { team: home, type });
