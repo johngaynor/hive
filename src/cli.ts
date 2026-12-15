@@ -9,9 +9,10 @@ import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { HiveError } from "./error.ts";
-import { firstStep, readFactory } from "./factory.ts";
+import { firstStep, readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { plain } from "./plain.ts";
+import { howEnded, routines, runRoutine } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { agentLeftIn, checkoutOf, lockRun, lockStart, lockWatch, readRun, saveRun } from "./store.ts";
@@ -36,6 +37,8 @@ const USAGE = `Usage:
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in. Resume or answer goes on with it
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+  hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
+                              With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
 
@@ -50,7 +53,10 @@ try {
   else if (command === "answer" && args.length > 0) await answer(args.join(" "));
   else if (command === "resume" && args.length === 0) await resume();
   else if (command === "stop" && args.length === 0) await stop();
-  else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
+  else if (command === "test" && args.length === 0) {
+    process.exitCode = await runTests(checkout());
+    process.send?.("ran", () => {}); // Tells the routine that started this, if one did, that the exit code is the tests' own. It may have been killed meanwhile.
+  } else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) console.log(compute());
   else if (command === "watch" && args.length === 0) await watch();
   else fail(USAGE, 2);
@@ -137,6 +143,29 @@ async function stop(): Promise<void> {
   const { folder } = runHere();
   await stopRun(folder);
   console.log(`The card has stopped. To go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+}
+
+async function doRoutine(name?: string): Promise<void> {
+  const folder = routines().find((folder) => path.basename(folder) === name);
+  if (name === undefined) return console.log(listRoutines());
+  if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
+  let left = "";
+  try {
+    const report = await runRoutine(folder, checkout(), {
+      ended: (run) => console.log(`Run ${run.n} of ${run.of} ${howEnded(run)}.`),
+      left: (own, why) => (left = `The routine's own checkout is still there, since it can't be removed: ${why}\nTo remove it:\n  git worktree remove --force --force "${own}"`),
+    });
+    if (report === null) process.exitCode = 130;
+    else console.log(`\n${report.text}\nThe report is kept in ${report.file}\nThe output of each run is beside it.`);
+  } finally {
+    if (left !== "") console.error(left);
+  }
+}
+
+function listRoutines(): string {
+  const all = routines().map(readRoutine);
+  const width = Math.max(...all.map(({ name }) => name.length));
+  return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
 async function watch(): Promise<void> {

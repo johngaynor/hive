@@ -1,5 +1,6 @@
 // Reads a factory folder, checks it, and gives it to the engine in a shape of
-// its own. Nothing here knows what any one factory's steps are for.
+// its own. Does the same for a routine, whose spec has the same format. Nothing
+// here knows what any one factory's steps, or any one routine, are for.
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -156,6 +157,29 @@ export function readFactory(folder: string): Factory {
   };
 }
 
+/** A task that ends in a report. Its spec is a factory's with no blueprint. */
+export interface Routine {
+  /** The name of its folder, which it is run by. */
+  name: string;
+  /** What it does, for the list of routines. */
+  description: string;
+  /** How many times it runs the repo's tests. */
+  testRuns: number;
+}
+
+/** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
+export function readRoutine(folder: string): Routine {
+  const { data, problems } = readSpec(folder);
+  if (problems.length > 0) throw new FactoryError(folder, problems);
+  const { description, blueprint, [TEST_RUNS]: testRuns } = data as OfsFactory;
+  if (blueprint !== undefined) problems.push(`${SPEC}: it has a blueprint, and hive runs no steps in a routine`);
+  // OFS's schema lets a tool's own keys hold anything.
+  const isCount = typeof testRuns === "number" && Number.isSafeInteger(testRuns) && testRuns >= 1;
+  if (!isCount) problems.push(`${SPEC}: its ${TEST_RUNS} must be a whole number, 1 or more`);
+  if (!isCount || problems.length > 0) throw new FactoryError(folder, problems);
+  return { name: path.basename(folder), description: description?.trim() ?? "", testRuns };
+}
+
 /** The step that a card with `labels` starts at: that of the first label in the factory's order that it has, or else `first`. */
 export function firstStep({ first, labelled }: Factory, labels: string[]): string {
   return labelled.find(({ label }) => labels.includes(label))?.step ?? first;
@@ -205,6 +229,8 @@ function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, p
 /** The parts of OFS's factory.yaml that the engine reads, once its schema has passed it. */
 interface OfsFactory {
   name: string;
+  description?: string | null;
+  [TEST_RUNS]?: unknown;
   repositories: { owner: string; name: string }[];
   workerDefaults: OfsModel;
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
@@ -233,6 +259,9 @@ interface OfsStage {
   "x-web"?: unknown;
   stages?: unknown;
 }
+
+/** hive's own key in the spec of a routine: how many times it runs the repo's tests. */
+const TEST_RUNS = "x-test-runs";
 
 /** hive's own key on an edge of the start: the label of the cards that take it. */
 const LABEL = "x-label";
