@@ -241,7 +241,7 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
       const kept = await clearAway(watch, card, pull, stop);
       return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`), pull.url);
     }
-    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks), pull?.url ?? null);
+    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks, stop), pull?.url ?? null);
   } catch (error) {
     return isWorktree(card.folder) ? needsYou(wrongWith(error)) : null; // A hive that broke the card down has removed it meanwhile, or a human has.
   }
@@ -275,8 +275,8 @@ function stopOf(card: Worktree | OffBranch, run: Run) {
   return { waits: waits(), held, next, last, failed };
 }
 
-/** Does what a card that hasn't merged needs, and gives back how it stands. */
-async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks): Promise<Status> {
+/** Does what a card that hasn't merged needs, and gives back how it stands. Once `stop` has come, it leaves a card that was stopped partway to the next watch, since this one would wait for its session. */
+async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks, stop?: AbortSignal): Promise<Status> {
   const { inHand, needsYou, stuck } = standsOf(card);
   const { waits, held, next, last, failed } = stopOf(card, run);
   if (waits !== null) {
@@ -287,8 +287,9 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   if (last === undefined || (failed === null && next !== END)) {
     const why = watch.stuck.get(card.folder);
     if (why !== undefined) return stuck(`${next} stopped: ${why}`);
-    // When the watch sent it back, it sees it through, from wherever a watch that was stopped left it.
-    return sentFor(run) === undefined ? stuck(`stopped before ${next} was done`) : inHand(sendBack(watch, card, run));
+    // When a watch started it or sent it back, it sees it through, from wherever a watch that was stopped left it.
+    const ofWatch = run.byWatch === true || sentFor(run) !== undefined;
+    return ofWatch && !stop?.aborted ? inHand(sendBack(watch, card, run)) : stuck(`stopped before ${next} was done`);
   }
   if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : stuck(failed);
 
@@ -563,7 +564,7 @@ async function startNext(watch: Watch, merged: Run, { closing, dependents }: Awa
         leave("it has a card already");
         continue;
       }
-      const started = startCard(watch.repo, merged.factory, card);
+      const started = startCard(watch.repo, merged.factory, card, true);
       const { folder } = started.run;
       tell(issue.name, `Started, since ${name} has merged`, `${issue.name} has started, since ${name} has merged and nothing blocks it any more. It runs in ${folder}, on the branch ${started.branch}.`);
       carryOn(watch, started.run, started.free, async () => {

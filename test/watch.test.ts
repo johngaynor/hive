@@ -50,8 +50,8 @@ const idle = (watch: Watch) => Promise.all(watch.working.values());
 
 const SLICE = { title: "Download a CSV", text: "A button.", needs: [] };
 
-/** Each row is where a card has got to, what GitHub says of its pull request, and how it stands. None of them starts a session. */
-const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: boolean, text: RegExp][] = [
+/** Each row is where a card has got to, what GitHub says of its pull request, how it stands, and whether a watch started it. None of them starts a session. */
+const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: boolean, text: RegExp, byWatch?: boolean][] = [
   [[], null, true, /^stopped before plan was done$/],
   [[handoff("plan", null, { needsHuman: true })], null, true, /^plan asks you: What plan said\.$/],
   [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], null, true, /^stopped before plan was done$/],
@@ -72,11 +72,15 @@ const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: bool
   [[handoff("review", null, { needsHuman: true })], ghPull({ ...EARLIER, state: "MERGED" }), true, /^review asks you: What review said\.$/],
   [[handoff("pr", null)], ghPull({ ...EARLIER, state: "CLOSED" }), true, /^pr failed: What pr said\.$/],
   [[...sentBack(MOST_TIMES), opened], ghPull(CONFLICT), true, /conflicts with main, .*, and 5 tries haven't put it right$/],
+  [[handoff("plan", null, { needsHuman: true })], null, true, /^plan asks you: What plan said\.$/, true],
+  [[handoff("build", null)], null, true, /^build failed: What build said\.$/, true],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), null, true, /^stopped, since build has run 5 times with no word from you in between$/, true],
 ];
 
-for (const [handoffs, pull, needsYou, text] of STANDS) {
-  test(`a card after ${handoffs.at(-1)?.step ?? "nothing"} that ${text.source}`, async (t) => {
+for (const [handoffs, pull, needsYou, text, byWatch = false] of STANDS) {
+  test(`a card ${byWatch ? "that a watch started " : ""}after ${handoffs.at(-1)?.step ?? "nothing"} that ${text.source}`, async (t) => {
     const { folder, gh, calls, watch } = watched(t, handoffs);
+    if (byWatch) saveRun({ ...readRun(folder)!, byWatch });
     if (pull !== null) gh.set({ [BRANCH]: pull });
     const [status, ...others] = await pass(watch);
     assert.deepEqual(others, []);
@@ -811,6 +815,35 @@ test("a watch that is stopped as it looks starts nothing, and the next one does"
   assert.equal(existsSync(folder), false);
 });
 
+/** Each row is where a card that a merge started had got to when its watch was stopped, and the step that the next watch runs. */
+const CARRIED_ON: [handoffs: Handoff[], step: string][] = [
+  [[], "plan"],
+  [[handoff("plan", "build")], "build"],
+];
+
+for (const [handoffs, step] of CARRIED_ON) {
+  test(`a card that a merge started, and whose watch was stopped before ${step} was done, is carried on by the next watch`, async (t) => {
+    const { checkout, watch, calls, go } = chain(t, [NEXT]);
+    const stop = new AbortController();
+    watch.on.chained = () => stop.abort();
+    await pass(watch, stop.signal);
+    await go();
+    const folder = folderOf(checkout, "lab-13-next-card");
+    saveRun({ ...readRun(folder)!, handoffs });
+
+    await pass(watch, stop.signal);
+    await idle(watch);
+    assert.equal(calls().length, 0, "a watch that is stopping starts no session");
+
+    const next = newWatch(checkout);
+    const [status] = await pass(next);
+    await idle(next);
+    assert.match(status!.text, new RegExp(`^${step} is running, since \\d\\d:\\d\\d$`));
+    assert.equal(status!.needsYou, false);
+    assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
+  });
+}
+
 /** Each row is what goes wrong once a merged issue is closed, and what is said and told of it. The worktree goes all the same. */
 const NOT_STARTED: [what: string, fails: RegExp | undefined, before: (checkout: string) => void, said: RegExp, did: RegExp, started: string[]][] = [
   ["what it blocked can't be read", /\brelations\(/, () => {}, /^hive couldn't read what LAB-12 blocks, so it started none of that\. [^\n]*LAB-12\nLinear couldn't give what LAB-12 blocks: It is down\./, /^LAB-12: Couldn't read what it blocks, so nothing was started: Linear couldn't give what LAB-12 blocks: It is down\.$/, []],
@@ -834,17 +867,21 @@ for (const [what, fails, before, line, told, started] of NOT_STARTED) {
 }
 
 test("a card that a merge started says why its session ended, until another hive has run it", async (t) => {
-  const { checkout, watch, go } = chain(t, [NEXT], { claude: [""], code: 1 });
+  const { checkout, watch, calls, go } = chain(t, [NEXT], { claude: [""], code: 1 });
   await go();
   await pass(watch);
   await idle(watch);
   const [crashed] = await pass(watch);
   assert.match(crashed!.text, /^plan stopped: the session ended with no answer/);
   assert.ok(crashed!.needsYou && crashed!.resume);
+  await idle(watch);
+  assert.equal(calls().length, 1, "it isn't tried again by itself");
   const free = lockRun(folderOf(checkout, "lab-13-next-card"))!;
   await pass(watch);
   free();
-  assert.equal((await pass(watch))[0]!.text, "stopped before plan was done");
+  const [status] = await pass(watch);
+  await idle(watch);
+  assert.match(status!.text, /^plan is running/);
 });
 
 /** Each row is how the card's branch stands on origin by the time the watch sees the merge. */
