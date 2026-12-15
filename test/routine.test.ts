@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { Use } from "../src/compute.ts";
+import { readLines, readLog } from "../src/log.ts";
 import { runRoutine } from "../src/routine.ts";
 import { git } from "../src/store.ts";
 import { clonedRepo, commands, setEnv, until } from "./fake-claude.ts";
@@ -28,7 +30,7 @@ const stateOf = (checkout: string) => [
 /** A script for just that numbers its runs, as $n from 1 on. `here` is the folder that it is in. */
 const numbered = (script: string) => `here=$(dirname "$0"); echo run >> "$here/runs"; n=$(grep -c run "$here/runs"); ${script}`;
 
-test("hive do runs the tests of origin's newest commit 10 times here, reports how many passed, and leaves only the report", (t) => {
+test("hive do runs the tests of origin's newest commit 10 times here, reports how many passed, logs and counts each run, and leaves only the report", (t) => {
   const folder = commands(t, {
     just: numbered('cat new; touch left; echo "$@ $n"; echo "a warning" >&2; case $n in 2|5|9) exit 3;; esac'),
     gh: 'touch "$(dirname "$0")/asked"',
@@ -36,9 +38,12 @@ test("hive do runs the tests of origin's newest commit 10 times here, reports ho
   });
   setEnv(t, "HIVE_TESTS_ON", "mini");
   const { checkout, commitToOrigin } = clonedRepo(t);
-  const commit = commitToOrigin("new", "From origin\n").slice(0, 7);
+  const full = commitToOrigin("new", "From origin\n");
+  const commit = full.slice(0, 7);
   writeFileSync(path.join(checkout, "notes.txt"), "Mine");
   const before = stateOf(checkout);
+  const uses = () => readLines<Use>(path.join(process.env.HOME!, ".hive/compute.jsonl"));
+  const counted = uses().length;
 
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
   assert.deepEqual([status, stderr], [0, ""]);
@@ -57,6 +62,17 @@ test("hive do runs the tests of origin's newest commit 10 times here, reports ho
   }
   assert.deepEqual(stateOf(checkout), before);
   assert.ok(!existsSync(path.join(folder, "asked")), "it asks no tracker and no other machine");
+
+  assert.deepEqual(uses().slice(counted).map(({ repo }) => repo), Array.from({ length: 10 }, () => path.basename(checkout)));
+  const logged = readLog(path.join(checkout, ".git/hive-log.jsonl"));
+  assert.deepEqual(
+    logged.map(({ time: _, seconds, ...rest }) => ({ ...rest, timed: seconds !== undefined })),
+    Array.from({ length: 10 }, (_, i) => {
+      // The first run leaves a file, which git doesn't ignore here.
+      const line = { step: "flaky-tests/tests", commit: full, ...(i > 0 ? { uncommitted: true } : {}) };
+      return [{ ...line, event: "started", timed: false }, { ...line, event: [2, 5, 9].includes(i + 1) ? "failed" : "passed", timed: true }];
+    }).flat(),
+  );
 });
 
 /** Each row is how the two runs of a routine end, and what its report says of them. */

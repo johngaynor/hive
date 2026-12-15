@@ -162,6 +162,16 @@ export function countTests(checkout: string): { ended: number; failed: number; l
   return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
 }
 
+/** Notes that `checkout` is the throwaway checkout of the routine called `name`, so that the tests it runs there are logged as the routine's. It goes with the checkout. */
+export function noteRoutine(checkout: string, name: string): void {
+  save(fileOf(checkout, ROUTINE), name);
+}
+
+/** The name of the routine whose checkout `checkout` is, or null when it is no routine's. */
+export function routineIn(checkout: string): string | null {
+  return read(fileOf(checkout, ROUTINE));
+}
+
 /** What the watch saw when it last looked at a card, for the Herdr panel, which asks GitHub nothing itself. */
 export interface Seen {
   /** How the card's pull request stood, or null when GitHub couldn't be asked. */
@@ -275,6 +285,7 @@ const OUTPUT = "hive-output.txt";
 const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
+const ROUTINE = "hive-routine.txt";
 const SEEN = "hive-pull.json";
 const LOOK = "hive-watch.json";
 

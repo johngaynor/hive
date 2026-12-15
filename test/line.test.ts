@@ -46,7 +46,7 @@ test("the panel says whose tests each machine runs, and how far they are", async
   assert.deepEqual(look(), [["this Mac", "busy", "a-card · plan", `a-card · plan, in ${folder}`, { ended: 3, failed: 1, all: null }], byHand]);
   for (const { since } of lineOf([mini("idle")]).rows) assert.ok(since! >= before && since! <= Date.now());
 
-  await logTests(run, "plan", async () => {
+  await logTests(folder, run, "plan", async () => {
     reportTests(folder, { passed: 5, failed: 0 });
     return { code: 0, stopped: false, seconds: 1 };
   });
