@@ -518,8 +518,8 @@ for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was 
 
 test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
   const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };
-  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: all([issue]) } }));
-  assert.deepEqual(await answer(["LAB"]), { issues: [issue] });
+  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: all([{ ...issue, inverseRelations: all([{ type: "blocks", issue: { id: "id-2" } }]) }]) } }));
+  assert.deepEqual(await answer(["LAB"]), { issues: [{ ...issue, blockers: [{ id: "id-2" }] }] });
   assert.deepEqual(await answer(["--team", "LAB"]), { team: { key: "LAB", name: "Lab" } });
   await assert.rejects(answer([]), /is given a team's key/);
 });

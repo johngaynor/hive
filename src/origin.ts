@@ -18,6 +18,8 @@ export interface Latest {
 /** A connection that was cut, as when the computer slept, could otherwise keep hive waiting for good. */
 const MOST_SECONDS = 60;
 
+const DEFAULT_BRANCH = "the repo's default branch";
+
 /** Whether the repo that `checkout` is of has a remote called origin. */
 export function hasOrigin(checkout: string): boolean {
   return works(checkout, "remote", "get-url", "origin");
@@ -31,13 +33,13 @@ export function latestOf(checkout: string): Latest {
 }
 
 /** Fetches the commit when it isn't here yet. */
-export function bringIn(checkout: string, { commit }: Latest): void {
-  if (!isHere(checkout, commit)) ask(checkout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit);
+export function bringIn(checkout: string, { commit }: Pick<Latest, "commit">, what = DEFAULT_BRANCH): void {
+  if (!isHere(checkout, commit)) ask(checkout, what, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit);
 }
 
 /** Asks origin for its default branch. The commit that it names may not be here yet. */
 export function askOrigin(checkout: string): Latest {
-  const lines = ask(checkout, "ls-remote", "--symref", "origin", "HEAD").split("\n").map((line) => line.split("\t"));
+  const lines = ask(checkout, DEFAULT_BRANCH, "ls-remote", "--symref", "origin", "HEAD").split("\n").map((line) => line.split("\t"));
   // It also lists each branch whose name ends in /HEAD, and an agent can push one of those.
   const heads = lines.flatMap(([value, name]) => (name === "HEAD" ? [value!] : []));
   const branch = heads.find((value) => value.startsWith("ref: refs/heads/"))?.slice("ref: refs/heads/".length);
@@ -52,16 +54,31 @@ export function readAt(checkout: string, commit: string, file: string): string |
   return git(checkout, "cat-file", "blob", `${commit}:${file}`);
 }
 
+/**
+ * The files that a pull request with `commit` as its newest changes, by their
+ * paths from the repo's root. A renamed one is there by both its names. GitHub
+ * would list only the first 100, and a renamed one only by its new name.
+ * `checkout` is the repo's main folder, and `latest` is here already.
+ */
+export function filesChanged(checkout: string, latest: Latest, commit: string): string[] {
+  bringIn(checkout, { commit }, "the pull request's newest commit");
+  try {
+    return git(checkout, "diff", "--name-only", "--no-renames", "--no-relative", "--ignore-submodules=none", "-z", `${latest.commit}...${commit}`).split("\0").filter((file) => file !== "");
+  } catch (error) {
+    throw new HiveError(`git can't tell which files the pull request changes: ${saidBy(error)}`);
+  }
+}
+
 function isHere(checkout: string, commit: string): boolean {
   return works(checkout, "cat-file", "-e", `${commit}^{commit}`);
 }
 
-/** Runs a git command that needs origin, and gives back what it printed. */
-function ask(checkout: string, ...args: string[]): string {
+/** Runs a git command that asks origin for `what`, and gives back what it printed. */
+function ask(checkout: string, what: string, ...args: string[]): string {
   try {
     return execFileSync("git", args, { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: MOST_SECONDS * 1000 }).trim();
   } catch (error) {
     const why = (error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `it gave no answer in ${MOST_SECONDS} seconds` : saidBy(error);
-    throw new HiveError(`GitHub couldn't be asked for the repo's default branch: ${why}`);
+    throw new HiveError(`GitHub couldn't be asked for ${what}: ${why}`);
   }
 }

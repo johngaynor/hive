@@ -3,8 +3,10 @@
 // its last step when something went wrong there, closes the issue of what has
 // merged and clears that away, and says how each card stands. It also keeps the
 // default branch in the repo's main folder up to date, and says when another
-// machine can't run the tests. It never merges a pull request, and it runs no
-// card that the human has stopped until they go on with it.
+// machine can't run the tests. It merges no pull request itself, but has GitHub
+// do it once the checks pass, when the repo's hive.yaml asks for that and the
+// pull request leaves alone what only a human may change. It runs no card that
+// the human has stopped until they go on with it.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
 // time, and the next one goes on from there. It also notes what it did in a
@@ -15,11 +17,14 @@ import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { closeIssue, headOf } from "./card.ts";
 import type { Closing } from "./card.ts";
+import { readAutomerge } from "./commands.ts";
 import { END, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { readPull } from "./github.ts";
+import { readPull, turnOffAutoMerge, turnOnAutoMerge } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { noteDid } from "./log.ts";
+import { filesChanged, latestOf } from "./origin.ts";
+import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
@@ -105,7 +110,9 @@ async function isStopped(stop: AbortSignal): Promise<boolean> {
  */
 export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
   const machines = askMachines(); // Asked meanwhile, since one that is off takes a while to find out about.
-  const stands = await Promise.all(worktreesOf(watch.repo).worktrees.map((worktree) => look(watch, worktree)));
+  let asks: Asks | undefined;
+  const asksOnce = () => (asks ??= readAsks(watch.repo));
+  const stands = await Promise.all(worktreesOf(watch.repo).worktrees.map((worktree) => look(watch, worktree, asksOnce)));
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
   const asked = await machines;
@@ -162,7 +169,7 @@ function standsOf(card: Worktree | OffBranch) {
  * Whatever goes wrong is told as how this card stands, so that the watch goes
  * on for the others. What it saw is saved for the Herdr panel.
  */
-async function look(watch: Watch, card: Worktree | OffBranch): Promise<Status | null> {
+async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
   try {
     if (readRun(card.folder) === null) {
@@ -188,7 +195,7 @@ async function look(watch: Watch, card: Worktree | OffBranch): Promise<Status | 
       const kept = await clearAway(watch, card, pull);
       return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`), pull.url);
     }
-    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", seeTo(watch, card, run, pull), pull?.url ?? null);
+    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks), pull?.url ?? null);
   } catch (error) {
     return isWorktree(card.folder) ? needsYou(wrongWith(error)) : null; // A hive that broke the card down has removed it meanwhile, or a human has.
   }
@@ -222,7 +229,7 @@ function stopOf(card: Worktree | OffBranch, run: Run) {
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. */
-function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Status {
+async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks): Promise<Status> {
   const { inHand, needsYou, stuck } = standsOf(card);
   const { waits, next, last, failed } = stopOf(card, run);
   if (waits !== null) return waits;
@@ -244,12 +251,77 @@ function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Statu
     );
     if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
     if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${MOST_TIMES} tries haven't put it right`);
+    try {
+      // First, or GitHub could merge what the step pushes before its files are read.
+      if (pull.autoMerge) await turnOffAutoMerge(card, pull);
+    } catch (error) {
+      return needsYou(`its pull request ${note.problem}, ${pull.url}, and the card isn't sent back, since ${wrongWith(error)}`);
+    }
     return inHand(sendBack(watch, card, run, { note, pull }));
   }
-  if (pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return inHand(`waits for checks to start on ${pull.url}`);
-  if (pull.checks === "running") return inHand(`waits for the checks on ${pull.url}`);
-  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? ""].filter((text) => text !== "").join(", and ");
+
+  const auto = await seeToAutoMerge(watch, card, pull, failed, asks());
+  if (auto.stays) return needsYou(`${auto.why}, ${pull.url}`);
+  const starting = pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
+  const checking = starting || pull.checks === "running";
+  if (auto.on) {
+    if (checking || pull.held === null) return inHand(`GitHub merges it once its required checks pass, ${pull.url}`);
+    return needsYou(`auto-merge is on, but GitHub says that the pull request is ${pull.held === "behind" ? `behind ${pull.base}` : "blocked, such as by a review that it needs"}, ${pull.url}`);
+  }
+  if (checking) return inHand(`waits for ${starting ? "checks to start" : "the checks"} on ${pull.url}`);
+  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
+}
+
+/** What the repo asks for on origin's default branch, with that branch's newest commit, or why that can't be told. */
+type Asks = { automerge: boolean; latest: Latest; why: null } | { why: string };
+
+function readAsks(repo: string): Asks {
+  try {
+    const latest = latestOf(repo);
+    return { automerge: readAutomerge(repo, latest), latest, why: null };
+  } catch (error) {
+    return { why: wrongWith(error) };
+  }
+}
+
+/** What says what the agents may do, or runs on GitHub. A change to these counts only once a human has merged it. One of the folders can also be a link, with no path under it. */
+const PROTECTED = /^(hive\.yaml|\.claude|\.github\/workflows)(\/|$)/;
+
+/**
+ * Turns GitHub's auto-merge on for an open pull request with nothing wrong,
+ * when the repo asks for it, or off when this one is the human's to merge.
+ * Gives back whether it is on, or else why not, which is empty when the repo
+ * doesn't ask for it or `failed` says why. `stays` is when it is on, shouldn't
+ * be, and can't be turned off.
+ */
+async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, failed: string | null, asks: Asks): Promise<{ on: boolean; why: string; stays?: true }> {
+  if (asks.why !== null) return { on: false, why: asks.why };
+  if (!asks.automerge) return { on: false, why: "" };
+  let why = "";
+  try {
+    why = whyYours(repo, pull, asks.latest);
+    if (why === "" && failed === null) {
+      if (!pull.autoMerge) await turnOnAutoMerge(card, pull);
+      return { on: true, why: "" };
+    }
+  } catch (error) {
+    why = wrongWith(error);
+  }
+  if (!pull.autoMerge) return { on: false, why };
+  try {
+    await turnOffAutoMerge(card, pull);
+    return { on: false, why };
+  } catch (error) {
+    return { on: false, why: `${why || failed}, but ${wrongWith(error)}`, stays: true };
+  }
+}
+
+/** Why a pull request is the human's to merge whatever the repo asks for, or an empty text when it isn't. */
+function whyYours(repo: string, { base, commit }: Pull, latest: Latest): string {
+  if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
+  const file = filesChanged(repo, latest, commit).find((name) => PROTECTED.test(name));
+  return file === undefined ? "" : `it changes ${file}, so it waits for you to merge it`;
 }
 
 const FAILED_CHECK = "has a failed check";
