@@ -330,7 +330,11 @@ const REPO_VARIABLES = [
 // of hive's that starts git does, and so do its tests. So nothing that hive starts gets them, such as gh or a repo's tests.
 for (const name of REPO_VARIABLES) delete process.env[name];
 
-/** Runs git in `folder` and gives back what it printed. When git fails, the error's `stderr` says why. */
+/**
+ * Runs git in `folder` and gives back what it printed. When git fails, the
+ * error's `stderr` says why. Git can have refs that put another commit in the
+ * place of one, and an agent can make those, so here they don't count.
+ */
 export function git(folder: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }

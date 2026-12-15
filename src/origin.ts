@@ -1,0 +1,77 @@
+// Asks a repo's origin which commit is the newest on its default branch. What
+// the repo's own refs say of that doesn't count: all of its worktrees share
+// them, so a card's agent can point them at a commit that no one has reviewed.
+// The hash of a commit can only ever mean that commit, so hive goes by that.
+
+import { execFileSync } from "node:child_process";
+import { HiveError, saidBy } from "./error.ts";
+import { git } from "./store.ts";
+
+/** The default branch on origin. */
+export interface Latest {
+  /** Its name, such as main. */
+  branch: string;
+  /** The hash of its newest commit. */
+  commit: string;
+}
+
+/** A connection that was cut, as when the computer slept, could otherwise keep hive waiting for good. */
+const MOST_SECONDS = 60;
+
+/** Whether the repo that `checkout` is of has a remote called origin. */
+export function hasOrigin(checkout: string): boolean {
+  try {
+    git(checkout, "remote", "get-url", "origin");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Asks origin for its default branch, and brings in that branch's newest commit. */
+export function latestOf(checkout: string): Latest {
+  const latest = askOrigin(checkout);
+  bringIn(checkout, latest);
+  return latest;
+}
+
+/** Fetches the commit when it isn't here yet. */
+export function bringIn(checkout: string, { commit }: Latest): void {
+  if (!isHere(checkout, commit)) ask(checkout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit);
+}
+
+/** Asks origin for its default branch. The commit that it names may not be here yet. */
+export function askOrigin(checkout: string): Latest {
+  const lines = ask(checkout, "ls-remote", "--symref", "origin", "HEAD").split("\n").map((line) => line.split("\t"));
+  // It also lists each branch whose name ends in /HEAD, and an agent can push one of those.
+  const heads = lines.flatMap(([value, name]) => (name === "HEAD" ? [value!] : []));
+  const branch = heads.find((value) => value.startsWith("ref: refs/heads/"))?.slice("ref: refs/heads/".length);
+  const commit = heads.find((value) => /^[0-9a-f]{40,64}$/.test(value));
+  if (branch === undefined || commit === undefined) throw new HiveError("The repo's origin has no default branch with a commit on it. Set one on GitHub.");
+  return { branch, commit };
+}
+
+/** The text of a file in a commit, or null when the commit has no such file. `file` is its path from the repo's root. */
+export function readAt(checkout: string, commit: string, file: string): string | null {
+  if (git(checkout, "ls-tree", "--full-tree", commit, "--", file) === "") return null;
+  return git(checkout, "cat-file", "blob", `${commit}:${file}`);
+}
+
+function isHere(checkout: string, commit: string): boolean {
+  try {
+    git(checkout, "cat-file", "-e", `${commit}^{commit}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Runs a git command that needs origin, and gives back what it printed. */
+function ask(checkout: string, ...args: string[]): string {
+  try {
+    return execFileSync("git", args, { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: MOST_SECONDS * 1000 }).trim();
+  } catch (error) {
+    const why = (error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `it gave no answer in ${MOST_SECONDS} seconds` : saidBy(error);
+    throw new HiveError(`GitHub couldn't be asked for the repo's default branch: ${why}`);
+  }
+}

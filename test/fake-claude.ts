@@ -298,6 +298,7 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
   git(folder, "clone", "--quiet", origin, checkout);
   const commitToOrigin = (file?: string, text = "From origin") => {
     if (file !== undefined) {
+      mkdirSync(path.dirname(path.join(other, file)), { recursive: true });
       writeFileSync(path.join(other, file), text);
       git(other, "add", file);
     }
@@ -306,6 +307,41 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
     return hash;
   };
   return { origin, checkout, commitToOrigin };
+}
+
+/** Commits all that is in `folder`. */
+export function commitAll(folder: string): void {
+  git(folder, "add", "--all");
+  git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message=Work");
+}
+
+/** The branch of the agent in `tamperedRepo`. */
+const AGENTS = "card/agent";
+
+/** Each row is a way that an agent can have the repo's refs, which all worktrees share, say that its own commit is origin's latest. `latest` is the real one. */
+export const TAMPERED: [what: string, tamper: (folder: string, latest: string) => void][] = [
+  ["git update-ref on origin/HEAD", (folder) => git(folder, "update-ref", "refs/remotes/origin/HEAD", "HEAD")],
+  ["git symbolic-ref on origin/HEAD", (folder) => git(folder, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${AGENTS}`)],
+  ["a git fetch into origin/HEAD", (folder) => git(folder, "fetch", "--quiet", "origin", `${AGENTS}:refs/remotes/origin/HEAD`)],
+  ["a git fetch into a ref that replaces origin's commit", (folder, latest) => git(folder, "fetch", "--quiet", "origin", `${AGENTS}:refs/replace/${latest}`)],
+  ["a push of a branch called x/HEAD", (folder) => git(folder, "push", "--quiet", "origin", "HEAD:refs/heads/x/HEAD")],
+];
+
+/** What `hive.yaml` allows on origin's default branch in `tamperedRepo`. The agent's own allows something else. */
+export const REAL_COMMANDS = "commands: [just lint]";
+
+/** A checkout whose main is behind origin's, and where an agent has pushed a branch that allows itself a command, and then done `tamper`. `latest` is the newest commit on origin's main. */
+export function tamperedRepo(t: TestContext, tamper: (folder: string, latest: string) => void): { checkout: string; latest: string } {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  const latest = commitToOrigin("hive.yaml", REAL_COMMANDS);
+  git(checkout, "fetch", "--quiet", "origin");
+  const folder = path.join(path.dirname(checkout), "agent");
+  git(checkout, "worktree", "add", "--quiet", "--no-track", "-b", AGENTS, folder, latest);
+  writeFileSync(path.join(folder, "hive.yaml"), "commands: [just deploy]");
+  commitAll(folder);
+  git(folder, "push", "--quiet", "origin", AGENTS);
+  tamper(folder, latest);
+  return { checkout, latest };
 }
 
 /** What claude prints when the session `session` ends with `answer`, having cost `cost` dollars in all. */

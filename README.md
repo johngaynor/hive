@@ -463,12 +463,13 @@ commands:
 - **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
 - **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
 - **`commands` is all that the file holds.** When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
-- **Only the file on origin's default branch counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it.
+- **Only the file on the default branch on GitHub counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it. Each time a step starts, hive asks origin which commit is the newest on its default branch, and reads the file from that commit. What the repo's own refs say, such as `origin/HEAD`, doesn't count, since an agent can change those. A new card starts from that same commit, and `hive watch` brings your checkout up to it.
+- **No step starts when GitHub can't be asked.** hive says so and stops there, also for `hive answer`, which then keeps no answer. Once GitHub can be reached again, `hive resume` goes on.
 - **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.
 
 When a command is refused, and a Done when item can't be shown without it, the step stops and asks you. You can do either of these:
 
-- **Allow the command.** Add it to `hive.yaml` on the default branch, run `git fetch` in any checkout of the repo, and then `hive answer yes` in the card's worktree. hive reads the file again each time a step starts.
+- **Allow the command.** Add it to `hive.yaml` on the default branch on GitHub, and then run `hive answer yes` in the card's worktree.
 - **Go on without it,** with `hive answer "Go on with it unshown"`. The pull request then says that nobody has shown the item, and what to run.
 
 ### What an agent can do
@@ -486,7 +487,15 @@ Any other command that changes something is refused, such as `git config`, a git
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
-Sessions load the factory and the repo's own settings, and none of yours.
+Sessions load the factory and these parts of the repo, and no settings of yours:
+
+- **`.claude/settings.json`, from the default branch on GitHub,** as with [`hive.yaml`](#more-commands-for-the-agents). Its hooks run in every step. A hook that a card's branch adds or changes there doesn't run until you have merged it. Of its `permissions`, only `deny` and `ask` count, since only `hive.yaml` can allow more.
+- **`CLAUDE.md` and `.claude/CLAUDE.md`, from the card's worktree.** hive gives each agent their text, and tells it to read those in the folders that it works in. One that links to a file outside the worktree is left out.
+
+Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.
+A script in the repo that one of those hooks runs, or a command in `hive.yaml`, is the card's own version of it, which an agent can have changed.
+
+The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, and follows `CLAUDE.md`, run `node test/real-claude.ts` in hive's own checkout. It starts two short sessions on your sign-in.
 
 ### Designs on claude.ai
 

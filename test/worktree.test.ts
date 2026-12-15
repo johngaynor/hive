@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { HiveError } from "../src/error.ts";
 import { git } from "../src/store.ts";
 import { cardName, dropWorktree, makeWorktree, pullDefaultBranch } from "../src/worktree.ts";
-import { clonedRepo, setEnv } from "./fake-claude.ts";
+import { REAL_COMMANDS, TAMPERED, clonedRepo, setEnv, tamperedRepo } from "./fake-claude.ts";
 
 const CARD = "Add a --json flag";
 const BRANCH = "card/add-a-json-flag";
@@ -50,6 +50,17 @@ for (const [what, fetch] of FETCHES) {
   });
 }
 
+for (const [what, fetch] of FETCHES) {
+  for (const [how, tamper] of TAMPERED) {
+    test(`${what} of origin's default branch, also after ${how}`, async (t) => {
+      const { checkout, latest } = tamperedRepo(t, tamper);
+      assert.equal(await fetch(checkout), latest);
+      const folder = [`${checkout}-worktrees/add-a-json-flag`, checkout].find((folder) => existsSync(folder))!;
+      assert.equal(readFileSync(path.join(folder, "hive.yaml"), "utf8"), REAL_COMMANDS, "its files are that commit's too");
+    });
+  }
+}
+
 /** Each row is a repo that a worktree can't be made in: what is wrong, how it got so, and the reason given. */
 const REFUSED: [what: string, spoil: (checkout: string, origin: string, commitToOrigin: (file: string, text: string) => void) => void, reason: RegExp][] = [
   ["the branch is taken", (checkout) => git(checkout, "branch", BRANCH), /a branch card\/add-a-json-flag already/],
@@ -57,12 +68,9 @@ const REFUSED: [what: string, spoil: (checkout: string, origin: string, commitTo
   ["there is no origin", (checkout) => git(checkout, "remote", "remove", "origin"), /no remote called origin/],
   ["origin can't be reached", (checkout) => git(checkout, "remote", "set-url", "origin", `${checkout}-gone`), /^Couldn't fetch from origin: ./],
   [
-    "origin's default branch is unknown",
-    (checkout, origin) => {
-      git(origin, "symbolic-ref", "HEAD", "refs/heads/gone"); // Otherwise a fetch can find it out.
-      git(checkout, "remote", "set-head", "origin", "--delete");
-    },
-    /which branch is origin's default/,
+    "origin has no default branch",
+    (_checkout, origin) => git(origin, "symbolic-ref", "HEAD", "refs/heads/gone"),
+    /^The repo's origin has no default branch/,
   ],
   ["hive can't take the repo's hive.yaml", (_checkout, _origin, commitToOrigin) => commitToOrigin("hive.yaml", "commands: just lint"), /^hive\.yaml .*\n- it needs a list called commands/],
   ["git can't make the folder",(checkout) => writeFileSync(`${checkout}-worktrees`, "A file"), /^Couldn't make a worktree at .*: ./],
@@ -93,7 +101,8 @@ const DROPPED: [what: string, change: (folder: string) => void, kept: RegExp | n
   ["a new file", (folder) => writeFileSync(path.join(folder, "notes.txt"), "Mine"), /^it has changes that aren't committed$/],
   ["a commit", commit, /^it has commits that aren't on main$/],
   ["a commit off its branch", (folder) => (git(folder, "checkout", "--quiet", "--detach"), commit(folder)), /^it has commits that aren't on main$/],
-  ["a commit that it then left", (folder) => (commit(folder), git(folder, "checkout", "--quiet", "--detach", "HEAD~1")), /^it has commits that aren't on main$/],
+  ["origin went out of reach", (folder) => git(folder, "remote", "set-url", "origin", `${folder}-gone`), /^GitHub couldn't be asked for the repo's default branch: ./],
+  ["a commit that it then left",(folder) => (commit(folder), git(folder, "checkout", "--quiet", "--detach", "HEAD~1")), /^it has commits that aren't on main$/],
 ];
 
 for (const [what, change, kept] of DROPPED) {
