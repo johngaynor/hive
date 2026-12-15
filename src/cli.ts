@@ -142,13 +142,23 @@ async function doRoutine(name?: string): Promise<void> {
   try {
     const report = await runRoutine(folder, checkout(), {
       ended: (run) => console.log(`Run ${run.n} of ${run.of} ${howEnded(run)}.`),
+      judging: ({ step, agent }) => console.log(`Running ${step.name}, with ${agent.name}. This can take a few minutes.`),
+      doing: showDoing,
       left: (own, why) => (left = `The routine's own checkout is still there, since it can't be removed: ${why}\nTo remove it:\n  git worktree remove --force --force "${own}"`),
     });
     if (report === null) process.exitCode = 130;
-    else console.log(`\n${report.text}\nThe report is kept in ${report.file}\nThe output of each run is beside it.`);
+    else {
+      console.log(`\n${plain(report.text)}\nThe report is kept in ${report.file}\nThe output of each run is beside it.`);
+      if (report.problem !== null) fail(plain(report.problem));
+    }
   } finally {
     if (left !== "") console.error(left);
   }
+}
+
+/** Prints what an agent does, dimmed. */
+function showDoing(text: string): void {
+  console.log(styleText("dim", `  ${plain(text)}`));
 }
 
 function listRoutines(): string {
@@ -260,7 +270,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
         console.log(`Running ${name}, with ${agent}. This can take a few minutes.`);
         underWay(run.folder);
       },
-      doing: (text) => console.log(styleText("dim", `  ${plain(text)}`)),
+      doing: showDoing,
       handoff: (handoff) => printHandoff(handoff),
     });
     if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.

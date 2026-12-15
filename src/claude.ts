@@ -24,8 +24,8 @@ export interface SessionSpec {
   message: string;
   /** The shape its answer must have, as a JSON Schema. Claude Code holds it to this. */
   answer: object;
-  /** Whether it may change files and run what ALLOWED has, or only read. */
-  mayChange: boolean;
+  /** What it may do beside reading: change files and run what ALLOWED has, run the tests, or nothing. */
+  may: "change" | "test" | "read";
   /** Whether it may search the web and read pages. */
   web: boolean;
   /** More commands that it may run, each exactly as it is here. */
@@ -34,6 +34,8 @@ export interface SessionSpec {
   settings: Settings;
   /** Told what the agent does while it does it, a short line at a time. */
   doing?: ((text: string) => void) | undefined;
+  /** Ends the session, for a hive that goes on after a signal to clean up. Its reason is the signal. */
+  stop?: AbortSignal | undefined;
 }
 
 export interface Session {
@@ -82,7 +84,9 @@ interface Result extends Event {
 export async function runSession(spec: SessionSpec): Promise<Session & { answer: unknown }> {
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
-  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(), maxBuffer: Infinity });
+  const { doing, stop } = spec;
+  if (stop?.aborted) throw new SessionError("the session was stopped before it began");
+  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(spec), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -97,14 +101,17 @@ export async function runSession(spec: SessionSpec): Promise<Session & { answer:
     await ended;
     throw new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
   }
+  // Ctrl-C reaches the agent by itself, and a second SIGINT could cut short how it ends.
+  const pass = () => stop?.reason !== "SIGINT" && running.child.kill("SIGTERM");
+  stop?.addEventListener("abort", pass);
   running.child.stdin?.end(spec.message);
-  const { doing } = spec;
   if (doing !== undefined) {
     createInterface({ input: running.child.stdout! }).on("line", (line) => {
       for (const text of seenIn(eventIn(line), spec.folder)) doing(text);
     });
   }
   const { stdout, stderr, code } = await ended;
+  stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there.
   if (code !== 0 && spec.resume !== undefined && stderr.includes("No conversation found")) return runSession({ ...spec, resume: undefined });
@@ -149,7 +156,7 @@ function short(text: string): string {
 }
 
 /** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. */
-function sessionEnv(): NodeJS.ProcessEnv {
+function sessionEnv({ may }: SessionSpec): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../bin");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -157,6 +164,7 @@ function sessionEnv(): NodeJS.ProcessEnv {
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. UNLIMITED gives it to the tests.
   };
   for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
+  if (may === "test") delete env.HIVE_TESTS_ON; // A routine's own runs, which this agent judges, are on this machine, so its are too.
   return env;
 }
 
@@ -172,6 +180,9 @@ const UNLIMITED = {
   },
 };
 
+/** The one command that an agent that may run the tests can run, beside those that only read. */
+export const TESTS = "hive test";
+
 /**
  * What an agent that may change files can run, beside commands that only read.
  * All of git would be any command, through an alias, and all of gh would be a
@@ -180,7 +191,7 @@ const UNLIMITED = {
  */
 export const ALLOWED = {
   /** Each exactly as it is here. Tests run only through hive, which marks and logs them, and knows where to run them. Any other git branch could delete another card's. */
-  exact: ["hive test", "git branch --show-current"],
+  exact: [TESTS, "git branch --show-current"],
   /** Each with any arguments. */
   withAny: [
     ...["status", "log", "diff", "show", "add", "commit", "fetch", "merge", "push", "checkout", "restore", "rm", "mv"].map((command) => `git ${command}`),
@@ -193,11 +204,11 @@ export const ALLOWED = {
  * that may run the tests. Of what the repo says on permissions, only what it
  * refuses or asks for is kept. The rest could allow more than hive does.
  */
-function sessionSettings(repo: Settings, mayChange: boolean): Settings {
+function sessionSettings(repo: Settings, may: SessionSpec["may"]): Settings {
   const { permissions, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
   if (deny !== undefined || ask !== undefined) settings.permissions = { deny, ask };
-  if (!mayChange) return settings;
+  if (may === "read") return settings;
   const hooks = Object(settings.hooks) as Settings;
   const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
   return { ...settings, hooks: { ...hooks, PreToolUse: [...before, ...UNLIMITED.hooks.PreToolUse] } };
@@ -206,10 +217,10 @@ function sessionSettings(repo: Settings, mayChange: boolean): Settings {
 /** Claude Code's tools for the web. */
 const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
-function sessionArgs({ resume, model, prompt, answer, mayChange, web, commands, settings: repo }: SessionSpec): string[] {
-  const settings = sessionSettings(repo, mayChange);
-  const always = mayChange ? [...ALLOWED.exact, ...ALLOWED.withAny.map((command) => `${command}:*`)] : [];
-  const allowed = [...[...always, ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
+function sessionArgs({ resume, model, prompt, answer, may, web, commands, settings: repo }: SessionSpec): string[] {
+  const settings = sessionSettings(repo, may);
+  const always = { change: [...ALLOWED.exact, ...ALLOWED.withAny.map((command) => `${command}:*`)], test: [TESTS], read: [] };
+  const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
   return [
     "--print",
     ...(resume === undefined ? [] : [`--resume=${resume}`]),
@@ -226,6 +237,6 @@ function sessionArgs({ resume, model, prompt, answer, mayChange, web, commands, 
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
-    ...(mayChange ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
+    ...(may === "change" ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
   ];
 }
