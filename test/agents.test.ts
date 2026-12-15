@@ -96,9 +96,9 @@ test("Stop can't be pressed again until the card runs anew", async () => {
 /** Each row is how hive stop ends when it fails, what the card then says, and the hive that runs it by then, which is none when only its agent is left. */
 const FAILED: [what: string, ends: () => unknown, says: string, pid: number | null][] = [
   [
-    "is refused since the watch runs the card",
-    () => ({ code: 1, stdout: "", stderr: "hive watch is running this card, so it stops only with the watch.\n" }),
-    "hive watch is running this card, so it stops only with the watch.",
+    "finds that the watch hasn't let go of the card",
+    () => ({ code: 1, stdout: "", stderr: "hive watch hasn't let go of this card yet. Wait until it does. It runs no more steps of it.\n" }),
+    "hive watch hasn't let go of this card yet. Wait until it does. It runs no more steps of it.",
     7,
   ],
   [
