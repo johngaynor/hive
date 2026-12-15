@@ -272,6 +272,27 @@ function fileOf(checkout: string, name = "hive-run.json"): string {
   return git(checkout, "rev-parse", "--path-format=absolute", "--git-path", name);
 }
 
+/** What git sets to say which repo it is in, for what it runs itself, such as a hook. `git rev-parse --local-env-vars` lists them, with two more that hold settings, which someone may have set on purpose. */
+const REPO_VARIABLES = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_CONFIG",
+  "GIT_DIR",
+  "GIT_GRAFT_FILE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_PREFIX",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_SHALLOW_FILE",
+  "GIT_WORK_TREE",
+];
+
+// With them, git goes to that repo whatever folder it is run in. They go as this file loads, which every script
+// of hive's that starts git does, and so do its tests. So nothing that hive starts gets them, such as gh or a repo's tests.
+for (const name of REPO_VARIABLES) delete process.env[name];
+
 /** Runs git in `folder` and gives back what it printed. When git fails, the error's `stderr` says why. */
 export function git(folder: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();

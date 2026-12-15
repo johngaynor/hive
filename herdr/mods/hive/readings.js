@@ -1,7 +1,9 @@
-// What the Machines tab says of this Mac: its five readings with their figures,
+// What the Machines tab says of each machine: its five readings with their figures,
 // limits and meters, the verdict that counts those past a limit and a ready
-// update, and the lines of words around them. It imports nothing of Herdr's, so
-// that the tests can run it. machine.ts takes the readings, machines.js draws.
+// update, and the lines of words around them. It is the same for this Mac and for
+// the others, but that one that can't be reached shows what it last said, greyed.
+// It imports nothing of Herdr's, so that the tests can run it. machine.ts takes
+// the readings, machines.js draws.
 //
 // `data` is what machine.ts prints, or `{ problem }` when it couldn't run at
 // all, or null before it has. A reading is `{ value }` or `{ problem }`, and one
@@ -34,7 +36,7 @@ export function readingsOf(data) {
   // A Mac that couldn't be read at all has the same reason for each reading.
   const pick = (key) => (data.problem !== undefined ? { problem: data.problem } : data[key]);
   return [
-    reading("CPU", pick("cpu"), (use) => ({ figure: percent(use), of: `on ${data.cores} cores`, share: use })),
+    reading("CPU", pick("cpu"), (use) => ({ figure: percent(use), of: data.cores === null ? "" : `on ${data.cores} cores`, share: use })),
     reading("GPU", pick("gpu"), ({ use, cores }) => ({ figure: percent(use), of: cores === null ? "" : `on ${cores} GPU cores`, share: use })),
     reading("MEM", pick("mem"), ({ used, total }) => ({ figure: `${gb(used)} GB`, of: `of ${Math.round(total / GB)} GB`, share: (100 * used) / total })),
     reading("SWAP", pick("swap"), ({ used, total }) => ({
@@ -57,7 +59,7 @@ function reading(name, tried, make) {
 }
 
 /**
- * How this Mac stands: how many readings are past a limit, and a ready update, as `count`, its
+ * How a Mac stands: how many readings are past a limit, and a ready update, as `count`, its
  * level, and the words for the head. `update` is machine.ts's reading of it, or undefined.
  * It is `can't tell` when nothing is past a limit but something couldn't be read.
  */
@@ -81,11 +83,11 @@ export function runningTests(cards) {
   return cards.some(({ status, text }) => status === "Working" && /running the tests(?! on )/.test(text));
 }
 
-/** The facts of what this Mac is, for its tags. What isn't known is left out. */
+/** The facts of what the Mac is, for its tags. What isn't known is left out. */
 export function specTagsOf(data) {
   if (data === null || data.problem !== undefined) return [];
   const cores = data.gpu.value?.cores;
-  return [data.chip, `${data.cores} cores`, cores ? `${cores}-core GPU` : null, `${Math.round(data.memory / GB)} GB`, data.diskSize === null ? null : `${Math.round(data.diskSize / DISK_GB)} GB`]
+  return [data.chip, data.cores === null ? null : `${data.cores} cores`, cores ? `${cores}-core GPU` : null, data.memory === null ? null : `${Math.round(data.memory / GB)} GB`, data.diskSize === null ? null : `${Math.round(data.diskSize / DISK_GB)} GB`]
     .filter((tag) => tag);
 }
 
@@ -101,12 +103,86 @@ export function upFor(seconds) {
 /** The last line: the version of macOS, the update that is ready, and how long the Mac has been up. A ready update has it all in the warning colour. */
 export function lastLineOf(data) {
   if (data === null || data.problem !== undefined) return { text: "", warning: false };
-  const { os, update } = data;
+  const { update } = data;
   const ready = typeof update.value === "string";
   const parts = [
-    os.problem === undefined ? `macOS ${os.value}` : "macOS unknown",
+    osOf(data),
     ready ? `${update.value} ready` : update.problem === undefined ? "" : "updates couldn't be checked",
-    `up ${upFor(data.up)}`,
+    data.up === null ? "" : `up ${upFor(data.up)}`,
   ];
   return { text: parts.filter(Boolean).join(" · "), warning: ready };
+}
+
+const osOf = ({ os }) => (os.problem === undefined ? `macOS ${os.value}` : "macOS unknown");
+
+/** 12s, 4m, 2h, 3d. Nothing when no one knows since when. */
+export function age(since, now = Date.now()) {
+  if (since === null) return "";
+  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  return seconds < 86_400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86_400)}d`;
+}
+
+/** Without the account that you@mini.local starts with. */
+export const short = (name) => name.split("@").at(-1);
+
+/**
+ * What to keep of a machine once `read` has come, given what was kept before,
+ * if anything: what it said now as `data`, what it last said of itself and when
+ * as `last`, and, while it can't be reached, since when and why as `lost`.
+ * `read` is what machine.ts prints, or `{ problem }` when that failed.
+ */
+export function keepRead(before, read, now) {
+  const last = before?.last ?? null;
+  if (read.unreachable !== undefined) return { data: null, last, lost: { since: before?.lost?.since ?? now, why: read.unreachable } };
+  return { data: read, last: read.problem === undefined ? { data: read, at: now } : last, lost: null };
+}
+
+/**
+ * A card as machines.js draws it: its name, and that in full, its light as the
+ * Tests section has it, the line for what it is doing with more on that as
+ * `tip`, its verdict, its tags, its readings and its last line. This one is for
+ * this Mac, as `aboutOf` has it.
+ */
+export function thisMac(data, working, tests) {
+  return { name: "This Mac", full: "This Mac", state: working > 0 || tests ? "busy" : "idle", about: aboutOf(working, tests), tip: "", ...standOf(data) };
+}
+
+function standOf(data) {
+  const rows = readingsOf(data);
+  return { verdict: verdictOf(rows, data?.update), tags: specTagsOf(data), rows, last: lastLineOf(data) };
+}
+
+/** The card of another machine: `kept` is what `keepRead` gave for it, and `stand` how the Tests section has it. Each is undefined before there is any. */
+export function otherMac(name, kept, stand, now) {
+  const named = { name: short(name), full: name };
+  if (kept?.lost) {
+    const { since, why } = kept.lost;
+    return { ...named, state: "unreachable", about: `unreachable · ${age(since, now)}`, tip: why, verdict: { count: 1, level: "critical", text: "unreachable" }, ...staleOf(kept.last) };
+  }
+  // The Tests section calls a machine unreachable when it can't run tests. This one may yet be read.
+  const about = stand === undefined ? "looking…" : stand.state === "unreachable" ? stand.more : [stand.text, age(stand.since, now)].filter(Boolean).join(" · ");
+  return { ...named, state: stand?.state === "busy" ? "busy" : "idle", about, tip: stand?.more ?? about, ...standOf(kept?.data ?? null) };
+}
+
+/** What a machine last said of itself, all of it greyed, with no figure for what changes all the time. */
+function staleOf(last) {
+  const rows = readingsOf(last?.data ?? null).map((row) => {
+    const gone = row.problem !== null || row.name === "CPU" || row.name === "GPU";
+    return { ...row, level: "stale", problem: null, of: row.problem !== null || row.name === "SWAP" ? "" : row.of, ...(gone ? { figure: "–", share: 0 } : {}) };
+  });
+  if (last === null) return { rows, tags: [], last: { text: "", warning: false } };
+  return { rows, tags: specTagsOf(last.data), last: { text: `${osOf(last.data)}, as of ${new Date(last.at).toTimeString().slice(0, 5)}`, warning: false } };
+}
+
+/** This Mac's card, and after it one for each of the machines in `names`. `kept` has what is kept of each by its name, and `stands` are the rows of the Tests section. */
+export function machineCards(mine, names, kept, stands, now) {
+  return [mine, ...names.map((name) => otherMac(name, kept[name], stands.find((stand) => stand.name === name), now))];
+}
+
+/** What the tab counts: the sum over all the cards, with the level of the worst. */
+export function sumOf(verdicts) {
+  const count = verdicts.reduce((sum, verdict) => sum + verdict.count, 0);
+  return { count, level: count === 0 ? "ok" : verdicts.some(({ level }) => level === "critical") ? "critical" : "warning" };
 }

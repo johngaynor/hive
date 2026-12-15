@@ -1,6 +1,6 @@
 // The row of tabs over the right side, which switches between your terminals, the
 // Dashboard, the pixel hive and the Machines tab. That one counts what needs
-// doing on this Mac, as machines.js works it out. It looks like the row of chats, which chat.js
+// doing on all the machines, as machines.js works it out. It looks like the row of chats, which chat.js
 // draws. The gear at its end opens the settings, which settings.js draws.
 //
 // The layout has it above the stack with the four, so it is there in all of
@@ -46,7 +46,7 @@ export function samples(t) {
   ];
 }
 
-/** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how this Mac stands, which the Machines tab says as its count. */
+/** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, which the Machines tab says as its count. */
 function head(t, view, waiting, machines) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, each === "dashboard" ? { count: waiting, color: t.blocked } : each === "machines" ? { count: machines.count, color: machines.level === "critical" ? t.ansi1 : t.blocked } : { count: 0 })))

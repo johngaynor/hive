@@ -12,10 +12,16 @@ const API = "https://api.linear.app/graphql";
 const KEY = "LINEAR_API_KEY";
 /** The service name of the key's item in the keychain. */
 const ITEM = "hive-linear";
+const FRAGMENTS = `fragment name on Issue { id identifier title url trashed state { type } }
+fragment blockers on IssueRelationConnection { nodes { type issue { ...name } } pageInfo { hasNextPage } }`;
+/** What is read of a page of sub-issues. */
+const PAGE = `nodes { ...name inverseRelations(first: 20, includeArchived: true) { ...blockers } }
+      pageInfo { hasNextPage endCursor }`;
 /**
  * Linear leaves out what is archived unless it is asked for, and what is in
  * the trash is archived too. It caps what one question may cost, so fewer
- * relations are read of each sub-issue than of the issue itself.
+ * relations are read of each sub-issue than of the issue itself, and only the
+ * first page of sub-issues.
  */
 const QUERY = `query ($id: String!) {
   issue(id: $id) {
@@ -25,13 +31,20 @@ const QUERY = `query ($id: String!) {
     inverseRelations(first: 50, includeArchived: true) { ...blockers }
     parent { ...name description inverseRelations(first: 50, includeArchived: true) { ...blockers } }
     children(first: 50, includeArchived: true) {
-      nodes { ...name inverseRelations(first: 20, includeArchived: true) { ...blockers } }
-      pageInfo { hasNextPage }
+      ${PAGE}
     }
   }
 }
-fragment name on Issue { id identifier title url trashed state { type } }
-fragment blockers on IssueRelationConnection { nodes { type issue { ...name } } pageInfo { hasNextPage } }`;
+${FRAGMENTS}`;
+/** The page of an issue's sub-issues that comes after the one that ended at `after`. */
+const NEXT_PAGE = `query ($id: String!, $after: String!) {
+  issue(id: $id) {
+    children(first: 50, after: $after, includeArchived: true) {
+      ${PAGE}
+    }
+  }
+}
+${FRAGMENTS}`;
 const ADD = `mutation ($home: String!, $parent: String!, $title: String!, $text: String!) {
   issueCreate(input: { teamId: $home, parentId: $parent, title: $title, description: $text }) { issue { id identifier title url trashed state { type } } }
 }`;
@@ -153,11 +166,15 @@ interface Whole extends Blocked {
   description: string | null;
   team: { id: string };
   parent: (Blocked & { description: string | null }) | null;
-  children: List<Blocked>;
+  children: Page;
 }
 interface List<T> {
   nodes: T[];
   pageInfo: { hasNextPage: boolean };
+}
+/** One page of an issue's sub-issues, and where the next one goes on from. */
+interface Page extends List<Blocked> {
+  pageInfo: { hasNextPage: boolean; endCursor: string };
 }
 
 /** The parts of Linear's answer that are read. Any of them can be missing. */
@@ -175,6 +192,7 @@ async function readIssue(id: string, workspace?: string): Promise<Issue> {
     throw new HiveError(`The key in ${place} is for the workspace ${found}, and the link is to ${workspace}. Use a key made in ${workspace}.`);
   }
   const { parent } = issue;
+  const children = await allChildren(id, issue.children);
   return {
     ...nameOf(issue),
     home: issue.team.id,
@@ -184,10 +202,21 @@ async function readIssue(id: string, workspace?: string): Promise<Issue> {
     description: issue.description ?? "",
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },
-    subIssues: allOf(issue.children, issue, "sub-issues")
+    subIssues: children
       .filter(({ trashed }) => !trashed)
       .map((sub) => ({ ...nameOf(sub), closed: isClosed(sub), blockers: blockersOf(sub) })),
   };
+}
+
+/** Every sub-issue of the issue `id`: those on its `first` page, and on each page after that. */
+async function allChildren(id: string, first: Page): Promise<Blocked[]> {
+  const children = [...first.nodes];
+  for (let { pageInfo } = first; pageInfo.hasNextPage; ) {
+    const { issue } = await ask<{ issue: { children: Page } }>(`give the sub-issues of ${id}`, canSee, NEXT_PAGE, { id, after: pageInfo.endCursor });
+    children.push(...issue.children.nodes);
+    pageInfo = issue.children.pageInfo;
+  }
+  return children;
 }
 
 function nameOf({ id, identifier, title, url }: Name): IssueName {
@@ -200,13 +229,13 @@ function isClosed({ state, trashed }: Name): boolean {
 }
 
 function blockersOf(issue: Blocked): IssueName[] {
-  const blockers = allOf(issue.inverseRelations, issue, "relations").filter(({ type }) => type === "blocks");
+  const blockers = allRelations(issue).filter(({ type }) => type === "blocks");
   return blockers.map(({ issue }) => issue).filter((blocker) => !isClosed(blocker)).map(nameOf);
 }
 
-/** A list in full. One that goes on past what was read is refused, since an open blocker may be in the rest. */
-function allOf<T>({ nodes, pageInfo }: List<T>, { identifier }: Name, what: string): T[] {
-  if (pageInfo.hasNextPage) throw new HiveError(`${identifier} has more ${what} than hive can read. Paste the card's text in place of the link.`);
+/** An issue's relations in full. When there are more than were read, it is refused, since an open blocker may be in the rest. */
+function allRelations({ identifier, inverseRelations: { nodes, pageInfo } }: Blocked): Blocked["inverseRelations"]["nodes"] {
+  if (pageInfo.hasNextPage) throw new HiveError(`${identifier} has more relations than hive can read. Paste the card's text in place of the link.`);
   return nodes;
 }
 

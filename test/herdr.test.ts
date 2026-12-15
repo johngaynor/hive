@@ -201,7 +201,7 @@ test("a merged card is finished while the watch clears it away", async (t) => {
   const seen = path.join(origin, "seen.json");
   const panel = path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts");
   mkdirSync(path.join(origin, "hooks"), { recursive: true });
-  writeFileSync(path.join(origin, "hooks/pre-receive"), `#!/bin/sh\nunset $(git rev-parse --local-env-vars)\n"${process.execPath}" "${panel}" "${checkout}" > "${seen}"\n`, { mode: 0o755 });
+  writeFileSync(path.join(origin, "hooks/pre-receive"), `#!/bin/sh\n"${process.execPath}" "${panel}" "${checkout}" > "${seen}"\n`, { mode: 0o755 });
   t.after(lockWatch(checkout)!);
   assert.deepEqual(await pass(newWatch(checkout)), []);
   const { cards } = JSON.parse(readFileSync(seen, "utf8")) as ReturnType<typeof cardsOf>;

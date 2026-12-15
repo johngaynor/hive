@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { END } from "../src/factory.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import { agentLeftIn, git, isLocked, lockRun, readRun, saveRun, watchOf } from "../src/store.ts";
-import { makeWorktree } from "../src/worktree.ts";
+import { makeWorktree, worktreesOf } from "../src/worktree.ts";
 import { answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
@@ -64,6 +64,20 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.equal(again.status, 1);
   assert.match(again.stderr, /a branch card\/add-a-json-flag already/);
   assert.equal(claude.calls().length, 1, "no session starts");
+});
+
+test("a card is made in the repo of the folder that hive is run in, though git has set GIT_DIR to another", (t) => {
+  fakeClaude(t, [asks]);
+  const [{ checkout }, { checkout: other }] = [clonedRepo(t), clonedRepo(t)];
+  const stands = () => [git(other, "for-each-ref"), git(other, "worktree", "list"), readFileSync(path.join(other, ".git/config"), "utf8")];
+  const before = stands();
+
+  const env = { ...process.env, GIT_DIR: path.join(other, ".git") };
+  const { status, stderr } = spawnSync(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, env, encoding: "utf8" });
+  assert.deepEqual(stands(), before);
+  assert.equal(status, 0, stderr);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  assert.deepEqual(worktreesOf(checkout).worktrees, [{ folder, branch: "card/a-card" }]);
 });
 
 test("a link to an issue starts its card, and the issue is read only once", (t) => {
