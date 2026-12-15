@@ -5,7 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import { HiveError, saidBy } from "./error.ts";
-import { git } from "./store.ts";
+import { git, works } from "./store.ts";
 
 /** The default branch on origin. */
 export interface Latest {
@@ -20,12 +20,7 @@ const MOST_SECONDS = 60;
 
 /** Whether the repo that `checkout` is of has a remote called origin. */
 export function hasOrigin(checkout: string): boolean {
-  try {
-    git(checkout, "remote", "get-url", "origin");
-    return true;
-  } catch {
-    return false;
-  }
+  return works(checkout, "remote", "get-url", "origin");
 }
 
 /** Asks origin for its default branch, and brings in that branch's newest commit. */
@@ -58,12 +53,7 @@ export function readAt(checkout: string, commit: string, file: string): string |
 }
 
 function isHere(checkout: string, commit: string): boolean {
-  try {
-    git(checkout, "cat-file", "-e", `${commit}^{commit}`);
-    return true;
-  } catch {
-    return false;
-  }
+  return works(checkout, "cat-file", "-e", `${commit}^{commit}`);
 }
 
 /** Runs a git command that needs origin, and gives back what it printed. */

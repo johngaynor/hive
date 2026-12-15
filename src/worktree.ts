@@ -11,7 +11,7 @@ import { readRepo } from "./commands.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
-import { git, isStarting, readRun } from "./store.ts";
+import { git, isStarting, readRun, works } from "./store.ts";
 
 export interface Worktree {
   /** Its folder, as an absolute path. */
@@ -65,12 +65,17 @@ export function makeWorktree(checkout: string, card: string): Worktree {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
     } catch (error) {
-      works(checkout, "worktree", "remove", "--force", folder);
-      works(checkout, "branch", "--quiet", "-D", branch);
-      try {
-        rmdirSync(path.dirname(folder));
-      } catch {
-        // It holds other cards, or was never made.
+      const clear = [
+        () => git(checkout, "worktree", "remove", "--force", folder),
+        () => git(checkout, "branch", "--quiet", "-D", branch),
+        () => rmdirSync(path.dirname(folder)), // Unless it holds other cards.
+      ];
+      for (const remove of clear) {
+        try {
+          remove();
+        } catch {
+          // It may never have been made. Each of the others is still to go, and why git failed first is what there is to say.
+        }
       }
       throw error;
     }
@@ -252,16 +257,6 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
   }
   // A Ctrl-C that ends the git above makes it seem that there was something to bring in.
   return git(repo, "rev-parse", own) === before ? null : branch;
-}
-
-/** Whether a git command succeeds. */
-function works(folder: string, ...args: string[]): boolean {
-  try {
-    git(folder, ...args);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Runs git commands that may fail for reasons only git knows, and passes on what git said. */

@@ -247,6 +247,11 @@ export function breakPs(t: TestContext): void {
   commands(t, { ps: 'echo "ps: no more processes" >&2; exit 1' });
 }
 
+/** Has the next git that is run with `args`, one after another, be ended by a signal, as by a Ctrl-C that reaches it. Any other is the real one. */
+export function cutOffGit(t: TestContext, args: string): void {
+  commands(t, { git: `case "$*" in *"${args}"*) mkdir "$0-was-cut-off" 2>/dev/null && kill -INT $$ ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+}
+
 /** The variables that each test has set. */
 const changed = new WeakMap<TestContext, Set<string>>();
 
