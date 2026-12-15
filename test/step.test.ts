@@ -11,6 +11,26 @@ import { KEY, answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeKey
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
+/** What Claude Code is told that the main agent may run, in a repo that names no commands. */
+const MAIN_TOOLS = [
+  "Bash(hive test),Bash(git branch --show-current)",
+  "Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git fetch:*)",
+  "Bash(git merge:*),Bash(git push:*),Bash(git checkout:*),Bash(git restore:*),Bash(git rm:*),Bash(git mv:*)",
+  "Bash(gh pr create:*),Bash(gh pr edit:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr checks:*),Bash(gh pr diff:*)",
+  "Bash(gh run view:*),Bash(gh run list:*),Bash(gh issue view:*),Bash(gh issue list:*)",
+].join(",");
+
+/** The rules for Bash in what claude was given, without the `Bash()` around each. */
+function rulesIn(args: string[]): string[] {
+  const tools = args.find((arg) => arg.startsWith("--allowedTools=")) ?? "";
+  return [...tools.matchAll(/Bash\(([^)]+)\)/g)].map((match) => match[1]!);
+}
+
+/** Whether one of the rules allows the command, as Claude Code reads them: `git log:*` is git log with any arguments, and one with no `:*` is that command alone. */
+function allows(rules: string[], command: string): boolean {
+  return rules.some((rule) => (rule.endsWith(":*") ? `${command} `.startsWith(`${rule.slice(0, -2)} `) : command === rule));
+}
+
 test("the main agent is told the step, the card and how to end, and may change files", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." }, 0.25)]);
   const handoff = await runStep(factory, factory.steps.plan!, newRun("Add a --json flag", claude.folder));
@@ -19,7 +39,7 @@ test("the main agent is told the step, the card and how to end, and may change f
   const { args, message, cwd } = claude.calls()[0]!;
   assert.equal(cwd, claude.folder);
   assert.ok(args.includes("--permission-mode=acceptEdits"));
-  assert.ok(args.includes("--allowedTools=Bash(hive test),Bash(git:*),Bash(gh:*)"));
+  assert.ok(args.includes(`--allowedTools=${MAIN_TOOLS}`));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.equal(settings.hooks.PreToolUse[0].hooks[0].if, "Bash(hive test)", "only the tests have no time limit");
   assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes(factory.agents.foreman!.prompt)));
@@ -54,9 +74,10 @@ for (const [step, instead] of TOLD) {
 
     const told = /You may run [^.]*\./.exec(prompt);
     assert.ok(told, "it says what the agent may run");
-    const named = [...told[0].matchAll(/`([^`]+)`/g)].map((match) => match[1]);
-    const allowed = [...given("allowedTools").matchAll(/Bash\(([^)]+?)(:\*)?\)/g)].map((match) => match[1]);
-    assert.deepEqual(named.sort(), allowed.sort(), "it names the commands that are allowed, and no others");
+    const [exact = "", withAny = ""] = told[0].split("with any arguments");
+    const namedIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
+    const named = [...namedIn(exact), ...namedIn(withAny).map((command) => `${command}:*`)];
+    assert.deepEqual(named.sort(), rulesIn(args).sort(), "it names the commands that are allowed, and no others, and says which take any arguments");
 
     const mayEdit = given("permission-mode") === "acceptEdits" && !/Edit|Write/.test(given("disallowedTools"));
     assert.equal(prompt.includes("You may read and change files in this folder"), mayEdit);
@@ -66,24 +87,61 @@ for (const [step, instead] of TOLD) {
   });
 }
 
-/** Each row is a step, and what its agent may run in a repo that names the command `just lint`. */
+/** Each row is a git or gh command that changes more than the card's own work, or gives away a secret. */
+const NOT_ALLOWED: [what: string, command: string][] = [
+  ["git -c", "git -c alias.x=!touch x"],
+  ["git config", "git config alias.x !touch"],
+  ["a git alias", "git x"],
+  ["git update-ref", "git update-ref refs/heads/main HEAD"],
+  ["git symbolic-ref", "git symbolic-ref HEAD refs/heads/main"],
+  ["gh pr merge", "gh pr merge 1 --admin"],
+  ["gh auth", "gh auth token"],
+  ["gh api", "gh api user"],
+];
+
+for (const [what, command] of NOT_ALLOWED) {
+  test(`the main agent isn't allowed ${what}`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", claude.folder));
+    const rules = rulesIn(claude.calls()[0]!.args);
+    assert.ok(allows(rules, "git status"), "it is allowed something");
+    assert.ok(!allows(rules, command), `${command} is allowed`);
+  });
+}
+
+/** What the main agent's prompts name and it doesn't run: one that they tell it never to use, and one for the human. */
+const NOT_ITS_OWN = ["git stash", "git remote add origin <the repo's URL>"];
+
+test("the main agent is allowed each git and gh command that its steps tell it to run", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await runStep(factory, factory.steps.build!, newRun("A card", claude.folder));
+  const rules = rulesIn(claude.calls()[0]!.args);
+  const prompts = Object.values(factory.steps).filter((step) => step.agent === factory.mainAgent).map((step) => step.prompt);
+  const named = prompts.flatMap((prompt) => [...prompt.matchAll(/`((?:git|gh) [^`]+)`/g)].map((match) => match[1]!));
+  assert.ok(named.includes("git merge origin/main"), "the commands are found in the prompts");
+  assert.deepEqual(named.filter((command) => !allows(rules, command) && !NOT_ITS_OWN.includes(command)), []);
+});
+
+/** Each row is a step, and what its agent may run in a repo that names the commands `just lint` and `gh api user`. */
 const ALLOWED: [step: string, tools: string][] = [
-  ["plan", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
-  ["build", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
-  ["review", "Bash(just lint)"],
-  ["pr", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
+  ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
+  ["build", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
+  ["review", "Bash(just lint),Bash(gh api user)"],
+  ["pr", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
 ];
 
 for (const [step, tools] of ALLOWED) {
   test(`the agent of ${step} may run the commands that the repo names, and is told so`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
-    commitToOrigin("hive.yaml", "commands: [just lint]");
+    commitToOrigin("hive.yaml", "commands: [just lint, gh api user]");
     git(checkout, "fetch", "--quiet", "origin");
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
     await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
     const { args } = claude.calls()[0]!;
     assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), [`--allowedTools=${tools}`]);
-    assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("`just lint`")));
+    const blocked = args.filter((arg) => arg.startsWith("--disallowedTools"));
+    assert.ok(!blocked.some((arg) => arg.includes("Bash")), "no command is blocked, as that would go before what the repo allows");
+    assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("`just lint`, `gh api user`")));
   });
 }
 

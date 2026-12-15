@@ -436,11 +436,18 @@ When a command is refused, and a Done when item can't be shown without it, the s
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run `hive test` and any `git` and `gh` command.
+The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run these commands:
+
+- **`hive test`** and **`git branch --show-current`**, exactly as they are here.
+- **`git`** with `status`, `log`, `diff`, `show`, `add`, `commit`, `fetch`, `merge`, `push`, `checkout`, `restore`, `rm` or `mv`, and any arguments after that.
+- **`gh`** with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, and any arguments after that.
+
 Any other agent gets a fresh session each time and can only read.
-Both can also run the commands that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
-Any other command that changes something is refused.
-A test can do anything on your machine that you can, so run hive only in repos you trust.
+Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
+Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
+
+**This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
+
 Sessions load the factory and the repo's own settings, and none of yours.
 
 ### Designs on claude.ai
