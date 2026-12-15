@@ -22,8 +22,8 @@ import type { Handoff, Note } from "./step.ts";
 import { isLocked, lockRun, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
-import { isWorktree, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
-import type { Worktree } from "./worktree.ts";
+import { cutOffStart, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
+import type { OffBranch, Worktree } from "./worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests. */
 export interface Status {
@@ -37,6 +37,8 @@ export interface Status {
   resume: boolean;
   /** Whether `hive answer` there can say what its step is to do differently. */
   answer: boolean;
+  /** The commands that clear it away, when its start was cut off. */
+  clear?: string[];
 }
 
 export interface Watch {
@@ -120,7 +122,7 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
 }
 
 /** Says how a card stands, in each of the four ways it can. A stuck one can be resumed, or told what to do differently. */
-function standsOf(card: Worktree) {
+function standsOf(card: Worktree | OffBranch) {
   const stands = (needsYou: boolean, resume: boolean, answer: boolean) => (text: string): Status => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume, answer });
   return { inHand: stands(false, false, false), needsYou: stands(true, false, false), needsResume: stands(true, true, false), stuck: stands(true, true, true) };
 }
@@ -130,12 +132,16 @@ function standsOf(card: Worktree) {
  * Whatever goes wrong is told as how this card stands, so that the watch goes
  * on for the others. What it saw is saved for the Herdr panel.
  */
-async function look(watch: Watch, card: Worktree): Promise<Status | null> {
+async function look(watch: Watch, card: Worktree | OffBranch): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
   try {
-    if (readRun(card.folder) === null) return null;
+    if (readRun(card.folder) === null) {
+      const cut = cutOffStart(watch.repo, card);
+      return cut && { ...needsYou(cut.text), clear: cut.clear };
+    }
     if (isLocked(card.folder)) return inHand(running(card));
     const run = readRun(card.folder)!;
+    if (card.branch === null) return leftOff(watch, card, run);
     const saw = (pull: Seen["pull"], status: Status, url: string | null): Status => {
       saveSeen(card.folder, { pull, text: status.text, needsYou: status.needsYou, handoffs: run.handoffs.length, url });
       return status;
@@ -158,15 +164,37 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
   }
 }
 
-/** Does what a card that hasn't merged needs, and gives back how it stands. */
-function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Status {
-  const { inHand, needsYou, needsResume, stuck } = standsOf(card);
+/** How a card stands that is on no branch, by its run alone. The watch leaves such a card as it is, and doesn't ask for its pull request: what it did there could spoil a rebase that is stopped partway. */
+function leftOff(watch: Watch, card: OffBranch, run: Run): Status {
+  const { needsYou, stuck } = standsOf(card);
+  const { waits, next, last, failed } = stopOf(card, run);
+  const stopped = () => {
+    const why = watch.stuck.get(card.folder);
+    return stuck(why === undefined ? `stopped before ${next} was done` : `${next} stopped: ${why}`);
+  };
+  const stands = waits ?? (failed !== null ? stuck(failed) : last === undefined || next !== END ? stopped() : needsYou(`ended after ${last.step}`));
+  return { ...stands, text: `${stands.text} (${offBranch(card.folder)})` };
+}
+
+/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, and `failed` is what its last step said when that failed. */
+function stopOf(card: Worktree | OffBranch, run: Run) {
+  const { needsResume, stuck } = standsOf(card);
   const { next, gate, slices } = position(readFactory(run.factory), run);
   const last = run.handoffs.at(-1);
-  if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
-  if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
-  if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
+  const waits = () => {
+    if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
+    if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
+    return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
+  };
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
+  return { waits: waits(), next, last, failed };
+}
+
+/** Does what a card that hasn't merged needs, and gives back how it stands. */
+function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Status {
+  const { inHand, needsYou, stuck } = standsOf(card);
+  const { waits, next, last, failed } = stopOf(card, run);
+  if (waits !== null) return waits;
   if (last === undefined || (failed === null && next !== END)) {
     if (sentFor(run) === undefined) return stuck(`stopped before ${next} was done`);
     // The watch sent it back, so it sees it through, from wherever a watch that was stopped left it.
@@ -291,7 +319,7 @@ export function leftOpen({ name, link, why }: Closing): string {
   return `hive couldn't close ${name}, so close it yourself: ${link}\n${why}`;
 }
 
-function running({ folder }: Worktree): string {
+function running({ folder }: Worktree | OffBranch): string {
   const run = readRun(folder)!;
   const { next, slices } = position(readFactory(run.factory), run);
   if (slices !== undefined) return "its sub-issues are being made";
@@ -302,7 +330,7 @@ function running({ folder }: Worktree): string {
   return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}`;
 }
 
-function nameOf({ folder }: Worktree): string {
+function nameOf({ folder }: Worktree | OffBranch): string {
   return path.basename(folder);
 }
 

@@ -11,12 +11,18 @@ import { readRepo } from "./commands.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
-import { git } from "./store.ts";
+import { git, isStarting, readRun } from "./store.ts";
 
 export interface Worktree {
   /** Its folder, as an absolute path. */
   folder: string;
   branch: string;
+}
+
+/** A worktree that is on no branch, as while a rebase or a bisect in it is stopped partway. */
+export interface OffBranch {
+  folder: string;
+  branch: null;
 }
 
 /** What each card's branch starts with, which tells the branches hive made from any others. */
@@ -36,11 +42,14 @@ export function cardName(card: string): string {
 export function makeWorktree(checkout: string, card: string): Worktree {
   const name = cardName(card);
   const branch = CARD_BRANCH + name;
-  const { repo } = worktreesOf(checkout);
-  const folder = path.join(`${repo}-worktrees`, name);
+  const { repo, worktrees } = worktreesOf(checkout);
+  const folder = path.join(besides(repo), name);
 
+  const before = worktrees.find((worktree) => worktree.folder === folder);
+  const cut = before === undefined ? null : cutOff(repo, before);
+  if (cut !== null) throw new HiveError(`This card has a worktree already, ${folder}, but ${cut.text}:\n${cut.clear.map((line) => `  ${line}`).join("\n")}`);
   const reword = "If this card was started before, carry it on from its own folder. If it is another card, start it in other words.";
-  if (works(checkout, "show-ref", "--verify", `refs/heads/${branch}`)) throw new HiveError(`There is a branch ${branch} already. ${reword}`);
+  if (hasBranch(checkout, branch)) throw new HiveError(`There is a branch ${branch} already. ${reword}`);
   if (existsSync(folder)) throw new HiveError(`There is a folder ${folder} already. ${reword}`);
   if (!hasOrigin(checkout)) {
     throw new HiveError("A card starts from the default branch of the repo's origin, and this repo has no remote called origin.");
@@ -86,14 +95,65 @@ function wasOvertaken(error: unknown): boolean {
   return saidBy(error).includes("cannot lock ref");
 }
 
-/** The main folder of the repo that `checkout` is of, and each worktree made from it that is on a branch. */
-export function worktreesOf(checkout: string): { repo: string; worktrees: Worktree[] } {
+/** The folder that holds the worktrees of the repo's cards. */
+function besides(repo: string): string {
+  return `${repo}-worktrees`;
+}
+
+function hasBranch(checkout: string, branch: string): boolean {
+  return works(checkout, "show-ref", "--verify", `refs/heads/${branch}`);
+}
+
+/** What to say of a card whose worktree, in `folder`, is on no branch. */
+export function offBranch(folder: string): string {
+  const own = CARD_BRANCH + path.basename(folder);
+  return `its worktree is on no branch, and needs to go back to ${hasBranch(folder, own) ? own : "its own"}`;
+}
+
+/** What to say of a card whose start was cut off, and the commands that clear it away. */
+export interface CutOff {
+  text: string;
+  clear: string[];
+}
+
+/** That of the card in a worktree with no run, or null when hive didn't make the worktree, or the card is being started right now. */
+export function cutOffStart(repo: string, worktree: Worktree | OffBranch): CutOff | null {
+  // This comes before cutOff looks for the run, since a hive saves that before it lets go of the start.
+  return isStarting(repo, path.basename(worktree.folder)) ? null : cutOff(repo, worktree);
+}
+
+/** As cutOffStart, also when the card is being started. */
+function cutOff(repo: string, { folder, branch }: Worktree | OffBranch): CutOff | null {
+  const own = CARD_BRANCH + path.basename(folder);
+  const isOurs = path.dirname(folder) === besides(repo) && (branch === own || (branch === null && hasBranch(repo, own)));
+  if (!isOurs || readRun(folder) !== null) return null;
+  const loses = workIn(folder, own);
+  return {
+    text: `its start was cut off, and it has no run. Clear it away to start the card again${loses === "" ? "" : `, but that loses its ${loses}`}`,
+    // Forced twice, as git takes a worktree that it was stopped in the middle of making for a locked one.
+    clear: [`cd "${repo}"`, `git worktree remove --force --force "${folder}"`, `git branch -D ${own}`],
+  };
+}
+
+/** The work in a worktree that would go with it and its branch, or nothing when there is none. */
+function workIn(folder: string, branch: string): string {
+  try {
+    const changes = git(folder, "--no-optional-locks", "status", "--porcelain") !== "";
+    const commits = git(folder, "rev-list", "--max-count=1", "HEAD", `refs/heads/${branch}`, "--not", "--remotes=origin") !== "";
+    return [...(changes ? ["changes that aren't committed"] : []), ...(commits ? ["commits that aren't on origin"] : [])].join(" and ");
+  } catch {
+    return "work, if it has any"; // Git was stopped so early that it can't tell.
+  }
+}
+
+/** The main folder of the repo that `checkout` is of, and each worktree made from it. */
+export function worktreesOf(checkout: string): { repo: string; worktrees: (Worktree | OffBranch)[] } {
   // Git lists the main folder first, whichever of the repo's worktrees this is.
   const [main, ...others] = git(checkout, "worktree", "list", "--porcelain").split("\n\n");
   const line = (worktree: string, name: string) => worktree.split("\n").find((text) => text.startsWith(`${name} `))?.slice(name.length + 1);
   const worktrees = others.flatMap((worktree) => {
-    const [folder, branch] = [line(worktree, "worktree")!, line(worktree, "branch")?.replace("refs/heads/", "")];
-    return branch === undefined || !isWorktree(folder) ? [] : [{ folder, branch }];
+    const [folder, branch] = [line(worktree, "worktree")!, line(worktree, "branch")?.replace("refs/heads/", "") ?? null];
+    return isWorktree(folder) ? [{ folder, branch }] : [];
   });
   return { repo: line(main!, "worktree")!, worktrees };
 }
