@@ -109,7 +109,7 @@ If that hive is killed, its agent goes on alone. hive starts no other beside it,
 A card's first step can break it down into parts that are each a card of their own.
 hive then makes each part a sub-issue of the card's issue, blocked by the parts it needs, without asking you first. A step still asks when it has a doubt.
 
-The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
+The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. The step's hand-off says why each part needs the parts it does, or why it needs none, so you can check their order. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one that nothing blocks with `hive run` and its link. In Linear, `hive watch` [starts the others](#what-a-merge-starts) as what blocks them merges. On GitHub, you start those too.
 
