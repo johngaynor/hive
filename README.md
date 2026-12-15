@@ -71,7 +71,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
-A control character in a hand-off or in one of these lines shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard.
+A control character in anything that hive prints, such as a hand-off, one of these lines, what `hive watch` lists or an error, shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard. Only what a repo's tests print comes through `hive test` as it is.
 The run stops for you only when a step needs you, with a question and the answer it recommends.
 Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
