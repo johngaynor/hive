@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { compute } from "../src/compute.ts";
+import { compute, usage } from "../src/compute.ts";
 import type { Use } from "../src/compute.ts";
 import "./fake-claude.ts"; // For a home folder of its own.
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
+const RUNS = path.join(import.meta.dirname, "../herdr/mods/hive/runs.ts");
+const FILE = path.join(homedir(), ".hive/compute.jsonl");
 const HOUR = 3600;
 
-test("until a run is counted, hive compute says that there is none, in any folder", () => {
+test("until a run is counted, hive compute says that there is none, in any folder, and the Tests tab has none", () => {
   const { status, stdout } = spawnSync(process.execPath, [CLI, "compute"], { cwd: tmpdir(), encoding: "utf8" });
   assert.deepEqual([status, stdout], [0, "No run of the tests has been counted yet. From now on, each hive test is.\n"]);
+  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, rent: 0, machines: [] });
 });
 
 test("hive compute sums up the vCPU-hours by machine and by repo, with what they would cost to rent", () => {
@@ -49,4 +52,39 @@ Rent      <$0.01     $0.46     $4.50
 Rent is what Linux VMs on AWS would cost, at $0.04 for each vCPU-hour. That is the least it
 could be, since you also pay for a VM while it starts and while its tests wait.`,
   );
+});
+
+test("the Tests tab has every run since the first, by machine, with the last 24 hours and the CPU seconds a run, and leaves out damaged lines", () => {
+  const now = new Date(2026, 11, 14, 9, 0);
+  const used = (hoursAgo: number, cpu: number, on?: string) => JSON.stringify({ time: new Date(now.getTime() - hoursAgo * HOUR * 1000).toISOString(), repo: "api", on, seconds: 60, cpu });
+  mkdirSync(path.dirname(FILE), { recursive: true });
+  writeFileSync(FILE, [
+    used(40 * 24, 2 * HOUR, "you@mini-1"),
+    "null",
+    "{}",
+    '{"time":"yesterday","cpu":60}',
+    used(24.1, 1 * HOUR),
+    used(23.9, 0.5 * HOUR),
+    used(1, 1 * HOUR, "you@mini-1"),
+    '{"time":"2026-12-1',
+  ].join("\n"));
+  assert.deepEqual(usage(now), {
+    since: new Date(now.getTime() - 40 * 24 * HOUR * 1000).toISOString(),
+    hours: 4.5,
+    runs: 4,
+    rent: 0.18,
+    machines: [
+      { on: "you@mini-1", hours: 3, day: 1, runs: 2, cpu: 1.5 * HOUR },
+      { on: null, hours: 1.5, day: 0.5, runs: 2, cpu: 0.75 * HOUR },
+    ],
+  });
+});
+
+test("when the runs can't be read, the Tests tab's script says why", () => {
+  rmSync(FILE, { force: true });
+  mkdirSync(FILE, { recursive: true });
+  const { status, stderr } = spawnSync(process.execPath, [RUNS], { encoding: "utf8" });
+  rmSync(FILE, { recursive: true });
+  assert.equal(status, 1);
+  assert.match(stderr, /^Error: EISDIR: illegal operation on a directory/m);
 });

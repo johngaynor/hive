@@ -6,12 +6,12 @@ import { registerHooks } from "node:module";
 
 const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `kept` and `sets` what is shared, `space` the id of the active space, and `visible` whether the window can be seen. */
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `layout` the layout, and `visible` whether the window can be seen. */
 export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], sets: [], kept: {}, space: "s1", visible: true }, more);
+  Object.assign(world, { reads: [], runs: [], sets: [], kept: {}, space: "s1", tabs: [], layout: null, visible: true }, more);
 }
 
 /** An element that takes every method of the kit's, and keeps its text, colour, background, id, opacity and what a click does. */
@@ -50,6 +50,7 @@ const kit = () => ({
   svg: element,
   h_flex: element,
   v_flex: element,
+  PathBuilder: { fill: element, stroke: element },
   TextView: { new: element },
   Input: { new: element },
   InputState: class {
@@ -78,14 +79,14 @@ const STUBS: Record<string, () => object> = {
     openOverlay() {},
     props: () => ({}),
     settings: () => ({ zoom: 1 }),
-    layout: () => null,
+    layout: () => world.layout,
     focused: () => null,
     panes: () => [],
     terminals: () => [],
-    run() {},
+    run: (...asked: unknown[]) => void world.runs.push(asked),
     hc() {},
     window: () => ({ visible: world.visible, platform: "macos", fullscreen: true }),
-    spaces: () => [{ id: world.space, name: "api", active: true }],
+    spaces: () => [{ id: world.space, name: "api", active: true, tabs: world.tabs }],
     exec: () => new Promise((resolve) => world.reads.push(resolve)),
     shared: (key: string) => world.kept[key],
     setShared(key: string, value: unknown) {
