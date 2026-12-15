@@ -9,7 +9,7 @@ import { END } from "../src/factory.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import { agentLeftIn, git, isLocked, lockRun, readRun, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap, until } from "./fake-claude.ts";
+import { answered, breakPs, clonedRepo, commands, copyWithNoModels, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -246,21 +246,54 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("a card that is running already can't be carried on by a second hive", (t) => {
+/** A PATH that has claude and git, and no ps. */
+function withoutPs(t: TestContext, claude: string): void {
+  const git = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+  setEnv(t, "PATH", `${claude}${path.delimiter}${commands(t, { git: `exec "${git}" "$@"` })}`);
+}
+
+/** Each row is how ps does while a card is running, and what a second hive says then. */
+const RUNNING: [what: string, spoil: (t: TestContext, claude: string) => void, says: RegExp][] = [
+  ["works", () => {}, /is running already/],
+  ["fails", breakPs, /^Couldn't tell whether this card is running, since ps failed: ps: no more processes\n$/],
+  ["isn't found", withoutPs, /^Couldn't tell whether this card is running, since ps failed: .*ENOENT\n$/],
+];
+
+for (const [what, spoil, says] of RUNNING) {
+  test(`a card that is running already can't be carried on by a second hive when ps ${what}`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(`${checkout}-worktrees`, "a-card");
+    hive(checkout, "run", FACTORY, "A card");
+    const free = lockRun(folder)!;
+    const { PATH } = process.env;
+    spoil(t, claude.folder);
+    for (const args of [["answer", "yes"], ["resume"]]) {
+      const { status, stderr } = hive(folder, ...args);
+      assert.equal(status, 1);
+      assert.match(stderr, says);
+    }
+    setEnv(t, "PATH", PATH);
+    assert.deepEqual(readRun(folder)!.handoffs.map(({ answers }) => answers), [[]], "the answer isn't taken");
+    free();
+    assert.equal(hive(folder, "resume").status, 0);
+    assert.equal(claude.calls().length, 1);
+  });
+}
+
+test("a card that can't be locked as it starts leaves nothing behind, so that it can be started again", (t) => {
   const claude = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
-  const folder = path.join(`${checkout}-worktrees`, "a-card");
-  hive(checkout, "run", FACTORY, "A card");
-  const free = lockRun(folder)!;
-  for (const args of [["answer", "yes"], ["resume"]]) {
-    const { status, stderr } = hive(folder, ...args);
-    assert.equal(status, 1);
-    assert.match(stderr, /is running already/);
-  }
-  assert.deepEqual(readRun(folder)!.handoffs.map(({ answers }) => answers), [[]], "the answer isn't taken");
-  free();
-  assert.equal(hive(folder, "resume").status, 0);
-  assert.equal(claude.calls().length, 1);
+  const { PATH } = process.env;
+  breakPs(t);
+  const { status, stderr } = hive(checkout, "run", FACTORY, "A card");
+  assert.deepEqual([status, stderr], [1, "Couldn't note that this card is running, since ps failed: ps: no more processes\n"]);
+  assert.equal(existsSync(path.join(`${checkout}-worktrees`, "a-card")), false);
+  assert.equal(git(checkout, "branch", "--list", "card/*"), "");
+  assert.equal(claude.calls().length, 0);
+
+  setEnv(t, "PATH", PATH);
+  assert.equal(hive(checkout, "run", FACTORY, "A card").status, 0);
 });
 
 test("when hive is killed, its agent goes on alone, and no second one starts beside it", async (t) => {

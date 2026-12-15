@@ -4,9 +4,10 @@ import { once } from "node:events";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { agentLeftIn, agentNote, git, isLocked, lockRun, lockWatch, watchOf } from "../src/store.ts";
+import { HiveError } from "../src/error.ts";
+import { agentLeftIn, agentNote, git, isLocked, lockRun, lockTests, lockWatch, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, setEnv } from "./fake-claude.ts";
+import { breakPs, clonedRepo, setEnv } from "./fake-claude.ts";
 
 test("only one hive at a time has a card's run, and one that was stopped doesn't keep it", (t) => {
   const { checkout } = clonedRepo(t);
@@ -58,6 +59,32 @@ test("a lock left behind goes to only one of two hives that find it at once", (t
   assert.equal(lockRun(checkout), null);
   assert.equal(readFileSync(file, "utf8"), other);
 });
+
+/** Each row is a lock, the function that takes it, and its file in git's folder. */
+const LOCKS: [what: string, take: (checkout: string) => (() => void) | null, file: string][] = [
+  ["a card's run", lockRun, "hive-run.lock"],
+  ["its tests", lockTests, "hive-tests.lock"],
+  ["the watch", lockWatch, "hive-watch.lock"],
+];
+
+for (const [what, take, name] of LOCKS) {
+  test(`the lock of ${what} is taken from no process that is going when ps fails`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const file = path.join(checkout, ".git", name);
+    take(checkout);
+    const held = readFileSync(file, "utf8");
+    breakPs(t);
+    assert.throws(() => take(checkout), (error) => error instanceof HiveError && /^Couldn't tell whether .+, since ps failed: ps: no more processes$/.test(error.message));
+    assert.equal(readFileSync(file, "utf8"), held);
+
+    // A process that has ended still counts as ended, though this one can't note itself in its place.
+    const left = "999999 Sun Dec 13 10:00:00 2026";
+    writeFileSync(file, left);
+    assert.equal(isLocked(checkout), false);
+    assert.throws(() => take(checkout), /Couldn't note that .+, since ps failed: ps: no more processes$/);
+    assert.equal(readFileSync(file, "utf8"), left);
+  });
+}
 
 test("a repo has one watch at a time, whichever of its worktrees asks, and one that was killed doesn't count", (t) => {
   const { checkout } = clonedRepo(t);

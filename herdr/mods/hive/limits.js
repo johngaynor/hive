@@ -91,10 +91,10 @@ function section(t, narrow, account, id) {
 
 /** What to draw of a limit. One that has started again since has no figure, as one that isn't known. */
 function row(t, name, limit) {
-  if (!limit || limit.resetsAt <= Date.now()) return { name, figure: "–", ink: t.dim, used: 0, color: t.ansi2, resets: "" };
+  if (!limit || limit.resetsAt <= Date.now()) return { name, figure: "–", ink: t.dim, used: 0, color: t.accent, resets: "" };
   const used = Math.min(100, Math.round(limit.used));
   // Herdr has no name of its own for a warning. The colour of what needs you is the same orange.
-  const color = used >= CRITICAL ? t.ansi1 : used >= WARNING ? t.blocked : t.ansi2;
+  const color = used >= CRITICAL ? t.ansi1 : used >= WARNING ? t.blocked : t.accent;
   return { name, figure: `${used}%`, ink: t.foreground, used, color, resets: limit.resets };
 }
 

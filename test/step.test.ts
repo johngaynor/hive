@@ -8,7 +8,7 @@ import { HiveError } from "../src/error.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { KEY, answered, clonedRepo, commitAll, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, breakPs, clonedRepo, commitAll, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -412,6 +412,17 @@ test("a session isn't given the key that hive reads cards with", async (t) => {
   await readCard("LAB-12"); // So that hive has had the key from the keychain.
   await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
   assert.deepEqual(claude.calls().map(({ hadKey }) => hadKey), [false, false, false]);
+});
+
+test("an agent that hive can't note, since ps fails, is stopped before it is told what to do", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  breakPs(t);
+  await assert.rejects(runStep(factory, factory.steps.plan!, newRun("A card", claude.folder)), (error) => {
+    assert.ok(error instanceof SessionError);
+    assert.match(error.message, /ps failed: ps: no more processes$/);
+    return true;
+  });
+  assert.equal(claude.calls().length, 0);
 });
 
 /** Each row is a session that gives no answer: what it prints, how it exits, and the reason given. */

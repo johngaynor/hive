@@ -67,23 +67,25 @@ export function readRun(checkout: string): Run | null {
   }
 }
 
+// Every function here that asks whether a lock is held throws a HiveError when ps can't say, so that a caller stops rather than goes on beside another hive.
+
 /** Keeps the run in `checkout` to this process until the function it gives back is called. Gives null when a hive has it already, or one that was killed left its agent there. */
 export function lockRun(checkout: string): (() => void) | null {
-  return agentLeftIn(checkout) === null ? lock(fileOf(checkout, RUN_LOCK)) : null;
+  return agentLeftIn(checkout) === null ? lock(fileOf(checkout, RUN_LOCK), RUNNING) : null;
 }
 
 /** Whether a hive that is still going has the run in `checkout`, or one that was killed left its agent there. */
 export function isLocked(checkout: string): boolean {
-  return isHeld(fileOf(checkout, RUN_LOCK)) || agentLeftIn(checkout) !== null;
+  return isHeld(fileOf(checkout, RUN_LOCK), RUNNING) || agentLeftIn(checkout) !== null;
 }
 
 /** The hive that has the run in `checkout`, by its process, or null when none has. */
 export function runnerOf(checkout: string): number | null {
   const file = fileOf(checkout, RUN_LOCK);
-  return isHeld(file) ? parseInt(read(file) ?? "") || null : null;
+  return isHeld(file, RUNNING) ? parseInt(read(file) ?? "") || null : null;
 }
 
-/** Gives a function that notes which process is the agent at work in `checkout`, since an agent goes on when its hive is killed. Get it before the agent starts, as it runs git, which Ctrl-C stops too. */
+/** Gives a function that notes which process is the agent at work in `checkout`, since an agent goes on when its hive is killed. Get it before the agent starts, as it runs git, which Ctrl-C stops too. The function throws a HiveError when ps fails. */
 export function agentNote(checkout: string): (pid: number) => void {
   const file = fileOf(checkout, AGENT_LOCK);
   return (pid) => writeFileSync(file, holder(pid));
@@ -92,12 +94,12 @@ export function agentNote(checkout: string): (pid: number) => void {
 /** The process of an agent that is still at work in `checkout` though its hive is gone, or null when there is none. */
 export function agentLeftIn(checkout: string): number | null {
   const file = fileOf(checkout, AGENT_LOCK);
-  return isHeld(file) && !isHeld(fileOf(checkout, RUN_LOCK)) ? parseInt(readFileSync(file, "utf8")) : null;
+  return isHeld(file, RUNNING) && !isHeld(fileOf(checkout, RUN_LOCK), RUNNING) ? parseInt(readFileSync(file, "utf8")) : null;
 }
 
 /** Keeps the tests in `checkout` to this process, as lockRun does its run. */
 export function lockTests(checkout: string): (() => void) | null {
-  return lock(fileOf(checkout, TESTS_LOCK));
+  return lock(fileOf(checkout, TESTS_LOCK), TESTING);
 }
 
 /** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`. None have ended yet. */
@@ -108,7 +110,7 @@ export function noteTests(checkout: string, doing: string): void {
 
 /** What hive does with the tests in `checkout`, and since when, or null when it isn't at them. */
 export function readTests(checkout: string): { doing: string; since: Date } | null {
-  if (!isHeld(fileOf(checkout, TESTS_LOCK))) return null;
+  if (!isHeld(fileOf(checkout, TESTS_LOCK), TESTING)) return null;
   const file = fileOf(checkout, TESTS_NOTE);
   const since = statSync(file, { throwIfNoEntry: false })?.mtime;
   return since === undefined ? null : { doing: readFileSync(file, "utf8"), since };
@@ -161,14 +163,14 @@ export function readSeen(checkout: string): (Seen & { at: Date }) | null {
 
 /** Keeps the watch over the repo that `checkout` is of to this process, as lockRun does a run. */
 export function lockWatch(checkout: string): (() => void) | null {
-  return lock(watchLock(checkout));
+  return lock(watchLock(checkout), WATCHING);
 }
 
 /** The process that watches the repo that `checkout` is of, and since when, or null when none does. */
 export function watchOf(checkout: string): { pid: number; since: Date } | null {
   const file = watchLock(checkout);
   const [since, pid] = [statSync(file, { throwIfNoEntry: false })?.mtime, parseInt(read(file) ?? "")];
-  return since !== undefined && isHeld(file) ? { pid, since } : null;
+  return since !== undefined && isHeld(file, WATCHING) ? { pid, since } : null;
 }
 
 function watchLock(checkout: string): string {
@@ -210,6 +212,11 @@ function isNeed(need: Partial<Need> | null): boolean {
   return (need?.kind === "machine" || need?.kind === "repo") && typeof need.name === "string" && typeof need.text === "string";
 }
 
+/** What is so while each lock is held. A card whose agent is at work is running too. */
+const RUNNING = "this card is running";
+const TESTING = "the tests are running in this checkout";
+const WATCHING = "a hive watch is running for this repo";
+
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
 const TESTS_LOCK = "hive-tests.lock";
@@ -218,14 +225,20 @@ const TESTS_REPORT = "hive-tests-report.txt";
 const SEEN = "hive-pull.json";
 const LOOK = "hive-watch.json";
 
-/** Makes `file` name this process, until the function it gives back is called. Gives null when it names another that is still going. */
-export function lock(file: string): (() => void) | null {
+/**
+ * Makes `file` name this process, until the function it gives back is called.
+ * Gives null when it names another that is still going. `what` is what is so
+ * while it is held, such as `this card is running`, for the HiveError when ps
+ * can't say. The file is then left as it was.
+ */
+export function lock(file: string, what: string): (() => void) | null {
   const left = read(file);
-  if (isHeld(file)) return null;
+  if (isHeld(file, what)) return null;
+  const self = asked(`Couldn't note that ${what}`, process.pid);
   const free = () => rmSync(file, { force: true });
   if (left !== null && read(file) === left) free(); // A hive that was stopped leaves its lock behind. Another hive may have seen so too, and have put its own there meanwhile.
   const own = `${file}.${process.pid}`;
-  writeFileSync(own, holder(process.pid));
+  writeFileSync(own, self);
   try {
     linkSync(own, file); // Unlike a write, it fails when another hive got there first.
   } catch (error) {
@@ -237,10 +250,20 @@ export function lock(file: string): (() => void) | null {
   return free;
 }
 
-/** Whether the process that the lock names is still going. */
-export function isHeld(file: string): boolean {
-  const by = read(file);
-  return !!by && by === holder(parseInt(by));
+/** Whether the process that the lock names is still going. Throws a HiveError when ps can't say, with `what`, as lock does. */
+export function isHeld(file: string, what: string): boolean {
+  const by = read(file) ?? "";
+  const pid = parseInt(by);
+  return pid > 0 && by === asked(`Couldn't tell whether ${what}`, pid);
+}
+
+/** What holder gives, or a HiveError that starts with `failure`. */
+function asked(failure: string, pid: number): string {
+  try {
+    return holder(pid);
+  } catch (error) {
+    throw new HiveError(`${failure}, since ${(error as Error).message}`);
+  }
 }
 
 /** Gives null when there is no such file, as when another hive has just removed it. */
@@ -253,13 +276,27 @@ function read(file: string): string | null {
   }
 }
 
-/** A process, by its id and when it started, since ids are used again. */
+/** A process, by its id and when it started, since ids are used again. Empty when it has ended. Throws a HiveError when ps can't say. */
 function holder(pid: number): string {
   try {
     const env = { ...process.env, LC_ALL: "C", TZ: "UTC" }; // So that every hive writes the time the same way.
-    return `${pid} ${execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] }).trim()}`;
-  } catch {
-    return ""; // There is no such process.
+    return `${pid} ${execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }).trim()}`;
+  } catch (error) {
+    const { status, stderr, message } = error as Error & { status?: number | null; stderr?: string | null };
+    const said = stderr?.trim() ?? "";
+    // For a process that has ended, ps exits with 1 and says nothing. It may also complain of an id that is too high.
+    if ((status === 1 && said === "") || hasEnded(pid)) return "";
+    throw new HiveError(`ps failed: ${(said || message).split("\n")[0]}`);
+  }
+}
+
+/** Whether no process has this id. One that has it may still be another than before, which only ps can tell. */
+function hasEnded(pid: number): boolean {
+  try {
+    process.kill(pid, 0); // This sends it nothing.
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
 }
 

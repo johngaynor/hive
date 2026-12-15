@@ -84,8 +84,15 @@ export async function runSession(spec: SessionSpec): Promise<Session & { answer:
     (output) => ({ ...output, code: 0 }),
     (error: { stdout?: string; stderr?: string; code?: string | number }) => ({ stdout: "", stderr: "", code: 1, ...error }),
   );
-  if (running.child.pid !== undefined) note(running.child.pid);
   running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
+  try {
+    if (running.child.pid !== undefined) note(running.child.pid);
+  } catch (error) {
+    // If hive were killed, no one would know of this agent. It has no message yet, so it has done nothing.
+    running.child.kill("SIGKILL");
+    await ended;
+    throw new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
+  }
   running.child.stdin?.end(spec.message);
   const { doing } = spec;
   if (doing !== undefined) {
