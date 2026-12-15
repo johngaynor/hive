@@ -1,70 +1,51 @@
-// The Machines section: a grid with a cell for each machine that runs tests,
-// this computer first, two to a row. A cell has the machine's state light and
-// name, how busy its processors are now, a chart of that over time with the
-// newest at the right, and a meter for its memory. A figure or a bar turns
-// orange, then red, as the machine runs high, and one that can't be reached
-// keeps its last readings, greyed. Hovering a cell says what the machine does.
+// The Machines tab, over the side that your terminals are on: a card for this
+// Mac, with what it is doing, what it is, its five readings and a last line.
+// machine.ts takes the readings, every few seconds, and readings.js says what
+// they mean. This only draws them.
 //
-// load.ts reads this computer every two seconds. The others are read over SSH
-// along with how they stand, which tests.js asks for, and tests.js shares what
-// they gave. cells.js works out what to draw, and this only draws it. The
-// section is as high as its rows, as the Usage section is: Herdr is asked to
-// resize its block when that changes.
+// The tab above says how many of the readings are past a limit, with a ready
+// update. It has that from the shared verdict, which this keeps.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, run, window } from "herdr";
-import { GAP, HEAD, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf, headingOf, heightOf } from "./cells.js";
+import { appHome, checking, exec, spaces, window } from "herdr";
 import { workingCount } from "./pieces.js";
-import { seen, sent } from "./seen.js";
-import { here, light, machines, readings } from "./tests.js";
+import { CRITICAL, WARNING, aboutOf, lastLineOf, readingsOf, runningTests, specTagsOf, verdictOf } from "./readings.js";
+import { seen, sent, tellVerdict } from "./seen.js";
+import { closedHere } from "./tabs.js";
+import { light, machines } from "./tests.js";
+import { asked, show, shown } from "./views.js";
 
-const READ_MS = 2000;
-/** The width of a bar in a cell's chart, and the gap between two. */
-const BAR = 3;
+const READ_MS = 5000;
+/** From this wide the card takes half of the view, and below it all. */
+const HALF = 640;
+const GB = 1024 ** 3;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
-const reading = (cpu, memory = 40, pressure = null) => ({ cpu, memory, pressure });
-const gauge = (history, now = history.at(-1) ?? null) => ({ history, now });
-const CALM = [12, 18, 9, 30, 44, 38, 21, 15, 27, 33].map((cpu) => reading(cpu));
-const HIGH = [20, 55, 74, 75, 80, 89, 90, 96, 100, 60].map((cpu) => reading(cpu, 60));
+const ok = (value) => ({ value });
+const MAC = {
+  chip: "M5 Max", cores: 18, memory: 36 * GB, up: 7 * 3600 + 53 * 60, diskSize: 500277792768,
+  cpu: ok(31), gpu: ok({ use: 9, cores: 32 }), mem: ok({ used: 25.8 * GB, total: 36 * GB }), swap: ok({ used: 0, total: 0 }),
+  disk: ok({ total: 483e9, free: 391e9 }), os: ok("27.2.1"), update: ok(null),
+};
+const FULL_DISK = { disk: ok({ total: 494e9, free: 44e9 }) };
+// Each is the Mac as it was read, how many cards are working, whether it runs tests, and how wide the view is.
 const SAMPLES = [
-  { rows: [], gauges: {}, agents: 0 },
-  { rows: [], gauges: { [HERE]: gauge(CALM) }, agents: 0 },
-  { rows: [{ name: HERE, state: "idle", text: "idle", since: null }], gauges: { [HERE]: gauge(CALM) }, agents: 3 },
-  { rows: [{ name: HERE, state: "idle", text: "idle", since: null }], gauges: { [HERE]: gauge(CALM) }, agents: 1, problem: "macOS didn't say its memory pressure" },
-  {
-    rows: [
-      { name: HERE, state: "busy", text: "add-a-json-flag · build", since: -4, id: "LAB-718" },
-      { name: "you@mini-1", state: "busy", text: "running tests", since: -90 },
-      { name: "mini-2", state: "idle", text: "idle", since: -9 },
-      { name: "mini-3", state: "unreachable", text: "unreachable", since: -2 },
-    ],
-    gauges: { [HERE]: gauge(HIGH), "you@mini-1": gauge(CALM), "mini-2": gauge(CALM, null), "mini-3": gauge(CALM, null) },
-    agents: 3,
-  },
-  {
-    rows: [
-      { name: HERE, state: "idle", text: "idle", since: -9 },
-      { name: "mini-1", state: "idle", text: "idle", since: null },
-      { name: "mini-2", state: "unreachable", text: "unreachable", since: -5 },
-    ],
-    gauges: { [HERE]: gauge([reading(10, 50, "normal"), reading(30, 80, "warning")]), "mini-1": gauge([reading(80, 95), reading(92, 95)]), "mini-2": gauge([]) },
-    agents: 0,
-  },
-  {
-    rows: [{ name: HERE, state: "idle", text: "idle", since: -9 }, { name: "mini-1", state: "idle", text: "idle", since: -9 }, { name: "mini-2", state: "idle", text: "idle", since: -9 }, { name: "mini-3", state: "idle", text: "idle", since: -9 }, { name: "mini-4", state: "idle", text: "idle", since: -9 }],
-    gauges: { [HERE]: gauge([reading(10, 50, "critical")]), "mini-1": gauge(HIGH), "mini-2": gauge(CALM), "mini-3": gauge(CALM, null) },
-    agents: 0,
-  },
+  [null, 0, false, 1000],
+  [MAC, 0, false, 1000],
+  [{ ...MAC, cpu: ok(79), swap: ok({ used: 1.2 * GB, total: 4 * GB }) }, 3, false, 1000],
+  [{ ...MAC, ...FULL_DISK, cpu: ok(79), mem: ok({ used: 34 * GB, total: 36 * GB }) }, 1, true, 1000],
+  [{ ...MAC, os: ok("27.1"), update: ok("27.2.1"), up: 23 * 86400 }, 0, true, 1000],
+  [{ ...MAC, gpu: { problem: "macOS didn't say how busy the GPU is" } }, 2, false, 1000],
+  [{ problem: "node ended with 1" }, 0, false, 1000],
+  [{ ...MAC, ...FULL_DISK, update: ok("27.2.1") }, 1, false, 420],
 ];
 
-export class MachinesSection {
-  /** This computer's readings, and the last one, or null when it couldn't be read. */
-  history = [];
-  now = null;
-  problem = null;
+export class MachinesView {
+  /** What machine.ts last said, `{ problem }` when it couldn't run, and null before it has. */
+  data = null;
   busy = false;
-  height = null; // What the layout was last asked for, so that the first draw always asks.
+  /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
+  over = {};
 
   constructor(cx) {
     if (checking()) return;
@@ -72,86 +53,68 @@ export class MachinesSection {
     this.read(cx);
   }
 
+  /** The tab counts from this, so it reads while another view shows. A hidden window puts it off, but never the first read. */
   read(cx) {
-    if (this.busy || window()?.visible === false) return;
+    if (this.busy || (this.data !== null && window()?.visible === false)) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/load.ts`]);
+        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/machine.ts`]);
         if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
-        this.now = JSON.parse(stdout);
-        this.history = [...this.history, this.now].slice(-KEPT);
-        this.problem = null;
+        this.data = JSON.parse(stdout);
       } catch (error) {
-        this.now = null; // An old figure would pass for the one now.
-        this.problem = error.message;
+        this.data = { problem: error.message }; // An old figure would pass for the one now.
       }
       this.busy = false;
+      tellVerdict(verdictOf(readingsOf(this.data), this.data.update));
       cx.notify();
     });
   }
 
-  draw(t, narrow, width) {
-    const agents = workingCount(seen().cards ?? [], new Set(Object.keys(sent())));
-    // With none to show, there is this computer, which runs tests whatever is named.
-    const rows = machines().length > 0 ? machines() : [here()].filter(Boolean);
-    const cells = cellsOf(rows, { ...readings(), [HERE]: { history: this.history, now: this.now } }, agents, this.problem);
-    this.fit(heightOf(cells.length, width, narrow));
-    return section(t, narrow, cells, width);
-  }
-
-  /** Herdr is asked to resize the block when its rows change, and not before it knows how wide it is. */
-  fit(height) {
-    if (height === null || height === this.height) return;
-    this.height = height;
-    if (!checking()) run("layout.resize", { id: "hive-load", px: height });
+  draw(t, _narrow, width) {
+    const space = spaces().find((space) => space.active);
+    const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
+    const { over } = this;
+    this.over = now;
+    if (shown() === "machines" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
+    const cards = seen().cards ?? [];
+    return page(t, "machines", this.data, workingCount(cards, new Set(Object.keys(sent()))), machines()[0]?.state === "busy" || runningTests(cards), width);
   }
 }
 
 export function samples(t) {
-  return [false, true].flatMap((narrow) => SAMPLES.map(({ rows, gauges, agents, problem = null }, i) => {
-    const now = Date.now();
-    const at = rows.map((row) => ({ ...row, since: row.since === null ? null : now + row.since * 60_000 })); // In minutes before now.
-    const cells = cellsOf(at, gauges, agents, problem, now);
-    const width = narrow ? 44 : 320;
-    return div().id(`machines-sample-${narrow}-${i}`).w(width).h(heightOf(cells.length, width, narrow)).flex_none().child(section(t, narrow, cells, width));
-  }));
+  return SAMPLES.map(([data, working, tests, width], i) => div().id(`machines-sample-${i}`).h(440).flex_none().child(page(t, `machines-sample-${i}-view`, data, working, tests, width)));
 }
 
-/** Herdr has no name of its own for a warning. The colour of what needs you is the same orange. */
-const fill = (t, level) => ({ normal: t.accent, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
-const ink = (t, level) => ({ normal: t.foreground, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
-const faded = (level) => (level === "off" ? 0.5 : 1);
-
-function section(t, narrow, cells, width) {
-  const box = v_flex().id("machines").size_full().overflow_hidden().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
-  if (narrow) {
-    return box.items_center().py(PAD).children(cells.map((cell, i) => h_flex().id(`machine-${i}`).flex_none().h(NARROW_ROW).gap(4).items_center().tooltip(`${cell.name}: ${cell.tip}`)
-      .child(light(t, { state: cell.light }))
-      .child(div().text_color(ink(t, cell.cpuLevel)).child(cell.cpu))));
-  }
-  const side = cellSide(width);
-  const pairs = Array.from({ length: Math.ceil(cells.length / 2) }, (_, row) => cells.slice(2 * row, 2 * row + 2).map((cell, i) => ({ cell, at: 2 * row + i })));
-  return box.px(SIDE).py(PAD)
-    .child(h_flex().flex_none().h(HEAD).gap(8).items_center()
-      .child(div().flex_1().child("Machines"))
-      .child(div().flex_none().text_color(t.ansi1).child(headingOf(cells))))
-    .child(v_flex().flex_none().gap(GAP).children(pairs.map((pair) => h_flex().flex_none().gap(GAP).children(pair.map(({ cell, at }) => square(t, cell, at, side))))));
+function page(t, id, data, working, tests, width) {
+  const rows = readingsOf(data);
+  const verdict = verdictOf(rows, data?.update);
+  const last = lastLineOf(data);
+  // Herdr has no name of its own for a warning. The colour of what needs you is the same orange.
+  const ink = { ok: t.foreground, warning: t.blocked, critical: t.ansi1, problem: t.dim, pending: t.dim };
+  const card = v_flex().id(`${id}-card`).flex_none().w(width >= HALF ? "50%" : "100%").p(16).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted)
+    .child(h_flex().gap(8).items_center()
+      .child(light(t, { state: working > 0 || tests ? "busy" : "idle" }))
+      .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child("This Mac"))
+      .child(div().flex_none().font_semibold().text_color(verdict.level === "ok" || verdict.level === "pending" || verdict.level === "problem" ? t.dim : ink[verdict.level]).child(verdict.text)))
+    .child(v_flex().gap(6)
+      .child(div().truncate().child(aboutOf(working, tests)))
+      .child(h_flex().flex_wrap().gap(6).children(specTagsOf(data).map((tag) => div().flex_none().px(6).py(1).bg(t.surface).border_1().border_color(t.border).text_size(11).child(tag)))))
+    .child(v_flex().gap(10).py(10).border_t(1).border_b(1).border_color(t.border).children(rows.map((row) => reading(t, `${id}-${row.name}`, row, ink))))
+    .child(div().truncate().text_size(11).text_color(last.warning ? t.blocked : t.dim).child(last.text));
+  return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(16).child(card);
 }
 
-/** One machine, as high as it is wide. */
-function square(t, cell, at, side) {
-  // The newest bar is the last, so only as many as fit are kept.
-  const fits = Math.max(1, Math.floor((side - 2 * PAD - 2 + 1) / (BAR + 1)));
-  return v_flex().id(`machine-${at}`).flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(cell.tip)
-    .child(h_flex().flex_none().gap(6).items_center()
-      .child(light(t, { state: cell.light }))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(cell.name))
-      .child(div().flex_none().font_family("JetBrains Mono").text_size(16).line_height(1.1).font_semibold().text_color(ink(t, cell.cpuLevel)).child(cell.cpu)))
-    .child(h_flex().flex_1().min_h(0).overflow_hidden().items_end().justify_end().gap(1).rounded(4).bg(t.surface)
-      .children(cell.bars.slice(-fits).map(({ percent, level }) => div().flex_none().w(BAR).h(`${percent}%`).bg(fill(t, level)).opacity(faded(level)))))
-    .child(h_flex().flex_none().gap(6).items_center()
-      .child(div().flex_1().h(4).rounded(2).overflow_hidden().bg(t.surface)
-        .child(div().h_full().w(`${cell.memoryShare}%`).rounded(2).bg(fill(t, cell.memoryLevel)).opacity(faded(cell.memoryLevel))))
-      .child(div().flex_none().text_color(ink(t, cell.memoryLevel)).child(cell.memory)));
+/** A reading: its name, what it is out of and its figure, over its meter, which has a tick at each limit. */
+function reading(t, id, { name, figure, of, share, level, limits, problem }, ink) {
+  const color = { ok: t.accent, warning: t.blocked, critical: t.ansi1 }[level] ?? t.dim;
+  return v_flex().flex_none().gap(3)
+    .child(h_flex().gap(8).items_baseline().text_size(11)
+      .child(div().flex_none().w(36).child(name))
+      .child(div().id(`${id}-of`).flex_1().min_w(0).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(of).child(of))
+      .child(div().flex_none().font_family("JetBrains Mono").text_size(13).font_medium().text_color(ink[level]).child(figure)))
+    .child(div().relative().w_full().h(8).rounded(2).bg(t.surface)
+      .child(div().h_full().w(`${share}%`).rounded(2).bg(color))
+      .when(limits, (el) => el.children([WARNING, CRITICAL].map((at) => div().absolute().top(-2).left(`${at}%`).w(1).h(12).bg(t.dim))))
+      .when(problem !== null, (el) => el.opacity(0.5)));
 }

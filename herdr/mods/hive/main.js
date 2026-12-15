@@ -1,19 +1,21 @@
-// The word hive at the top of the sidebar, as wide as that is, over the name of
-// the repo you are in.
+// The word hive at the top of the sidebar, as wide as that is, over the version
+// of the hive that the panel is linked from. wordmark.js has their sizes.
 //
-// The repo is that of the terminal you are in, or else of another one in the
-// space. A space's own folder comes last, since it may be no checkout at all.
+// This also reads the cards and the watch of the repo you are in, for the other
+// sections. The repo is that of the terminal you are in, or else of another one
+// in the space. A space's own folder comes last, since it may be no checkout at
+// all. cards.ts works out how each card stands, with hive's own code, and reads
+// the version.
 //
-// This also reads that repo's cards and its watch, for the other sections.
-// cards.ts works out how each card stands, with hive's own code. The layout has
-// this mod eleven times, and Herdr shows it once more as the settings dialog,
-// which settings.js draws: for the word, the Agents section, which agents.js draws,
+// The layout has this mod twelve times, and Herdr shows it once more as the settings dialog,
+// which settings.js draws, with the Linear team of each space: for the word, the
+// Agents section, which agents.js draws, with the Issues tab that issues.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Usage
-// section, which limits.js draws, the Machines section, which machines.js
+// section, which limits.js draws, the grid of Machines, which grid.js
 // draws, the Dashboard, which dashboard.js draws, the pixel hive, which pixel.js
-// draws, and the tabs that switch between those two and your terminals, which
-// views.js draws.
+// draws, the Machines tab, which machines.js draws, and the tabs that switch
+// between those three and your terminals, which views.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -21,14 +23,16 @@ import { AgentsSection } from "./agents.js";
 import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
 import { Dashboard, samples as dashboardSamples } from "./dashboard.js";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
-import { MachinesSection, samples as machinesSamples } from "./machines.js";
+import { MachinesGrid, samples as gridSamples } from "./grid.js";
+import { MachinesView, samples as machinesSamples } from "./machines.js";
 import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
 import { tell } from "./seen.js";
-import { Settings, samples as settingsSamples } from "./settings.js";
+import { Settings } from "./settings.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, samples as testsSamples } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
 import { WatchSection, samples as watchSamples } from "./watch.js";
+import { GAP, PIXEL, ROWS, SIDE, TOP, WORD, pixelsOf } from "./wordmark.js";
 
 const READ_MS = 5000;
 /** Below this width the sidebar is folded, and there is no room for any words. */
@@ -40,18 +44,18 @@ const SECTIONS = {
   tests: (cx) => new TestsSection(cx),
   watch: () => new WatchSection(),
   limits: (cx) => new LimitsSection(cx),
-  load: (cx) => new MachinesSection(cx),
+  load: (cx) => new MachinesGrid(cx),
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
   pixel: () => new PixelHive(),
+  machines: (cx) => new MachinesView(cx),
   views: () => new ViewsHead(),
   settings: () => new Settings(),
 };
 
-/** The size of hive.svg, which fills the sidebar's own width of 320, with SIDE free on each side. */
-const WORD = { width: 288, height: 112 };
-const SIDE = 16;
+/** The orange of hive.svg's middle, for the version under it. */
+const ORANGE = "#ffaf00";
 
 /** Where the repo may be, the likeliest first. */
 function folders(space) {
@@ -68,9 +72,9 @@ function activeSpace() {
 }
 
 async function readCards(space) {
-  if (!space) return { repo: null, cards: [], watch: null };
-  if (space.machine) throw new Error("this space is on another computer");
-  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, ...folders(space)]);
+  if (space?.machine) throw new Error("this space is on another computer");
+  // With no space there is no repo, but still the version.
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, ...(space ? folders(space) : [])]);
   if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
   return JSON.parse(stdout);
 }
@@ -82,11 +86,13 @@ export default class Hive extends View {
     this.section = SECTIONS[props()?.part]?.(cx) ?? null;
     if (this.section !== null) return;
     this.read = {};
+    this.version = null; // The last one read, which a read that fails leaves as it is.
     this.told = "";
     this.busy = false;
     if (checking()) {
-      this.read = { repo: "/code/api" };
-      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing.
+      this.version = "10.23.456789";
+      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can the settings' box.
+      this.settings = new Settings();
       return;
     }
     cx.timer.every(READ_MS, (cx) => this.look(cx));
@@ -112,6 +118,7 @@ export default class Hive extends View {
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
       this.read = read;
+      this.version = read.version ?? this.version;
       // Only for cards that were read, since a failed read says nothing of what has ended.
       if (!read.problem && space && !space.machine) closeIdle(space.id, read.cards).catch(() => {});
       // A redraw draws the whole window again, so only when something here has changed.
@@ -127,8 +134,8 @@ export default class Hive extends View {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
-    const part = this.section === null ? this.top(t, narrow) : this.section.draw(t, narrow, this.width, this.height);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...machinesSamples(t),...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...viewsSamples(t), ...settingsSamples(t)] : [])
+    const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;
@@ -136,17 +143,26 @@ export default class Hive extends View {
       });
   }
 
-  top(t, narrow) {
-    const { repo } = this.read;
-    return v_flex().id("top").size_full().overflow_y_scrollbar()
-      .when(!narrow, (el) => el.px(8).pb(8).text_size(13).child(this.word())
-        .when(Boolean(repo), (el) => el.child(div().px(8).pt(8).truncate().text_color(t.dim).child(repo.split("/").at(-1)))));
-  }
-
-  /** A click shows the pixel hive, or puts it away. Smaller in a sidebar that has been made narrower, so that its E is never cut off. */
-  word() {
+  /** Smaller in a sidebar that has been made narrower, so that the word's E is never cut off. */
+  top(narrow) {
     const width = Math.min(WORD.width, this.width - 2 * SIDE);
-    return div().id("word").flex_none().mx(8).mt(8).cursor_pointer().tooltip("Watch the bees at work on your tests").on_click(togglePixel)
-      .child(image("mods/hive/hive.svg").w(width).h(width * WORD.height / WORD.width));
+    const pixels = pixelsOf(this.version);
+    return v_flex().id("top").size_full().overflow_y_scrollbar()
+      .when(!narrow, (el) => el.px(SIDE).child(word(width))
+        .when(pixels !== null, (el) => el.child(number(pixels, width))));
   }
+}
+
+/** A click shows the pixel hive, or puts it away. */
+function word(width) {
+  return div().id("word").flex_none().mt(TOP).cursor_pointer().tooltip("Watch the bees at work on your tests").on_click(togglePixel)
+    .child(image("mods/hive/hive.svg").w(width).h(width * WORD.height / WORD.width));
+}
+
+/** The version, as `pixelsOf` gives it, which ends where the word of this width does. */
+function number(pixels, width) {
+  const size = PIXEL * width / WORD.width;
+  const left = width - pixels.width * size;
+  return div().id("version").relative().flex_none().mt(GAP).w(width).h(ROWS * size)
+    .children(pixels.runs.map((run) => div().absolute().left(left + run.left * size).top(run.top * size).w(run.width * size).h(size).bg(ORANGE)));
 }

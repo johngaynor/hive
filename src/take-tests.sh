@@ -107,7 +107,7 @@ readings() {
       echo "@@ darwin"
       echo "@@ iostat"; iostat -w 1 -c 2
       echo "@@ vm_stat"; vm_stat
-      echo "@@ sysctl"; sysctl hw.memsize kern.memorystatus_vm_pressure_level
+      echo "@@ sysctl"; sysctl hw.memsize kern.memorystatus_vm_pressure_level vm.swapusage # load.ts reads the swap too
       ;;
     Linux)
       echo "@@ linux"

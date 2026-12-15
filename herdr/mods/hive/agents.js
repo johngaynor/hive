@@ -2,7 +2,8 @@
 // first, each with its steps, the model of the step it is on, how it stands and
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
-// in the Dashboard.
+// in the Dashboard. The Issues tab beside it lists the open issues of the
+// space's Linear team, which issues.js reads and draws.
 //
 // main.js reads the cards. This only draws them.
 import { div } from "gpui-kit";
@@ -12,11 +13,14 @@ import { shownAs } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
+import { Issues, SAMPLES, SEARCHED_SAMPLES, body as issuesBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { age, goTo, tabFor } from "./tabs.js";
 
 /** How often a card's time is drawn again, which counts in minutes. */
 const AGE_MS = 30_000;
+/** How often the open issues are read again while their tab shows. */
+const ISSUES_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
 
@@ -42,41 +46,63 @@ export class AgentsSection {
   constructor(cx) {
     this.search = InputState.new({ placeholder: "Search" });
     this.search.on("change", (_event, cx) => cx.notify());
+    /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team ("issues"). */
+    this.tab = "agents";
+    this.issues = new Issues();
     if (checking()) return;
     tellSent({}); // Herdr has just started, so no answer is on its way.
     cx.timer.every(AGE_MS, (cx) => {
       if (window()?.visible !== false) cx.notify();
     });
-  }
-
-  draw(t, _narrow, width) {
-    const at = seen();
-    const search = this.search.value();
-    return section(t, this.search, at, search, width >= NO_STEPS, (cx) => {
-      this.search.set_value("");
-      cx.notify();
+    cx.timer.every(ISSUES_MS, (cx) => {
+      if (this.tab === "issues") this.issues.open(cx);
     });
   }
 
+  draw(t, _narrow, width, _height, cx) {
+    const at = seen();
+    const search = this.search.value();
+    if (this.tab === "issues") this.issues.follow(cx);
+    const view = {
+      tab: this.tab,
+      issues: this.issues.state(),
+      pick: (tab, cx) => {
+        this.tab = tab;
+        if (tab === "issues") this.issues.open(cx);
+        cx.notify();
+      },
+    };
+    return section(t, this.search, at, search, width >= NO_STEPS, (cx) => {
+      this.search.set_value("");
+      cx.notify();
+    }, view);
+  }
+
   samples(t) {
+    const none = () => {};
+    const agents = { tab: "agents", issues: SAMPLES[0], pick: none };
     return [
-      [{ repo: "/code/api", cards: CARDS }, ""],
-      [{ repo: "/code/api", cards: CARDS }, "csv"],
-      [{ repo: "/code/api", cards: CARDS }, "no such card"],
-      [{ repo: "/code/api", cards: [] }, ""],
-      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, ""],
-      [{ repo: null, cards: [] }, ""],
-    ].map(([at, search], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true)));
+      [{ repo: "/code/api", cards: CARDS }, "", agents],
+      [{ repo: "/code/api", cards: CARDS }, "csv", agents],
+      [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
+      [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: SAMPLES[4] }],
+      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
+      [{ repo: null, cards: [] }, "", agents],
+      ...[...SAMPLES.map((issues) => [issues, ""]), ...SEARCHED_SAMPLES].map(([issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab: "issues", issues, pick: none }]),
+    ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
 }
 
-function section(t, box, at, search, steps, clear) {
+function section(t, box, at, search, steps, clear, view) {
   const answered = new Set(Object.keys(sent()));
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
+  const count = view.issues.list?.length ?? 0;
+  const top = head(t, box, cards.length, count, search, clear, view);
+  if (view.tab === "issues") return v_flex().size_full().bg(t.background).child(top).child(issuesBody(t, view.issues, search, cards));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
   return v_flex().size_full().bg(t.background)
-    .child(head(t, box, cards.length, search, clear))
+    .child(top)
     .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .child(v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
       .children(shown.map((card) => row(t, card, cards.some(({ id }) => id !== null), steps))));
@@ -95,11 +121,21 @@ export function unreadNote({ repo, problem }) {
   return null;
 }
 
-function head(t, box, count, search, clear) {
+/** A tab of the head. The one that shows is the filled pill, with its count at its end. */
+function pill(t, name, shows, count, click) {
+  return h_flex().id(`tab-${name}`).flex_none().px(10).py(3).gap(6).items_center().rounded(6).cursor_pointer()
+    .when(shows, (el) => el.bg(t.foreground).text_color(t.background))
+    .when(!shows, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
+    .on_click((_event, cx) => click(cx))
+    .child(div().font_semibold().child(name))
+    .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
+}
+
+/** The two tabs, and the search box, which is for the list that shows. What is typed in it stays when the other one is picked. */
+function head(t, box, count, issues, search, clear, { tab, pick }) {
   return h_flex().h(40).flex_none().pl(besideLights()).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
-    .child(h_flex().flex_none().px(10).py(3).gap(6).items_center().rounded(6).bg(t.foreground).text_color(t.background)
-      .child(div().font_semibold().child("Agents"))
-      .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count)))))
+    .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
+    .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
     .child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
       .on_key_down((event, cx) => {
         if (event.key !== "escape" || search === "") return;

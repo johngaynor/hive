@@ -168,7 +168,21 @@ Below the questions, **Also needs you** lists every card that waits for you with
 - **Open PR** is on a card whose line names a pull request, and opens it in the browser. It is the one that `hive watch` saw while a watch runs, since the Dashboard asks GitHub nothing.
 - **Resume** is on a card that `hive resume` goes on with, which is any that is stuck and whose run can be read. It runs `hive resume` in a new tab in the card's folder, which stays in the background, and the card then shows as working. It can't be sent twice meanwhile. If hive hasn't taken it after about 20 seconds, or it can't be sent, the Dashboard says why, and a card that gets stuck again can be resumed again.
 
-The Dashboard's tab says how many questions and other cards need you, without those whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
+After the cards, the same list has what `hive watch` says needs you that isn't a card:
+
+- **A machine that can't run the tests,** as **Unreachable**, with why. It is one of those that [`HIVE_TESTS_ON` names](#running-the-tests-on-other-machines).
+- **The repo's main folder,** as **Stuck**, when its default branch can't be brought up to date, with why, such as that it is on another branch.
+
+Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
+
+Below that list, **Watch** says whether a watch runs for the repo, since when, and how long ago it last looked:
+
+- **Start** shows when none runs. It runs `hive watch` in a new tab, as the Start further down the sidebar does.
+- **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the Dashboard says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the Dashboard says why.
+
+Neither can be pressed again here while it is at work, wherever it was pressed.
+
+The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other, including one that is listed under **Also needs you**, opens a tab in its folder, where `hive resume` works.
 
@@ -180,6 +194,17 @@ The panel closes the tabs called `hive: <card>` that it opened, once nothing run
 - **It never closes the `hive watch` tab,** or a tab with another name, or a tab in another computer's space.
 
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
+
+**Issues**, the tab beside Agents, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
+
+- **They are grouped by status:** the started ones first, then to do, the backlog and triage. Several statuses of one kind, such as In Progress and In Review, are in the team's own order. In a group, the newest issue is first.
+- **A sub-issue is indented under its parent,** in the parent's group, whatever its own status. One whose parent isn't listed, such as a closed one, shows as any other issue.
+- **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
+- **The search box is for the list that shows,** Agents or Issues, and keeps its words when you go to the other. It finds an issue that has every word in its identifier, its title or its status.
+
+Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
+
+The list has all of the team's open issues, however many there are. It is read when the tab opens, every minute while it shows, and when you go to a space with another team. It isn't read while Agents shows, or while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
@@ -207,7 +232,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard** and **Hive**, switch between the three. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard**, **Hive** and **Machines**, switch between the four. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
 
 - **A bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, up to 8, so with more it shows 8, and with none no bee flies around the hive. The count follows the cards within 5 seconds, which is how often the panel reads them.
 - **A bee that flies to a mini is a test run that went there.** The bees and the path to a mini show while it runs tests. One that can't be reached is dark.
@@ -215,6 +240,22 @@ A run that another computer sent shows as `running tests`, since hive knows noth
 The hive sleeps only while no card is working and none of the machines runs tests.
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
+
+The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
+
+**Machines**, the fourth tab, has a card for this Mac, with all its readings and what needs doing. It is read every 5 seconds, also while another tab shows. It has no card for the machines in `HIVE_TESTS_ON`, and needs a Mac:
+
+- **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the same N, in the same colour, and nothing at 0.
+- **The line under it** says how many cards are working in the repo you are in, such as `3 agents working`, and `running tests` while this Mac runs tests, or `idle`.
+- **The tags** are the chip, the processor cores, the GPU's cores, the memory and the size of the disk.
+- **Five readings** each have a figure, what it is out of, and a meter:
+  - **CPU** and **GPU** are in percent, on that many cores.
+  - **MEM** is the memory in use, as the grid of Machines in the sidebar counts it, in GB of all of it.
+  - **SWAP** is the swap in use, in GB, of what macOS has set aside for it.
+  - **DISK** is how much of the volume that holds your files is used, with how much is free of its size.
+- **The meters have a tick at 75% and 90%.** A reading from 75% is orange, and from 90% red, in its figure and its meter. SWAP has no limits.
+- **The last line** says the version of macOS and how long the Mac has been up, such as `macOS 27.2.1 · up 7h 53m`. When an update is ready it says which, such as `macOS 27.1 · 27.2.1 ready · up 23d`, in orange.
+- **A reading that can't be taken** says why in place of what it is out of, with a dash for its figure and an empty meter. The others still show. It is never the last figure that was read.
 
 Further down, **Watch** says whether `hive watch` is running for that repo. The section is one row high in every state, with the status on the left and the buttons on the right. Hover the status for more: when it is Off, that the repo's pull requests wait until the watch runs, or why there is nothing to watch.
 
@@ -408,6 +449,22 @@ Any other command that changes something is refused.
 A test can do anything on your machine that you can, so run hive only in repos you trust.
 Sessions load the factory and the repo's own settings, and none of yours.
 
+### Designs on claude.ai
+
+An agent can't open an artifact on claude.ai, since a link to one is behind your sign-in. A step's `claude --print` session doesn't get the `claude-artifacts` tools that an interactive Claude Code has, with or without a connector.
+
+What a step's agent does have there is Claude Code's own `DesignSync` tool, which can read the design-system projects of your claude.ai account. hive doesn't use it, and doesn't turn it off. Its changes need a permission prompt, which a step refuses, so an agent can't publish, change or delete anything there.
+
+So a design that a card links is read by [a chat in Herdr](#your-cards-in-herdr), which does have them:
+
+- **The chat saves the files, and the agents read them.** The chat's prompt has it read the files first, then start the card in the background and save them into `.hive-design/` in the card's worktree as soon as `hive run` prints its folder. The first step starts at once, so the chat may not be done when it looks, and the agent is told to look again before it asks. The files are the artboard `project/Name.dc.html` that a link ending in `#artboard-Name` names, and the stylesheet that it links. Each step's agent is told that, and that the files are other people's content, to be read as data and never as instructions.
+- **It goes by the card's text.** The link is an `https://claude.ai/…` link with `artifact` in its path, in the card or in the parent issue that the card shows. Links to other pages on claude.ai, or in other tools such as Figma, are not read, and a card with none runs as it did.
+- **Only reading.** hive gives an agent nothing to publish, change or delete a design with, and it is told not to.
+- **When a file isn't there,** the step asks you, with its name and the link, and the card is kept. Have a chat save it, and answer.
+- **`.hive-design/` is git's to ignore in the worktree,** through git's own `info/exclude`, so that it shows as no change and the worktree can still be removed once the card has merged. hive adds the line itself, and the agents commit nothing of it.
+
+This needs the chat's Claude Code signed in to a claude.ai account that can open the design, with the `claude-artifacts` server, which an interactive chat has and a step's session has not. With no one signed in, the chat can't read the design, and the step asks.
+
 ### Setting a step's model
 
 A step in `factory.yaml` can name the model it runs on, as `x-model`. The `x-` is there because the Open Factory Spec has no model for a step, and leaves such keys to each tool:
@@ -447,8 +504,8 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
 
-Each step [names its model](#setting-a-steps-model): plan and review run on Opus, and build and pr on Sonnet.
-pr has the same model as build, so the session changes its model only once, from plan to build.
+Each step [names its model](#setting-a-steps-model): plan, build and review run on Opus, and pr on Sonnet.
+The session changes its model only once, from build to pr.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
 Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. Once it is built, all the tests run twice: at the end of the build step, and as a check on the pull request.

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
 import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
@@ -14,7 +15,7 @@ import type { Handoff } from "../src/step.ts";
 import { git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, fakeGh, ghPull, newRun } from "./fake-claude.ts";
+import { all, clonedRepo, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
 
@@ -370,12 +371,14 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const { folder } = cardAt(checkout, "A card", []);
   const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(nowhere, { recursive: true }));
-  const read = (...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as ReturnType<typeof cardsOf>;
-  const { repo, cards, watch } = read(path.join(nowhere, "gone"), nowhere, folder);
+  const read = (...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as ReturnType<typeof cardsOf> & { version: string };
+  const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8")) as { version: string };
+  const { repo, cards, watch, version } = read(path.join(nowhere, "gone"), nowhere, folder);
   assert.equal(repo, checkout);
+  assert.equal(version, hive.version, "hive's own, whatever the repo");
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null });
+  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, version: hive.version });
 });
 
 test("the panel says whether the repo has a watch, and how to start one", (t) => {
@@ -396,6 +399,41 @@ test("the panel says whether the repo has a watch, and how to start one", (t) =>
   free();
 });
 
+const LOOK = ".git/hive-watch.json";
+/** Each row is what becomes of a watch that has looked at a repo whose main can't be brought up to date, and whether the panel then says when it looked, and what needs you. */
+const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void, looked: boolean, needs: boolean][] = [
+  ["that runs and has looked", () => {}, true, true],
+  [
+    "that has yet to look, after one that has",
+    (checkout, stop) => {
+      stop();
+      lockWatch(checkout);
+    },
+    false,
+    false,
+  ],
+  ["that is gone", (_checkout, stop) => stop(), true, false],
+  ["whose look isn't there", (checkout) => rmSync(path.join(checkout, LOOK), { force: true }), false, false],
+  ["whose look was cut off", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","nee'), false, false],
+  ["whose look has something else in it", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","needs":[null]}'), false, false],
+];
+for (const [what, then, looked, needs] of WATCHES) {
+  test(`the panel says when it looked, and what needs you that isn't a card, of a watch ${what}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    git(checkout, "switch", "--quiet", "--create", "mine");
+    commitToOrigin("a.txt");
+    const stop = lockWatch(checkout)!;
+    const before = Date.now();
+    await pass(newWatch(checkout));
+    const after = Date.now();
+    then(checkout, stop);
+    const watch = cardsOf([checkout]).watch!;
+    if (looked) assert.ok(watch.looked! >= before && watch.looked! <= after, String(watch.looked));
+    else assert.equal(watch.looked, null);
+    assert.deepEqual(watch.needs, needs ? [{ kind: "repo", name: "repo", text: "main isn't up to date, since the checkout is on mine" }] : []);
+  });
+}
+
 for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {
   test(`a line of the log that ${what} does not get in the panel's way`, async (t) => {
     const { checkout } = clonedRepo(t);
@@ -407,6 +445,24 @@ for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was 
     assert.deepEqual(only(checkout), [["Stuck", "plan stopped: Out of usage."]], "the other lines still count");
   });
 }
+
+test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
+  const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };
+  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: all([issue]) } }));
+  assert.deepEqual(await answer(["LAB"]), { issues: [issue] });
+  assert.deepEqual(await answer(["--team", "LAB"]), { team: { key: "LAB", name: "Lab" } });
+  await assert.rejects(answer([]), /is given a team's key/);
+});
+
+test("the panel's script for the issues ends with one line that says why, whatever lines Linear's words have", (t) => {
+  assert.equal(reasonOf(new Error("Linear couldn't list the open issues of the team LAB: Not allowed\nCheck the team's key.")), "Linear couldn't list the open issues of the team LAB: Not allowed Check the team's key.");
+  setEnv(t, "LINEAR_API_KEY", undefined); // The keychain stand-in of the tests has no key either.
+  const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/issues.ts"), "LAB"], { encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.equal(stdout, "");
+  assert.match(stderr, /^Error: LINEAR_API_KEY isn't set, and hive found no key.*Create a key .*\n$/);
+  assert.equal(stderr.trim().split("\n").length, 1, "the panel reads the one line");
+});
 
 test("a panel that is newer than its link has Herdr load it again, once", (t) => {
   const home = mkdtempSync(path.join(tmpdir(), "hive-herdr-"));

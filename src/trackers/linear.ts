@@ -85,6 +85,47 @@ export const linear: Tracker = {
   },
 };
 
+/** One page of a team's issues that are in hand, the newest first: the first page, or the one after the cursor `after`. Linear leaves out the archived, and the trashed, unless asked. */
+const OPEN = `query ($team: String!, $after: String) {
+  issues(first: 50, after: $after, orderBy: createdAt, filter: { team: { key: { eq: $team } }, state: { type: { in: ["triage", "backlog", "unstarted", "started"] } } }) {
+    nodes { id identifier title url createdAt state { name type position } parent { id } }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+const TEAM = `query ($key: String!) {
+  teams(first: 1, filter: { key: { eq: $key } }) { nodes { key name } }
+}`;
+const canSeeTeam = (place: string) => `Check the team's key, and that the account the key in ${place} belongs to can see the team.`;
+
+/** An issue of a team that is open, as the panel lists it. */
+export interface OpenIssue {
+  id: string;
+  identifier: string;
+  title: string;
+  url: string;
+  createdAt: string;
+  state: { name: string; type: string; position: number };
+  parent: { id: string } | null;
+}
+
+/** The open issues of the team with the key `team`, the newest first by when they were created. It reads every page, and fails when any of them can't be read. */
+export async function openIssues(team: string): Promise<OpenIssue[]> {
+  const found: OpenIssue[] = [];
+  let after: string | undefined; // The first page has no cursor.
+  do {
+    const { issues } = await ask<{ issues: { nodes: OpenIssue[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>(`list the open issues of the team ${team}`, canSeeTeam, OPEN, { team, after });
+    found.push(...issues.nodes);
+    after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
+  } while (after !== undefined);
+  return found.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+/** The team with the key `key`, or null when Linear has none. */
+export async function teamOf(key: string): Promise<{ key: string; name: string } | null> {
+  const { teams } = await ask<{ teams: { nodes: { key: string; name: string }[] } }>(`look for the team ${key}`, canSeeTeam, TEAM, { key });
+  return teams.nodes[0] ?? null;
+}
+
 /** Moves `issue` to the team's first status of the type `type`, as the team has them in order, since those after it can mean more, such as that it is released. Gives back its name. */
 async function moveTo({ id, home }: IssueName & { home: string }, what: string, type: string, kind: string): Promise<string> {
   const { team } = await ask<{ team: { states: { nodes: { id: string; name: string; position: number }[] } } }>(what, canChange, STATES, { team: home, type });
@@ -178,8 +219,8 @@ async function findKey(): Promise<{ key: string; place: string }> {
   return { key: await asked.then(({ stdout }) => stdout.trim(), () => ""), place: `the keychain item ${ITEM}` };
 }
 
-/** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. */
-async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string>): Promise<T & { place: string }> {
+/** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. A variable that is undefined isn't sent. */
+async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | undefined>): Promise<T & { place: string }> {
   const { key, place } = await findKey();
   if (key === "") throw new HiveError(`${KEY} isn't set, and hive found no key in the macOS keychain either, in an item called ${ITEM}. It goes to Linear with one. Create a key ${newKey("either of the two")}`);
   if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`What is in ${place} isn't a key: it has spaces or other characters that no key has. Create a new one ${newKey(place)}`);

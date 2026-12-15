@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { heightOf, tipOf } from "../herdr/mods/hive/watching.js";
+import { heightOf, tipOf, watchLine } from "../herdr/mods/hive/watching.js";
 
 const API = "/code/api";
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
@@ -22,6 +22,46 @@ const STATES: [what: string, at: object | null, narrow: boolean][] = [
 ];
 for (const [what, at, narrow] of STATES) {
   test(`the Watch section is 36px high while the watch ${what}`, () => assert.equal(heightOf(at, narrow), 36));
+}
+
+const NOW = new Date(2026, 0, 5, 18, 0).getTime();
+const PID = { pid: 7, since: SINCE };
+const KEY = `7 ${SINCE}`;
+const runs = (looked: number | null) => ({ repo: API, watch: { running: PID, looked, needs: [] } });
+const off = (looked: number | null) => ({ repo: API, watch: { running: null, looked, needs: [] } });
+const ago = (seconds: number) => NOW - seconds * 1000;
+const RUNNING = "running since 14:02 · looked 20s ago";
+const OFF = "off, so pull requests aren't looked at";
+
+/** Each row is the repo as the panel read it, what was pressed, and then the words of the Dashboard's Watch row, its button, whether that can be pressed, and what is below. With no words there is no row. */
+const LINES: [what: string, at: object, presses: object, words: string | null, button?: string | null, can?: boolean, below?: RegExp][] = [
+  ["runs and has looked", runs(ago(20)), {}, RUNNING, "Stop", true],
+  ["looked minutes ago", runs(ago(190)), {}, "running since 14:02 · looked 3m ago", "Stop", true],
+  ["has yet to look", runs(null), {}, "running since 14:02 · hasn't looked yet", "Stop", true],
+  ["was read by an older panel", { repo: API, watch: { running: PID } }, {}, "running since 14:02 · hasn't looked yet", "Stop", true],
+  ["was told to stop", runs(ago(20)), { stops: { [KEY]: { at: ago(19) } } }, "stopping…", "Stop", false],
+  ["was told to stop a while ago", runs(ago(20)), { stops: { [KEY]: { at: ago(20) } } }, RUNNING, "Stop", true, /^It hasn't stopped yet.*without waiting for its sessions/],
+  ["couldn't be stopped", runs(ago(20)), { stops: { [KEY]: { at: ago(1), why: "Couldn't stop it: no" } } }, RUNNING, "Stop", true, /^Couldn't stop it: no$/],
+  ["runs, after another was stopped", runs(ago(20)), { stops: { "6 1": { at: ago(1) } } }, RUNNING, "Stop", true],
+  ["is off", off(null), {}, OFF, "Start", true],
+  ["is off, and the last one looked", off(ago(3 * 3600 + 300)), {}, `${OFF} · looked 3h 5m ago`, "Start", true],
+  ["is off, after it was told to stop", off(null), { stops: { [KEY]: { at: ago(1), why: "no" } } }, OFF, "Start", true],
+  ["was told to start", off(null), { starts: { [API]: ago(9) } }, "starting…", "Start", false],
+  ["was told to start a while ago", off(null), { starts: { [API]: ago(10) } }, OFF, "Start", true],
+  ["of another repo was told to start", off(null), { starts: { "/code/web": ago(1) } }, OFF, "Start", true],
+  ["runs, just after it was told to start", runs(ago(20)), { starts: { [API]: ago(9) } }, RUNNING, "Stop", true],
+  ["couldn't be read", { repo: API, watch: null, problem: "node ended with 1" }, {}, "unknown, since the cards couldn't be read", null],
+  ["has no repo", { repo: null, watch: null }, {}, null],
+  ["is not known yet", {}, {}, null],
+];
+for (const [what, at, presses, words, button = null, can = false, below] of LINES) {
+  test(`the Dashboard says ${words === null ? "nothing of" : `"${words}" of`} a watch that ${what}`, () => {
+    const line: any = watchLine(at, { starts: {}, stops: {}, ...presses }, NOW);
+    if (words === null) return assert.equal(line, null);
+    assert.deepEqual([line.words, line.button, line.can], [words, button, can]);
+    if (below === undefined) assert.equal(line.below, null);
+    else assert.match(line.below, below);
+  });
 }
 
 // What hovering the status says, for each state.

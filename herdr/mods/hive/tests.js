@@ -201,7 +201,7 @@ function machine(t, { name, state, text, more, since, tests }, width) {
       .child(h_flex().flex_none().w(60).justify_end().text_color(t.dim).child(count(tests))));
 }
 
-/** A shape for each state, so that it can be told without its colour. The Machines section draws it too. */
+/** A shape for each state, so that it can be told without its colour. The Machines section and the Machines tab draw it too. */
 export function light(t, { state }) {
   if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(paint(DIAMOND, t.ansi1));
   return state === "busy" ? div().flex_none().size(6).bg(t.accent) : div().flex_none().size(6).border_1().border_color(t.dim);

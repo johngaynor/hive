@@ -20,14 +20,16 @@ export function mayResume(card, sent) {
 }
 
 /**
- * What needs you in `cards`: the questions, and the cards that wait for you with
- * nothing to answer. `count` is both, less those whose answer or resume is on
- * its way, by the keys in `sent`. One of an older panel has no `resume` or `link`.
+ * What needs you: the questions in `cards`, the cards that wait for you with
+ * nothing to answer, and `needs`, which is what the watch says needs you that
+ * isn't a card. `count` is all of them, less the cards whose answer or resume is
+ * on its way, by the keys in `sent`. A card of an older panel has no `resume` or
+ * `link`, and a watch of one, like no watch at all, has no `needs`.
  */
-export function needing(cards, sent) {
+export function needing(cards, sent, needs = []) {
   const questions = cards.filter(({ asks }) => asks);
   const also = cards.filter(({ asks, status }) => !asks && ALSO.includes(status));
-  return { questions, also, count: [...questions, ...also].filter((card) => !isSent(card, sent)).length };
+  return { questions, also, needs, count: [...questions, ...also].filter((card) => !isSent(card, sent)).length + needs.length };
 }
 
 /** Whether `text` can be sent as the answer to what the card asks. */

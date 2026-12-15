@@ -1,12 +1,22 @@
-// Which cards a search finds, and the line under a card's title. It imports nothing of Herdr's, so that the tests
-// can run it.
+// Which cards and which issues a search finds, and the line under a card's title. It imports nothing of Herdr's, so
+// that the tests can run it.
 
 /** The cards that have every word of `search` in what their rows show, whatever its case. An empty search finds them all. */
 export function found(cards, search) {
+  return having(cards, search, (card) => [card.id, card.title, card.status, lineOf(card)]);
+}
+
+/** The same of issues, by their identifier, their title and the name of their status. */
+export function foundIssues(issues, search) {
+  return having(issues, search, ({ identifier, title, state }) => [identifier, title, state.name]);
+}
+
+/** Those of `list` that have every word of `search` in the texts that `shows` gives of them. */
+function having(list, search, shows) {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  return cards.filter((card) => {
-    const shows = [card.id, card.title, card.status, lineOf(card)].join("\n").toLowerCase();
-    return words.every((word) => shows.includes(word));
+  return list.filter((one) => {
+    const text = shows(one).join("\n").toLowerCase();
+    return words.every((word) => text.includes(word));
   });
 }
 

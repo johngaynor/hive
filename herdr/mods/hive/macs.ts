@@ -3,8 +3,8 @@
 
 import { execFileSync } from "node:child_process";
 import { askMachines } from "../../../src/tests.ts";
-import { readingOf } from "./load.ts";
-import type { Reading } from "./load.ts";
+import { readingOf } from "./reading.ts";
+import type { Reading } from "./reading.ts";
 
 export interface Mac {
   name: string;

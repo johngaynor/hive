@@ -4,8 +4,9 @@ import { appHome, exec, panes, run, spaces, terminals } from "herdr";
 import { claim, hiveTabs, replaced, tabName, toClose } from "./closing.js";
 import { answerTabs, tabOf, tellAnswerTabs } from "./seen.js";
 import { show } from "./views.js";
+import { age } from "./watching.js";
 
-export { tabName };
+export { age, tabName };
 
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
@@ -27,7 +28,7 @@ async function probe(tabs) {
 /** The tabs that this closed. Herdr shows another tab in place of one that was closed, which isn't you going to look at another. */
 const closed = new Set();
 
-/** Whether the panel closed the tab, and it is gone, so that the Dashboard and the pixel hive that were over it needn't give way. A close that Herdr refused leaves the tab there, and it counts for nothing. */
+/** Whether the panel closed the tab, and it is gone, so that the Dashboard, the pixel hive and the Machines tab that were over it needn't give way. A close that Herdr refused leaves the tab there, and it counts for nothing. */
 export function closedHere(id) {
   return closed.has(id) && !spaces().some((space) => space.tabs.some((tab) => tab.id === id));
 }
@@ -104,11 +105,4 @@ export function tabFor({ name, pid }) {
   const all = spaces().flatMap((space) => space.tabs.map((tab) => ({ ...tab, shows: space.active && tab.active, here: space.active })));
   const runs = pid === null ? null : tabOf(pid);
   return all.find(({ id }) => id === runs) ?? all.find((tab) => tab.here && tab.name === tabName(name)) ?? null;
-}
-
-export function age(since) {
-  const minutes = Math.max(0, Math.floor((Date.now() - since) / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
 }
