@@ -62,6 +62,14 @@ function blocked(id: string, state: keyof typeof STATES, ...blockers: string[]) 
   return { ...issue(id, state), blockers: blockers.map((id) => ({ id })) };
 }
 
+/** A sub-issue of `parent` that nothing blocks. */
+function subIssue(parent: string, id: string) {
+  return { ...issue(id, "Todo", parent), blockers: [] };
+}
+
+/** The section of the issues that have sub-issues. */
+const PARENTS = "Has sub-issues, never built";
+
 /** Each section of Block Chains, with its rows written as above, and after each the blockers that it names. Only 2 has a card. */
 function sections(found: object[], all: object[]): [name: string, rows: string[]][] {
   return chainsOf(found, all, [{ id: "2" }]).map(({ name, rows }: { name: string; rows: (Row & { blockers: { identifier: string }[] })[] }) => [
@@ -104,7 +112,27 @@ const CHAINS: [what: string, issues: object[], groups: [name: string, rows: stri
     [blocked("9", "Triage"), blocked("8", "Backlog", "2"), blocked("7", "In Progress"), blocked("6", "In Review", "2"), blocked("4", "Backlog", "1"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
     [["Blocked", ["4 <1", "2* <1", "  8 <2", "  6 <2"]], ["Unblocked", ["9", "7", "1"]]],
   ],
-  ["a sub-issue isn't put under its parent", [{ ...issue("3", "Todo", "1"), blockers: [] }, blocked("1", "Todo")], [["Unblocked", ["3", "1"]]]],
+  ["a sub-issue isn't put under its parent", [subIssue("1", "3"), blocked("1", "Todo")], [["Unblocked", ["3"]], [PARENTS, ["1"]]]],
+  [
+    "issues with sub-issues are in a section of their own, blocked or not, and not under one another",
+    [subIssue("4", "9"), subIssue("3", "8"), blocked("4", "Todo", "3"), blocked("3", "Todo"), blocked("1", "Todo")],
+    [["Unblocked", ["9", "8", "1"]], [PARENTS, ["4 <3", "3"]]],
+  ],
+  [
+    "a parent whose own parent is listed is in the parents' section beside it",
+    [subIssue("2", "3"), subIssue("1", "2"), blocked("1", "Todo")],
+    [["Unblocked", ["3"]], [PARENTS, ["2*", "1"]]],
+  ],
+  [
+    "one that a blocked parent blocks is at the top level of Blocked, and names the parent",
+    [subIssue("5", "9"), blocked("7", "Todo", "5"), blocked("5", "Todo", "1"), blocked("1", "Todo")],
+    [["Blocked", ["7 <5"]], ["Unblocked", ["9", "1"]], [PARENTS, ["5 <1"]]],
+  ],
+  [
+    "a loop that goes through a parent is cut there, and the others of it stay under each other",
+    [subIssue("5", "9"), blocked("7", "Todo", "6"), blocked("6", "Todo", "5"), blocked("5", "Todo", "7")],
+    [["Blocked", ["6 <5", "  7 <6"]], ["Unblocked", ["9"]], [PARENTS, ["5 <7"]]],
+  ],
   ["no issues have no sections", [], []],
 ];
 for (const [what, issues, groups] of CHAINS) {
@@ -115,11 +143,14 @@ for (const [what, issues, groups] of CHAINS) {
 
 const CHAIN = [blocked("3", "Todo", "2"), blocked("2", "Todo", "1"), blocked("1", "Todo")];
 const LOOP = [blocked("7", "Todo", "5"), blocked("6", "Todo", "7"), blocked("5", "Todo", "6")];
+const FAMILY = [subIssue("2", "4"), blocked("3", "Todo", "2"), blocked("2", "Todo")];
 /** Each row is a whole list, the ids of those that a search finds, and the sections that it then shows. */
 const SEARCHED: [what: string, issues: { id: string }[], finds: string[], groups: [name: string, rows: string[]][]][] = [
   ["only a blocked issue stays blocked, at the top level, and names its blocker", CHAIN, ["3"], [["Blocked", ["3 <2"]]]],
   ["only the blocker at the top of a chain shows it as unblocked", CHAIN, ["1"], [["Unblocked", ["1"]]]],
   ["only one of a loop shows it as blocked", LOOP, ["5"], [["Blocked", ["5 <6"]]]],
+  ["only a parent, and none of its sub-issues, keeps it in the parents' section", FAMILY, ["2"], [[PARENTS, ["2*"]]]],
+  ["only an issue that a parent blocks shows it as blocked, and names the parent", FAMILY, ["3"], [["Blocked", ["3 <2"]]]],
 ];
 for (const [what, issues, finds, groups] of SEARCHED) {
   test(`in the Block Chains tab, a search that finds ${what}`, () => {
