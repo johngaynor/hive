@@ -160,7 +160,7 @@ Make as many slices as the card holds. hive makes at most 20 of a card, so ask t
 
 The card, or a slice of it, may build on another issue that is still open and isn't one of its own slices. When it can't be built or merged before that issue, ask the human in place of handing off as done, whether you cut the card or it stays whole. Say why you ask: `needs` can only name a slice of the same card, so hive can't make anything wait for that issue by itself.
 
-You can't look the issue up in Linear, so go by what the card and the repo say, such as whether the issue's work is on the default branch. Ask when you can't tell. An issue that the card only mentions, or that only changes the same files, is no reason to ask.
+You can't look the issue up in Linear, so go by what the card and the repo say, such as whether the issue's work is on the default branch. Run `git fetch origin` first, and look at origin's default branch, such as with `git log origin/main`, since this worktree has only what was there when the card started. Ask when you can't tell. An issue that the card only mentions, or that only changes the same files, is no reason to ask.
 
 Name the outside issue, what depends on it, which is the whole card or the slices you name, and what the human can do, with the one that you recommend first.
 
@@ -175,6 +175,13 @@ A card that stays whole is running already, so marking it as blocked now doesn't
 - **Go on without it.** The human says so, and the card is built on what is there now.
 
 Once they have answered, go by that, and don't ask about the same issue again. Say what they answered in the Plan, or in the text of each slice that depends on the issue, so that no later step asks again.
+
+When a card that stays whole depends on work that is on origin's default branch and not in this worktree, as after a wait, the card's branch has to take it in before anything is built:
+
+- **Plan from the code with that work in it.** Fetch again after a wait, and read the files as they are on origin's default branch, such as with `git show origin/main:<path>`. If the work isn't there though the issue is closed, tell the human, and ask what to build on.
+- **Have the build step merge it in.** You only read, so open the Plan's Approach with this: before it changes anything, the build step runs `git fetch origin` and merges origin's default branch into the card's, such as with `git merge origin/main`.
+
+The slices of a card that you cut need neither, since each gets a worktree of its own, from origin's default branch as it is when the slice starts.
 
 ### Hand off the slices
 
