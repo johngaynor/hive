@@ -3,3 +3,4 @@
 # in README.md. Only this file on the default branch counts.
 commands:
   - herdr-app check herdr/mods/hive
+  - node herdr/bees.ts
