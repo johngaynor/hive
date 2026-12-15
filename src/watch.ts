@@ -5,25 +5,29 @@
 // default branch in the repo's main folder up to date, and says when another
 // machine can't run the tests. It never merges a pull request.
 //
-// What it did is kept with each card's run, so it can be stopped at any time,
-// and the next one goes on from there.
+// How far it got is kept with each card's run, so it can be stopped at any
+// time, and the next one goes on from there. It also notes what it did in a
+// file for the Dashboard in Herdr to list. Nothing here goes by that.
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { closeIssue } from "./card.ts";
+import { closeIssue, headOf } from "./card.ts";
 import type { Closing } from "./card.ts";
 import { END, readFactory } from "./factory.ts";
+import type { Factory } from "./factory.ts";
 import { readPull } from "./github.ts";
 import type { Pull } from "./github.ts";
+import { noteDid } from "./log.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
-import { isLocked, lockRun, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
-import { isWorktree, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
-import type { Worktree } from "./worktree.ts";
+import type { Machine } from "./tests.ts";
+import { cutOffStart, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
+import type { OffBranch, Worktree } from "./worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests. */
 export interface Status {
@@ -37,6 +41,8 @@ export interface Status {
   resume: boolean;
   /** Whether `hive answer` there can say what its step is to do differently. */
   answer: boolean;
+  /** The commands that clear it away, when its start was cut off. */
+  clear?: string[];
 }
 
 export interface Watch {
@@ -69,36 +75,58 @@ const CHECKS_START = 3 * MINUTE;
  * waits for its sessions first, so that the next watch runs none beside them.
  */
 export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<void> {
-  // Ctrl-C reaches a git that the pass is running too, and what goes wrong by that can come just before the stop is heard of here.
-  const stopIsHeard = () => setTimeout(100);
+  const repo = path.basename(watch.repo);
+  noteDid(watch.repo, { name: repo, text: "The watch started" });
   try {
     while (!stop.aborted) {
-      const stands = await pass(watch);
-      await stopIsHeard();
+      const stands = await pass(watch, stop);
       if (!stop.aborted) show(stands);
       await Promise.race([setTimeout(MINUTE, undefined, { signal: stop }), ...watch.working.values()]);
     }
   } catch (error) {
-    await stopIsHeard();
-    if (!stop.aborted) throw error;
+    if (!(await isStopped(stop))) throw error;
   } finally {
     await Promise.allSettled(watch.working.values());
+    noteDid(watch.repo, { name: repo, text: "The watch stopped" });
   }
 }
 
-/** Looks at every card once, does what each needs, and gives back how each stands, with what else needs the human. */
-export async function pass(watch: Watch): Promise<Status[]> {
+/** Whether the watch was told to stop. Ctrl-C reaches a git or an ssh that a pass is running too, and what goes wrong by that can come just before the stop is heard of here, so this waits a moment first. */
+async function isStopped(stop: AbortSignal): Promise<boolean> {
+  await setTimeout(100);
+  return stop.aborted;
+}
+
+/**
+ * Looks at every card once, does what each needs, and gives back how each
+ * stands, with what else needs the human. When `stop` comes meanwhile, what it
+ * found isn't saved for the panel, since the stop may be all that was wrong.
+ */
+export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
   const machines = askMachines(); // Asked meanwhile, since one that is off takes a while to find out about.
   const stands = await Promise.all(worktreesOf(watch.repo).worktrees.map((worktree) => look(watch, worktree)));
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
-  const broken = (await machines).flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));
+  const asked = await machines;
+  const broken = asked.flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));
   const down = broken.map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false, answer: false }));
-  tellPanel(watch, [
-    ...(updated === null ? [] : [{ kind: "repo" as const, name: updated.card, text: updated.text }]),
-    ...broken.map(({ machine, why }) => ({ kind: "machine" as const, name: machine, text: why })),
-  ]);
+  if (stop === undefined || !(await isStopped(stop))) {
+    noteMachines(watch, asked);
+    tellPanel(watch, [
+      ...(updated === null ? [] : [{ kind: "repo" as const, name: updated.card, text: updated.text }]),
+      ...broken.map(({ machine, why }) => ({ kind: "machine" as const, name: machine, text: why })),
+    ]);
+  }
   return [...stands, updated, ...down].filter((status) => status !== null);
+}
+
+/** Notes each machine that can't run the tests now and could when a watch last looked, or the other way round. It goes by what tellPanel saved then, so it comes before that. */
+function noteMachines({ repo }: Watch, asked: Machine[]): void {
+  const before = new Set(readLook(repo)?.needs.flatMap(({ kind, name }) => (kind === "machine" ? [name] : [])));
+  for (const { machine, why } of asked) {
+    if (why !== null && !before.has(machine)) noteDid(repo, { name: machine, text: "Can't run the tests" });
+    if (why === null && before.has(machine)) noteDid(repo, { name: machine, text: "Can run the tests again" });
+  }
 }
 
 /** Saves that the watch has looked, and what needs the human that isn't a card, for the Herdr panel. The watch goes on without it when that fails, as on a full disk. */
@@ -112,7 +140,10 @@ function tellPanel({ repo }: Watch, needs: Need[]): void {
 async function update({ repo, on }: Watch): Promise<Status | null> {
   try {
     const branch = await pullDefaultBranch(repo);
-    if (branch !== null) on.updated?.(branch);
+    if (branch !== null) {
+      on.updated?.(branch);
+      noteDid(repo, { name: path.basename(repo), text: `Has the latest ${branch}` });
+    }
     return null;
   } catch (error) {
     return { card: path.basename(repo), folder: repo, text: wrongWith(error), needsYou: true, resume: false, answer: false };
@@ -120,7 +151,7 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
 }
 
 /** Says how a card stands, in each of the four ways it can. A stuck one can be resumed, or told what to do differently. */
-function standsOf(card: Worktree) {
+function standsOf(card: Worktree | OffBranch) {
   const stands = (needsYou: boolean, resume: boolean, answer: boolean) => (text: string): Status => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume, answer });
   return { inHand: stands(false, false, false), needsYou: stands(true, false, false), needsResume: stands(true, true, false), stuck: stands(true, true, true) };
 }
@@ -130,12 +161,16 @@ function standsOf(card: Worktree) {
  * Whatever goes wrong is told as how this card stands, so that the watch goes
  * on for the others. What it saw is saved for the Herdr panel.
  */
-async function look(watch: Watch, card: Worktree): Promise<Status | null> {
+async function look(watch: Watch, card: Worktree | OffBranch): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
   try {
-    if (readRun(card.folder) === null) return null;
+    if (readRun(card.folder) === null) {
+      const cut = cutOffStart(watch.repo, card);
+      return cut && { ...needsYou(cut.text), clear: cut.clear };
+    }
     if (isLocked(card.folder)) return inHand(running(card));
     const run = readRun(card.folder)!;
+    if (card.branch === null) return leftOff(watch, card, run);
     const saw = (pull: Seen["pull"], status: Status, url: string | null): Status => {
       saveSeen(card.folder, { pull, text: status.text, needsYou: status.needsYou, handoffs: run.handoffs.length, url });
       return status;
@@ -158,15 +193,37 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
   }
 }
 
-/** Does what a card that hasn't merged needs, and gives back how it stands. */
-function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Status {
-  const { inHand, needsYou, needsResume, stuck } = standsOf(card);
+/** How a card stands that is on no branch, by its run alone. The watch leaves such a card as it is, and doesn't ask for its pull request: what it did there could spoil a rebase that is stopped partway. */
+function leftOff(watch: Watch, card: OffBranch, run: Run): Status {
+  const { needsYou, stuck } = standsOf(card);
+  const { waits, next, last, failed } = stopOf(card, run);
+  const stopped = () => {
+    const why = watch.stuck.get(card.folder);
+    return stuck(why === undefined ? `stopped before ${next} was done` : `${next} stopped: ${why}`);
+  };
+  const stands = waits ?? (failed !== null ? stuck(failed) : last === undefined || next !== END ? stopped() : needsYou(`ended after ${last.step}`));
+  return { ...stands, text: `${stands.text} (${offBranch(card.folder)})` };
+}
+
+/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, and `failed` is what its last step said when that failed. */
+function stopOf(card: Worktree | OffBranch, run: Run) {
+  const { needsResume, stuck } = standsOf(card);
   const { next, gate, slices } = position(readFactory(run.factory), run);
   const last = run.handoffs.at(-1);
-  if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
-  if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
-  if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
+  const waits = () => {
+    if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
+    if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
+    return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
+  };
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
+  return { waits: waits(), next, last, failed };
+}
+
+/** Does what a card that hasn't merged needs, and gives back how it stands. */
+function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Status {
+  const { inHand, needsYou, stuck } = standsOf(card);
+  const { waits, next, last, failed } = stopOf(card, run);
+  if (waits !== null) return waits;
   if (last === undefined || (failed === null && next !== END)) {
     if (sentFor(run) === undefined) return stuck(`stopped before ${next} was done`);
     // The watch sent it back, so it sees it through, from wherever a watch that was stopped left it.
@@ -185,7 +242,7 @@ function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Statu
     );
     if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
     if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${MOST_TIMES} tries haven't put it right`);
-    return inHand(sendBack(watch, card, run, note));
+    return inHand(sendBack(watch, card, run, { note, pull }));
   }
   if (pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return inHand(`waits for checks to start on ${pull.url}`);
   if (pull.checks === "running") return inHand(`waits for the checks on ${pull.url}`);
@@ -235,8 +292,9 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
   return null;
 }
 
-/** Runs the card on, from its last step with `note` for it when there is a new one. Gives back how the card stands then, and doesn't wait for it. */
-function sendBack(watch: Watch, card: Worktree, seen: Run, note?: Note): string {
+/** Runs the card on, from its last step with the note of `back` for it when there is a new one, which is on that pull request. Gives back how the card stands then, and doesn't wait for it. */
+function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; pull: Pull }): string {
+  const name = issueOf(card, seen);
   const free = lockRun(card.folder);
   if (free === null) return running(card);
   const run = readRun(card.folder)!;
@@ -244,12 +302,21 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, note?: Note): string 
     free();
     return "has just moved on"; // Another hive ran it meanwhile. The next pass sees where it is now.
   }
-  if (note !== undefined) {
-    run.handoffs.at(-1)!.note = note;
+  if (back !== undefined) {
+    const last = run.handoffs.at(-1)!;
+    last.note = back.note;
     saveRun(run);
+    noteDid(watch.repo, { name, text: `Sent back to ${last.step}, since ${whyBack(back.pull)}`, pull: numberOf(back.pull) });
   }
   watch.stuck.delete(card.folder);
-  const go = async () => void (await runCard(readFactory(run.factory), run, { handoff: (handoff) => watch.on.handoff?.(nameOf(card), handoff) }));
+  const go = async () => {
+    const factory = readFactory(run.factory);
+    const handoff = (handoff: Handoff) => {
+      watch.on.handoff?.(nameOf(card), handoff);
+      noteDid(watch.repo, { name, text: howEnded(factory, run) });
+    };
+    await runCard(factory, run, { handoff });
+  };
   const work = go()
     .catch((error: unknown) => void watch.stuck.set(card.folder, wrongWith(error)))
     .finally(() => {
@@ -258,6 +325,21 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, note?: Note): string 
     });
   watch.working.set(card.folder, work);
   return running(card);
+}
+
+/** What an open pull request that problemOf finds something wrong with is sent back for, in a few words. */
+function whyBack(pull: Pull): string {
+  return pull.conflicts ? `${numberOf(pull)} conflicts with ${pull.base}` : `a check failed on ${numberOf(pull)}: ${pull.failed.join(", ")}`;
+}
+
+/** How the run's last step ended, and where the card goes from there. */
+function howEnded(factory: Factory, run: Run): string {
+  const { step, text, next: to, needsHuman } = run.handoffs.at(-1)!;
+  if (needsHuman) return `${step} asks you`;
+  if (to === null) return `${step} failed: ${firstLine(text)}`;
+  const { next, gate, slices } = position(factory, run);
+  const then = gate !== undefined ? ", and waits for your answer" : slices !== undefined ? ", and breaks the card down" : next === END ? "" : `, on to ${next}`;
+  return `${step} is done${then}`;
 }
 
 /**
@@ -275,6 +357,7 @@ async function clearAway(watch: Watch, card: Worktree, pull: Pull): Promise<stri
     if (kept === null) {
       const told = run.closing?.closed === null; // By how the card stood until now.
       watch.on.merged?.(nameOf(card), pull, told ? null : closing);
+      noteDid(watch.repo, { name: issueOf(card, run), text: `Merged, ${numberOf(pull)}. Its worktree and branch are gone.`, pull: numberOf(pull) });
       return null;
     }
     if (closing === null) return kept;
@@ -291,7 +374,7 @@ export function leftOpen({ name, link, why }: Closing): string {
   return `hive couldn't close ${name}, so close it yourself: ${link}\n${why}`;
 }
 
-function running({ folder }: Worktree): string {
+function running({ folder }: Worktree | OffBranch): string {
   const run = readRun(folder)!;
   const { next, slices } = position(readFactory(run.factory), run);
   if (slices !== undefined) return "its sub-issues are being made";
@@ -302,8 +385,18 @@ function running({ folder }: Worktree): string {
   return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}`;
 }
 
-function nameOf({ folder }: Worktree): string {
+function nameOf({ folder }: Worktree | OffBranch): string {
   return path.basename(folder);
+}
+
+/** The name of the issue that the card came from, or the card's own when it came from none. */
+function issueOf(card: Worktree, run: Run): string {
+  return headOf(run.card).id ?? nameOf(card);
+}
+
+/** What GitHub calls the pull request, such as #12, which its link ends in. */
+function numberOf({ url }: Pull): string {
+  return `#${url.split("/").at(-1)}`;
 }
 
 function firstLine(text: string): string {

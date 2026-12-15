@@ -9,6 +9,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import type { Slice } from "../src/card.ts";
+import { readDid } from "../src/log.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 
@@ -30,6 +31,11 @@ export async function until(what: string, isSo: () => boolean | Promise<boolean>
     if (tries === 200) assert.fail(`waited too long until ${what}`);
     await setTimeout(50);
   }
+}
+
+/** What the watches of the repo did, as the Dashboard is told of it, in the order they did it. */
+export function didOf(checkout: string): string[] {
+  return readDid(checkout).map(({ name, text }) => `${name}: ${text}`);
 }
 
 /** What one call to a stand-in was given. */

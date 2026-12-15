@@ -106,8 +106,10 @@ If that hive is killed, its agent goes on alone. hive starts no other beside it,
 
 ### Breaking a card down
 
-When a card is too big for one pull request, its first step can break it down.
+A card's first step can break it down into parts that are each a card of their own.
 hive then makes each part a sub-issue of the card's issue, blocked by the parts it needs, without asking you first. A step still asks when it has a doubt.
+
+The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
@@ -147,6 +149,8 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through.
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
 - **What goes wrong with one card doesn't stop it for the others.** It lists that card for you, with what went wrong.
+- **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
+- **It lists a card whose start was cut off,** such as by Ctrl-C while git made the worktree, with the commands that clear it away. It doesn't run them itself. Until you do, starting the card again gives you the same commands. When they would lose work, it says so.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
@@ -162,7 +166,7 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 **Agents** lists the cards of the repo that your terminal is in, and looks again every five seconds. Those that need you come first:
 
-- **Stuck:** it failed, or stopped before its step was done. The line under its title says why, and a click shows all of it.
+- **Stuck:** it failed, or stopped before its step was done. So is one whose start was cut off, and one that has been through all its steps and whose worktree is on no branch. The line under its title says why, and a click shows all of it.
 - **Approve?** and **Asking:** it waits for what you say.
 - **See PR:** it has been through all its steps, and its pull request needs you, such as to merge it, or since it was closed without merging.
 - **No PR:** it has been through all its steps, but there is no pull request.
@@ -193,7 +197,7 @@ Click a **Stuck** card in Agents to go to it in the Dashboard, where it then com
 - **A box and Send,** for what the step is to do differently. Send runs `hive answer` with it in a new tab in the background, as it does for a question, and only one of Send and Resume can be on its way at a time. If it can't be sent, or hive hasn't taken it after about 20 seconds, the Dashboard says why, and keeps what you typed. A card that has been broken down, and waits only for its worktree to be cleared away, has Resume and no box.
 - **Open a terminal,** which goes to a shell in the card's folder: that of the card's own tab when it waits at its prompt there, or else a new one.
 
-A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer.
+A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer. One whose start was cut off also has the commands that clear it away, for you to copy.
 
 After the cards, the same list has what `hive watch` says needs you that isn't a card:
 
@@ -208,6 +212,17 @@ Below that list, **Watch** says whether a watch runs for the repo, since when, a
 - **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the Dashboard says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the Dashboard says why.
 
 Neither can be pressed again here while it is at work, wherever it was pressed.
+
+Under it is what the watch did, the newest first, each with its time, or the day too when it wasn't today, and the card, machine or repo it is about:
+
+- **A card it sent back,** and what for, which is a conflict or the checks that failed.
+- **A step it ran that handed off,** and whether it is done, failed or asks you something. Steps that `hive run`, `hive answer` or `hive resume` ran aren't listed.
+- **A pull request that merged,** once its card's worktree and branch are gone.
+- **The repo's default branch,** when the main folder got the latest of it.
+- **A machine that can't run the tests,** once and not each time the watch looks, and when it can again.
+- **The watch itself,** when it started and stopped. One that was killed has no line for that.
+
+The newest 100 lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again. With no watch running they are dimmed.
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
@@ -259,7 +274,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, an
 
 A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard**, **Hive** and **Machines**, switch between the four. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard**, **Hive**, **Tests** and **Machines**, switch between the five. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
 
 - **A bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, up to 8, so with more it shows 8, and with none no bee flies around the hive. The count follows the cards within 5 seconds, which is how often the panel reads them.
 - **A bee that flies to a mini is a test run that went there.** The bees and the path to a mini show while it runs tests. One that can't be reached is dark.
@@ -270,7 +285,14 @@ It never opens by itself. **Terminals** closes it, and so does a second click on
 
 The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
 
-**Machines**, the fourth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of [the other machines that run your tests](#running-the-tests-on-other-machines), in the order that `HIVE_TESTS_ON` names them. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
+**Tests**, the fourth tab, says how much processor time the tests used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
+
+- **The total** is in [vCPU-hours](#what-the-tests-use), since the day of the first run that was counted. Beside it are how many runs that is over, and what as much would cost to rent, such as `over 170 runs, $0.24 to rent`.
+- **A row for each machine that has run tests,** with yours first, then those that `HIVE_TESTS_ON` names, in its order, then any others. The bar is full for the machine with the highest total. After it are the machine's total, its last 24 hours, its runs, and how many seconds of processor time a run took on average.
+
+It goes by the file that `hive compute` does. Before the first run is counted it says that there is none, and when the file can't be read it says why. Going to another of Herdr's tabs shows your terminals again.
+
+**Machines**, the fifth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of [the other machines that run your tests](#running-the-tests-on-other-machines), in the order that `HIVE_TESTS_ON` names them. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
 
 - **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the sum of N over all the cards, in red when any has something to do and in orange otherwise, and nothing at 0.
 - **The line under it** says how many cards are working in the repo you are in, such as `3 agents working`, and `running tests` while this Mac runs tests, or `idle`.
@@ -419,6 +441,8 @@ Rent        $0.20     $1.22     $4.48
 
 Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It stays on the computer that started the run.
 
+The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours.
+
 ### The log
 
 hive adds a line to a log each time a step starts or ends, and each time a step's tests do. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
@@ -557,7 +581,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 
 [`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in four steps:
 
-1. **plan** says what is wanted and how it will be built, or breaks down a card that is too big for one pull request.
+1. **plan** says what is wanted and how it will be built, or [breaks down a card](#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.

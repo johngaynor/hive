@@ -6,14 +6,16 @@
 
 import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { headOf } from "../../../src/card.ts";
 import { END, readFactory } from "../../../src/factory.ts";
-import { readLog } from "../../../src/log.ts";
-import type { Entry } from "../../../src/log.ts";
+import { readDid, readLog } from "../../../src/log.ts";
+import type { Did, Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
 import { checkoutOf, git, isLocked, readLook, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
-import { worktreesOf } from "../../../src/worktree.ts";
+import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
+import type { OffBranch, Worktree } from "../../../src/worktree.ts";
 
 /** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
 const STATUSES = ["Stuck", "No PR", "Approve?", "Asking", "See PR", "Working", "On PR", "Finished"] as const;
@@ -74,6 +76,8 @@ export interface Card extends Stand {
   answer: Way | null;
   /** What the last step to say anything said, or null when the card isn't stuck, or none has. */
   said: Said | null;
+  /** The commands that clear it away, for the human to run, or null when its start wasn't cut off. */
+  clear: string[] | null;
 }
 
 /** All that a step said as it ended, or why its session gave no answer. */
@@ -102,6 +106,8 @@ export interface Watch {
   looked: number | null;
   /** What the watch that runs now says needs the human that isn't a card. */
   needs: Need[];
+  /** What the repo's watches did, the newest first, whether or not one runs now. */
+  did: Did[];
   /** The command that starts one, in the repo's main folder. It is of the hive that the panel is linked from. */
   start: string[];
 }
@@ -113,7 +119,7 @@ export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
-  const cards = worktrees.flatMap(({ folder }) => look(folder, log, watch.running) ?? []);
+  const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
   return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch };
 }
 
@@ -126,20 +132,25 @@ function readWatch(repo: string): Watch {
     running: running && { pid: running.pid, since: running.since.getTime() },
     looked: look !== null && (now || running === null) ? look.at.getTime() : null,
     needs: now ? look.needs : [],
+    did: readDid(repo).reverse(),
     start: [...HIVE, "watch"],
   };
 }
 
-/** How the card in `folder` stands, or null when there is none, or its worktree is being removed. */
-function look(folder: string, log: Entry[], watch: Watch["running"]): Card | null {
+/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. */
+function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch: Watch["running"]): Card | null {
+  const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null, answer: null, said: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null, answer: null, said: null, clear: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
     const run = readRun(folder);
-    if (run === null) return null;
+    if (run === null) {
+      const cut = cutOffStart(repo, worktree);
+      return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
+    }
     Object.assign(card, headOf(run.card));
     const entries = log.filter((line) => line.card === name && line.run === run.started);
     const entry = entries.at(-1);
@@ -157,17 +168,18 @@ function look(folder: string, log: Entry[], watch: Watch["running"]): Card | nul
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    return { ...card, ...(merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices }, watch, card.since))) };
+    const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined) } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
+    return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     return made === undefined ? null : { ...card, since: card.since || made.mtimeMs, text: firstLine((error as Error).message) };
   }
 }
 
-/** The name of the issue that a card came from, and its title. The text of one that came from an issue starts with both, and then its link. */
-export function headOf(card: string): Pick<Card, "id" | "title"> {
-  const issue = /^(\S+) (.+)\n\nLink: /.exec(card);
-  return issue === null ? { id: null, title: firstLine(card.trim()).replace(/^#+ /, "") } : { id: issue[1]!, title: issue[2]! };
+/** How a card stands when its worktree is on no branch. One that has ended is stuck on that, since no watch looks at its pull request until it is back on its branch. */
+function leftOff(stand: Stand, folder: string): Stand {
+  const note = offBranch(folder);
+  return ["No PR", "See PR", "On PR"].includes(stand.status) ? { status: "Stuck", text: note } : { ...stand, text: `${stand.text} (${note})` };
 }
 
 /** What the hive that has the card is at. */

@@ -2,9 +2,10 @@
 // was of and whichever machine it ran on, in one file for this computer. Sums
 // it up too, with what as much would cost on rented machines.
 
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { appendLine, readLines } from "./log.ts";
+import { appendLine, linesIn, readLines } from "./log.ts";
 import { worktreesOf } from "./worktree.ts";
 
 /** One run of the tests that ended by itself. */
@@ -69,6 +70,58 @@ ${table(rows)}
 
 Rent is what Linux VMs on AWS would cost, at $${RENT} for each vCPU-hour. That is the least it
 could be, since you also pay for a VM while it starts and while its tests wait.`;
+}
+
+/** What the tests used since the first run that was counted, for the Tests tab in Herdr. */
+export interface Usage {
+  /** When that run ended, in UTC, or null when none has been counted. */
+  since: string | null;
+  /** In vCPU-hours. */
+  hours: number;
+  runs: number;
+  /** What as much would cost to rent, in US dollars. */
+  rent: number;
+  /** Those that have run tests, in the order of their first run. */
+  machines: MachineUsage[];
+}
+
+export interface MachineUsage {
+  /** Its name, or null for this one. */
+  on: string | null;
+  /** In vCPU-hours, and those of the last 24 hours. */
+  hours: number;
+  day: number;
+  runs: number;
+  /** The processor time of a run, on average, in seconds. */
+  cpu: number;
+}
+
+/** Sums up every run that was counted, by machine. It throws when they can't be read, so that this isn't taken for no runs. */
+export function usage(now = new Date()): Usage {
+  const uses = readUses().sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  const machines = [...new Set(uses.map(({ on }) => on ?? null))].map((on) => {
+    const its = uses.filter((use) => (use.on ?? null) === on);
+    const day = its.filter(({ time }) => now.getTime() - Date.parse(time) < 24 * HOUR * 1000);
+    return { on, hours: hours(its), day: hours(day), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
+  });
+  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, rent: hours(uses) * RENT, machines };
+}
+
+function readUses(): Use[] {
+  let text: string;
+  try {
+    text = readFileSync(file(), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; // No run has been counted yet.
+    throw error;
+  }
+  return linesIn<unknown>(text).filter(isUse);
+}
+
+/** Whether a line has what the sums need. A damaged one can still be JSON. */
+function isUse(line: unknown): line is Use {
+  const { time, on, cpu } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
+  return typeof time === "string" && !Number.isNaN(Date.parse(time)) && Number.isFinite(cpu) && (on === undefined || typeof on === "string");
 }
 
 function file(): string {

@@ -1,13 +1,15 @@
 // Keeps a log of the steps that the repo's cards run, and of each time a step
 // runs the tests, with a line as each one starts and as it ends. It is one file
 // for the whole repo, inside git's own folder, so it stays when a card's
-// worktree goes. hive decides nothing by it.
+// worktree goes. A second file beside it has what the repo's watches did, for
+// the Dashboard in Herdr, which shows only the newest of that. hive decides
+// nothing by either.
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "./claude.ts";
 import type { Handoff } from "./step.ts";
-import { countTests, git } from "./store.ts";
+import { countTests, git, save, sharedFile } from "./store.ts";
 import type { Run } from "./store.ts";
 
 /** One line of the log. */
@@ -114,6 +116,40 @@ export function readLog(file: string): Entry[] {
   return readLines<Entry>(file);
 }
 
+/** One thing that a watch did, for the Dashboard in Herdr to list. */
+export interface Did {
+  /** When, in UTC. */
+  time: string;
+  /** What it is about: the card, by its issue's name when it has one, or the machine, or the repo. */
+  name: string;
+  text: string;
+  /** The pull request that `text` names, such as #12, which the Dashboard draws brighter. */
+  pull?: string | undefined;
+}
+
+/** Where the watches of a repo note what they did, in the folder that its worktrees share. */
+const DID = "hive-watch.jsonl";
+
+/** How many of those lines are kept, the newest ones. */
+const MOST_DID = 100;
+
+/** Notes what the watch over the repo that `checkout` is of has just done. Only that watch may call it, since it writes the file whole. The watch goes on without the line when that fails, as on a full disk. */
+export function noteDid(checkout: string, did: Omit<Did, "time">): void {
+  try {
+    const lines = [...readDid(checkout), { time: new Date().toISOString(), ...did }].slice(-MOST_DID);
+    save(sharedFile(checkout, DID), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  } catch {}
+}
+
+/** What the watches over the repo that `checkout` is of did, in the order they did it, without lines that are no such thing. */
+export function readDid(checkout: string): Did[] {
+  return readLines<Did>(sharedFile(checkout, DID)).filter(isDid);
+}
+
+function isDid(line: Partial<Did> | null): boolean {
+  return typeof line?.time === "string" && !Number.isNaN(Date.parse(line.time)) && typeof line.name === "string" && typeof line.text === "string" && (line.pull === undefined || typeof line.pull === "string");
+}
+
 /** Adds a line to a file that has one JSON object on each, and makes its folder when there is none. */
 export function appendLine(file: string, line: object): void {
   try {
@@ -127,10 +163,15 @@ export function appendLine(file: string, line: object): void {
 /** The lines of such a file, or none when it is gone or can't be read. One that is damaged is left out, such as one that was cut off when the power went, or is still being written. */
 export function readLines<Line>(file: string): Line[] {
   try {
-    return readFileSync(file, "utf8").split("\n").flatMap((line) => lineIn<Line>(line));
+    return linesIn<Line>(readFileSync(file, "utf8"));
   } catch {
     return [];
   }
+}
+
+/** The lines in the text of such a file, without the damaged ones. */
+export function linesIn<Line>(text: string): Line[] {
+  return text.split("\n").flatMap((line) => lineIn<Line>(line));
 }
 
 function lineIn<Line>(line: string): Line[] {

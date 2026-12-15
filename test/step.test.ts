@@ -227,7 +227,7 @@ test("a step with one way on takes it without asking, and a step that isn't done
 
 const csv = { title: "Download a CSV", text: "Done when: there is a button.", needs: [] };
 const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
-const sliced = (status: string, ...slices: object[]) => JSON.stringify({ type: "result", session_id: "s1", structured_output: { status, handoff: "It is too big.", slices } });
+const sliced = (status: string, ...slices: object[]) => JSON.stringify({ type: "result", session_id: "s1", structured_output: { status, handoff: "It is more than one slice.", slices } });
 /** As many slices as `count`, with nothing wrong with any of them. */
 const many = (count: number) => Array.from({ length: count }, (_, i) => ({ ...csv, title: `Part ${i + 1}` }));
 
@@ -328,7 +328,7 @@ for (const [what, slices, reason] of UNMAKEABLE) {
     const handoff = await runStep(factory, factory.steps.plan!, run);
     assert.deepEqual([handoff.next, handoff.needsHuman, handoff.slices], [null, false, undefined]);
     // It comes first, as the watch shows only the first line of why a step failed.
-    assert.equal(handoff.text, `hive can't make the slices that plan gave: ${reason}.\n\nIt is too big.`);
+    assert.equal(handoff.text, `hive can't make the slices that plan gave: ${reason}.\n\nIt is more than one slice.`);
     await runStep(factory, factory.steps.plan!, { ...run, handoffs: [handoff] });
     assert.ok(claude.calls()[1]!.message.includes(`(could not be done)\n\n${handoff.text}`));
   });

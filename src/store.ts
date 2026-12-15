@@ -166,6 +166,31 @@ export function lockWatch(checkout: string): (() => void) | null {
   return lock(watchLock(checkout), WATCHING);
 }
 
+/**
+ * Notes that this process is starting the card called `name`, in the repo that
+ * `checkout` is of, until the function it gives back is called. Its worktree
+ * may not be there yet, so the lock isn't kept with that. Gives null when
+ * another hive is starting it. The function can be called again, and does
+ * nothing then, since another hive may have the lock by that time.
+ */
+export function lockStart(checkout: string, name: string): (() => void) | null {
+  let free = lock(startLock(checkout, name), STARTING);
+  if (free === null) return null;
+  return () => {
+    free?.();
+    free = null;
+  };
+}
+
+/** Whether a hive that is still going is starting the card called `name`, in the repo that `checkout` is of. */
+export function isStarting(checkout: string, name: string): boolean {
+  return isHeld(startLock(checkout, name), STARTING);
+}
+
+function startLock(checkout: string, name: string): string {
+  return sharedFile(checkout, `hive-start-${name}.lock`);
+}
+
 /** The process that watches the repo that `checkout` is of, and since when, or null when none does. */
 export function watchOf(checkout: string): { pid: number; since: Date } | null {
   const file = watchLock(checkout);
@@ -177,8 +202,8 @@ function watchLock(checkout: string): string {
   return sharedFile(checkout, "hive-watch.lock");
 }
 
-/** A file in the folder that all of the repo's worktrees share, since a watch is over them all. */
-function sharedFile(checkout: string, name: string): string {
+/** A file in the folder that all of the repo's worktrees share, for what is of no one card, such as a watch, which is over them all. */
+export function sharedFile(checkout: string, name: string): string {
   return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), name);
 }
 
@@ -214,6 +239,7 @@ function isNeed(need: Partial<Need> | null): boolean {
 
 /** What is so while each lock is held. A card whose agent is at work is running too. */
 const RUNNING = "this card is running";
+const STARTING = "this card is being started";
 const TESTING = "the tests are running in this checkout";
 const WATCHING = "a hive watch is running for this repo";
 

@@ -13,14 +13,14 @@ import { readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { agentLeftIn, checkoutOf, lockRun, lockWatch, readRun, saveRun } from "./store.ts";
+import { agentLeftIn, checkoutOf, lockRun, lockStart, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import type { Handoff } from "./step.ts";
 import { agentLeft, hearInterrupt, stopRun } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
-import { dropWorktree, makeWorktree, worktreesOf } from "./worktree.ts";
+import { cardName, dropWorktree, makeWorktree, worktreesOf } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -79,18 +79,26 @@ async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
   const { card, issue, begin } = await readCard(text);
-  const worktree = makeWorktree(from, card);
-  const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
+  // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
+  const started = lockStart(from, cardName(card));
+  if (started === null) throw new HiveError("This card is being started already, in another terminal.");
   try {
-    await alone(run.folder, async () => {
-      saveRun(run);
-      console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
-      if (begin !== undefined) console.log(await begin()); // Only now, so that a card that doesn't start moves nothing.
-      await goOn(factory, run);
-    });
-  } catch (error) {
-    dropUnstarted(run.folder);
-    throw error;
+    const worktree = makeWorktree(from, card);
+    const run: Run = { factory: path.resolve(folder), card, issue, folder: worktree.folder, started: new Date().toISOString(), handoffs: [] };
+    try {
+      await alone(run.folder, async () => {
+        saveRun(run);
+        started();
+        console.log(`The card runs in ${worktree.folder}, on the branch ${worktree.branch}.`);
+        if (begin !== undefined) console.log(await begin()); // Only now, so that a card that doesn't start moves nothing.
+        await goOn(factory, run);
+      });
+    } catch (error) {
+      dropUnstarted(run.folder);
+      throw error;
+    }
+  } finally {
+    started();
   }
 }
 
@@ -163,7 +171,7 @@ function list(cards: Status[]): string {
   const part = (title: string, needsYou: boolean) => {
     const lines = cards
       .filter((card) => card.needsYou === needsYou)
-      .map(({ card, folder, text, resume, answer }) => `- ${card}: ${text}${resume ? `\n${commands(folder, ...(answer ? STUCK : ["resume"]))}` : ""}`);
+      .map(({ card, folder, text, resume, answer, clear = [] }) => `- ${card}: ${text}${resume ? `\n${commands(folder, ...(answer ? STUCK : ["resume"]))}` : ""}${clear.map((line) => `\n  ${line}`).join("")}`);
     return lines.length === 0 ? [] : [`${title}:\n${lines.join("\n")}`];
   };
   return [...part("Needs you", true), ...part("In hand", false)].join("\n") || "There are no cards.";

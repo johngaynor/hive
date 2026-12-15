@@ -55,6 +55,15 @@ export function watchLine(at, presses, now) {
   return { color: "dim", words: ["off, so pull requests aren't looked at", ...(looked === null ? [] : [looked])].join(" · "), button: "Start", can: true, below: null, fault: false };
 }
 
+/** When a watch did something, such as 14:31, with the day in front of it when that isn't today, such as Dec 14 14:31. */
+export function whenOf(time, now) {
+  const at = new Date(time);
+  const clock = at.toTimeString().slice(0, 5);
+  if (at.toDateString() === new Date(now).toDateString()) return clock;
+  const [, month, day] = at.toDateString().split(" "); // It is such as Sun Dec 14 2025.
+  return `${month} ${Number(day)} ${clock}`;
+}
+
 /** What hovering the status says: why there is nothing to watch, or since when it runs, or what waits for it. Empty before the first look. */
 export function tipOf(at) {
   if (at === null) return "";

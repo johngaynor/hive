@@ -13,7 +13,9 @@
 //
 // Last, Watch says whether the repo has a watch, since when, and when it last
 // looked, with Start or Stop, which do what the Watch section's do. watching.js
-// has its words, and when each can be pressed.
+// has its words, and when each can be pressed. Under it is what the repo's
+// watches did, as cards.ts reads it, the newest first. It is dimmed while none
+// runs.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -37,7 +39,7 @@ import { presses, seen, sent, tellSent } from "./seen.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { small, startWatch, stopWatch } from "./watch.js";
-import { STARTS_MS, STOPS_MS, keyOf, watchLine } from "./watching.js";
+import { STARTS_MS, STOPS_MS, keyOf, watchLine, whenOf } from "./watching.js";
 
 /** How long hive has to take an answer, before the card can be answered again. */
 const TAKES_MS = 20_000;
@@ -71,10 +73,22 @@ const OTHERS = [
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read." },
   { id: "LAB-129", title: "Round the prices", name: "round", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33" },
 ].map((card) => ({ ...CARDS[2], resume: null, answer: null, said: null, ...card, folder: `/code/${card.name}` }));
-/** Other ways to be stuck: with one line and no session, and broken down, which can only be resumed. */
+/** Other ways to be stuck: with one line and no session, broken down, which can only be resumed, on no branch, and cut off as it started. */
 const STUCK = [
   { name: "crashed", text: "build stopped: claude isn't installed", resume: resumes("r2"), answer: tells("r2"), said: says("claude isn't installed", null) },
-  { name: "sliced", text: "broken down, but its worktree is still there", resume: resumes("r3"), answer: null, said: says("It is too big.") },
+  { name: "sliced", text: "broken down, but its worktree is still there", resume: resumes("r3"), answer: null, said: says("It is more than one slice.") },
+  { name: "off-branch", text: "its worktree is on no branch, and needs to go back to card/off-branch", resume: null, answer: null, said: null },
+  {
+    id: null,
+    title: "cut-off",
+    name: "cut-off",
+    text: "its start was cut off, and it has no run. Clear it away to start the card again",
+    steps: [],
+    resume: null,
+    answer: null,
+    said: null,
+    clear: ['cd "/code/api"', 'git worktree remove --force --force "/code/api-worktrees/cut-off"', "git branch -D card/cut-off"],
+  },
 ].map((card) => ({ ...CARDS[2], ...card, folder: `/code/${card.name}` }));
 const API = { repo: "/code/api", cards: CARDS };
 const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
@@ -86,6 +100,28 @@ const RUNS = { pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime() };
 const NEEDS = [
   { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" },
   { kind: "machine", name: "mini-3", text: "ssh: connect to host mini-3 port 22: Operation timed out" },
+];
+/** What the watches did, the newest first, with each kind of line. */
+const DID = [
+  ["LAB-128", "Sent back to pr, since a check failed on #31: typecheck", "#31"],
+  ["LAB-126", "Sent back to pr, since #30 conflicts with main", "#30"],
+  ["api", "Has the latest main"],
+  ["LAB-125", "Merged, #29. Its worktree and branch are gone.", "#29"],
+  ["LAB-131", "review asks you"],
+  ["LAB-131", "build failed: There is no orders table."],
+  ["LAB-131", "plan is done, and waits for your answer"],
+  ["LAB-130", "plan is done, and breaks the card down"],
+  ["LAB-129", "build is done, on to review"],
+  ["LAB-129", "pr is done"],
+  ["mini-3", "Can run the tests again"],
+  ["mini-3", "Can't run the tests"],
+  ["api", "The watch started"],
+  ["api", "The watch stopped"],
+].map(([name, text, pull], i) => ({ time: new Date(NOW - i * 120_000).toISOString(), name, text, pull }));
+/** One that isn't from today, and one that has no room. */
+const OLD = [
+  { ...DID[12], time: new Date(2025, 11, 14, 9, 5).toISOString() },
+  { ...DID[0], name: "export-orders-as-csv-with-a-header-line", text: `${DID[0].text}, ${"and one more check, ".repeat(20)}` },
 ];
 const watched = (watch, more = {}) => ({ repo: "/code/api", cards: [], ...more, watch: { running: RUNS, looked: NOW - 20_000, needs: [], start: [], ...watch } });
 const stopped = (seconds, why) => ({ presses: { starts: {}, stops: { [keyOf(RUNS)]: { at: NOW - seconds * 1000, why } } } });
@@ -99,6 +135,10 @@ const SAMPLES = [
   [watched({}), stopped(1, "Couldn't stop it: kill EPERM")],
   [watched({ running: null }, { cards: CARDS.slice(0, 1) }), {}],
   [watched({ running: null, looked: null }), {}],
+  [watched({ did: DID }), {}],
+  [watched({ did: [...DID, ...OLD] }), {}],
+  [watched({ running: null, did: DID }), {}],
+  [watched({ did: [] }), {}],
   [watched({ running: null }), { presses: { starts: { "/code/api": NOW - 1000 }, stops: {} } }],
   [API, {}],
   [API, { sent: { q1: "approve", q2: "Name the columns" } }],
@@ -284,6 +324,7 @@ function page(t, at, on) {
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
   const line = watchLine(at, on.presses, on.now);
+  const did = at.watch?.did ?? []; // An older cards.ts gives none.
   const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
@@ -295,7 +336,8 @@ function page(t, at, on) {
     .children(questions.map((card) => question(t, card, on)))
     .when(also.length + needs.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you"))
       .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))))
-    .when(line !== null, (el) => el.child(watchRow(t, line, on)));
+    .when(line !== null, (el) => el.child(watchRow(t, line, on)))
+    .when(did.length > 0, (el) => el.child(didBox(t, did, at.watch.running !== null, on.now)));
 }
 
 /** A machine that can't run the tests, or the repo's main folder that can't be brought up to date, and why. */
@@ -321,6 +363,23 @@ function watchRow(t, { color, words, button, can, below, fault }, on) {
     .when(below !== null, (el) => el.child(div().text_size(12).text_color(fault ? t.ansi1 : t.muted).child(below)));
 }
 
+/** What the repo's watches did, a line for each thing, dimmed while none runs. */
+function didBox(t, did, runs, now) {
+  const whens = did.map(({ time }) => whenOf(time, now));
+  const width = whens.some((when) => when.includes(" ")) ? 92 : 60; // With a day in front of some, all need more room.
+  return panel(t, "dashboard-did").p(6).gap(0).when(!runs, (el) => el.opacity(0.45))
+    .children(did.map(({ name, text, pull }, i) => {
+      const [before, after] = pull !== undefined && text.includes(pull) ? [text.slice(0, text.indexOf(pull)), text.slice(text.indexOf(pull) + pull.length)] : ["", text];
+      return h_flex().w_full().px(10).py(5).gap(10).text_size(12)
+        .child(div().flex_none().w(width).text_color(t.dim).child(whens[i]))
+        .child(div().id(`did-name-${i}`).flex_none().w(60).truncate().text_color(t.dim).tooltip(name).child(name))
+        .child(h_flex().id(`did-text-${i}`).flex_1().min_w(0).overflow_hidden().text_color(t.muted).tooltip(text)
+          .when(before !== "", (el) => el.child(div().flex_none().child(before)))
+          .when(after !== text, (el) => el.child(div().flex_none().text_color(t.foreground).child(pull)))
+          .child(div().flex_1().min_w(0).truncate().child(after)));
+    }));
+}
+
 const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);
 
 /** An answer that hive didn't get, with what it said, so that you can use it elsewhere. */
@@ -333,9 +392,9 @@ function unsent(t, [key, { title, text, why }], on) {
     .when(text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${text}`)));
 }
 
-/** A card that needs you with no question, how it stands, and what you can do about it. One of an older panel has no `answer` or `said`. */
+/** A card that needs you with no question, how it stands, and what you can do about it. One of an older panel has no `answer`, `said` or `clear`. */
 function other(t, card, on) {
-  const { id, title, status, steps, at, since, folder, link, resume, answer, said } = card;
+  const { id, title, status, steps, at, since, folder, link, resume, answer, said, clear } = card;
   const failure = resume && on.failures.get(resume.key);
   const way = resume ? on.sent[resume.key] : undefined;
   const waits = way === undefined; // For you, since nothing is on its way.
@@ -352,6 +411,7 @@ function other(t, card, on) {
       .child(div().flex_none().text_color(t.dim).child(`${steps[at] ?? ""} · ${age(since)}`))
       .child(div().flex_none().font_semibold().text_color(t[COLORS[status]]).child(status)))
     .child(div().id(`other-text-${folder}`).text_color(t.muted).tooltip(text).child(text))
+    .when(Boolean(clear), (el) => el.child(div().w_full().child(TextView.markdown(`other-clear-${folder}`, `\`\`\`sh\n${clear.join("\n")}\n\`\`\``).raw_html(false).selectable(true))))
     // The line above has the whole of it already when it is one line and the card is stuck on that.
     .when(Boolean(said) && !text.includes(said.text), (el) => el
       .child(div().text_size(12).text_color(t.dim).child(`How ${said.step} ended:`))
