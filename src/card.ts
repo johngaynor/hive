@@ -163,11 +163,31 @@ export async function closeIssue(card: string): Promise<{ closing: Closing; depe
     if (found === null) return null;
     const { tracker, issue } = found;
     if (!issue.closed) await tracker.close(issue);
-    const dependents = async () => (await tracker.dependents!(issue)).map(({ home, ...dependent }) => ({ ...dependent, elsewhere: home !== issue.home }));
-    return { closing: { ...source, closed: issue.closed ? "before" : "now" }, ...(tracker.dependents === undefined ? {} : { dependents }) };
+    return { closing: { ...source, closed: issue.closed ? "before" : "now" }, ...(tracker.dependents === undefined ? {} : { dependents: () => dependentsOf(found) }) };
   } catch (error) {
     return { closing: { ...source, closed: null, why: wrongWith(error) } };
   }
+}
+
+/**
+ * What closeIssue gives, for a card whose issue it has closed earlier. This
+ * changes nothing, also when the issue has been reopened since, and looks the
+ * issue up only once `dependents` is called.
+ */
+export function closedBefore(card: string): { closing: Closing; dependents: () => Promise<Dependent[]> } | null {
+  const source = sourceOf(card);
+  if (source === null) return null;
+  const dependents = async () => {
+    const found = await lookUp(source.link);
+    return found === null ? [] : dependentsOf(found);
+  };
+  return { closing: { ...source, closed: "before" }, dependents };
+}
+
+/** What the issue blocks, which is nothing in a tracker whose issues the watch doesn't start. */
+async function dependentsOf({ tracker, issue }: { tracker: Tracker; issue: Issue }): Promise<Dependent[]> {
+  const found = (await tracker.dependents?.(issue)) ?? [];
+  return found.map(({ home, ...dependent }) => ({ ...dependent, elsewhere: home !== issue.home }));
 }
 
 /** Whether the sub-issue with the id `id` is what hive made of one of `slices`. */
