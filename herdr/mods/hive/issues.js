@@ -3,11 +3,12 @@
 // One that has a card in the repo is marked. A click on one opens it in Linear.
 //
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. They
-// are read when the tab opens, and again when you go to a space with another
-// team, or set another one in the settings. This also keeps each space's team.
+// are read when the tab opens, every minute while it shows, which agents.js
+// times, and again when you go to a space with another team, or set another one
+// in the settings. This also keeps each space's team.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, setShared, shared, spaces } from "herdr";
+import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
 import { foundIssues } from "./find.js";
 import { groupsOf } from "./groups.js";
 import { issuesNote, noMatch, teamOf, withTeam } from "./teams.js";
@@ -18,8 +19,9 @@ const TEAMS = "hive-teams";
 const activeSpace = () => spaces().find((space) => space.active);
 
 /**
- * How long a read of Linear gets, in ms. The script's own limits are 30 seconds for the keychain and 30 for
- * Linear, one after the other, so that it gets to say why before this stops it.
+ * How long a read of Linear gets, in ms, with all the pages of a list. The script's own limits are 30 seconds for
+ * the keychain and 30 for Linear, one after the other, for each page. So when the first page can't be had, it gets
+ * to say why before this stops it.
  */
 export const READ_MS = 90_000;
 /** How much further in a sub-issue starts than its parent. */
@@ -53,12 +55,13 @@ export const SAMPLES = [
   { team: "LAB", list: null, problem: null },
   { team: "LAB", list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." },
   { team: null, list: null, problem: null },
+  { team: "LAB", list: ISSUES, problem: "Couldn't reach Linear. Check your connection, and try again." },
 ];
 /** The same for a search: one that finds a sub-issue without its parent, and one that finds nothing, also in a list from an earlier read. */
 export const SEARCHED_SAMPLES = [
   [SAMPLES[0], "csv"],
   [SAMPLES[0], "no such issue"],
-  [{ ...SAMPLES[0], problem: "Couldn't reach Linear. Check your connection, and try again." }, "no such issue"],
+  [SAMPLES[5], "no such issue"],
 ];
 
 export class Issues {
@@ -75,7 +78,7 @@ export class Issues {
     return { team: now, list: mine ? this.list : null, problem: mine ? this.problem : null };
   }
 
-  /** Reads the issues again, as the tab opens. */
+  /** Reads the issues again, as the tab opens, and every minute while it shows. */
   open(cx) {
     if (!checking() && !this.busy && team() !== null) this.read(cx);
   }
@@ -86,6 +89,7 @@ export class Issues {
   }
 
   read(cx) {
+    if (window()?.visible === false) return;
     const key = team();
     if (this.of !== key) [this.of, this.list, this.problem] = [key, null, null];
     this.busy = true;
@@ -101,9 +105,9 @@ export class Issues {
       }
       this.busy = false;
       if (team() !== key) {
-        // You have gone to another space meanwhile, or changed its team. Nothing is of the team any more, so that coming back reads it again.
+        // You have gone to another space meanwhile, or changed its team. Nothing is of the team any more, so that coming back reads it again. Drawing the tab reads the other team's, if it still shows.
         [this.of, this.list, this.problem] = [null, null, null];
-        return this.follow(cx);
+        return cx.notify();
       }
       // What was read before still shows when this read failed.
       [this.list, this.problem] = problem === null ? [list, null] : [this.list, problem];
