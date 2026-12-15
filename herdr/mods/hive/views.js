@@ -8,7 +8,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
-import { shownAs } from "./answers.js";
+import { needing } from "./answers.js";
 import { find, tabBox } from "./chat.js";
 import { seen, sent } from "./seen.js";
 import { openSettings } from "./settings.js";
@@ -31,7 +31,7 @@ export function show(view) {
 export class ViewsHead {
   draw(t) {
     const answered = new Set(Object.keys(sent()));
-    return head(t, shown(), (seen().cards ?? []).filter((card) => shownAs(card, answered).asks).length);
+    return head(t, shown(), needing(seen().cards ?? [], answered).count);
   }
 }
 
@@ -40,7 +40,7 @@ export function samples(t) {
   return Object.keys(VIEWS).map((view, i) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, i)));
 }
 
-/** `waiting` is how many cards wait for your answer, which the Dashboard's tab says. */
+/** `waiting` is how many questions and other cards need you, less those whose answer or resume is on its way, which the Dashboard's tab says. */
 function head(t, view, waiting) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, each === "dashboard" ? waiting : 0)))

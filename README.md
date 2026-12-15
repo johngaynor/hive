@@ -162,7 +162,13 @@ Click a card that waits for you to go to it in the **Dashboard**, a tab over the
 - **Open a terminal** goes to a tab in its folder, where `hive answer` works too.
 
 An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the Dashboard says why, and keeps what you typed.
-The Dashboard's tab says how many cards wait for an answer. Another space shows the questions of its own repo there, and going to another tab of the same space shows your terminals again.
+
+Below the questions, **Also needs you** lists every card that waits for you with nothing to answer: **See PR**, **No PR** and **Stuck**, each with its name, title, status and the line that says why. Finished cards aren't listed.
+
+- **Open PR** is on a card whose line names a pull request, and opens it in the browser. It is the one that `hive watch` saw while a watch runs, since the Dashboard asks GitHub nothing.
+- **Resume** is on a card that `hive resume` goes on with, which is any that is stuck and whose run can be read. It runs `hive resume` in a new tab in the card's folder, which stays in the background, and the card then shows as working. It can't be sent twice meanwhile. If hive hasn't taken it after about 20 seconds, or it can't be sent, the Dashboard says why, and a card that gets stuck again can be resumed again.
+
+The Dashboard's tab says how many questions and other cards need you, without those whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive resume` works.
 
