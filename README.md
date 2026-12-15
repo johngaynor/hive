@@ -270,11 +270,18 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 - **They are grouped by status:** the started ones first, then to do, the backlog and triage. Several statuses of one kind, such as In Progress and In Review, are in the team's own order. In a group, the newest issue is first.
 - **A sub-issue is indented under its parent,** in the parent's group, whatever its own status. One whose parent isn't listed, such as a closed one, shows as any other issue.
 - **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
-- **The search box is for the list that shows,** Agents or Issues, and keeps its words when you go to the other. It finds an issue that has every word in its identifier, its title or its status.
+- **The search box is for the list that shows,** Agents, Issues or Block Chains, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
+
+**Block Chains**, the tab after Issues, lists the same issues by what blocks them, so that you can see what can start now and what that frees up. Its rows are those of Issues, in one list with no groups, the newest first.
+
+- **An issue is indented under the one that blocks it,** to any depth. One with several blockers is there once, under the first of them that is listed, in Linear's order.
+- **Every other issue is at the top level:** one that nothing blocks, and one whose blockers are all closed or in another team.
+- **Of issues that block each other in a loop,** the newest is at the top level, with the others under it.
+- **A search leaves out what it doesn't find,** so an issue whose blocker it leaves out may show at the top level.
 
 Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
-The list has all of the team's open issues, however many there are. It is read whichever of the two tabs shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on the tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
+Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
