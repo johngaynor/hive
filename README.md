@@ -301,14 +301,15 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 - **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
 - **The search box is for the list that shows,** Agents, Issues or Block Chains, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
 
-**Block Chains**, the tab after Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in two sections, one over the other, each with the newest first. A section with no issues isn't there.
+**Block Chains**, the tab after Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in three sections, one over the other, each with the newest first. A section with no issues isn't there.
 
-- **Blocked** has each issue with a blocker that is listed too.
-- **Unblocked,** under it, has every other issue: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
+- **Blocked** has each issue with a blocker that is listed too, unless it has sub-issues.
+- **Unblocked,** under it, has every other issue without sub-issues: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
+- **Has sub-issues, never built,** under both, has each issue with a sub-issue that is listed too, whether or not something blocks it. Its rows are dulled, since hive builds the sub-issues and never the issue itself. One whose sub-issues are all closed or in another team is in Blocked or Unblocked, as any other issue.
 - **A blocked issue's row names what blocks it,** such as `by LAB-130`. One with several listed blockers names the first of them, in Linear's order, and says how many more there are, such as `by LAB-130 +1`. Point at that to see them all.
-- **A blocked issue is indented under the blocker that its row names,** to any depth, when that one is in Blocked too. Otherwise it is at the top level.
-- **Issues that block each other in a loop** are all in Blocked. The newest is at the top level, with the others under it.
-- **A search moves no issue to the other section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it.
+- **A blocked issue is indented under the blocker that its row names,** to any depth, when that one is in Blocked too. Otherwise it is at the top level, as one that an issue with sub-issues blocks is.
+- **Issues that block each other in a loop** are all in Blocked, other than those with sub-issues. With none of those in the loop, the newest is at the top level, with the others under it.
+- **A search moves no issue to another section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it. An issue with sub-issues stays in its section when the search leaves them all out.
 
 Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
