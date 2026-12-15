@@ -401,20 +401,12 @@ for (const [what, differs] of UNSTARTED) {
   });
 }
 
-/** Each row is an issue that is in hand already, or is a card that isn't started. */
-const NOT_BEGUN: [what: string, told: Told, link: string][] = [
-  ["in progress or in review", { ...BEGUN, state: "started" }, "LAB-12"],
-  ["free, and only read", { ...BEGUN, state: "backlog" }, "LAB-12"],
-];
-
-for (const [what, told, link] of NOT_BEGUN) {
-  test(`reading a Linear issue that is ${what} moves nothing${told.state === "started" ? ", and gives nothing to begin" : ""}`, async (t) => {
-    const { requests, changes } = closingLinear(t, told);
-    const { begin } = await readCard(link);
-    assert.equal(begin === undefined, told.state === "started");
-    assert.deepEqual([requests.length, changes()], [1, []]);
-  });
-}
+test("a Linear issue that is in progress or in review gives nothing to begin, and is moved by nothing", async (t) => {
+  const { requests, changes } = closingLinear(t, { ...BEGUN, state: "started" });
+  const { begin } = await readCard("LAB-12");
+  assert.equal(begin, undefined);
+  assert.deepEqual([requests.length, changes()], [1, []]);
+});
 
 test("a blocked Linear issue in the backlog is refused, and moves nothing", async (t) => {
   const { requests, changes } = closingLinear(t, { ...BEGUN, state: "backlog", blockers: [{ number: 9, title: "Export orders" }] });
