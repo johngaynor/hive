@@ -4,12 +4,14 @@
 // Nothing has to keep the line going. Each run in it is a file, and so is each
 // machine that has a run, and a file counts for as long as the process that made
 // it is going. So a run whose hive was killed is out of the line, and no longer
-// has its machine. Which checkout a machine's run is of is in a file of its own,
+// has its machine. When ps can't say whether a process is going, it counts as
+// going, since the runs look again soon. Which checkout a machine's run is of is in a file of its own,
 // for the Herdr panel, and nothing here goes by it.
 
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { HiveError } from "./error.ts";
 import { isHeld, lock, save } from "./store.ts";
 
 export interface Place {
@@ -22,7 +24,7 @@ export interface Place {
 export function joinLine(since: number): Place {
   const folder = folderOf("line");
   const own = `${since}-${process.pid}`;
-  const leave = lock(path.join(folder, own));
+  const leave = lock(path.join(folder, own), IN_LINE);
   if (leave === null) throw new Error(`This process is in ${folder} already`);
   return { ahead: () => waiting((name) => name < own), leave };
 }
@@ -32,15 +34,15 @@ export function waiting(counts = (_name: string) => true): number {
   const folder = folderOf("line");
   return readdirSync(folder).filter((name) => {
     if (!/^\d+-\d+$/.test(name) || !counts(name)) return false; // A lock that is being made has a longer name.
-    if (isHeld(path.join(folder, name))) return true;
+    if (unlessUnsure(() => isHeld(path.join(folder, name), IN_LINE), true)) return true;
     rmSync(path.join(folder, name), { force: true });
     return false;
   }).length;
 }
 
-/** Keeps `machine`, or this one when that is null, to this process's run of the tests of `checkout` until the function it gives back is called. Gives null when another run has it. */
+/** Keeps `machine`, or this one when that is null, to this process's run of the tests of `checkout` until the function it gives back is called. Gives null when another run has it, or may have. */
 export function takeMachine(machine: string | null, checkout: string): (() => void) | null {
-  const [free, file] = [lock(fileOf("machines", machine)), fileOf("checkouts", machine)];
+  const [free, file] = [unlessUnsure(() => lock(fileOf("machines", machine), HAS_MACHINE), null), fileOf("checkouts", machine)];
   if (free === null) return null;
   const note = () => {
     try {
@@ -57,19 +59,38 @@ export function takeMachine(machine: string | null, checkout: string): (() => vo
 }
 
 export function isTaken(machine: string): boolean {
-  return isHeld(fileOf("machines", machine));
+  return hasRun(fileOf("machines", machine));
 }
 
 /** What the runs started on this computer do with `machine`, or with this one when that is null. */
 export function useOf(machine: string | null): { taken: boolean; since: Date | null; checkout: string | null } {
   const [file, note] = [fileOf("machines", machine), fileOf("checkouts", machine)];
-  const taken = isHeld(file);
+  const taken = hasRun(file);
   const [began, noted] = [file, note].map((name) => statSync(name, { throwIfNoEntry: false })?.mtime);
   // With a lock left behind by a hive that was killed, no one knows when its run ended.
   if (!taken) return { taken, since: began === undefined ? (noted ?? null) : null, checkout: null };
   // An older hive takes a machine without saying for which checkout, and leaves the note of the run before.
   const isIts = began !== undefined && noted !== undefined && noted >= began;
   return { taken, since: began ?? null, checkout: isIts ? readFileSync(note, "utf8") : null };
+}
+
+/** Whether the machine whose lock is `file` has a run, or may have. */
+function hasRun(file: string): boolean {
+  return unlessUnsure(() => isHeld(file, HAS_MACHINE), true);
+}
+
+/** What is so while each lock is held. */
+const IN_LINE = "this run is in the line for a machine";
+const HAS_MACHINE = "a run of the tests has this machine";
+
+/** What `ask` gives, or `unsure` when ps can't say whether a lock is held. A run that waits looks again soon, and an error would take it out of the line. */
+function unlessUnsure<T>(ask: () => T, unsure: T): T {
+  try {
+    return ask();
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return unsure;
+  }
 }
 
 function fileOf(folder: "machines" | "checkouts", machine: string | null): string {

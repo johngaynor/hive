@@ -194,6 +194,11 @@ export function commands(t: TestContext, scripts: Record<string, string>): strin
   return folder;
 }
 
+/** Has ps fail from here on, as when the computer can start no more processes. */
+export function breakPs(t: TestContext): void {
+  commands(t, { ps: 'echo "ps: no more processes" >&2; exit 1' });
+}
+
 /** The variables that each test has set. */
 const changed = new WeakMap<TestContext, Set<string>>();
 

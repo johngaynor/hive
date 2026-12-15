@@ -12,7 +12,7 @@ import { git, lockRun, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, closing, closingLinear, fakeClaude, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, breakPs, clonedRepo, closing, closingLinear, fakeClaude, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
 
 const BRANCH = "card/a-card";
 const URL = "https://gh.test/1";
@@ -208,7 +208,8 @@ test("the watch says when a card's sub-issues are being made", async (t) => {
 const runFile = (folder: string) => git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hive-run.json");
 
 /** Each row is something that goes wrong with one card, and how the card stands then, or null when it is no card any more. */
-const WRONG: [what: string, spoil: (folder: string) => void, text: RegExp | null][] = [
+const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, text: RegExp | null][] = [
+  ["hive can't tell is running, since ps fails,", (folder, t) => (t.after(lockRun(folder)!), breakPs(t)), /^Couldn't tell whether this card is running, since ps failed: ps: no more processes$/],
   ["has a damaged run", (folder) => writeFileSync(runFile(folder), '{ "factory"'), /^The run in .*hive-run\.json can't be read/],
   ["has a run that hive trips over", (folder) => writeFileSync(runFile(folder), "{}"), /^hive itself went wrong: ./],
   ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],
@@ -221,7 +222,7 @@ for (const [what, spoil, text] of WRONG) {
     saveRun({ ...newRun("Other", other.folder), handoffs: [opened] });
     const merged = { state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") };
     gh.set({ [BRANCH]: ghPull(text === null ? merged : {}), [other.branch]: ghPull() });
-    spoil(folder);
+    spoil(folder, t);
     const stands = await pass(watch);
     assert.match(stands.find(({ card }) => card === "other")!.text, /^ready to merge/);
     const wrong = stands.find(({ card }) => card === "a-card");
