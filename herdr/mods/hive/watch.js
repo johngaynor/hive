@@ -1,11 +1,11 @@
 // The Watch section: whether `hive watch` is running for the repo you are in,
-// with a button that starts it in a tab of its own, or shows the tab it runs
-// in. Ctrl-C in that tab stops it.
+// on one row, with the buttons on its right. Start runs it in a tab of its own.
+// While it runs, Show goes to that tab, and Stop interrupts it as Ctrl-C does.
 //
 // main.js reads this along with the cards. This only draws it.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { run } from "herdr";
+import { appHome, exec, run } from "herdr";
 import { seen, tabOf } from "./seen.js";
 import { show } from "./views.js";
 
@@ -20,25 +20,47 @@ const SAMPLES = [
   { repo: API, running: null },
   { repo: API, running: null, starting: true },
   { repo: API, running: { since: SINCE }, tab: "t1" },
+  { repo: API, running: { since: SINCE }, tab: "t1", stopping: true },
   { repo: API, running: { since: SINCE }, tab: null },
+  { repo: API, running: { since: SINCE }, tab: null, stopping: true },
   { repo: API, problem: "this space is on another computer" },
 ];
 
 export class WatchSection {
-  starting = null; // The repo whose watch Start has just started.
+  // Each repo has a watch of its own, so these are kept for each.
+  starting = new Map(); // The repo whose watch Start has just started, with a number for that Start, so that only its own timer ends it.
+  stopping = new Set(); // The watches that Stop has interrupted, each as its pid and when it started, since a pid comes again.
+  starts = 0;
 
   draw(t, narrow) {
     const { repo, watch, problem } = seen();
     if (repo === undefined) return section(t, narrow, null);
     const running = watch?.running;
-    return section(t, narrow, { repo, problem, running, tab: running && tabOf(running.pid), starting: this.starting === repo }, (cx) => {
-      run("tab.new", { name: "hive watch", folder: repo, argv: watch.start, focus: false });
-      this.starting = repo;
-      cx.notify();
-      cx.timer.after(STARTS_MS, (cx) => {
-        this.starting = null;
+    const key = running && `${running.pid} ${running.since}`;
+    const at = { repo, problem, running, tab: running && tabOf(running.pid), starting: this.starting.has(repo), stopping: !!running && this.stopping.has(key) };
+    return section(t, narrow, at, {
+      start: (cx) => {
+        const start = ++this.starts;
+        run("tab.new", { name: "hive watch", folder: repo, argv: watch.start, focus: false });
+        this.starting.set(repo, start);
         cx.notify();
-      });
+        cx.timer.after(STARTS_MS, (cx) => {
+          if (this.starting.get(repo) === start) this.starting.delete(repo);
+          cx.notify();
+        });
+      },
+      stop: (cx) => {
+        // A watch that was started a moment ago and has ended since is Off, not Starting….
+        this.starting.delete(repo);
+        this.stopping.add(key);
+        cx.notify();
+        cx.spawn(async (cx) => {
+          const { code } = await exec("node", [`${appHome()}/mods/hive/stop.ts`, String(running.pid)]).catch(() => ({ code: 1 }));
+          // One that couldn't be interrupted can be tried again. A second Ctrl-C would make a watch that is on its way out quit without waiting.
+          if (code !== 0) this.stopping.delete(key);
+          cx.notify();
+        });
+      },
     });
   }
 }
@@ -47,37 +69,41 @@ export function samples(t) {
   return [false, true].flatMap((narrow) => SAMPLES.map((sample, i) => div().id(`sample-${narrow}-${i}`).h(64).flex_none().child(section(t, narrow, sample))));
 }
 
-/** The dot's colour, the word beside it, the line below, and the button, if any. */
-function look(t, at, start) {
-  if (at === null) return { color: t.dim, word: "Looking…", line: "" };
-  if (at.problem) return { color: t.ansi1, word: "Unknown", line: at.problem };
-  if (at.repo === null) return { color: t.dim, word: "No repo", line: "Open a terminal in a repo to watch it." };
+/** The dot's colour, the word beside it, the line below it, or what the word says when hovered while it runs, and the buttons, each as `small` takes them. */
+function look(t, at, on = {}) {
+  if (at === null) return { color: t.dim, word: "Looking…", line: "", buttons: [] };
+  if (at.problem) return { color: t.ansi1, word: "Unknown", line: at.problem, buttons: [] };
+  if (at.repo === null) return { color: t.dim, word: "No repo", line: "Open a terminal in a repo to watch it.", buttons: [] };
   const name = at.repo.split("/").at(-1);
   if (at.running) {
     const since = `${name}, since ${new Date(at.running.since).toTimeString().slice(0, 5)}`;
-    if (at.tab === null) return { color: t.ansi2, word: "Running", line: `${since}, outside Herdr` };
-    return { color: t.ansi2, word: "Running", line: since, button: ["Show", "Show the tab it runs in. Ctrl-C there stops it.", () => {
+    const tip = at.tab === null ? `${since}, outside Herdr` : since;
+    const stop = at.stopping ? ["Stop"] : ["Stop", "Interrupt it, as Ctrl-C does", (_event, cx) => on.stop(cx)];
+    const go = ["Show", "Show the tab it runs in", () => {
       show("work");
       run("tab.select", { id: at.tab });
-    }] };
+    }];
+    return { color: t.ansi2, word: "Running", tip, buttons: at.tab === null ? [stop] : [go, stop] };
   }
   const line = `The pull requests of ${name} wait until it runs.`;
-  if (at.starting) return { color: t.ansi3, word: "Starting…", line, button: ["Start"] };
-  return { color: t.dim, word: "Off", line, button: ["Start", "Run hive watch in a tab of its own", (_event, cx) => start(cx)] };
+  if (at.starting) return { color: t.ansi3, word: "Starting…", line, buttons: [["Start"]] };
+  return { color: t.dim, word: "Off", line, buttons: [["Start", "Run hive watch in a tab of its own", (_event, cx) => on.start(cx)]] };
 }
 
-function section(t, narrow, at, start) {
-  const { color, word, line, button } = look(t, at, start);
+function section(t, narrow, at, on) {
+  const { color, word, line, tip, buttons } = look(t, at, on);
   const box = v_flex().size_full().overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border);
-  if (narrow) return box.items_center().child(div().id("watch-dot").size(8).rounded_full().bg(color).tooltip(`Watch: ${word}. ${line}`));
-  // It has a line height of its own, so that its three lines fit in the 64px that the layout gives it.
-  return box.px(16).py(6).gap(2).line_height(1.25).text_size(11)
+  if (narrow) return box.items_center().child(div().id("watch-dot").size(8).rounded_full().bg(color).tooltip(`Watch: ${word}. ${line ?? tip}`));
+  // It has a line height of its own, so that its two rows fit in the 64px that the layout gives it.
+  return box.px(16).py(6).gap(4).line_height(1.25).text_size(11)
     .child(h_flex().flex_none().gap(6).items_center()
-      .child(div().text_color(t.muted).child("Watch"))
-      .child(div().size(6).rounded_full().bg(color))
-      .child(div().text_color(at?.running ? t.foreground : t.dim).child(word)))
-    .child(div().id("watch-line").min_w(0).truncate().text_color(at?.problem ? t.ansi1 : t.muted).tooltip(line).child(line))
-    .when(button !== undefined, (el) => el.child(h_flex().flex_none().child(small(t, "watch-button", ...button))));
+      .child(h_flex().id("watch-status").flex_none().gap(6).items_center().when(tip !== undefined, (el) => el.tooltip(tip))
+        .child(div().text_color(t.muted).child("Watch"))
+        .child(div().size(6).rounded_full().bg(color))
+        .child(div().text_color(at?.running ? t.foreground : t.dim).child(word)))
+      .child(div().flex_1())
+      .child(h_flex().flex_none().gap(6).children(buttons.map((button) => small(t, `watch-${button[0].toLowerCase()}`, ...button)))))
+    .when(Boolean(line), (el) => el.child(div().id("watch-line").min_w(0).truncate().text_color(at?.problem ? t.ansi1 : t.muted).tooltip(line).child(line)));
 }
 
 /** With nothing to do on a click, it is dimmed. */

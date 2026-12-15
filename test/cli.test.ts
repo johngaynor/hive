@@ -304,7 +304,12 @@ test("the watch lists every card, those that need you first, and goes on when th
   assert.equal(existsSync(three), false);
 });
 
-test("a watch that is stopped waits for its sessions to end, so that the next one never runs a second beside them", async (t) => {
+const STOP = path.join(import.meta.dirname, "../herdr/mods/hive/stop.ts");
+const STOPS: [how: string, stop: (pid: number) => void][] = [
+  ["Ctrl-C in its terminal", (pid) => process.kill(-pid, "SIGINT")], // It reaches the session and that git too.
+  ["the panel's Stop, which is given only its pid", (pid) => assert.equal(spawnSync(process.execPath, [STOP, String(pid)]).status, 0)],
+];
+for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits for its sessions to end, so that the next one never runs a second beside them`, async (t) => {
   const { PATH } = process.env;
   const claude = fakeClaude(t, [asks]);
   const [started, ended] = [path.join(claude.folder, "started"), path.join(claude.folder, "ended")];
@@ -320,9 +325,15 @@ test("a watch that is stopped waits for its sessions to end, so that the next on
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, env: { ...process.env, SLOW_GIT: "yes" }, stdio: ["ignore", "pipe", "ignore"], detached: true });
   let printed = "";
   watching.stdout.on("data", (text) => (printed += text));
+  // A stop that misses the session leaves the watch waiting for it, so this fails in time and leaves nothing running.
+  t.after(() => {
+    try {
+      process.kill(-watching.pid!, "SIGKILL");
+    } catch {} // The group is gone already, when it was stopped.
+  });
   while (!existsSync(started)) await setTimeout(20);
-  process.kill(-watching.pid!, "SIGINT"); // As Ctrl-C does, it reaches the session and that git too.
-  const [code] = await once(watching, "exit");
+  stop(watching.pid!);
+  const [code] = await once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
   assert.ok(existsSync(ended));
   assert.equal(code, 130);
   assert.doesNotMatch(printed, /went wrong|Couldn't/, "stopping it is no fault to tell of");
