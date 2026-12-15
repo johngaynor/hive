@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { parseCommands, readRepo } from "../src/commands.ts";
+import { parseHiveFile, readAutomerge, readRepo } from "../src/commands.ts";
 import { HiveError } from "../src/error.ts";
+import { latestOf } from "../src/origin.ts";
 import { TAMPERED, clonedRepo, tamperedRepo } from "./fake-claude.ts";
 
 test("a repo's commands are those on origin's default branch, whatever the checkout's own file says", (t) => {
@@ -13,6 +14,25 @@ test("a repo's commands are those on origin's default branch, whatever the check
   writeFileSync(path.join(checkout, "hive.yaml"), "commands:\n  - just deploy\n");
   assert.deepEqual(readRepo(checkout).commands, ["just lint", "npm run check -- --all"], "with no git fetch");
 });
+
+/** Each row is a hive.yaml on origin's default branch, and whether the repo's cards merge by themselves then. */
+const AUTOMERGE: [what: string, text: string | null, automerge: boolean, commands: string[]][] = [
+  ["no hive.yaml", null, false, []],
+  ["no automerge", "commands: [just lint]", false, ["just lint"]],
+  ["automerge: false", "commands: [just lint]\nautomerge: false", false, ["just lint"]],
+  ["automerge: true", "commands: [just lint]\nautomerge: true", true, ["just lint"]],
+  ["automerge: true and no commands", "automerge: true", true, []],
+];
+
+for (const [what, text, automerge, commands] of AUTOMERGE) {
+  test(`with ${what} on origin's default branch, automerge is ${automerge}, whatever the checkout's own file says`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    if (text !== null) commitToOrigin("hive.yaml", text);
+    writeFileSync(path.join(checkout, "hive.yaml"), `automerge: ${!automerge}\n`);
+    assert.equal(readAutomerge(checkout, latestOf(checkout)), automerge);
+    assert.deepEqual(readRepo(checkout).commands, commands);
+  });
+}
 
 for (const [what, tamper] of TAMPERED) {
   test(`a repo's commands are those on origin's default branch, also after ${what}`, (t) => {
@@ -41,7 +61,7 @@ for (const [what, text, problem] of BAD_SETTINGS) {
 
 test("hive's own repo lets its agents check the Herdr panel", () => {
   const text = readFileSync(path.join(import.meta.dirname, "../hive.yaml"), "utf8");
-  assert.ok(parseCommands(text).includes("herdr-app check herdr/mods/hive"));
+  assert.ok(parseHiveFile(text).commands.includes("herdr-app check herdr/mods/hive"));
 });
 
 const NOT_PLAIN = "has to be one exact command, in plain words with one space between them";
@@ -52,6 +72,9 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["nothing in it", "", "it needs a list called commands"],
   ["something else than a list", "commands: just lint", "it needs a list called commands"],
   ["a key hive doesn't know", "commands: []\ntools: [Edit]", "hive doesn't know the key tools"],
+  ["an automerge that is text", "commands: []\nautomerge: yes", 'automerge has to be true or false, not "yes"'],
+  ["an automerge with no value", "automerge:", "automerge has to be true or false, not null"],
+  ["something else than a list beside automerge", "commands:\nautomerge: true", "it needs a list called commands"],
   ["an entry that isn't text", "commands: [just lint, 12]", `12 ${NOT_PLAIN}`],
   ["an empty entry", 'commands: [""]', `"" ${NOT_PLAIN}`],
   ["a wildcard", 'commands: ["npm run *"]', `"npm run *" ${NOT_PLAIN}`],
@@ -63,7 +86,7 @@ const BAD: [what: string, text: string, problem: string][] = [
 
 for (const [what, text, problem] of BAD) {
   test(`a hive.yaml with ${what} is refused`, () => {
-    assert.throws(() => parseCommands(text), (error) => {
+    assert.throws(() => parseHiveFile(text), (error) => {
       assert.ok(error instanceof HiveError);
       assert.ok(error.message.includes(`\n- ${problem}`), error.message);
       return true;

@@ -1,5 +1,5 @@
 // Reads a card's pull request from GitHub, with the gh sign-in of whoever runs
-// hive. It only reads.
+// hive, and turns GitHub's auto-merge on it on and off. It changes nothing else.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -19,6 +19,10 @@ export interface Pull {
   checks: "none" | "running" | "passed" | "failed";
   /** The names of the checks that failed. */
   failed: string[];
+  /** Whether GitHub is to merge it by itself. */
+  autoMerge: boolean;
+  /** What GitHub's own rules hold it back for, whatever its checks say here: something that it needs, or commits that its base has and it doesn't. */
+  held: "blocked" | "behind" | null;
 }
 
 /**
@@ -27,9 +31,9 @@ export interface Pull {
  * had the same name, so it doesn't count.
  */
 export async function readPull({ folder, branch }: Worktree, since = ""): Promise<Pull | null> {
-  const pull = await ask<GhPull>(folder, /no pull requests found/, "pr", "view", branch, "--json=url,createdAt,state,baseRefName,headRefOid,mergeable");
+  const pull = await ask<GhPull>(folder, /no pull requests found/, "pr", "view", branch, "--json=url,createdAt,state,baseRefName,headRefOid,mergeable,mergeStateStatus,autoMergeRequest");
   if (pull === null || pull.createdAt < since) return null;
-  const { url, state, baseRefName, headRefOid, mergeable } = pull;
+  const { url, state, baseRefName, headRefOid, mergeable, mergeStateStatus, autoMergeRequest } = pull;
   // gh pr view lists the checks too, but not whether each ran for a push or for the pull request, so one could hide the other.
   // Here gh keeps those apart, and leaves out a run that a later one took the place of.
   const checks = state === "OPEN" ? ((await ask<GhCheck[]>(folder, /no checks reported/, "pr", "checks", url, "--json=name,state")) ?? []) : [];
@@ -43,7 +47,26 @@ export async function readPull({ folder, branch }: Worktree, since = ""): Promis
     conflicts: mergeable === "UNKNOWN" ? null : mergeable === "CONFLICTING",
     checks: checks.length === 0 ? "none" : running ? "running" : failed.length > 0 ? "failed" : "passed",
     failed,
+    autoMerge: autoMergeRequest !== null,
+    held: mergeStateStatus === "BLOCKED" ? "blocked" : mergeStateStatus === "BEHIND" ? "behind" : null,
   };
+}
+
+/** Has GitHub merge the pull request as a squash once its required checks pass, which is at once when there are none left to wait for. It does nothing when `commit` isn't the newest any more. */
+export async function turnOnAutoMerge({ folder }: Worktree, { url, commit }: Pull): Promise<void> {
+  await merge(folder, "on", url, "--auto", "--squash", "--match-head-commit", commit);
+}
+
+export async function turnOffAutoMerge({ folder }: Worktree, { url }: Pull): Promise<void> {
+  await merge(folder, "off", url, "--disable-auto");
+}
+
+async function merge(folder: string, way: "on" | "off", ...args: string[]): Promise<void> {
+  try {
+    await gh(folder, "pr", "merge", ...args);
+  } catch (error) {
+    throw error instanceof HiveError ? error : new HiveError(`auto-merge couldn't be turned ${way}: ${saidBy(error)}`);
+  }
 }
 
 /** What gh prints of a pull request. */
@@ -55,6 +78,10 @@ interface GhPull {
   baseRefName: string;
   headRefOid: string;
   mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  /** Such as CLEAN, or BLOCKED, which a required check that runs makes it too. */
+  mergeStateStatus: string;
+  /** Null while auto-merge is off. */
+  autoMergeRequest: object | null;
 }
 
 /** What gh prints of a check. Its state is how it ended, or else how far it is. */
@@ -69,11 +96,20 @@ const RUNNING = ["EXPECTED", "REQUESTED", "WAITING", "QUEUED", "PENDING", "IN_PR
 /** What gh prints, which is JSON, or null when it fails with `nothing`, which is how it says that there is none of what it was asked for. */
 async function ask<T>(folder: string, nothing: RegExp, ...args: string[]): Promise<T | null> {
   try {
-    const { stdout } = await promisify(execFile)("gh", args, { cwd: folder, maxBuffer: Infinity });
-    return JSON.parse(stdout) as T;
+    return JSON.parse(await gh(folder, ...args)) as T;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HiveError("gh isn't installed, or isn't on your PATH");
+    if (error instanceof HiveError) throw error;
     if (nothing.test(saidBy(error))) return null;
     throw new HiveError(`GitHub couldn't be asked about its pull request: ${saidBy(error)}`);
+  }
+}
+
+/** Runs gh, and gives back what it printed. */
+async function gh(folder: string, ...args: string[]): Promise<string> {
+  try {
+    return (await promisify(execFile)("gh", args, { cwd: folder, maxBuffer: Infinity })).stdout;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HiveError("gh isn't installed, or isn't on your PATH");
+    throw error;
   }
 }
