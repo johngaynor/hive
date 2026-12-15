@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { issuesNote, keyOf, teamOf, withTeam } from "../herdr/mods/hive/teams.js";
+import { issuesNote, keyOf, noMatch, teamOf, withTeam } from "../herdr/mods/hive/teams.js";
 
 const TYPED: [typed: string, found: object][] = [
   ["LAB", { key: "LAB" }],
@@ -38,5 +38,17 @@ for (const [what, at, note] of NOTES) {
   test(`the Issues tab says of ${what}: ${note}`, () => {
     if (note === null) assert.equal(issuesNote(at), null);
     else assert.match(issuesNote(at)!, note);
+  });
+}
+
+const SEARCHED: [what: string, at: { count: number | null; found: number }, note: string | null][] = [
+  ["some of the issues", { count: 3, found: 1 }, null],
+  ["none of the issues", { count: 3, found: 0 }, "No issue matches the search."],
+  ["nothing, as there are no issues", { count: 0, found: 0 }, null],
+  ["nothing, as no issues are read yet", { count: null, found: 0 }, null],
+];
+for (const [what, at, note] of SEARCHED) {
+  test(`with a search that finds ${what}, the Issues tab says: ${note}`, () => {
+    assert.equal(noMatch(at), note);
   });
 }

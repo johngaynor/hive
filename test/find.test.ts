@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { found, lineOf } from "../herdr/mods/hive/find.js";
+import { found, foundIssues, lineOf } from "../herdr/mods/hive/find.js";
 
 const CARDS = [
   { id: "LAB-123", title: "Export orders as CSV", status: "Asking", text: "plan asks: Should it have a header line?", model: "fable" },
@@ -21,6 +21,27 @@ const SEARCHES: [search: string, titles: string[]][] = [
 for (const [search, titles] of SEARCHES) {
   test(`a search for "${search}" finds ${titles.length} of the cards`, () => {
     assert.deepEqual(found(CARDS, search).map(({ title }: { title: string }) => title), titles);
+  });
+}
+
+const ISSUES = [
+  { identifier: "LAB-131", title: "Sort the orders by date", url: "https://linear.app/acme/issue/LAB-131", state: { name: "In Progress", type: "started" } },
+  { identifier: "LAB-130", title: "Export orders as CSV", url: "https://linear.app/acme/issue/LAB-130", state: { name: "Todo", type: "unstarted" } },
+];
+
+const ISSUE_SEARCHES: [search: string, identifiers: string[]][] = [
+  ["", ["LAB-131", "LAB-130"]],
+  ["lab-131", ["LAB-131"]],
+  ["EXPORT", ["LAB-130"]],
+  ["in progress", ["LAB-131"]],
+  ["  todo  csv ", ["LAB-130"]],
+  ["sort todo", []],
+  ["acme", []], // It is only in the links, which no row shows.
+  ["unstarted", []],
+];
+for (const [search, identifiers] of ISSUE_SEARCHES) {
+  test(`a search for "${search}" finds ${identifiers.length} of the issues`, () => {
+    assert.deepEqual(foundIssues(ISSUES, search).map(({ identifier }: { identifier: string }) => identifier), identifiers);
   });
 }
 

@@ -27,3 +27,8 @@ export function issuesNote({ team, count, problem }) {
   if (count === null) return `Reading the open issues of ${team}.`;
   return count === 0 ? `${team} has no open issues.` : null;
 }
+
+/** What it says when there are issues, but the search finds none of them, and null otherwise. `count` is as above, and `found` is how many of them the search finds. */
+export function noMatch({ count, found }) {
+  return count && found === 0 ? "No issue matches the search." : null;
+}

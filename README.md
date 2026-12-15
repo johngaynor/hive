@@ -195,7 +195,12 @@ The panel closes the tabs called `hive: <card>` that it opened, once nothing run
 
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
-**Issues**, the tab beside Agents, lists the open issues of a Linear team: those in triage, the backlog, to do and started, the newest first. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many it lists, and the search box is for Agents only.
+**Issues**, the tab beside Agents, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
+
+- **They are grouped by status:** the started ones first, then to do, the backlog and triage. Several statuses of one kind, such as In Progress and In Review, are in the team's own order. In a group, the newest issue is first.
+- **A sub-issue is indented under its parent,** in the parent's group, whatever its own status. One whose parent isn't listed, such as a closed one, shows as any other issue.
+- **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
+- **The search box is for the list that shows,** Agents or Issues, and keeps its words when you go to the other. It finds an issue that has every word in its identifier, its title or its status.
 
 Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
@@ -235,6 +240,8 @@ A run that another computer sent shows as `running tests`, since hive knows noth
 The hive sleeps only while no card is working and none of the machines runs tests.
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
+
+The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
 
 **Machines**, the fourth tab, has a card for this Mac, with all its readings and what needs doing. It is read every 5 seconds, also while another tab shows. It has no card for the machines in `HIVE_TESTS_ON`, and needs a Mac:
 
