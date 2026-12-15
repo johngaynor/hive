@@ -201,7 +201,7 @@ It never opens by itself. **Terminals** closes it, and so does a second click on
 Further down, **Watch** says whether `hive watch` is running for that repo:
 
 - **Off:** Start runs it in a new tab called `hive watch`, with the hive that the panel is linked from.
-- **Running:** Show goes to its tab. Ctrl-C there stops it, and leaves you a shell. A watch that runs outside Herdr has no tab to show, so stop that one where you started it.
+- **Running:** the status is on the left and the buttons on the right of one row. Hover the status for the repo and since when it runs. **Show** goes to its tab. **Stop** interrupts the watch as Ctrl-C does, on the first click and with no confirmation, and the section turns to Off once it has ended. A step it was running stops too, and the next watch runs it again. The tab stays, with a shell. A watch that runs outside Herdr has no tab, so it has Stop only.
 
 The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
 
