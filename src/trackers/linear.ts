@@ -101,7 +101,7 @@ export const linear: Tracker = {
 /** One page of a team's issues that are in hand, the newest first: the first page, or the one after the cursor `after`. Linear leaves out the archived, and the trashed, unless asked. */
 const OPEN = `query ($team: String!, $after: String) {
   issues(first: 50, after: $after, orderBy: createdAt, filter: { team: { key: { eq: $team } }, state: { type: { in: ["triage", "backlog", "unstarted", "started"] } } }) {
-    nodes { id identifier title url createdAt state { name type position } parent { id } }
+    nodes { id identifier title url createdAt state { name type position } parent { id } inverseRelations(first: 20) { nodes { type issue { id } } } }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -119,15 +119,23 @@ export interface OpenIssue {
   createdAt: string;
   state: { name: string; type: string; position: number };
   parent: { id: string } | null;
+  /** The issues that block it, in Linear's order, also those that are closed or in another team. Only the first of its relations are read, so a later one can be missing. */
+  blockers: { id: string }[];
 }
+
+/** The same as Linear gives it, with what other issues are to it. */
+type OpenAnswer = Omit<OpenIssue, "blockers"> & { inverseRelations: { nodes: { type: string; issue: { id: string } }[] } };
 
 /** The open issues of the team with the key `team`, the newest first by when they were created. It reads every page, and fails when any of them can't be read. */
 export async function openIssues(team: string): Promise<OpenIssue[]> {
   const found: OpenIssue[] = [];
   let after: string | undefined; // The first page has no cursor.
   do {
-    const { issues } = await ask<{ issues: { nodes: OpenIssue[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>(`list the open issues of the team ${team}`, canSeeTeam, OPEN, { team, after });
-    found.push(...issues.nodes);
+    const { issues } = await ask<{ issues: { nodes: OpenAnswer[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>(`list the open issues of the team ${team}`, canSeeTeam, OPEN, { team, after });
+    found.push(...issues.nodes.map(({ inverseRelations, ...issue }) => ({
+      ...issue,
+      blockers: inverseRelations.nodes.filter(({ type }) => type === "blocks").map(({ issue: { id } }) => ({ id })),
+    })));
     after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
   } while (after !== undefined);
   return found.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));

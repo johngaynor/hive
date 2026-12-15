@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { breakDown, brokenDown, closeIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
-import { openIssues, teamOf } from "../src/trackers/linear.ts";
+import { openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
 import { cardName } from "../src/worktree.ts";
 import { KEY, OTHER, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, linearIssue, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
@@ -528,14 +528,22 @@ for (const [what, link, spoil, reason] of UNREADABLE) {
   });
 }
 
-const LISTED = (id: string, createdAt: string) => ({ id, identifier: `LAB-${id}`, title: `Issue ${id}`, url: `https://linear.app/acme/issue/LAB-${id}`, createdAt, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null });
+const LISTED = (id: string, createdAt: string): OpenIssue => ({ id, identifier: `LAB-${id}`, title: `Issue ${id}`, url: `https://linear.app/acme/issue/LAB-${id}`, createdAt, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] });
+/** An open issue as Linear gives it, with relations of the types and from the issues in `relations`. `more` says that it has others too. */
+const inLinear = ({ blockers: _ours, ...issue }: OpenIssue, relations: [type: string, id: string][] = [], more = false) =>
+  ({ ...issue, inverseRelations: { nodes: relations.map(([type, id]) => ({ type, issue: { id } })), pageInfo: { hasNextPage: more } } });
 
-test("the open issues of a team are asked for by its key and the types of state in hand, and come newest first", async (t) => {
+test("the open issues of a team are asked for by its key and the types of state in hand, and come newest first with their blockers", async (t) => {
   const older = LISTED("1", "2026-01-01T10:00:00.000Z");
-  const newest = { ...LISTED("3", "2026-03-01T10:00:00.000Z"), parent: { id: "id-1" } };
-  const middle = LISTED("2", "2026-02-01T10:00:00.000Z");
-  const requests = fakeLinear(t, { data: { issues: all([older, newest, middle]) } });
-  assert.deepEqual(await openIssues("LAB"), [newest, middle, older], "every field is kept, the newest first whatever the order of Linear's answer");
+  const newest = { ...LISTED("3", "2026-03-01T10:00:00.000Z"), parent: { id: "id-1" }, blockers: [{ id: "2" }, { id: "1" }] };
+  const middle = { ...LISTED("2", "2026-02-01T10:00:00.000Z"), blockers: [{ id: "1" }] };
+  const answered = [
+    inLinear(older),
+    inLinear(newest, [["related", "7"], ["blocks", "2"], ["duplicate", "8"], ["blocks", "1"]]),
+    inLinear(middle, [["blocks", "1"]], true),
+  ];
+  const requests = fakeLinear(t, { data: { issues: all(answered) } });
+  assert.deepEqual(await openIssues("LAB"), [newest, middle, older], "every field is kept, the newest first whatever the order of Linear's answer, and one with more relations than are read is there too");
   const { query, variables } = JSON.parse(requests[0]!.init.body as string);
   assert.deepEqual(variables, { team: "LAB" });
   assert.match(query, /team: \{ key: \{ eq: \$team \} \}/);
@@ -543,15 +551,16 @@ test("the open issues of a team are asked for by its key and the types of state 
   assert.match(query, /issues\(first: 50,/, "a page at a time");
   assert.doesNotMatch(query, /includeArchived/, "what is archived is left out");
   assert.match(query, /id identifier title url createdAt state \{ name type position \} parent \{ id \}/);
+  assert.match(query, /inverseRelations\(first: 20\) \{ nodes \{ type issue \{ id \} \} \}/);
 });
 
 /** A page of the open issues in Linear's answer that has another after it, which the cursor `endCursor` asks for. */
 const pageOf = (nodes: object[], endCursor: string) => ({ data: { issues: { nodes, pageInfo: { hasNextPage: true, endCursor } } } });
 
 test("a team with more open issues than a page has them all listed, the newest first across the pages", async (t) => {
-  const [first, second, third, fourth] = ["1", "2", "3", "4"].map((id) => LISTED(id, `2026-0${id}-01T10:00:00.000Z`)) as [object, object, object, object];
+  const [first, second, third, fourth] = ["1", "2", "3", "4"].map((id) => LISTED(id, `2026-0${id}-01T10:00:00.000Z`)) as [OpenIssue, OpenIssue, OpenIssue, OpenIssue];
   const requests = fakeLinear(t, (_query: string, { after }: Record<string, string>) =>
-    after === undefined ? pageOf([third, first], "c1") : after === "c1" ? pageOf([fourth], "c2") : { data: { issues: all([second]) } });
+    after === undefined ? pageOf([inLinear(third), inLinear(first)], "c1") : after === "c1" ? pageOf([inLinear(fourth)], "c2") : { data: { issues: all([inLinear(second)]) } });
   assert.deepEqual(await openIssues("LAB"), [fourth, third, second, first]);
   const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
   assert.deepEqual(asked.map(({ variables }) => variables), [{ team: "LAB" }, { team: "LAB", after: "c1" }, { team: "LAB", after: "c2" }], "each page is asked for once, and none after the last");
@@ -582,7 +591,7 @@ const NOT_LISTED: [what: string, spoil: (t: TestContext) => void, reason: RegExp
   ["Linear gives an error", (t) => fakeLinear(t, { errors: [{ message: `Not allowed for ${KEY}` }] }), /^Linear couldn't list the open issues of the team LAB: Not allowed for <the key>\nCheck the team's key/],
   [
     "Linear gives an error for a later page",
-    (t) => fakeLinear(t, (_query: string, { after }: Record<string, string>) => (after === undefined ? pageOf([LISTED("1", "2026-01-01T10:00:00.000Z")], "c1") : { errors: [{ message: "Too many requests" }] })),
+    (t) => fakeLinear(t, (_query: string, { after }: Record<string, string>) => (after === undefined ? pageOf([inLinear(LISTED("1", "2026-01-01T10:00:00.000Z"))], "c1") : { errors: [{ message: "Too many requests" }] })),
     /^Linear couldn't list the open issues of the team LAB: Too many requests\nCheck the team's key/,
   ],
 ];
