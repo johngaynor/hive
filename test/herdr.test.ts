@@ -217,6 +217,28 @@ for (const [what, handoffs, at] of PLACES) {
   });
 }
 
+const MODELS: [what: string, handoffs: Handoff[], model: string][] = [
+  ["on a step with a model has that model", [], "fable"],
+  ["on a step with none has no model", [handoff("plan", "build")], ""],
+  ["that asks something has the model of the step that asks", [handoff("plan", null, { needsHuman: true })], "fable"],
+  ["that was broken down has no model", [handoff("plan", END, { slices: [SLICE] })], ""],
+  ["that has ended has no model", [handoff("pr", END)], ""],
+];
+for (const [what, handoffs, model] of MODELS) {
+  test(`the panel's card ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", handoffs);
+    const factory = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(factory, { recursive: true }));
+    cpSync(run.factory, factory, { recursive: true });
+    const spec = path.join(factory, "factory.yaml");
+    // Only plan names a model, whatever the default factory's steps name.
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^ +x-model: .*\n/gm, "").replace("to: build\n", "to: build\n      x-model: fable\n"));
+    saveRun({ ...run, factory });
+    assert.equal(cardsOf([checkout]).cards[0]!.model, model);
+  });
+}
+
 test("the panel has a card that waits for your approval on the step you are to approve", (t) => {
   const { checkout } = clonedRepo(t);
   const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);

@@ -1,7 +1,8 @@
 // The Agents section: the cards of the repo you are in, those that need you
-// first, each with its steps, how it stands and since when. A click on one
-// goes to the tab that hive runs it in, or opens one in its folder. A click on
-// one that waits for your answer shows what it asks, in the Dashboard.
+// first, each with its steps, the model of the step it is on, how it stands and
+// since when. A click on one goes to the tab that hive runs it in, or opens one
+// in its folder. A click on one that waits for your answer shows what it asks,
+// in the Dashboard.
 //
 // main.js reads the cards. This only draws them.
 import { div } from "gpui-kit";
@@ -10,7 +11,7 @@ import { checking, layout, settings, window } from "herdr";
 import { shownAs } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
-import { found } from "./find.js";
+import { found, lineOf } from "./find.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { age, goTo, tabFor } from "./tabs.js";
 
@@ -26,8 +27,8 @@ export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked
 const STEPS = ["plan", "build", "review", "pr"];
 const CARDS = [
   { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4 },
-  { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null },
-  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345 },
+  { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, model: "fable" },
+  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345, model: "sonnet" },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
   { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2 },
   { id: "LAB-127", title: "Drop the old export", name: "drop-the-export", status: "See PR", text: "its pull request was closed without merging, https://github.com/acme/api/pull/32", at: 4, cost: 2.5 },
@@ -35,7 +36,7 @@ const CARDS = [
   { id: "LAB-129", title: "Round the prices", name: "round-the-prices", status: "On PR", text: "ended after pr. Only hive watch can say how its pull request stands.", at: 4, cost: 1.9 },
   { id: "#12", title: "Fix the login link", name: "fix-the-login-link", status: "Finished", text: "merged, but its worktree is still there, since it has changes that aren't committed", at: 4, cost: 123.4 },
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read.", steps: [], at: 0, cost: null },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, ...card }));
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", ...card }));
 
 export class AgentsSection {
   constructor(cx) {
@@ -114,7 +115,8 @@ function besideLights() {
 
 /** `withIds` says whether any card has an ID, so that the titles line up, and `withSteps` whether there is room for the steps. */
 function row(t, card, withIds, withSteps) {
-  const { id, title, folder, status, text, since, steps, at, cost, asks } = card;
+  const { id, title, folder, status, since, steps, at, cost, asks } = card;
+  const text = lineOf(card);
   const tab = tabFor(card);
   const color = t[COLORS[status]];
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)

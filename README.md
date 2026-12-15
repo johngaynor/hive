@@ -151,6 +151,8 @@ herdr-app do layout.switch '{"name":"hive"}'
 - **On PR:** it has been through all its steps, and waits on its pull request, such as for its checks.
 - **Finished:** its pull request has merged. It is listed until its worktree and branch are gone.
 
+The line under a card's title starts with the model of the step it is on, such as `Fable · plan`, when its factory [names one](#setting-a-steps-model). It is the name that the factory has, not what Claude Code makes of it.
+
 Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
 
 Click a card that waits for you to go to it in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
