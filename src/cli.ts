@@ -8,6 +8,7 @@ import { breakDown, brokenDown, linked, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
+import { isInChat, startApart, underWay } from "./detach.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
@@ -53,9 +54,9 @@ const [command, ...args] = process.argv.slice(2);
 try {
   if (args.some((arg) => arg.trim() === "")) fail(USAGE, 2);
   else if (command === "show" && args.length === 1) console.log(show(readFactory(args[0]!)));
-  else if (command === "run" && args.length === 2) await start(args[0]!, args[1]!);
-  else if (command === "answer" && args.length > 0) await answer(args.join(" "));
-  else if (command === "resume" && args.length === 0) await resume();
+  else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
+  else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
+  else if (command === "resume" && args.length === 0) await outliving(resume);
   else if (command === "stop" && args.length === 0) await stop();
   else if (command === "test" && args.length === 0) {
     process.exitCode = await runTests(checkout());
@@ -86,6 +87,12 @@ function show(factory: Factory): string {
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
   return lines.join("\n");
+}
+
+/** Does `work` on a card here, or in a chat, has a hive do it that goes on when the chat is closed. */
+async function outliving(work: () => Promise<void>): Promise<void> {
+  if (isInChat()) process.exitCode = await startApart(checkout());
+  else await work();
 }
 
 async function start(folder: string, text: string): Promise<void> {
@@ -254,8 +261,11 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   process.once("SIGINT", interrupted);
   try {
     stop = await runCard(factory, run, {
-      start: ({ name, agent }) => console.log(`Running ${name}, with ${agent}. This can take a few minutes.`),
-      doing: (text) => console.log(styleText("dim", `  ${text}`)),
+      start: ({ name, agent }) => {
+        console.log(`Running ${name}, with ${agent}. This can take a few minutes.`);
+        underWay(run.folder);
+      },
+      doing: (text) => console.log(styleText("dim", `  ${plain(text)}`)),
       handoff: (handoff) => printHandoff(handoff),
     });
     if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.

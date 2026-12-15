@@ -117,6 +117,11 @@ export function holdOf(checkout: string): { isOn: () => boolean; put: () => void
   return { isOn: () => existsSync(file), put: () => writeFileSync(file, ""), lift: () => rmSync(file, { force: true }) };
 }
 
+/** The file that has what the hive that a chat started last prints as it runs the card in `checkout`. */
+export function outputOf(checkout: string): string {
+  return fileOf(checkout, OUTPUT);
+}
+
 /** Keeps the tests in `checkout` to this process, as lockRun does its run. */
 export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK), TESTING);
@@ -155,6 +160,16 @@ export function countTests(checkout: string): { ended: number; failed: number; l
   const failed = lines.filter((line) => line.startsWith("failed")).length;
   const total = lines.reduce((sum, line) => sum + Number(/^total (\d+)$/.exec(line)?.[1] ?? 0), 0); // Each test runner may add its own.
   return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
+}
+
+/** Notes that `checkout` is the throwaway checkout of the routine called `name`, so that the tests it runs there are logged as the routine's. It goes with the checkout. */
+export function noteRoutine(checkout: string, name: string): void {
+  save(fileOf(checkout, ROUTINE), name);
+}
+
+/** The name of the routine whose checkout `checkout` is, or null when it is no routine's. */
+export function routineIn(checkout: string): string | null {
+  return read(fileOf(checkout, ROUTINE));
 }
 
 /** What the watch saw when it last looked at a card, for the Herdr panel, which asks GitHub nothing itself. */
@@ -266,9 +281,11 @@ const WATCHING = "a hive watch is running for this repo";
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
 const HOLD = "hive-stopped";
+const OUTPUT = "hive-output.txt";
 const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
+const ROUTINE = "hive-routine.txt";
 const SEEN = "hive-pull.json";
 const LOOK = "hive-watch.json";
 

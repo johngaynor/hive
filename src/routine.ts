@@ -11,7 +11,7 @@ import { readRoutine } from "./factory.ts";
 import type { Routine } from "./factory.ts";
 import { hasOrigin, latestOf } from "./origin.ts";
 import { hearInterrupt } from "./stop.ts";
-import { sharedFile } from "./store.ts";
+import { noteRoutine, sharedFile } from "./store.ts";
 import { makeThrowaway, removeThrowaway, throwawayOf } from "./worktree.ts";
 
 const ROUTINES = path.join(import.meta.dirname, "../routines");
@@ -53,7 +53,8 @@ export interface Report {
  * Does the routine in `folder` on the repo that `checkout` is of, at the newest
  * commit of origin's default branch. Gives back its report, or null when it was
  * stopped. Either way, and when it fails, its checkout is gone by then. Only a
- * report leaves anything in git's own folder.
+ * report, and the lines that each run of the tests adds to the log, leave
+ * anything in git's own folder.
  */
 export async function runRoutine(folder: string, checkout: string, on: Told = {}): Promise<Report | null> {
   const routine = readRoutine(folder);
@@ -69,6 +70,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     const { commit } = latestOf(checkout);
     made = throwawayOf(checkout, `${routine.name}-${process.pid}`);
     makeThrowaway(checkout, made, commit);
+    noteRoutine(made, routine.name);
     kept = sharedFile(checkout, `hive-reports/${routine.name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
     await hearInterrupt(); // One that came meanwhile is heard only now.
     if (stop.signal.aborted) return null;

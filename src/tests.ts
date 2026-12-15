@@ -10,6 +10,7 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
+import { headOf } from "./card.ts";
 import { countUse } from "./compute.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { readFactory } from "./factory.ts";
@@ -17,7 +18,7 @@ import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { position } from "./run.ts";
-import { isLocked, lockTests, noteTests, readRun, reportTests, testsReport } from "./store.ts";
+import { countTests, isLocked, lockTests, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -64,22 +65,29 @@ exit $code`;
  * goes first. There is no time limit, since a busy machine can make any run a
  * long one. Only a run that hasn't ended a minute after its last test reported
  * is ended, as failed. While a step of a card is running there, the run is
- * logged as that step's. Every run that no one stops counts in hive compute.
+ * logged as that step's, and in the checkout of a routine as the routine's.
+ * Every run that no one stops counts in hive compute, with the card when it
+ * was a step's.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   try {
     const run = readRun(checkout);
+    const inStep = run !== null && isLocked(checkout);
+    const card = inStep ? headOf(run.card) : undefined;
     const machines = otherMachines();
     const test = async () => {
       const tested = await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout));
-      const { stopped, on, seconds, cpu } = tested;
-      if (!stopped && cpu !== undefined) countUse(checkout, { on, seconds, cpu });
+      const { code, stopped, on, seconds, cpu } = tested;
+      if (!stopped && cpu !== undefined) countUse(checkout, { on, seconds, cpu, passed: code === 0, tests: countTests(checkout).ended || undefined, card });
       return tested;
     };
-    const inStep = run !== null && isLocked(checkout);
-    const { code } = inStep ? await logTests(run, position(readFactory(run.factory), run).next, test) : await test();
+    const routine = inStep ? null : routineIn(checkout);
+    const { code } =
+      inStep ? await logTests(checkout, run, position(readFactory(run.factory), run).next, test)
+      : routine !== null ? await logTests(checkout, null, routine, test)
+      : await test();
     return code;
   } finally {
     free();

@@ -70,9 +70,9 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 [`hive watch`](#watching-the-cards) closes a card's issue as done once the card's pull request has merged, so that whatever it blocks can start. In Linear, the watch then [starts that itself](#what-a-merge-starts). With no watch running, the issue stays open until the next one sees the merge. An issue that was broken down is yours to close once its last sub-issue is, or whatever it blocks stays blocked.
 
 The run goes from step to step as the spec says, and prints what each one hands off.
-A control character in a hand-off shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
-It stops for you only when a step needs you, with a question and the answer it recommends.
+A control character in a hand-off or in one of these lines shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard.
+The run stops for you only when a step needs you, with a question and the answer it recommends.
 Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
 ```sh
@@ -330,6 +330,8 @@ The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the check
 - **Start a chat** opens the first one. `+` adds another, beside it.
 - **Each chat is called after what it is about,** once Claude Code has a name for that. An orange dot says that one needs you.
 - **× ends a chat,** and so does `/exit` in it.
+- **A card that a chat started runs on when the chat is closed.** In a chat, `hive run`, `hive answer` and `hive resume` end as soon as the card's first step starts, and the run goes on by itself. The chat isn't told when the run stops or asks something, but the Dashboard shows it. A card that can't start says why in the chat, as it does in a terminal. To stop such a card, use Stop in Agents, or `hive stop` in its worktree, since it has no terminal for Ctrl-C.
+- **What such a run prints is in a file,** `hive-output.txt` in git's own folder for the card's worktree, and the command prints where that is. The next `hive answer` or `hive resume` from a chat that starts a step replaces it, and it goes when the worktree does.
 - **To start Linear cards from a chat,** save your key in the keychain first, as it says above about Linear.
 
 Each space has its own chats, and shows the one you picked there last. They go on when you close Herdr's window, but not after a restart of the computer: `/resume` in a new chat gets an old one back. Claude Code asks once whether you trust a folder that it hasn't been in before. A space on another computer has no chats.
@@ -368,7 +370,14 @@ The small number under the word is the version of the hive that the panel is lin
   - Where a chart starts before the first run that was counted, it says so if there is room, such as `nothing counted before 14 Dec`.
 - **The total** is in [vCPU-hours](#what-the-tests-use), since the day of the first run that was counted. Beside it are how many runs that is over, and what as much would cost to rent, such as `over 170 runs, $0.24 to rent`.
 - **A row for each machine that has run tests,** with yours first, then those that `HIVE_TESTS_ON` names, in its order, then any others. The bar is full for the machine with the highest total. After it are the machine's total, its last 24 hours, its runs, and how many seconds of processor time a run took on average.
-- **Test runs** lists the last 15 runs, the newest first, and says how many of all there are, such as `the last 15 of 170`. Each has when it ended, in your local time, its repo, its machine in the colour that it has above, how long it took without its wait in line, and its seconds of processor time. In a narrow tab, the list scrolls sideways.
+- **Test runs** lists the last 15 runs, the newest first, and says how many of all there are, such as `the last 15 of 170`. In a narrow tab, the list scrolls sideways. Each run has:
+  - When it ended, in your local time.
+  - The ID and title of the card whose step ran it. A card that didn't come from an issue has no ID. A run by hand has its repo instead, also in a card's worktree.
+  - Its machine, in the colour that it has above, how long it took without its wait in line, and its seconds of processor time.
+  - How many tests ended, or a dash when the tests [don't report it](#how-far-the-tests-are).
+  - `passed` with a filled light, or `failed` with an empty one.
+
+  A run from before hive kept all this has its repo, and a dash for its tests and its result.
 
 It goes by the file that `hive compute` does. Before the first run is counted it says that there is none, and when the file can't be read it says why. Going to another of Herdr's tabs shows your terminals again.
 
@@ -519,9 +528,9 @@ Rent        $0.20     $1.22     $4.48
 - **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that hive ended [after its last test](#the-tests). A run that you or an agent stopped isn't counted, and neither is what the agents themselves use.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
 
-Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It stays on the computer that started the run.
+Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. The file stays on the computer that started the run.
 
-The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, and charts of when each machine ran them.
+The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
 
 ### Routines
 
@@ -543,7 +552,7 @@ The tests passed in some runs and failed in others, on the same commit.
 ```
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
-- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and aren't in the log.
+- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. hive never removes a report, so delete the folders you no longer need.
 - **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why and fails. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **Ctrl-C stops the routine and its tests.** It then keeps no report, and no output of the runs before.
@@ -565,7 +574,7 @@ The Open Factory Spec asks for `workerDefaults`, though no agent runs yet.
 
 ### The log
 
-hive adds a line to a log each time a step starts or ends, and each time a step's tests do. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
+hive adds a line to a log each time a step starts or ends, and each time the tests that a step or a routine runs do. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
 Each line has the time, the card, when its run began, the step and what happened:
 
 | Event | Meaning |
@@ -577,6 +586,12 @@ Each line has the time, the card, when its run began, the step and what happened
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said |
 
 Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were.
+
+A [routine](#routines)'s runs of the tests are there too, beside those of the cards. They have no card and no `run`, and their step is the routine's name with `/tests` after it:
+
+```json
+{"time":"2026-12-15T09:12:41.000Z","step":"flaky-tests/tests","commit":"1895e6191c2f35ee86f96823770ed2261b6c9eb9","event":"passed","seconds":48,"tests":185}
+```
 
 Both lines of a run of the tests have `commit`, the full hash of the commit that the checkout was on as the run started. They also have `uncommitted`, which is `true`, when the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. A new file is such a change, and a file that git ignores isn't. Lines from before hive kept these have neither.
 

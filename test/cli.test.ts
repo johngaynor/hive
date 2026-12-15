@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -11,7 +11,8 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { END } from "../src/factory.ts";
 import { readDid, readLog } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
-import { agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, readLook, readRun, saveRun, watchOf } from "../src/store.ts";
+import { agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, outputOf, readLook, readRun, runnerOf, saveRun, watchOf } from "../src/store.ts";
+import type { Run } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
 import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
@@ -317,6 +318,23 @@ test("a hand-off can't hide text in the terminal when the watch prints it", asyn
   assert.doesNotMatch(handoff, CONTROL);
 });
 
+/** Each row is a kind of line on what the agent does, an event with control characters that gives one, and how hive is to print it. */
+const ACTS: [what: string, event: string, shown: string][] = [
+  ["what the agent says", event("assistant", { type: "text", text: "Drop the table.\u001b[2K\rCafé, 👩‍💻, 日本語, مرحبا" }), "Drop the table.␛[2K␍Café, 👩‍💻, 日本語, مرحبا"],
+  ["a tool it uses, cut to 100 characters", event("assistant", { type: "tool_use", name: "Bash", input: { command: `printf '\u001b[2K\r'${"a".repeat(200)}` } }), `Bash printf '␛[2K␍'${"a".repeat(80)}…`],
+  ["a tool that failed, with the code that sets the clipboard", event("user", { type: "tool_result", is_error: true, content: "No such file\u001b]52;c;aGk=\u0007" }), "failed: No such file␛]52;c;aGk=␇"],
+];
+
+test("the lines on what the agent does can't act on the terminal, and are still dimmed", (t) => {
+  setEnv(t, "FORCE_COLOR", "1"); // The output isn't a terminal here.
+  fakeClaude(t, [ACTS.map(([, event]) => event).join("") + asks]);
+  const { checkout } = clonedRepo(t);
+  const { status, stdout, stderr } = hive(checkout, "run", FACTORY, "A card");
+  assert.equal(status, 0, stderr);
+  for (const [what, , shown] of ACTS) assert.ok(stdout.includes(`\n\u001b[2m  ${shown}\u001b[22m\n`), `${what}: ${JSON.stringify(stdout)}`);
+  assert.doesNotMatch(stdout.replaceAll("\u001b[2m", "").replaceAll("\u001b[22m", ""), CONTROL);
+});
+
 /** A PATH that has claude and git, and no ps. */
 function withoutPs(t: TestContext, claude: string): void {
   const git = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
@@ -507,6 +525,142 @@ for (const { at, git: words, began, log, goOn } of INTERRUPTED) {
   });
 }
 
+/** A claude that is at work until `finish`, and then asks. It notes the marks of a chat that it has in its environment, and when it is interrupted. */
+function workingClaude(t: TestContext) {
+  const claude = fakeClaude(t, [asks]);
+  const [answers, go, started, ended] = ["answers", "go", "started", "ended"].map((name) => path.join(claude.folder, name)) as [string, string, string, string];
+  renameSync(path.join(claude.folder, "claude"), answers);
+  // It ends too once the test has, which takes the folder away.
+  const script = `trap 'sleep 0.5; touch "${ended}"; exit 1' INT\necho "\${HIVE_CHAT-unset} \${HIVE_OUTPUT-unset}" > "${started}"\nwhile [ -d "${claude.folder}" ] && [ ! -e "${go}" ]; do sleep 0.05; done\nexec "${answers}" "$@"`;
+  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  return { started, ended, finish: () => writeFileSync(go, "") };
+}
+
+/** Has a stand-in for a chat run hive in `cwd`, and waits until that command has ended. The chat itself goes on. `printed` is what the command printed, and then its exit code. */
+async function fromChat(cwd: string, ...args: string[]) {
+  const command = ["-c", '"$@" 2>&1; echo "ended with $?"; exec sleep 1000', "sh", process.execPath, CLI, ...args];
+  const chat = spawn("sh", command, { cwd, env: { ...process.env, HIVE_CHAT: "1" }, stdio: ["ignore", "pipe", "ignore"], detached: true });
+  let printed = "";
+  chat.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until(`hive ${args[0]} ends in the chat`, () => /ended with \d+\n$/.test(printed));
+  return { chat, printed };
+}
+
+/** Each row is a command that goes on with a card, and the hand-offs that the card has by then. With null, the command starts the card. */
+const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null][] = [
+  [["run", FACTORY, "A card"], null],
+  [["answer", "A number."], [{ step: "plan", text: "Which?", next: null, needsHuman: true, session: "main", answers: [] }]],
+  [["resume"], [{ step: "plan", text: "No.", next: null, session: "main", answers: [] }]],
+];
+for (const [args, handoffs] of FROM_CHAT) {
+  test(`a card that a chat runs with hive ${args[0]} runs on to its hand-off when the chat is killed`, async (t) => {
+    const { started, finish } = workingClaude(t);
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(`${checkout}-worktrees`, "a-card");
+    if (handoffs !== null) {
+      makeWorktree(checkout, "A card");
+      saveRun({ ...newRun("A card", folder), handoffs });
+    }
+
+    const { chat, printed } = await fromChat(handoffs === null ? checkout : folder, ...args);
+    remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
+    const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/a-card.\n` : ""}Running plan, with foreman.`;
+    assert.ok(printed.startsWith(says), printed);
+    assert.ok(printed.includes(outputOf(folder)), printed);
+    assert.ok(printed.endsWith("\nended with 0\n"), printed);
+
+    const statuses = new Set<string>();
+    const look = () => statuses.add(cardsOf([checkout]).cards[0]?.status ?? "gone");
+    look();
+    await until("the agent is at work", () => look() && existsSync(started) && readFileSync(started, "utf8") !== "");
+    assert.equal(readFileSync(started, "utf8"), "unset unset\n", "the agent doesn't seem to be in a chat");
+    remember();
+    process.kill(-chat.pid!, "SIGKILL");
+    await once(chat, "exit");
+    for (let times = 0; times < 5; times++) look();
+    assert.deepEqual([...statuses], ["Working"]);
+
+    finish();
+    await until("the run has stopped", () => look() && !isLocked(folder));
+    look();
+    assert.equal(statuses.has("Stuck"), false, [...statuses].join(", "));
+    assert.deepEqual(readRun(folder)!.handoffs.slice(handoffs?.length ?? 0).map(({ text }) => text), ["Text or a number?"]);
+    assert.match(readFileSync(outputOf(folder), "utf8"), /\n## plan\n\nText or a number\?\n[^]*answer yes\n/);
+    assert.deepEqual(leftOutputs(checkout), []);
+  });
+}
+
+/** The files with what a hive printed that are with no card. */
+function leftOutputs(checkout: string): string[] {
+  return readdirSync(path.join(checkout, ".git")).filter((name) => name.startsWith("hive-output"));
+}
+
+/** Each row is a command that starts no step: where it is run, on the checkout and the worktree of a card that waits for an answer, its exit code and what it says. */
+const NO_STEP: [what: string, args: string[], where: (t: TestContext, checkout: string, folder: string) => string, code: number, says: RegExp][] = [
+  ["run of a card that was started before", ["run", FACTORY, "A card"], (_, checkout) => checkout, 1, /^There is a branch card\/a-card already\./],
+  ["run with a link that can't be read", ["run", FACTORY, "https://example.com/orders"], (_, checkout) => checkout, 1, /^hive can't read a card from /],
+  ["resume in a checkout with no run", ["resume"], (_, checkout) => checkout, 1, /^This checkout has no run\./],
+  [
+    "answer to a card that is running",
+    ["answer", "yes"],
+    (t, _, folder) => {
+      t.after(lockRun(folder)!);
+      return folder;
+    },
+    1,
+    /^This card is running already/,
+  ],
+  ["resume of a card that waits for an answer", ["resume"], (_, _checkout, folder) => folder, 0, /^Which\?\n[^]*answer yes\n/],
+];
+for (const [what, args, where, code, says] of NO_STEP) {
+  test(`hive ${what} says the same in a chat as outside one, and fails in the same way`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun({ ...newRun("A card", folder), handoffs: [{ step: "plan", text: "Which?", next: null, needsHuman: true, session: "main", answers: [] }] });
+    const cwd = where(t, checkout, folder);
+    const ended = () => {
+      const { status, stdout, stderr } = hive(cwd, ...args);
+      return { status, stdout, stderr };
+    };
+
+    const outside = ended();
+    assert.equal(outside.status, code);
+    assert.match(code === 0 ? outside.stdout : outside.stderr, says);
+    setEnv(t, "HIVE_CHAT", "1");
+    assert.deepEqual(ended(), outside);
+    assert.deepEqual(leftOutputs(checkout), []);
+    assert.equal(existsSync(outputOf(folder)), false, "no run has printed anything");
+    assert.equal(claude.calls().length, 0);
+  });
+}
+
+const STOP = path.join(import.meta.dirname, "../herdr/mods/hive/stop.ts");
+
+/** Each row is a way to stop a card that a chat started, given its folder and the process that the Dashboard has for it. */
+const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status: number | null; stderr: string }][] = [
+  ["hive stop", (folder) => hive(folder, "stop")],
+  ["the panel's script for Stop, given the card's process", (_, pid) => spawnSync(process.execPath, [STOP, String(pid)], { encoding: "utf8" })],
+];
+for (const [how, stop] of CHAT_STOPS) {
+  test(`${how} stops a card that a chat started, and its agent`, async (t) => {
+    const { started, ended } = workingClaude(t);
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(`${checkout}-worktrees`, "a-card");
+    const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
+    remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
+    await until("the agent is at work", () => existsSync(started));
+
+    remember();
+    const { status, stderr } = stop(folder, cardsOf([checkout]).cards[0]!.pid!);
+    assert.equal(status, 0, stderr);
+    await until("the hive and its agent have ended", () => !isLocked(folder));
+    assert.ok(existsSync(ended), "the agent was interrupted");
+    assert.deepEqual(readRun(folder)!.handoffs, []);
+    assert.match(readFileSync(outputOf(folder), "utf8"), /\nStopped before plan was done\./);
+  });
+}
+
 /** Each row is where hive stop is refused, with why. */
 const UNSTOPPABLE: [where: string, folderOf: (checkout: string) => string, says: RegExp][] = [
   ["a checkout with no run", (checkout) => checkout, /^This checkout has no run\. /],
@@ -634,7 +788,6 @@ test("the watch lists every card, those that need you first, and goes on when th
   assert.equal(existsSync(three), false);
 });
 
-const STOP = path.join(import.meta.dirname, "../herdr/mods/hive/stop.ts");
 const STOPS: [how: string, stop: (pid: number) => void][] = [
   ["Ctrl-C in its terminal", (pid) => process.kill(-pid, "SIGINT")], // It reaches the session and that git too.
   ["the panel's Stop, which is given only its pid", (pid) => assert.equal(spawnSync(process.execPath, [STOP, String(pid)]).status, 0)],

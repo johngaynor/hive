@@ -74,7 +74,7 @@ for (const [what, env, profile, security, key, asked, prompt] of STARTS) {
     const bin = path.join(home, "bin");
     mkdirSync(bin);
     const fake = (name: string, script: string) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-    fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "$@" > "$HOME/claude"`);
+    fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "\${HIVE_CHAT-unset}" "$@" > "$HOME/claude"`);
     fake("sleep", ""); // So that no row waits for the second that the terminal outlives Claude.
     if (security !== null) fake("security", `echo asked > "$HOME/asked"\n${security}`);
     // A login shell on macOS puts the system's folders first, and the real keychain with them.
@@ -90,7 +90,7 @@ for (const [what, env, profile, security, key, asked, prompt] of STARTS) {
     await once(chat, "close");
 
     const added = prompt ? [`--append-system-prompt=${prompt}`] : [];
-    assert.deepEqual(readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), [key, "--permission-mode=auto", ...added]);
+    assert.deepEqual(readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), [key, "1", "--permission-mode=auto", ...added]);
     assert.equal(existsSync(path.join(home, "asked")), asked);
     assert.ok(output.includes(ENDED));
     assert.doesNotMatch(output, /lin_api|security/); // It can have other lines, such as that sh has no terminal.
