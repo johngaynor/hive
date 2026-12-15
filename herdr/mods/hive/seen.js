@@ -25,6 +25,22 @@ export function tellSent(answers) {
   setShared(SENT, answers);
 }
 
+const PRESSES = "hive-watch-presses";
+
+/**
+ * When Start was last pressed, by the repo, and Stop, by watching.js's keyOf,
+ * with why it failed if it did. Only the Dashboard goes by these, for a press
+ * in the Watch section too. watching.js says for how long each counts, so
+ * nothing has to clear them.
+ */
+export function presses() {
+  return shared(PRESSES) ?? { starts: {}, stops: {} };
+}
+
+export function tellPresses(now) {
+  setShared(PRESSES, now);
+}
+
 const VERDICT = "hive-this-mac";
 
 /** How this Mac stands, as readings.js's verdictOf gives it, for the Machines tab to count. Shared, so that the tab and the card say the same. */

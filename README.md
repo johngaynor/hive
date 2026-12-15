@@ -168,7 +168,21 @@ Below the questions, **Also needs you** lists every card that waits for you with
 - **Open PR** is on a card whose line names a pull request, and opens it in the browser. It is the one that `hive watch` saw while a watch runs, since the Dashboard asks GitHub nothing.
 - **Resume** is on a card that `hive resume` goes on with, which is any that is stuck and whose run can be read. It runs `hive resume` in a new tab in the card's folder, which stays in the background, and the card then shows as working. It can't be sent twice meanwhile. If hive hasn't taken it after about 20 seconds, or it can't be sent, the Dashboard says why, and a card that gets stuck again can be resumed again.
 
-The Dashboard's tab says how many questions and other cards need you, without those whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
+After the cards, the same list has what `hive watch` says needs you that isn't a card:
+
+- **A machine that can't run the tests,** as **Unreachable**, with why. It is one of those that [`HIVE_TESTS_ON` names](#running-the-tests-on-other-machines).
+- **The repo's main folder,** as **Stuck**, when its default branch can't be brought up to date, with why, such as that it is on another branch.
+
+Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
+
+Below that list, **Watch** says whether a watch runs for the repo, since when, and how long ago it last looked:
+
+- **Start** shows when none runs. It runs `hive watch` in a new tab, as the Start further down the sidebar does.
+- **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the Dashboard says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the Dashboard says why.
+
+Neither can be pressed again here while it is at work, wherever it was pressed.
+
+The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other, including one that is listed under **Also needs you**, opens a tab in its folder, where `hive resume` works.
 
