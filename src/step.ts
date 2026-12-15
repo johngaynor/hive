@@ -2,7 +2,7 @@
 // and gives back what it handed off. Nothing here knows what a step is for.
 
 import type { Slice } from "./card.ts";
-import { runSession } from "./claude.ts";
+import { ALLOWED, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readCommands } from "./commands.ts";
 import { designLinks, designPrompt, ignoreDesign } from "./design.ts";
 import { END } from "./factory.ts";
@@ -100,8 +100,13 @@ const REFUSED = `- A command with a substitution, \`$(…)\` or backticks: run t
 
 A refusal is no reason to stop, unless the step's own rules say to ask the human about it: go on another way, and don't try the same again.`;
 
+/** The commands, as an agent is told of them. */
+function quoted(commands: string[]): string {
+  return commands.map((command) => `\`${command}\``).join(", ");
+}
+
 // What these say an agent may do is what claude.ts allows it. A test compares the two.
-const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run \`hive test\`, \`git\` and \`gh\`, and commands that only read. \`hive test\` runs all of the repo's tests and has no time limit. Any other command that changes something is refused, unless you are told that this repo allows it. These are always refused:
+const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(ALLOWED.exact)}; these with any arguments: ${quoted(ALLOWED.withAny)}; and commands that only read. \`hive test\` runs all of the repo's tests and has no time limit. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
 
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Edit and Write tools.
 - A file written outside this folder, \`/tmp\` included: write it in this folder, or pass the text on stdin, as with \`gh pr create --body-file - <<'EOF'\`.
@@ -114,7 +119,7 @@ ${REFUSED}`;
 
 /** What an agent is told of the commands that its repo allows, and of how a human can allow another. */
 function moreCommands(commands: string[]): string {
-  const own = commands.length === 0 ? "" : `This repo also lets you run these, each on its own and exactly as it is here: ${commands.map((command) => `\`${command}\``).join(", ")}. `;
+  const own = commands.length === 0 ? "" : `This repo also lets you run these, each on its own and exactly as it is here: ${quoted(commands)}. `;
   return `${own}Only a human can allow ${own === "" ? "more" : "others"}: the list \`commands\` in \`${COMMANDS_FILE}\`, at the repo's root on origin's default branch, holds exact commands, with no wildcard or anything else that means something to the shell. A change to it in this folder allows nothing. One that they merge counts from the next time a step starts, once \`git fetch\` has run.`;
 }
 
