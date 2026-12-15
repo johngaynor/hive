@@ -18,6 +18,8 @@ export interface Tracker {
   close(issue: Issue): Promise<void>;
   /** Moves `issue` to the status for work in hand, and gives back that status's name. A tracker with no such status leaves this out. */
   start?(issue: Issue): Promise<string>;
+  /** Reads every issue that `issue` blocks, the closed ones too, for the watch to start once `issue` is closed. Throws as read does. A tracker whose issues the watch doesn't start leaves this out. */
+  dependents?(issue: Issue): Promise<(IssueName & Pick<Issue, "home">)[]>;
 }
 
 /** An issue, as far as another one names it. */

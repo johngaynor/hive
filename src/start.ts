@@ -1,0 +1,67 @@
+// Starts a card, for `hive run` and for the watch: gives it a worktree and
+// saves its run. Its steps, and the status of its issue, are the caller's to
+// see to.
+
+import path from "node:path";
+import type { Card } from "./card.ts";
+import { HiveError } from "./error.ts";
+import { firstStep, readFactory } from "./factory.ts";
+import { agentLeft } from "./stop.ts";
+import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./store.ts";
+import type { Run } from "./store.ts";
+import { cardName, dropWorktree, makeWorktree } from "./worktree.ts";
+
+/** A card that was started, with none of its steps run yet. */
+export interface Started {
+  run: Run;
+  branch: string;
+  /** Lets go of the run, which is locked until then. */
+  free: () => void;
+}
+
+/**
+ * Starts the card in the repo that `checkout` is of, to go through the factory
+ * in the folder `factory`. When it can't, it throws a HiveError and leaves
+ * nothing behind. Nothing else runs in this process meanwhile, so that two
+ * that start the same card can't get in each other's way.
+ */
+export function startCard(checkout: string, factory: string, { card, labels, issue }: Card): Started {
+  const start = firstStep(readFactory(factory), labels); // When the factory can't be read, nothing is made.
+  // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
+  const started = lockStart(checkout, cardName(card));
+  if (started === null) throw new HiveError("This card is being started already, in another terminal.");
+  try {
+    const { folder, branch } = makeWorktree(checkout, card);
+    const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, handoffs: [] };
+    let free: (() => void) | undefined;
+    try {
+      free = holdRun(folder);
+      saveRun(run);
+      return { run, branch, free };
+    } catch (error) {
+      free?.();
+      dropUnstarted(folder);
+      throw error;
+    }
+  } finally {
+    started();
+  }
+}
+
+/** Keeps the run in `folder` to this process, as lockRun does, but when another has it, it throws a HiveError that says so. */
+export function holdRun(folder: string): () => void {
+  const free = lockRun(folder);
+  if (free !== null) return free;
+  const agent = agentLeftIn(folder);
+  if (agent === null) throw new HiveError("This card is running already, in another terminal or in hive watch. Wait until it stops.");
+  throw agentLeft(agent);
+}
+
+/** Removes the worktree of a card that didn't get as far as a run, since it would keep the same card from being started again. */
+function dropUnstarted(folder: string): void {
+  try {
+    if (readRun(folder) === null) dropWorktree(folder);
+  } catch {
+    // Such as a git that can't be started either. Why the card didn't start is what there is to say.
+  }
+}

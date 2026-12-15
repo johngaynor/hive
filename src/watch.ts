@@ -1,11 +1,12 @@
 // Watches every card of a repo at once. On each pass it reads where each card
 // has got to and what GitHub says of its pull request, sends a card back to
 // its last step when something went wrong there, closes the issue of what has
-// merged and clears that away, and says how each card stands. It also keeps the
-// default branch in the repo's main folder up to date, and says when another
-// machine can't run the tests. It merges no pull request itself, but has GitHub
-// do it once the checks pass, when the repo's hive.yaml asks for that and the
-// pull request leaves alone what only a human may change.
+// merged, starts the issues that it was the last blocker of, clears the merged
+// card away, and says how each card stands. It also keeps the default branch in
+// the repo's main folder up to date, and says when another machine can't run
+// the tests. It merges no pull request itself, but has GitHub do it once the
+// checks pass, when the repo's hive.yaml asks for that and the pull request
+// leaves alone what only a human may change.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
 // time, and the next one goes on from there. That is also how it goes on when a
@@ -16,8 +17,8 @@
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { closeIssue, headOf } from "./card.ts";
-import type { Closing } from "./card.ts";
+import { NotACard, closeIssue, headOf, readCard, sourceOf } from "./card.ts";
+import type { Closing, Dependent } from "./card.ts";
 import { readAutomerge } from "./commands.ts";
 import { END, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
@@ -28,12 +29,13 @@ import { filesChanged, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
+import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
 import { checkoutOf, git, isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import type { Machine } from "./tests.ts";
-import { cutOffStart, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
+import { cardName, cutOffStart, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests. */
@@ -57,7 +59,7 @@ export interface Watch {
   repo: string;
   /** The hive that runs the watch, and the commit its code is from, or null when that isn't in the repo's main folder, so that no merge there changes it. */
   code: { folder: string; commit: string } | null;
-  /** The cards this watch has sent back to a step, by folder, until each stops again. */
+  /** The cards this watch has started or sent back to a step, by folder, until each stops again. */
   working: Map<string, Promise<void>>;
   /** The cards whose session ended with no answer, by folder, with why. They aren't tried again each minute. */
   stuck: Map<string, string>;
@@ -65,6 +67,8 @@ export interface Watch {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
     merged?: (card: string, pull: Pull, closing: Closing | null) => void;
+    /** What became of the issues that a merged card's issue blocked: a line or more for each, as it was started, moved or left alone. */
+    chained?: (text: string) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
     /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended. */
@@ -145,7 +149,11 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
   const machines = askMachines(); // Asked meanwhile, since one that is off takes a while to find out about.
   let asks: Asks | undefined;
   const asksOnce = () => (asks ??= readAsks(watch.repo));
-  const stands = await Promise.all(worktreesOf(watch.repo).worktrees.map((worktree) => look(watch, worktree, asksOnce)));
+  const { worktrees } = worktreesOf(watch.repo);
+  const stands = await Promise.all(worktrees.map((worktree) => look(watch, worktree, asksOnce, stop)));
+  // A card that merged may have had others started, which are to be listed with the rest.
+  const started = worktreesOf(watch.repo).worktrees.filter(({ folder }) => !worktrees.some((before) => before.folder === folder));
+  stands.push(...(await Promise.all(started.map((worktree) => look(watch, worktree, asksOnce, stop)))));
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
   const asked = await machines;
@@ -202,14 +210,17 @@ function standsOf(card: Worktree | OffBranch) {
  * Whatever goes wrong is told as how this card stands, so that the watch goes
  * on for the others. What it saw is saved for the Herdr panel.
  */
-async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks): Promise<Status | null> {
+async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, stop?: AbortSignal): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
   try {
     if (readRun(card.folder) === null) {
       const cut = cutOffStart(watch.repo, card);
       return cut && { ...needsYou(cut.text), clear: cut.clear };
     }
-    if (isLocked(card.folder)) return inHand(running(card));
+    if (isLocked(card.folder)) {
+      if (!watch.working.has(card.folder)) watch.stuck.delete(card.folder); // Another hive has it, so why it stopped before no longer holds.
+      return inHand(running(card));
+    }
     const run = readRun(card.folder)!;
     if (card.branch === null) return leftOff(watch, card, run);
     const saw = (pull: Seen["pull"], status: Status, url: string | null): Status => {
@@ -225,7 +236,7 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks):
     }
     if (pull?.state === "MERGED") {
       saw("merged", inHand("merged, and its worktree and branch are being removed"), pull.url);
-      const kept = await clearAway(watch, card, pull);
+      const kept = await clearAway(watch, card, pull, stop);
       return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`), pull.url);
     }
     return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks), pull?.url ?? null);
@@ -266,10 +277,10 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   const { waits, next, last, failed } = stopOf(card, run);
   if (waits !== null) return waits;
   if (last === undefined || (failed === null && next !== END)) {
-    if (sentFor(run) === undefined) return stuck(`stopped before ${next} was done`);
-    // The watch sent it back, so it sees it through, from wherever a watch that was stopped left it.
     const why = watch.stuck.get(card.folder);
-    return why === undefined ? inHand(sendBack(watch, card, run)) : stuck(`${next} stopped: ${why}`);
+    if (why !== undefined) return stuck(`${next} stopped: ${why}`);
+    // When the watch sent it back, it sees it through, from wherever a watch that was stopped left it.
+    return sentFor(run) === undefined ? stuck(`stopped before ${next} was done`) : inHand(sendBack(watch, card, run));
   }
   if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : stuck(failed);
 
@@ -400,7 +411,6 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
 
 /** Runs the card on, from its last step with the note of `back` for it when there is a new one, which is on that pull request. Gives back how the card stands then, and doesn't wait for it. */
 function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; pull: Pull }): string {
-  const name = issueOf(card, seen);
   const free = lockRun(card.folder);
   if (free === null) return running(card);
   const run = readRun(card.folder)!;
@@ -412,25 +422,32 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; 
     const last = run.handoffs.at(-1)!;
     last.note = back.note;
     saveRun(run);
-    noteDid(watch.repo, { name, text: `Sent back to ${last.step}, since ${whyBack(back.pull)}`, pull: numberOf(back.pull) });
+    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${last.step}, since ${whyBack(back.pull)}`, pull: numberOf(back.pull) });
   }
-  watch.stuck.delete(card.folder);
+  carryOn(watch, run, free);
+  return running(card);
+}
+
+/** Runs the card on as one that this watch works on, and doesn't wait for it. `first` comes before its steps, and says whether they are to run. `free` lets go of the run, and is called once the card stops. */
+function carryOn(watch: Watch, run: Run, free: () => void, first = async () => true): void {
+  const { folder } = run;
+  const name = issueOf(run);
+  watch.stuck.delete(folder);
   const go = async () => {
     const factory = readFactory(run.factory);
     const handoff = (handoff: Handoff) => {
-      watch.on.handoff?.(nameOf(card), handoff);
+      watch.on.handoff?.(nameOf(run), handoff);
       noteDid(watch.repo, { name, text: howEnded(factory, run) });
     };
-    await runCard(factory, run, { handoff });
+    if (await first()) await runCard(factory, run, { handoff });
   };
   const work = go()
-    .catch((error: unknown) => void watch.stuck.set(card.folder, wrongWith(error)))
+    .catch((error: unknown) => void watch.stuck.set(folder, wrongWith(error)))
     .finally(() => {
       free();
-      watch.working.delete(card.folder);
+      watch.working.delete(folder);
     });
-  watch.working.set(card.folder, work);
-  return running(card);
+  watch.working.set(folder, work);
 }
 
 /** What an open pull request that problemOf finds something wrong with is sent back for, in a few words. */
@@ -449,21 +466,24 @@ function howEnded(factory: Factory, run: Run): string {
 }
 
 /**
- * Closes the issue of a card that has merged, and removes its worktree and its
- * branch, or gives back why those are kept, with what became of the issue. The
- * issue goes first, since a card whose worktree is gone isn't looked at again.
+ * Closes the issue of a card that has merged, starts those that it blocked, and
+ * removes the card's worktree and its branch, or gives back why those are kept,
+ * with what became of the issue. The worktree goes last, since a card whose
+ * worktree is gone isn't looked at again.
  */
-async function clearAway(watch: Watch, card: Worktree, pull: Pull): Promise<string | null> {
+async function clearAway(watch: Watch, card: Worktree, pull: Pull, stop?: AbortSignal): Promise<string | null> {
   const free = lockRun(card.folder);
   if (free === null) return "a hive is at work in it";
   try {
     const run = readRun(card.folder)!;
-    const closing = run.closing ?? (await closeIssue(run.card));
+    const closed = run.closing === undefined ? await closeIssue(run.card) : null;
+    if (closed !== null && !(await startNext(watch, run, closed, stop))) return "the watch was stopped";
+    const closing = run.closing ?? closed?.closing ?? null;
     const kept = removeWorktree(card, pull.commit);
     if (kept === null) {
       const told = run.closing?.closed === null; // By how the card stood until now.
       watch.on.merged?.(nameOf(card), pull, told ? null : closing);
-      noteDid(watch.repo, { name: issueOf(card, run), text: `Merged, ${numberOf(pull)}. Its worktree and branch are gone.`, pull: numberOf(pull) });
+      noteDid(watch.repo, { name: issueOf(run), text: `Merged, ${numberOf(pull)}. Its worktree and branch are gone.`, pull: numberOf(pull) });
       return null;
     }
     if (closing === null) return kept;
@@ -477,7 +497,82 @@ async function clearAway(watch: Watch, card: Worktree, pull: Pull): Promise<stri
 
 /** Says that an issue couldn't be closed, and why. */
 export function leftOpen({ name, link, why }: Closing): string {
-  return `hive couldn't close ${name}, so close it yourself: ${link}\n${why}`;
+  return `hive couldn't close ${name}, so close it yourself: ${link}\n${why}\nhive started nothing that ${name} blocks. Once it is closed, start that with hive run.`;
+}
+
+/**
+ * Starts each issue that the issue of `merged` blocked and that nothing blocks
+ * any more, in the same factory, and says what became of every one. One that
+ * can't be started doesn't keep the others from it. Gives back false when the
+ * watch was stopped meanwhile, so that the next watch does the rest: it goes on
+ * from what has a card by then.
+ */
+async function startNext(watch: Watch, merged: Run, { closing, dependents }: Awaited<ReturnType<typeof closeIssue>> & {}, stop?: AbortSignal): Promise<boolean> {
+  const { name } = closing;
+  const stopped = async () => stop !== undefined && (await isStopped(stop));
+  const tell = (issue: string, did: string, line: string) => {
+    watch.on.chained?.(line);
+    noteDid(watch.repo, { name: issue, text: did });
+  };
+
+  if (await stopped()) return false; // It may be why the issue couldn't be closed.
+  if (closing.closed === null) {
+    noteDid(watch.repo, { name, text: "Couldn't be closed, so nothing that it blocks was started" }); // The terminal has it from leftOpen.
+    return true;
+  }
+  let issues: Dependent[];
+  try {
+    issues = (await dependents?.()) ?? [];
+  } catch (error) {
+    if (await stopped()) return false;
+    const why = wrongWith(error);
+    tell(name, `Couldn't read what it blocks, so nothing was started: ${firstLine(why)}`, `hive couldn't read what ${name} blocks, so it started none of that. Start it yourself with hive run: ${closing.link}\n${why}`);
+    return true;
+  }
+
+  for (const issue of issues) {
+    const leave = (reason: string) => tell(issue.name, `Not started after ${name} merged, since ${reason}`, `hive didn't start ${issue.name} after ${name} merged, since ${reason}: ${issue.link}`);
+    if (issue.elsewhere) {
+      leave("it is in another team");
+      continue;
+    }
+    try {
+      const card = await readCard(issue.link);
+      if (await stopped()) return false;
+      // Nothing may be waited for from here until the card has its run. Another card that merged may have blocked the issue too, and start it meanwhile.
+      if (hasCard(watch.repo, issue.name)) {
+        leave("it has a card already");
+        continue;
+      }
+      const started = startCard(watch.repo, merged.factory, card);
+      const { folder } = started.run;
+      tell(issue.name, `Started, since ${name} has merged`, `${issue.name} has started, since ${name} has merged and nothing blocks it any more. It runs in ${folder}, on the branch ${started.branch}.`);
+      carryOn(watch, started.run, started.free, async () => {
+        if (card.begin !== undefined) watch.on.chained?.(await card.begin());
+        return !(await stopped());
+      });
+    } catch (error) {
+      if (await stopped()) return false;
+      if (error instanceof NotACard) {
+        leave(error.reason);
+        continue;
+      }
+      const why = wrongWith(error);
+      tell(issue.name, `Couldn't be started after ${name} merged: ${firstLine(why)}`, `hive couldn't start ${issue.name} after ${name} merged: ${issue.link}\n${why}`);
+    }
+  }
+  return true;
+}
+
+/** Whether the repo has a card that came from the issue called `name`, whatever the issue's title was then. With no run that says so, a card goes by its folder. */
+function hasCard(repo: string, name: string): boolean {
+  return worktreesOf(repo).worktrees.some(({ folder }) => {
+    let card: unknown;
+    try {
+      card = readRun(folder)?.card;
+    } catch {} // Its run is damaged.
+    return typeof card === "string" ? sourceOf(card)?.name === name : `${path.basename(folder)}-`.startsWith(`${cardName(name)}-`);
+  });
 }
 
 function running({ folder }: Worktree | OffBranch): string {
@@ -491,13 +586,13 @@ function running({ folder }: Worktree | OffBranch): string {
   return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}`;
 }
 
-function nameOf({ folder }: Worktree | OffBranch): string {
+function nameOf({ folder }: Worktree | OffBranch | Run): string {
   return path.basename(folder);
 }
 
 /** The name of the issue that the card came from, or the card's own when it came from none. */
-function issueOf(card: Worktree, run: Run): string {
-  return headOf(run.card).id ?? nameOf(card);
+function issueOf(run: Run): string {
+  return headOf(run.card).id ?? nameOf(run);
 }
 
 /** What GitHub calls the pull request, such as #12, which its link ends in. */

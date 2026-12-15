@@ -281,13 +281,15 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
   const on = git(repo, "branch", "--show-current");
   if (on !== branch) throw behind(`the checkout is on ${on || "no branch"}`);
   if (!works(repo, "merge-base", "--is-ancestor", own, commit)) throw behind("it has commits that aren't on GitHub");
+  const before = git(repo, "rev-parse", own); // Only here, since the repo may have no such branch while it is on another.
   try {
     // Left to itself, git overwrites an ignored file that is in the way, such as a .env, and may stash edits and fail to put them back.
     git(repo, "merge", "--ff-only", "--quiet", "--no-overwrite-ignore", "--no-autostash", commit);
   } catch (error) {
     throw behind(`git can't pull it: ${saidBy(error)}`);
   }
-  return branch;
+  // A Ctrl-C that ends the git above makes it seem that there was something to bring in.
+  return git(repo, "rev-parse", own) === before ? null : branch;
 }
 
 /** Runs git commands that may fail for reasons only git knows, and passes on what git said. */
