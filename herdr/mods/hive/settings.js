@@ -55,18 +55,23 @@ export class Settings {
     const { id } = this.space;
     const sent = this.box.value();
     const typed = keyOf(sent);
+    // It only says. Whoever calls it notifies, with the cx that it was given: the one of a click is no good after an await.
     const say = (text, bad, of = sent) => {
       this.say = { of, text, bad };
-      cx.notify();
     };
-    if (typed.problem !== undefined) return say(typed.problem, true);
+    if (typed.problem !== undefined) {
+      say(typed.problem, true);
+      return cx.notify();
+    }
     if (typed.key === null) {
       setTeam(null, id);
-      return say("This space has no Linear team.", false);
+      say("This space has no Linear team.", false);
+      return cx.notify();
     }
     const { key } = typed;
     this.busy = true;
     say(`Asking Linear for the team ${key}…`, false);
+    cx.notify();
     cx.spawn(async (cx) => {
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, "--team", key], { timeout: READ_MS });
@@ -82,9 +87,10 @@ export class Settings {
         }
       } catch (error) {
         say(error.message, true);
+      } finally {
+        this.busy = false;
+        cx.notify();
       }
-      this.busy = false;
-      cx.notify();
     });
   }
 }
