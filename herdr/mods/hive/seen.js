@@ -23,6 +23,17 @@ export function tellSent(answers) {
   setShared(SENT, answers);
 }
 
+const VERDICT = "hive-this-mac";
+
+/** How this Mac stands, as readings.js's verdictOf gives it, for the Machines tab to count. Shared, so that the tab and the card say the same. */
+export function verdict() {
+  return shared(VERDICT) ?? { count: 0, level: "pending", text: "reading…" };
+}
+
+export function tellVerdict(now) {
+  if (JSON.stringify(now) !== JSON.stringify(verdict())) setShared(VERDICT, now); // It has every part of Herdr drawn again.
+}
+
 /** The tab that the process runs in, or null when that is no tab of this Herdr. */
 export function tabOf(pid) {
   // Another computer's terminals have its name and a / in their address. The same id is another process there.

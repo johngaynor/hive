@@ -502,6 +502,17 @@
                       "part": "pixel"
                     }
                   }
+                },
+                {
+                  "id": "machines",
+                  "type": "block",
+                  "background": "background",
+                  "content": {
+                    "mod": "hive",
+                    "props": {
+                      "part": "machines"
+                    }
+                  }
                 }
               ]
             }

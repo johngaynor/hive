@@ -82,7 +82,7 @@ export function memoryOf(total: number, vmStat: string, sysctl: string, claude: 
   };
 }
 
-async function memory(): Promise<Memory> {
+export async function memory(): Promise<Memory> {
   const [vmStat, sysctl, claude] = await Promise.all([
     run("/usr/bin/vm_stat"),
     run("/usr/sbin/sysctl", ["kern.memorystatus_vm_pressure_level", "vm.swapusage"]),
@@ -91,7 +91,7 @@ async function memory(): Promise<Memory> {
   return memoryOf(totalmem(), vmStat.stdout, sysctl.stdout, claude.stdout);
 }
 
-async function cpu(): Promise<Cpu> {
+export async function cpu(): Promise<Cpu> {
   const before = ticks();
   await sleep(1000);
   return cpuBetween(before, ticks());
