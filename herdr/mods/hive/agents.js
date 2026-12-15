@@ -53,7 +53,7 @@ const CARDS = [
   { id: null, title: "cut-off", name: "cut-off", status: "Stuck", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, cost: null },
 ].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, ...card }));
 /** One of them is being stopped, and one couldn't be. */
-const PRESSES = new Map([["s2", {}], ["s3", { ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
+const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 
 export class AgentsSection {
   constructor(cx) {
@@ -97,7 +97,8 @@ export class AgentsSection {
   stop(card, cx) {
     if (!stopOf(card, this.presses).can) return;
     const { key, command: [file, ...args] } = card.stop;
-    this.presses.set(key, {});
+    const press = { pid: card.pid };
+    this.presses.set(key, press);
     cx.notify();
     cx.spawn(async (cx) => {
       let why = null;
@@ -107,7 +108,7 @@ export class AgentsSection {
       } catch (error) {
         why = `Couldn't stop it: ${error.message}`;
       }
-      this.presses.set(key, { ended: Date.now(), why });
+      Object.assign(press, { ended: Date.now(), why }); // Another hive may run the card by now, with a press of its own in the map.
       cx.notify();
     });
   }

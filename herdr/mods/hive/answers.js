@@ -20,14 +20,19 @@ export function shownAs(card, sent) {
 
 /**
  * Whether the card can be stopped now, and why its last stop failed, or null.
- * `presses` is a map of when Stop was pressed, by the card's key: `{}` while
- * hive stop is under way, and then when it `ended`, and `why` if it failed. A
- * stop that has ended counts until the card's next step begins, since a watch
- * runs the card again under the same key.
+ * `presses` is a map of the last press of Stop on each card, by the card's key:
+ * the `pid` of the hive that ran it then, and once hive stop has ended, when it
+ * `ended`, and `why` if it failed.
+ *
+ * A press counts for the hive it was made under, and once that is gone for the
+ * agent it left, which takes longer to end. A stop that has ended counts only
+ * until the card's next step begins, since a watch runs the card again as the
+ * same process.
  */
-export function stopOf({ stop, since }, presses) {
-  const press = presses.get(stop?.key);
-  if (press === undefined || press.ended < since) return { can: Boolean(stop), why: null };
+export function stopOf({ stop, pid, since }, presses) {
+  const press = stop ? presses.get(stop.key) : undefined;
+  const counts = press !== undefined && (pid === press.pid || pid === null) && !(press.ended < since);
+  if (!counts) return { can: Boolean(stop), why: null };
   return { can: Boolean(press.why), why: press.why ?? null };
 }
 

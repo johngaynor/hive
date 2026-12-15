@@ -46,7 +46,7 @@ export interface Way {
   /**
    * Of a stuck card, it tells this stop from any other, of this card or another. A resume that crashes again leaves the same hand-offs, so it has the card's `since` too. All the ways from one stop have the same key, since only one of them can be taken.
    *
-   * Of one that is running, it tells the hive that runs it from any other, whichever step that is at.
+   * Of one that is running, it is the card's alone, whichever hive runs it. That hive ends before its agent does, so a key with its pid would change while hive stop still waits.
    */
   key: string;
   /** The command that does it, in the card's folder. `hive answer` takes the answer at its end. */
@@ -179,7 +179,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
     // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
-    const stop = { key: `${folder} ${card.pid}`, command: [...HIVE, "stop"] };
+    const stop = { key: folder, command: [...HIVE, "stop"] };
     const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
