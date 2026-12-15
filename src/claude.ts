@@ -26,6 +26,8 @@ export interface SessionSpec {
   answer: object;
   /** Whether it may change files and run what ALLOWED has, or only read. */
   mayChange: boolean;
+  /** Whether it may search the web and read pages. */
+  web: boolean;
   /** More commands that it may run, each exactly as it is here. */
   commands: string[];
   /** The repo's own settings for Claude Code, from its default branch. */
@@ -201,10 +203,13 @@ function sessionSettings(repo: Settings, mayChange: boolean): Settings {
   return { ...settings, hooks: { ...hooks, PreToolUse: [...before, ...UNLIMITED.hooks.PreToolUse] } };
 }
 
-function sessionArgs({ resume, model, prompt, answer, mayChange, commands, settings: repo }: SessionSpec): string[] {
+/** Claude Code's tools for the web. */
+const WEB_TOOLS = ["WebSearch", "WebFetch"];
+
+function sessionArgs({ resume, model, prompt, answer, mayChange, web, commands, settings: repo }: SessionSpec): string[] {
   const settings = sessionSettings(repo, mayChange);
   const always = mayChange ? [...ALLOWED.exact, ...ALLOWED.withAny.map((command) => `${command}:*`)] : [];
-  const allowed = [...always, ...commands].map((command) => `Bash(${command})`);
+  const allowed = [...[...always, ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
   return [
     "--print",
     ...(resume === undefined ? [] : [`--resume=${resume}`]),

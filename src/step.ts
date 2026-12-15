@@ -63,10 +63,11 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${moreCommands(commands)}\n\n${guidance(folder)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
+    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     mayChange: isMain,
+    web: step.web,
     commands,
     settings,
     doing,
@@ -120,6 +121,9 @@ const OTHER_AGENTS = `${NO_ONE} You may read files in this folder, and change no
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Read tool, and commands that only read.
 - A file written anywhere, \`/tmp\` included: put what you have to say in your hand-off.
 ${REFUSED}`;
+
+/** What an agent is told at a step that has the web. */
+const WEB = "You may search the web and read public pages in this step, with no one asked.";
 
 /** What an agent is told of the commands that its repo allows, and of how a human can allow another. */
 function moreCommands(commands: string[]): string {
