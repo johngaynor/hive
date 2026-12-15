@@ -533,8 +533,9 @@ test("with no other machine named, the panel says that this computer is in use w
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);
   setEnv(t, "HIVE_TESTS_ON", undefined);
-  const folder = commands(t, { just: 'here=$(dirname "$0"); echo began >> "$here/began"; while [ -e "$here/wait" ]; do sleep 0.05; done', wait: "" });
-  const began = () => (existsSync(path.join(folder, "began")) ? readFileSync(path.join(folder, "began"), "utf8").split("\n").length - 1 : 0);
+  commands(t, { just: "touch began; until [ -e go ]; do sleep 0.05; done" });
+  const began = ({ checkout }: Started) => existsSync(path.join(checkout, "began"));
+  const goOn = ({ checkout }: Started) => writeFileSync(path.join(checkout, "go"), "");
   const here = () => lineOf([]).rows[0]!;
   assert.deepEqual([here().state, here().since], ["idle", null]);
 
@@ -542,10 +543,16 @@ test("with no other machine named, the panel says that this computer is in use w
   await until("this computer is in use", () => here().state === "busy");
   assert.deepEqual([here().text, here().more], [path.basename(first.checkout), `${path.basename(first.checkout)}, in ${first.checkout}`]);
   assert.ok(here().since! > Date.now() - 60_000);
+  await until("the first runs", () => began(first));
   const second = startTest(t);
-  await until("both run, and neither waits", () => began() === 2);
-  rmSync(path.join(folder, "wait"));
-  assert.deepEqual([await first.ended, await second.ended], [0, 0]);
+  await until("the second runs, and doesn't wait", () => began(second));
+  const bothRan = Date.now();
+  goOn(first);
+  assert.equal(await first.ended, 0);
+  await until("this computer is in use by the second", () => here().more === `${path.basename(second.checkout)}, in ${second.checkout}`);
+  assert.ok(here().state === "busy" && here().since! <= bothRan, "since it began, and not since the first ended");
+  goOn(second);
+  assert.equal(await second.ended, 0);
   assert.equal(here().state, "idle");
 });
 
@@ -594,14 +601,24 @@ test("Ctrl-C stops the tests here, and hive waits for them to end", async (t) =>
   assert.notEqual(code, 0);
 });
 
-test("tests whose use can't be saved end as they would", (t) => {
-  commands(t, { just: "exit 3" });
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  t.after(() => rmSync(home, { recursive: true }));
-  setEnv(t, "HOME", home);
-  mkdirSync(path.join(home, ".hive/compute.jsonl"), { recursive: true });
-  assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: "" });
-});
+/** Each row is what hive can't save in its folder, and what is in the way of it there. */
+const UNSAVED: [what: string, block: (folder: string) => void][] = [
+  ["use can't be saved", (folder) => mkdirSync(path.join(folder, "compute.jsonl"))],
+  ["note for the panel can't be saved", (folder) => writeFileSync(path.join(folder, "tests"), "")],
+];
+
+for (const [what, block] of UNSAVED) {
+  test(`tests whose ${what} end as they would`, (t) => {
+    commands(t, { just: "exit 3" });
+    const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(home, { recursive: true }));
+    setEnv(t, "HOME", home);
+    setEnv(t, "HIVE_TESTS_ON", undefined);
+    mkdirSync(path.join(home, ".hive"));
+    block(path.join(home, ".hive"));
+    assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: "" });
+  });
+}
 
 test("the log says which machine a step's tests ran on", (t) => {
   otherMachine(t, "exit 0");

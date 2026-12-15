@@ -118,15 +118,32 @@ async function ask(machine: string, signal?: AbortSignal, readings = false): Pro
 
 /**
  * Runs them here, with no other machine named, and so at once and with no
- * line to wait in. This computer is noted as in use for the Herdr panel, if no
- * other run has noted it, and none waits for that.
+ * line to wait in. This computer is noted as in use for the Herdr panel. While
+ * another run has it noted, this one goes on, and looks every second whether it
+ * can note it instead. The tests count for more than the note, so they run
+ * without one when it can't be saved.
  */
 async function testNoted(folder: string): Promise<Tested> {
-  const free = takeMachine(null, folder) ?? (() => {});
+  const began = new Date();
+  let free: (() => void) | null = null;
+  const note = () => {
+    try {
+      free ??= takeMachine(null, folder, began);
+    } catch {
+      // Such as a disk that is full.
+    }
+  };
+  note();
+  const again = setInterval(note, LOOK);
   try {
     return await testHere(folder);
   } finally {
-    free();
+    clearInterval(again);
+    try {
+      (free as (() => void) | null)?.(); // TypeScript doesn't see that note sets it.
+    } catch {
+      // As above. No one takes the note of a process that has ended for one that counts.
+    }
   }
 }
 
