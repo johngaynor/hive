@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, openOverlay, props, spaces } from "herdr";
-import { setTeam, team } from "./issues.js";
+import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { keyOf } from "./teams.js";
 
 const SIZE = { width: 520, height: 360 };
@@ -34,13 +34,16 @@ export class Settings {
   constructor() {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
     if (checking()) return;
-    this.box.set_value(team() ?? "");
+    // The dialog is of the space that was active when it opened, whichever is active later.
+    this.space = space();
+    this.box.set_value(teamFor(this.space?.id) ?? "");
     this.box.on("submit", (_event, cx) => this.save(cx));
+    this.box.on("change", (_event, cx) => cx.notify()); // What is said under the box goes once its text is another.
   }
 
   draw(t) {
     const same = this.say?.of === this.box.value();
-    return page(t, () => closeOverlay(props().overlay), this.box, { space: space()?.name ?? null, say: same ? this.say : null, busy: this.busy }, (cx) => this.save(cx));
+    return page(t, () => closeOverlay(props().overlay), this.box, { space: this.space?.name ?? null, say: same ? this.say : null, busy: this.busy }, (cx) => this.save(cx));
   }
 
   samples(t) {
@@ -48,15 +51,17 @@ export class Settings {
   }
 
   save(cx) {
-    if (this.busy || space() === undefined) return;
-    const typed = keyOf(this.box.value());
-    const say = (text, bad, of = this.box.value()) => {
+    if (this.busy || this.space === undefined) return;
+    const { id } = this.space;
+    const sent = this.box.value();
+    const typed = keyOf(sent);
+    const say = (text, bad, of = sent) => {
       this.say = { of, text, bad };
       cx.notify();
     };
     if (typed.problem !== undefined) return say(typed.problem, true);
     if (typed.key === null) {
-      setTeam(null);
+      setTeam(null, id);
       return say("This space has no Linear team.", false);
     }
     const { key } = typed;
@@ -64,17 +69,19 @@ export class Settings {
     say(`Asking Linear for the team ${key}…`, false);
     cx.spawn(async (cx) => {
       try {
-        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, "--team", key]);
+        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, "--team", key], { timeout: READ_MS });
         if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
         const found = JSON.parse(stdout).team;
-        if (found === null) say(`Linear has no team with the key ${key}.`, true, this.box.value());
+        if (found === null) say(`Linear has no team with the key ${key}.`, true);
         else {
-          setTeam(found.key);
-          this.box.set_value(found.key);
-          say(`This space's team is ${found.name} (${found.key}).`, false, found.key);
+          setTeam(found.key, id);
+          // Not over what was typed meanwhile.
+          const unchanged = this.box.value() === sent;
+          if (unchanged) this.box.set_value(found.key);
+          say(`This space's team is ${found.name} (${found.key}).`, false, unchanged ? found.key : sent);
         }
       } catch (error) {
-        say(error.message, true, this.box.value());
+        say(error.message, true);
       }
       this.busy = false;
       cx.notify();

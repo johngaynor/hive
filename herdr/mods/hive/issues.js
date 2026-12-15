@@ -14,15 +14,25 @@ const TEAMS = "hive-teams";
 
 const activeSpace = () => spaces().find((space) => space.active);
 
-/** The key of the team of the space you are in, or null. */
-export function team() {
-  return teamOf(shared(TEAMS), activeSpace()?.id);
+/**
+ * How long a read of Linear gets, in ms. The script's own limits are 30 seconds for the keychain and 30 for
+ * Linear, one after the other, so that it gets to say why before this stops it.
+ */
+export const READ_MS = 90_000;
+
+/** The key of the team of the space with the id `id`, or null. */
+export function teamFor(id) {
+  return teamOf(shared(TEAMS), id);
 }
 
-/** Has the space you are in keep `key` for its team, or none with null. */
-export function setTeam(key) {
-  const space = activeSpace();
-  if (space !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), space.id, key));
+/** The key of the team of the space you are in, or null. */
+export function team() {
+  return teamFor(activeSpace()?.id);
+}
+
+/** Has the space with the id `id` keep `key` for its team, or none with null. It is the id of the space that was asked about, whichever one is active now. */
+export function setTeam(key, id) {
+  if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
@@ -71,14 +81,18 @@ export class Issues {
       let list = null;
       let problem = null;
       try {
-        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, key]);
+        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, key], { timeout: READ_MS });
         if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
         list = JSON.parse(stdout).issues;
       } catch (error) {
         problem = error.message;
       }
       this.busy = false;
-      if (team() !== key) return this.follow(cx); // You have gone to another space meanwhile.
+      if (team() !== key) {
+        // You have gone to another space meanwhile, or changed its team. Nothing is of the team any more, so that coming back reads it again.
+        [this.of, this.list, this.problem] = [null, null, null];
+        return this.follow(cx);
+      }
       // What was read before still shows when this read failed.
       [this.list, this.problem] = problem === null ? [list, null] : [this.list, problem];
       cx.notify();
