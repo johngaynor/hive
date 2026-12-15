@@ -238,6 +238,7 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
   }
   bringIn(repo, latest); // The fetch has it, unless the branch was moved back meanwhile.
   if (works(repo, "merge-base", "--is-ancestor", commit, own)) return null;
+  const before = git(repo, "rev-parse", own);
 
   const behind = (why: string) => new HiveError(`${branch} isn't up to date, since ${why}`);
   const on = git(repo, "branch", "--show-current");
@@ -249,7 +250,8 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
   } catch (error) {
     throw behind(`git can't pull it: ${saidBy(error)}`);
   }
-  return branch;
+  // A Ctrl-C that ends the git above makes it seem that there was something to bring in.
+  return git(repo, "rev-parse", own) === before ? null : branch;
 }
 
 /** Whether a git command succeeds. */
