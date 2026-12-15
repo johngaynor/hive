@@ -20,11 +20,18 @@ export const MOST_TIMES = 5;
 /** What a step that needs the human waits at, as if the spec had a gate there. */
 const QUESTION: Gate = { name: "needs-human", prompt: "Answer it, or say yes to what it recommends.", outputs: "An answer." };
 
-/** Records what the human says at the gate the run waits at, or of a breakdown that isn't finished, since it may not be possible. */
+/**
+ * Records what the human says at the gate the run waits at, or of a breakdown
+ * that isn't finished, since it may not be possible. Of any other run that has
+ * stopped before its end, it is what the next step is to do differently.
+ */
 export function answerGate(factory: Factory, run: Run, answer: string): void {
-  const { gate, slices } = position(factory, run);
-  if (gate === undefined && (slices === undefined || isFinished(slices))) throw new HiveError("The run isn't waiting for an answer.");
-  run.handoffs.at(-1)!.answers.push(answer.trim());
+  const { next, gate, slices } = position(factory, run);
+  const text = answer.trim();
+  if (gate !== undefined || (slices !== undefined && !isFinished(slices))) run.handoffs.at(-1)!.answers.push(text);
+  else if (slices !== undefined) throw new HiveError("This card was broken down into sub-issues, so it has no step left to take an answer.");
+  else if (next === END) throw new HiveError("This card has been through all its steps, so it has none left to take an answer.");
+  else run.told = [...(run.told ?? []), { text, after: run.handoffs.length }];
   saveRun(run);
 }
 
@@ -61,8 +68,9 @@ export function approves(answer: string): boolean {
 }
 
 /** Whether a step has run as often as it may since a human last answered or had the run go on, or the watch last sent the card back. The watch keeps its own count of that. */
-export function ranTooOften({ handoffs }: Run, step: string): boolean {
-  const since = handoffs.slice(handoffs.findLastIndex(({ answers, resumed, note }) => answers.length > 0 || resumed || note !== undefined) + 1);
+export function ranTooOften({ handoffs, told = [] }: Run, step: string): boolean {
+  const last = handoffs.findLastIndex(({ answers, resumed, note }) => answers.length > 0 || resumed || note !== undefined);
+  const since = handoffs.slice(Math.max(last + 1, told.at(-1)?.after ?? 0));
   return since.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
 }
 

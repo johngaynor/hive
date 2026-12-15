@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { claim, hiveTabs, replaced, tabName, toClose } from "../herdr/mods/hive/closing.js";
+import { claim, hiveTabs, replaced, shellOf, tabName, toClose } from "../herdr/mods/hive/closing.js";
 import { idleOf } from "../herdr/mods/hive/idle.ts";
 import "./leftovers.ts";
 
@@ -59,6 +59,22 @@ const REPLACED: [what: string, tabs: object[], idle: number[], replaces: string[
 for (const [what, tabs, idle, replaces] of REPLACED) {
   test(`a new answer ${replaces.length > 0 ? "replaces" : "leaves"} ${what}`, () => {
     assert.deepEqual(replaced({ tabs, card: card(), idle: new Set(idle) }), replaces);
+  });
+}
+
+/** Each row is the tabs, the pids of the idle shells, and the tab that Open a terminal goes to on a stuck card, or null when it opens a new one. */
+const SHELLS: [what: string, tabs: object[], idle: number[], goesTo: string | null][] = [
+  ["an idle shell in its folder", [tab("t1", { folders: [HERE], pids: [99] }), tab("t2", { folders: [HERE] })], [100], "t2"],
+  ["a tab whose command has ended, so that its process isn't known", [tab("t1", { folders: [HERE], pids: [null] })], [100], null],
+  ["a tab with no pane", [tab("t1", { folders: [], pids: [] })], [100], null],
+  ["a tab where something runs", [tab("t1", { folders: [HERE] })], [], null],
+  ["an idle shell that a cd took to another folder", [tab("t1", { folders: [GONE] })], [100], null],
+  ["another card's idle shell", [tab("t1", { folders: [HERE], name: tabName("sort") })], [100], null],
+  ["no tab", [], [], null],
+];
+for (const [what, tabs, idle, goesTo] of SHELLS) {
+  test(`a terminal for a stuck card with ${what} is ${goesTo === null ? "a new tab" : "that one"}`, () => {
+    assert.equal(shellOf({ tabs, card: card(), idle: new Set(idle) }), goesTo);
   });
 }
 

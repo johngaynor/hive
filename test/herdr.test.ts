@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
+import { SessionError } from "../src/claude.ts";
 import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
@@ -31,27 +32,29 @@ const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) 
 
 const SLICE = { title: "First part", text: "Do it.", needs: [] };
 
-/** Each row ends with whether `hive resume` goes on with the card. The one whose factory can't be read is stuck with none. */
-const STANDS: [handoffs: Handoff[], status: string, text: string, resumes: boolean][] = [
-  [[], "Stuck", "stopped before plan was done", true],
-  [[handoff("plan", null, { needsHuman: true })], "Asking", "plan asks: What plan said.", false],
-  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", true],
-  [[handoff("build", "review")], "Stuck", "stopped before review was done", true],
-  [[handoff("build", null)], "Stuck", "build failed: What build said.", true],
-  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, true],
-  [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again.", false],
-  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", true],
-  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", true],
-  [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands.", false],
+/** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, and the step that spoke last. The one whose factory can't be read is stuck with none. */
+const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null][] = [
+  [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null],
+  [[handoff("plan", null, { needsHuman: true })], "Asking", "plan asks: What plan said.", [], null],
+  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", ["resume", "answer"], "plan"],
+  [[handoff("build", "review")], "Stuck", "stopped before review was done", ["resume", "answer"], "build"],
+  [[handoff("build", null)], "Stuck", "build failed: What build said.", ["resume", "answer"], "build"],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, ["resume", "answer"], "build"],
+  [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again.", [], null],
+  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", ["resume", "answer"], "plan"],
+  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan"],
+  [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands.", [], null],
 ];
-for (const [handoffs, status, text, resumes] of STANDS) {
+for (const [handoffs, status, text, goesOn, saidBy] of STANDS) {
   test(`the panel says of a card that ${text}`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", handoffs);
     assert.deepEqual(only(checkout), [[status, text]]);
-    const { asks, resume, link } = cardsOf([checkout]).cards[0]!;
+    const { asks, resume, answer, said, link } = cardsOf([checkout]).cards[0]!;
     assert.deepEqual(asks && [asks.text, asks.quick], status === "Asking" ? ["What plan said.\nMore.", "yes"] : null);
-    assert.equal(resume !== null, resumes);
+    assert.deepEqual([resume && "resume", answer && "answer"].filter((way) => way !== null), goesOn);
+    if (answer !== null) assert.equal(answer.key, resume!.key, "so that sending one keeps the other from being sent");
+    assert.deepEqual(said, saidBy && { step: saidBy, text: `What ${saidBy} said.\nMore.`, session: "main" });
     assert.equal(link, null);
   });
 }
@@ -67,9 +70,10 @@ test("the panel tells what a card asks from what it asked before", (t) => {
 });
 
 /** Each row is a card, the command that goes on with it, what is added at the end of the command, and the card as it is once it runs. */
-const COMMANDS: [what: string, handoffs: Handoff[], of: "asks" | "resume", more: string[]][] = [
+const COMMANDS: [what: string, handoffs: Handoff[], of: "asks" | "resume" | "answer", more: string[]][] = [
   ["answers", [handoff("plan", null, { needsHuman: true })], "asks", ["yes"]],
   ["resumes", [handoff("build", "review")], "resume", []],
+  ["says what to do differently to", [handoff("build", null)], "answer", ["Sort by date"]],
 ];
 for (const [what, handoffs, of, more] of COMMANDS) {
   test(`the panel has the command that ${what} a card, and none while the card runs`, (t) => {
@@ -197,7 +201,7 @@ test("a merged card is finished while the watch clears it away", async (t) => {
   const seen = path.join(origin, "seen.json");
   const panel = path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts");
   mkdirSync(path.join(origin, "hooks"), { recursive: true });
-  writeFileSync(path.join(origin, "hooks/pre-receive"), `#!/bin/sh\nunset $(git rev-parse --local-env-vars)\n"${process.execPath}" "${panel}" "${checkout}" > "${seen}"\n`, { mode: 0o755 });
+  writeFileSync(path.join(origin, "hooks/pre-receive"), `#!/bin/sh\n"${process.execPath}" "${panel}" "${checkout}" > "${seen}"\n`, { mode: 0o755 });
   t.after(lockWatch(checkout)!);
   assert.deepEqual(await pass(newWatch(checkout)), []);
   const { cards } = JSON.parse(readFileSync(seen, "utf8")) as ReturnType<typeof cardsOf>;
@@ -328,6 +332,10 @@ test("the panel says why a step's session gave no answer, until the step has run
   const { run } = cardAt(checkout, "A card", []);
   await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage.\nMore."))));
   assert.deepEqual(only(checkout), [["Stuck", "plan stopped: Out of usage."]]);
+  const said = () => cardsOf([checkout]).cards[0]!.said;
+  assert.deepEqual(said(), { step: "plan", text: "Out of usage.\nMore.", session: null });
+  await assert.rejects(logStep(run, "plan", () => Promise.reject(new SessionError("Cut off.\nMore.", { id: "s1", cost: 0 }))));
+  assert.deepEqual(said(), { step: "plan", text: "Cut off.\nMore.", session: "s1" });
   await logStep(run, "plan", async () => handoff("plan", "build"));
   saveRun({ ...run, handoffs: [handoff("plan", "build")] });
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);

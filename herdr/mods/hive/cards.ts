@@ -30,13 +30,18 @@ interface Stand {
   /** The link of its pull request, when the watch that runs now saw it. */
   link?: string | null;
   /** How `hive resume` goes on with it, when it does. */
-  resume?: Resume | null;
+  resume?: Way | null;
+  /** How `hive answer` does, with what to do differently, when it does. */
+  answer?: Way | null;
+  /** What the last step to say anything said, when the card is stuck. */
+  said?: Said | null;
 }
 
-export interface Resume {
-  /** Tells this stop from any other, of this card or another. A resume that crashes again leaves the same hand-offs, so it has the card's `since` too. */
+/** A way to go on with a stuck card. */
+export interface Way {
+  /** Tells this stop from any other, of this card or another. A resume that crashes again leaves the same hand-offs, so it has the card's `since` too. All the ways from one stop have the same key, since only one of them can be taken. */
   key: string;
-  /** The command that resumes it, in the card's folder. */
+  /** The command that does it, in the card's folder. `hive answer` takes the answer at its end. */
   command: string[];
 }
 
@@ -64,7 +69,19 @@ export interface Card extends Stand {
   /** The link of its pull request, or null when it has none, or no watch that runs now has seen it. */
   link: string | null;
   /** What resumes it, or null when `hive resume` doesn't go on with it. */
-  resume: Resume | null;
+  resume: Way | null;
+  /** What tells it what to do differently, or null when it isn't stuck, or `hive answer` doesn't take that. */
+  answer: Way | null;
+  /** What the last step to say anything said, or null when the card isn't stuck, or none has. */
+  said: Said | null;
+}
+
+/** All that a step said as it ended, or why its session gave no answer. */
+export interface Said {
+  step: string;
+  text: string;
+  /** The Claude Code session that ran it, or null when it ended before it had one. */
+  session: string | null;
 }
 
 export interface Asks {
@@ -117,7 +134,7 @@ function readWatch(repo: string): Watch {
 function look(folder: string, log: Entry[], watch: Watch["running"]): Card | null {
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null, answer: null, said: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -148,7 +165,7 @@ function look(folder: string, log: Entry[], watch: Watch["running"]): Card | nul
 }
 
 /** The name of the issue that a card came from, and its title. The text of one that came from an issue starts with both, and then its link. */
-function headOf(card: string): Pick<Card, "id" | "title"> {
+export function headOf(card: string): Pick<Card, "id" | "title"> {
   const issue = /^(\S+) (.+)\n\nLink: /.exec(card);
   return issue === null ? { id: null, title: firstLine(card.trim()).replace(/^#+ /, "") } : { id: issue[1]!, title: issue[2]! };
 }
@@ -191,8 +208,11 @@ function ended(run: Run, watch: Watch["running"]): Stand {
 /** Why a card isn't running: it has reached the end, or it waits for the human. */
 function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"], since: number): Stand {
   const last = run.handoffs.at(-1);
-  const resume = { key: [run.folder, run.started, run.handoffs.length, since].join(" "), command: [...HIVE, "resume"] };
-  const stuck = (text: string): Stand => ({ status: "Stuck", text, resume });
+  const key = [run.folder, run.started, run.handoffs.length, since].join(" ");
+  const resume = { key, command: [...HIVE, "resume"] };
+  const answer = { key, command: [...HIVE, "answer"] };
+  const said = last === undefined ? null : { step: last.step, text: last.text, session: last.session };
+  const stuck = (text: string): Stand => ({ status: "Stuck", text, resume, answer, said });
   if (gate !== undefined) {
     const { step, text, needsHuman, answers } = last!;
     const asks = { key: [run.folder, run.started, run.handoffs.length, answers.length].join(" "), command: [...HIVE, "answer"] };
@@ -200,10 +220,11 @@ function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: 
     const prompt = gate.when === undefined ? gate.prompt : `${gate.prompt}\nThis is asked when: ${gate.when}`;
     return { status: "Approve?", text: `after ${step}: ${gate.prompt}`, asks: { ...asks, text: `${text}\n\n${prompt}`, quick: "approve" } };
   }
-  if (slices !== undefined) return stuck(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
+  if (slices !== undefined && isFinished(slices)) return { ...stuck("broken down, but its worktree is still there"), answer: null }; // It has no step left to tell anything.
+  if (slices !== undefined) return stuck("its breakdown into sub-issues isn't finished");
   if (next === END) return ended(run, watch);
   if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
-  if (entry?.event === "crashed") return stuck(`${next} stopped: ${firstLine(entry.why!)}`);
+  if (entry?.event === "crashed") return { ...stuck(`${next} stopped: ${firstLine(entry.why!)}`), said: { step: next, text: entry.why!, session: entry.session ?? null } };
   if (last?.next === null && !last.needsHuman && last.note === undefined) return stuck(`${last.step} failed: ${firstLine(last.text)}`);
   return stuck(`stopped before ${next} was done`);
 }

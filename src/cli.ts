@@ -28,12 +28,16 @@ const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
   hive run <factory> <card>   Run a card of the repo you are in through a factory, in a new worktree.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
-  hive answer <text>          In a card's worktree, answer what its run asks you
+  hive answer <text>          In a card's worktree, answer what its run asks you,
+                              or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
+
+/** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
+const STUCK = ["resume", 'answer "<what to change>"'];
 
 const [command, ...args] = process.argv.slice(2);
 try {
@@ -136,7 +140,7 @@ function list(cards: Status[]): string {
   const part = (title: string, needsYou: boolean) => {
     const lines = cards
       .filter((card) => card.needsYou === needsYou)
-      .map(({ card, folder, text, resume }) => `- ${card}: ${text}${resume ? `\n${commands(folder, "resume")}` : ""}`);
+      .map(({ card, folder, text, resume, answer }) => `- ${card}: ${text}${resume ? `\n${commands(folder, ...(answer ? STUCK : ["resume"]))}` : ""}`);
     return lines.length === 0 ? [] : [`${title}:\n${lines.join("\n")}`];
   };
   return [...part("Needs you", true), ...part("In hand", false)].join("\n") || "There are no cards.";
@@ -192,7 +196,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     });
   } catch (error) {
     if (!(error instanceof SessionError)) throw error;
-    return fail(`${error.message}\nOnce that is put right, go on with:\n${commands(run.folder, "resume")}`);
+    return fail(`${error.message}\nOnce that is put right, go on with resume. An answer also says what to do differently:\n${commands(run.folder, ...STUCK)}`);
   }
 
   const { next, gate } = position(factory, run);
@@ -202,8 +206,8 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     console.log(commands(run.folder, ...replies));
   } else if (stop === "end") console.log(`The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`);
   else if (stop === "sliced") await makeSubIssues(run);
-  else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no word from you in between. To have it go on all the same:\n${commands(run.folder, "resume")}`);
-  else fail(`\nThe run stops here. To run ${next} again:\n${commands(run.folder, "resume")}`);
+  else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no word from you in between. To have it go on all the same, or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
+  else fail(`\nThe run stops here. To run ${next} again, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
 }
 
 /** Breaks the run's card down into the slices its last step gave. The card itself is then never built, so its worktree goes. */

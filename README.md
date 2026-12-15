@@ -80,7 +80,15 @@ A spec can also have a gate, which asks after a step every time.
 There, `hive answer approve` goes on, and anything else runs the step again with what to change.
 
 A run also stops when a step fails, or when one step has run five times with no word from you in between.
-`hive resume`, also from the card's worktree, picks it up from there, and each step then has its five runs again.
+`hive resume`, also from the card's worktree, picks it up from there as it was. `hive answer` runs the same step with what you want it to do differently:
+
+```sh
+hive answer "Leave the old export alone, and add a new one beside it"
+```
+
+Either way, each step then has its five runs again. The steps after that one see what you wrote too.
+This is also how to go on when a step's session gave no answer, or hive was stopped in the middle of one.
+`hive answer` is refused, with the reason, for a card that is running, has been through all its steps, or was broken down.
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card.
@@ -93,6 +101,7 @@ hive then makes each part a sub-issue of the card's issue, blocked by the parts 
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
+- **It makes at most 20 sub-issues.** A step that gives more parts than that fails, and none is made.
 - **If making them fails partway,** `hive resume` in the card's worktree makes the rest. It leaves alone what you have renamed, closed or deleted meanwhile. When they can't be made, `hive answer "<what to do instead>"` sends the card back to the step. What was made is then yours to close, since hive makes any new slices afresh. It names those that are still open when the card is broken down again.
 - **It goes one level deep.** A sub-issue isn't broken down again.
 - **A card that is only text** has no issue to break down, so the step asks you instead, with the parts for you to make cards of. It does the same for an issue in a GitHub repo where you can't manage issues.
@@ -143,7 +152,7 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 **Agents** lists the cards of the repo that your terminal is in, and looks again every five seconds. Those that need you come first:
 
-- **Stuck:** it failed, or stopped before its step was done. The line under its title says why.
+- **Stuck:** it failed, or stopped before its step was done. The line under its title says why, and a click shows all of it.
 - **Approve?** and **Asking:** it waits for what you say.
 - **See PR:** it has been through all its steps, and its pull request needs you, such as to merge it, or since it was closed without merging.
 - **No PR:** it has been through all its steps, but there is no pull request.
@@ -163,10 +172,18 @@ Click a card that asks you something to go to its question in the **Dashboard**,
 
 An answer runs `hive answer` in a new tab, which stays in the background. The card then shows as working. If the answer can't be sent, the Dashboard says why, and keeps what you typed.
 
-Below the questions, **Also needs you** lists every card that waits for you with nothing to answer: **See PR**, **No PR** and **Stuck**, each with its name, title, status and the line that says why. Finished cards aren't listed.
+Below the questions, **Also needs you** lists every card that waits for you with no question: **See PR**, **No PR** and **Stuck**, each with its name, title, status and the line that says why. Finished cards aren't listed.
 
 - **Open PR** is on a card whose line names a pull request, and opens it in the browser. It is the one that `hive watch` saw while a watch runs, since the Dashboard asks GitHub nothing.
 - **Resume** is on a card that `hive resume` goes on with, which is any that is stuck and whose run can be read. It runs `hive resume` in a new tab in the card's folder, which stays in the background, and the card then shows as working. It can't be sent twice meanwhile. If hive hasn't taken it after about 20 seconds, or it can't be sent, the Dashboard says why, and a card that gets stuck again can be resumed again.
+
+Click a **Stuck** card in Agents to go to it in the Dashboard, where it then comes first. Beside Resume, it has:
+
+- **All that its last step said,** or why that step's session gave no answer, and not only the first line. When the step had a session, `claude --resume <session>` is there too, which opens it from the card's folder.
+- **A box and Send,** for what the step is to do differently. Send runs `hive answer` with it in a new tab in the background, as it does for a question, and only one of Send and Resume can be on its way at a time. If it can't be sent, or hive hasn't taken it after about 20 seconds, the Dashboard says why, and keeps what you typed. A card that has been broken down, and waits only for its worktree to be cleared away, has Resume and no box.
+- **Open a terminal,** which goes to a shell in the card's folder: that of the card's own tab when it waits at its prompt there, or else a new one.
+
+A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer.
 
 After the cards, the same list has what `hive watch` says needs you that isn't a card:
 
@@ -184,7 +201,7 @@ Neither can be pressed again here while it is at work, wherever it was pressed.
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
-Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other, including one that is listed under **Also needs you**, opens a tab in its folder, where `hive resume` works.
+Click a card that is running to go to the tab its hive runs in, if that is in Herdr. A click on any other that asks nothing and isn't stuck, such as one on **See PR**, opens a tab in its folder.
 
 The panel closes the tabs called `hive: <card>` that it opened, once nothing runs in them. Something runs in a tab while its foreground process is anything but a shell with no command under it, so a step, or a Claude Code session that you started there, keeps its tab, and so does a shell that runs a script or a command, or has a job in the background. One thing it can't tell from a shell at its prompt is a script that you `source` and that waits for you, so don't leave one in a card's tab. It looks every five seconds, in the space you are in:
 
@@ -243,19 +260,27 @@ It never opens by itself. **Terminals** closes it, and so does a second click on
 
 The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
 
-**Machines**, the fourth tab, has a card for this Mac, with all its readings and what needs doing. It is read every 5 seconds, also while another tab shows. It has no card for the machines in `HIVE_TESTS_ON`, and needs a Mac:
+**Machines**, the fourth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of [the other machines that run your tests](#running-the-tests-on-other-machines), in the order that `HIVE_TESTS_ON` names them. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
 
-- **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the same N, in the same colour, and nothing at 0.
+- **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the sum of N over all the cards, in red when any has something to do and in orange otherwise, and nothing at 0.
 - **The line under it** says how many cards are working in the repo you are in, such as `3 agents working`, and `running tests` while this Mac runs tests, or `idle`.
 - **The tags** are the chip, the processor cores, the GPU's cores, the memory and the size of the disk.
 - **Five readings** each have a figure, what it is out of, and a meter:
   - **CPU** and **GPU** are in percent, on that many cores.
-  - **MEM** is the memory in use, as the sidebar counts it, in GB of all of it.
+  - **MEM** is the memory in use, as the grid of Machines in the sidebar counts it, in GB of all of it.
   - **SWAP** is the swap in use, in GB, of what macOS has set aside for it.
   - **DISK** is how much of the volume that holds your files is used, with how much is free of its size.
 - **The meters have a tick at 75% and 90%.** A reading from 75% is orange, and from 90% red, in its figure and its meter. SWAP has no limits.
 - **The last line** says the version of macOS and how long the Mac has been up, such as `macOS 27.2.1 · up 7h 53m`. When an update is ready it says which, such as `macOS 27.1 · 27.2.1 ready · up 23d`, in orange.
 - **A reading that can't be taken** says why in place of what it is out of, with a dash for its figure and an empty meter. The others still show. It is never the last figure that was read.
+
+The cards of the other machines have the same parts as this Mac's, with the same limits and the same verdicts. These differ:
+
+- **The head** has the machine's name, without the user in front, as in `mini-1` for `you@mini-1`.
+- **The line under it** says what **Tests** says of the machine, and for how long, such as `add-a-json-flag · build · 4m` or `idle · 9m`. One that can be read but can't run tests says why, such as `can't run the tests: just isn't installed`. That doesn't count in its verdict or the tab.
+- **One that can't be reached** says `unreachable` in red, and for how long. Point at that line to see why. It counts as one in the tab. Its last readings stay, in grey, with a dash for CPU and GPU, and its last line says when they were taken, such as `macOS 27.2.1, as of 11:51`. One that hasn't been reached since Herdr started has no figures.
+
+hive takes all the readings of a machine over one SSH connection, with only what macOS ships, so nothing of hive is installed there. A machine that gives no answer in 12 seconds counts as unreachable until it does.
 
 Further down, **Watch** says whether `hive watch` is running for that repo. The section is one row high in every state, with the status on the left and the buttons on the right. Hover the status for more: when it is Off, that the repo's pull requests wait until the watch runs, or why there is nothing to watch.
 
@@ -277,12 +302,18 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
 
-Below that, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
+Below that, **Machines** has a cell for your own computer and for each machine in `HIVE_TESTS_ON`, two to a row, with your own first. The section is as high as its rows. A cell has:
 
-- **MEM** is the memory in use, counted as Activity Monitor does. `claude` is what hive's agents hold, and any Claude Code session of your own, but not what they run, such as tests. A bar is orange, then red, when macOS is running short of memory.
-- **CPU** is the share of all the processors in use: `user` by programs, and `sys` by macOS itself.
+- **The light, and the name.** The light is the one of the Tests section, with one difference: yours is also filled while agents work on it.
+- **The CPU figure now,** the share of all the processors in use, and a chart of the readings before it, with the newest at the right. Yours is read every two seconds. Each of the others is read over SSH, with how it stands, about every 5 seconds, and takes a second longer to answer then. The panel waits for all of them before it shows any of the new readings, so while one can't be reached they come more slowly still, at the pace of its connection timing out, which takes 5 seconds or more. A Mac or a machine with `/proc`, such as Linux, can say how busy it is. For another kind, the cell has dashes, though the machine still runs tests.
+- **A meter for the memory in use,** and its percent. On a Mac it is the memory in use as Activity Monitor counts it. On another machine it is all that isn't available.
+- **Colours.** The CPU figure and each bar of the chart are orange from 75% and red from 90%. A Mac's memory is orange, then red, when macOS says it is running short of memory, and another machine's from 75% and 90% in use.
 
-They need a Mac, and say nothing about the machines in `HIVE_TESTS_ON`.
+Hover a cell to see what its machine does: the card whose tests it runs and for how long, such as `LAB-718 · 4m` (a card that didn't come from an issue has its name, a run by hand has the folder's name as in the Tests section, and a run that another computer sent says `running tests`), `idle · 9m`, or on your own computer, while no tests run there, `3 agents`, which is the cards that are working in the repo you are in.
+
+**A machine that can't be reached** keeps its last readings, greyed, with a dash for its CPU. Its tooltip says so, and the right of the heading says how many there are, in red. With none named, or while they haven't been asked, there is only the cell of your own computer. A click on a cell does nothing yet.
+
+Your own computer needs a Mac to be read. Its cell has dashes on another system, and says why when you hover it.
 
 The layout has colours of its own, which are at the top of [`herdr/layouts/hive.json`](herdr/layouts/hive.json).
 
@@ -295,6 +326,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
+It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 
 ### How far the tests are
 
@@ -336,7 +368,7 @@ hive sends the checkout as it stands, with what isn't committed and without what
 - **The watch tells you when a machine can't run them,** and why, under what needs you, such as `mini-1: can't run the tests: ssh: connect to host mini-1 port 22: Operation timed out`. It asks each one once a minute, so it also sees one that comes back. A Mac that restarted, such as for an update, may wait for someone to log in before it can be reached.
 - **The log says where they ran,** with `on` in the line for how they ended. A line without it is for tests that ran here.
 
-The line is kept in `~/.hive/tests`, so it knows only of the runs started on your machine with `HIVE_TESTS_ON` set. A run that another computer sent makes its machine busy too, but tests you start without `hive test` don't count.
+The line is kept in `~/.hive/tests`, so it knows only of the runs started on your machine, and waits in it only with `HIVE_TESTS_ON` set. With none set, a run starts at once, and only notes that your computer is in use, for the Herdr panel. A run that another computer sent makes its machine busy too, but tests you start without `hive test` don't count.
 
 Each of the others needs:
 
@@ -436,11 +468,18 @@ When a command is refused, and a Done when item can't be shown without it, the s
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
-The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run `hive test` and any `git` and `gh` command.
+The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run these commands:
+
+- **`hive test`** and **`git branch --show-current`**, exactly as they are here.
+- **`git`** with `status`, `log`, `diff`, `show`, `add`, `commit`, `fetch`, `merge`, `push`, `checkout`, `restore`, `rm` or `mv`, and any arguments after that.
+- **`gh`** with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, and any arguments after that.
+
 Any other agent gets a fresh session each time and can only read.
-Both can also run the commands that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
-Any other command that changes something is refused.
-A test can do anything on your machine that you can, so run hive only in repos you trust.
+Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
+Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
+
+**This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
+
 Sessions load the factory and the repo's own settings, and none of yours.
 
 ### Designs on claude.ai

@@ -3,6 +3,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { END, readFactory } from "../src/factory.ts";
 import { MOST_TIMES, answerGate, approves, position, runCard } from "../src/run.ts";
+import type { Handoff } from "../src/step.ts";
 import { readRun } from "../src/store.ts";
 import type { Factory } from "../src/factory.ts";
 import { answered, fakeClaude, newRun } from "./fake-claude.ts";
@@ -78,9 +79,6 @@ test("a card is broken down only after the gates of its step, and until that is 
   assert.equal(position(gated, run).next, "plan");
 
   assert.equal(await runCard(gated, run), "gate");
-  answerGate(gated, run, "approve");
-  run.handoffs.at(-1)!.slices![0]!.linked = true;
-  assert.throws(() => answerGate(gated, run, "Do it in one piece."), /isn't waiting for an answer/);
   assert.equal(claude.calls().length, 2);
 });
 
@@ -114,9 +112,52 @@ test("what the watch saw sends a finished card back to its last step, which has 
   assert.doesNotMatch(message, /The human answered|The human read its/);
 });
 
-test("an answer is refused when nothing is asked, and a run whose step is gone can't go on", () => {
+const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.`, next, session: "main", answers: [], ...more });
+
+/** Each row is how a card got stuck, its hand-offs, the step it is stuck at, and whether that one crashes first. */
+const STUCK: [what: string, handoffs: Handoff[], step: string, crashes: boolean][] = [
+  ["failed", [handoff("plan", "build"), handoff("build", null)], "build", false],
+  ["crashed", [handoff("plan", "build")], "build", true],
+  ["crashed as the card's first", [], "plan", true],
+  ["stopped before it was done", [handoff("build", "review")], "review", false],
+  ["ran five times", Array.from({ length: MOST_TIMES }, () => [handoff("build", "review"), handoff("review", "build")]).flat(), "build", false],
+];
+for (const [what, handoffs, step, crashes] of STUCK) {
+  test(`a step that ${what} runs again with what the human says to do differently, and has its five runs again`, async (t) => {
+    const round = answered("main", { status: "done", handoff: "Again.", next: step });
+    const claude = fakeClaude(t, [...(crashes ? [""] : []), round]);
+    const run = { ...newRun("A card", claude.folder), handoffs };
+    if (crashes) await assert.rejects(runCard(factory, run), /no answer/);
+    const before = claude.calls().length;
+
+    answerGate(factory, run, " Print a bare number.\n");
+    const kept = readRun(claude.folder)!;
+    assert.equal(await runCard(factory, kept), "looping");
+    const messages = claude.calls().slice(before).map(({ message }) => message);
+    assert.equal(messages.length, MOST_TIMES);
+    for (const message of messages) assert.ok(message.includes(`# The ${step} step`), "it is the step that was stuck");
+    assert.ok(messages[0]!.includes("The card was stuck at this step, and the human has said what to do differently."), messages[0]);
+    assert.ok(messages[0]!.includes("**The human said:** Print a bare number.\n"), messages[0]);
+    assert.ok(messages[1]!.includes(`## ${handoffs.length + 1}. ${step}\n\n**The human had said what to do differently:** Print a bare number.\n\nAgain.`), "the steps after it see it too");
+    assert.doesNotMatch(messages[1]!, /The card was stuck/);
+  });
+}
+
+/** Each row is a card that no step is left to run for, and why an answer to it is refused. */
+const REFUSED: [what: string, last: Handoff, why: RegExp][] = [
+  ["has ended", handoff("pr", END), /been through all its steps/],
+  ["was broken down", handoff("plan", END, { slices: [{ title: "Download a CSV", text: "A button.", needs: [], linked: true }] }), /was broken down into sub-issues/],
+];
+for (const [what, last, why] of REFUSED) {
+  test(`an answer is refused for a card that ${what}`, () => {
+    const run = { ...newRun("A card", "."), handoffs: [last] };
+    assert.throws(() => answerGate(factory, run, "Do it in one piece."), why);
+    assert.deepEqual(last.answers, []);
+  });
+}
+
+test("a run whose step is gone can't go on", () => {
   const run = newRun("A card", ".");
-  assert.throws(() => answerGate(factory, run, "approve"), /isn't waiting for an answer/);
   run.handoffs.push({ step: "ship", text: "", next: END, session: "s1", answers: [] });
   assert.throws(() => position(factory, run), /no step ship any more/);
 });
