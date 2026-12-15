@@ -155,7 +155,7 @@ The line under a card's title starts with the model of the step it is on, such a
 
 Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
 
-Click a card that waits for you to go to it in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
+Click a card that asks you something to go to its question in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
 
 - **Yes** takes what the step recommends, and **Approve** has the card go on.
 - **Send** answers with what you typed, such as what to change.
@@ -170,7 +170,7 @@ Below the questions, **Also needs you** lists every card that waits for you with
 
 The Dashboard's tab says how many questions and other cards need you, without those whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
-Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive resume` works.
+Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other, including one that is listed under **Also needs you**, opens a tab in its folder, where `hive resume` works.
 
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
