@@ -236,12 +236,18 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
 
-Below that, **MEM** and **CPU** say how busy this computer is, with a bar for each reading, taken every two seconds:
+Below that, **Machines** has a cell for your own computer and for each machine in `HIVE_TESTS_ON`, two to a row, with your own first. The section is as high as its rows. A cell has:
 
-- **MEM** is the memory in use, counted as Activity Monitor does. `claude` is what hive's agents hold, and any Claude Code session of your own, but not what they run, such as tests. A bar is orange, then red, when macOS is running short of memory.
-- **CPU** is the share of all the processors in use: `user` by programs, and `sys` by macOS itself.
+- **The light, and the name.** The light is the one of the Tests section, with one difference: yours is also filled while agents work on it.
+- **The CPU figure now,** the share of all the processors in use, and a chart of the readings before it, with the newest at the right. Yours is read every two seconds. Each of the others is read over SSH, with how it stands, about every 5 seconds, and takes a second longer to answer then. A Mac or a machine with `/proc`, such as Linux, can say how busy it is. For another kind, the cell has dashes, though the machine still runs tests.
+- **A meter for the memory in use,** and its percent. On a Mac it is the memory in use as Activity Monitor counts it. On another machine it is all that isn't available.
+- **Colours.** The CPU figure and each bar of the chart are orange from 75% and red from 90%. A Mac's memory is orange, then red, when macOS says it is running short of memory, and another machine's from 75% and 90% in use.
 
-They need a Mac, and say nothing about the machines in `HIVE_TESTS_ON`.
+Hover a cell to see what its machine does: the card whose tests it runs and for how long, such as `LAB-718 · 4m` (a card that didn't come from an issue has its name, and a run that another computer sent says `running tests`), `idle · 9m`, or on your own computer, while no tests run there, `3 agents`, which is the cards that are working in the repo you are in.
+
+**A machine that can't be reached** keeps its last readings, greyed, with a dash for its CPU. Its tooltip says so, and the right of the heading says how many there are, in red. With none named, or while they haven't been asked, there is only the cell of your own computer. A click on a cell does nothing yet.
+
+Your own computer needs a Mac to be read. Its cell has dashes on another system, and says why when you hover it.
 
 The layout has colours of its own, which are at the top of [`herdr/layouts/hive.json`](herdr/layouts/hive.json).
 

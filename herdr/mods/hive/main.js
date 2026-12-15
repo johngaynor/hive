@@ -10,7 +10,7 @@
 // which settings.js draws: for the word, the Agents section, which agents.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Usage
-// section, which limits.js draws, the Memory and CPU sections, which load.js
+// section, which limits.js draws, the Machines section, which machines.js
 // draws, the Dashboard, which dashboard.js draws, the pixel hive, which pixel.js
 // draws, and the tabs that switch between those two and your terminals, which
 // views.js draws.
@@ -21,7 +21,7 @@ import { AgentsSection } from "./agents.js";
 import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
 import { Dashboard, samples as dashboardSamples } from "./dashboard.js";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
-import { LoadSection, samples as loadSamples } from "./load.js";
+import { MachinesSection, samples as machinesSamples } from "./machines.js";
 import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
 import { tell } from "./seen.js";
 import { Settings, samples as settingsSamples } from "./settings.js";
@@ -40,7 +40,7 @@ const SECTIONS = {
   tests: (cx) => new TestsSection(cx),
   watch: () => new WatchSection(),
   limits: (cx) => new LimitsSection(cx),
-  load: (cx) => new LoadSection(cx),
+  load: (cx) => new MachinesSection(cx),
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
@@ -128,7 +128,7 @@ export default class Hive extends View {
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
     const part = this.section === null ? this.top(t, narrow) : this.section.draw(t, narrow, this.width, this.height);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...loadSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...viewsSamples(t), ...settingsSamples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...machinesSamples(t),...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...viewsSamples(t), ...settingsSamples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

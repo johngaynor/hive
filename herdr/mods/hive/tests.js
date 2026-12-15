@@ -9,9 +9,11 @@
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
+import { age, keepReadings, short } from "./cells.js";
 
 const KEY = "hive-macs";
 const STANDS = "hive-machines";
+const READINGS = "hive-readings";
 const READ_MS = 2000;
 const ASK_MS = 5000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
@@ -40,17 +42,26 @@ const SAMPLES = [
 function keep(macs) {
   const before = shared(KEY)?.macs ?? [];
   const since = (mac) => before.find(({ name, state }) => name === mac.name && state === mac.state)?.since ?? Date.now();
-  const now = macs === null ? { macs: before, problem: "Couldn't ask the machines" } : { macs: macs.map((mac) => ({ ...mac, since: since(mac) })) };
+  // How busy each is goes to a key of its own, so that tests.ts is given only how they stand.
+  const now = macs === null ? { macs: before, problem: "Couldn't ask the machines" } : { macs: macs.map(({ reading: _reading, ...mac }) => ({ ...mac, since: since(mac) })) };
   if (JSON.stringify(now) !== JSON.stringify(shared(KEY))) setShared(KEY, now); // It has every part of Herdr drawn again.
+  if (macs === null) return;
+  const readings = keepReadings(shared(READINGS) ?? {}, macs);
+  if (JSON.stringify(readings) !== JSON.stringify(shared(READINGS))) setShared(READINGS, readings);
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive. None until they have been asked. */
+/** The machines and how each stands, this computer first, for the pixel hive and the Machines section. None until they have been asked. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
 
+/** What the other machines gave of how busy they are, by name: the last readings, and the one of the last time they were asked, or null. */
+export function readings() {
+  return shared(READINGS) ?? {};
+}
+
 function tell(rows = []) {
-  const now = rows.map(({ name, state }) => ({ name, state }));
+  const now = rows.map(({ name, state, text, since, id = null }) => ({ name, state, text, since, id }));
   if (JSON.stringify(now) !== JSON.stringify(machines())) setShared(STANDS, now);
 }
 
@@ -120,14 +131,6 @@ async function look() {
   return JSON.parse(stdout);
 }
 
-function age(since) {
-  if (since === null) return "";
-  const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  return seconds < 86_400 ? `${Math.floor(seconds / 3600)}h` : `${Math.floor(seconds / 86_400)}d`;
-}
-
 function section(t, narrow, at) {
   const box = v_flex().id("tests").size_full().overflow_y_scrollbar().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   const rows = at?.rows ?? [];
@@ -141,9 +144,6 @@ function section(t, narrow, at) {
     // The names share a column that the longest one fits in, up to what the sidebar has room for.
     .children(rows.map((row) => machine(t, row, Math.min(84, 6 * Math.max(...rows.map(({ name }) => short(name).length))))));
 }
-
-/** Without the account that you@mini.local starts with. */
-const short = (name) => name.split("@").at(-1);
 
 /** One machine: what it does, and below that how far its run is. Every bar is as long, whether or not there is a count beside it. */
 function machine(t, { name, state, text, more, since, tests }, width) {
@@ -161,8 +161,8 @@ function machine(t, { name, state, text, more, since, tests }, width) {
       .child(h_flex().flex_none().w(60).justify_end().text_color(t.dim).child(count(tests))));
 }
 
-/** A shape for each state, so that it can be told without its colour. */
-function light(t, { state }) {
+/** A shape for each state, so that it can be told without its colour. The Machines section draws it too. */
+export function light(t, { state }) {
   if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(paint(DIAMOND, t.ansi1));
   return state === "busy" ? div().flex_none().size(6).bg(t.accent) : div().flex_none().size(6).border_1().border_color(t.dim);
 }

@@ -61,6 +61,21 @@ test("the panel says whose tests each machine runs, and how far they are", async
   assert.deepEqual(look()[0], ["this Mac", "idle", "idle", null, null]);
 });
 
+test("the row of a machine has the ID of the card whose tests it runs, but none for a card that didn't come from an issue", (t) => {
+  ownLine(t);
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  const idOf = (card: string) => {
+    saveRun(newRun(card, folder));
+    return lineOf([]).rows[0]!;
+  };
+  t.after(lockRun(folder)!);
+  t.after(takeMachine(null, folder)!);
+  noteTests(folder, "running the tests");
+  assert.equal("id" in idOf("A card"), false, "a row that has none leaves it out");
+  assert.equal(idOf("LAB-718 One chat per space\n\nLink: https://linear.app/physiq-app/issue/LAB-718/one-chat-per-space").id, "LAB-718");
+});
+
 /** Each row is what the machine said, and how it shows when no run of this computer has been there. */
 const SAID: [state: SeenMac["state"], shows: Row["state"], text: string, more: string | null][] = [
   ["idle", "idle", "idle", null],

@@ -16,6 +16,7 @@ import { readFactory } from "../src/factory.ts";
 import { takeMachine } from "../src/line.ts";
 import { runCard } from "../src/run.ts";
 import { git, saveRun, lockRun, readTests } from "../src/store.ts";
+import { askMachines } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { answered, clonedRepo, fakeGh, newRun, setEnv } from "./fake-claude.ts";
@@ -525,6 +526,20 @@ test("the panel says which machines are running tests, idle, or can't be reached
   writeFileSync(path.join(homes.mini!, "go"), "");
   assert.equal((await ended)[0], 0);
   assert.deepEqual(await says(), ["mini is idle: idle", "studio is idle: idle", off]);
+});
+
+test("the panel gets how busy each machine's processors and memory are, and one whose tools say nothing still stands as idle, while the watch asks for none", async (t) => {
+  otherMachines(t, ["mini", "bare", "off"], "exit 0", '[ "$machine" != off ] || { echo "Operation timed out" >&2; exit 255; }');
+  // As a machine of a kind that hive has no tools for.
+  commands(t, { uname: '[ "$machine" != bare ] || { echo Plan9; exit; }; exec /usr/bin/uname "$@"' });
+  const [mini, bare, off] = await macs(true);
+  const { cpu, memory, pressure } = mini!.reading!;
+  assert.deepEqual([mini!.state, bare!.state, off!.state], ["idle", "idle", "unreachable"]);
+  assert.ok(cpu >= 0 && cpu <= 100 && memory > 0 && memory <= 100, `${cpu}% and ${memory}% are no shares`);
+  assert.ok(process.platform === "darwin" ? ["normal", "warning", "critical"].includes(pressure!) : pressure === null);
+  assert.deepEqual([bare!.reading, off!.reading], [null, null]);
+  assert.deepEqual((await macs()).map(({ reading }) => reading), [undefined, undefined, undefined], "none unless asked");
+  assert.ok((await askMachines()).every((asked) => !("readings" in asked)), "the watch asks for none");
 });
 
 /** A command that keeps a processor busy for half a second, in a process that another one waits for. */

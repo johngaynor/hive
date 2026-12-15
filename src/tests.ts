@@ -91,19 +91,22 @@ function otherMachines(): string[] {
   return (process.env.HIVE_TESTS_ON ?? "").split(/\s+/).filter((machine) => machine !== "");
 }
 
-/** One of the other machines, whether it has a run going, and its load for each processor it has, or else why it can't take any run. */
-export type Machine = { machine: string; busy: boolean; load: number; why: null } | { machine: string; why: string };
+/**
+ * One of the other machines, whether it has a run going, and its load for each processor it has, or else why it can't take any run.
+ * Asked for readings, it also has what it said of its processors and memory, which load.ts reads.
+ */
+export type Machine = { machine: string; busy: boolean; load: number; why: null; readings?: string } | { machine: string; why: string };
 
-/** Asks each of the other machines how it stands. */
-export async function askMachines(): Promise<Machine[]> {
-  return Promise.all(otherMachines().map((machine) => ask(machine)));
+/** Asks each of the other machines how it stands. With `readings`, it takes each a second longer, and says how busy its processors and memory are. */
+export async function askMachines(readings = false): Promise<Machine[]> {
+  return Promise.all(otherMachines().map((machine) => ask(machine, undefined, readings)));
 }
 
-async function ask(machine: string, signal?: AbortSignal): Promise<Machine> {
+async function ask(machine: string, signal?: AbortSignal, readings = false): Promise<Machine> {
   try {
-    const { stdout } = await promisify(execFile)("ssh", ["-oConnectTimeout=5", ...takeTests(machine, "check")], { timeout: CHECK_LIMIT, signal });
+    const { stdout } = await promisify(execFile)("ssh", ["-oConnectTimeout=5", ...takeTests(machine, "check", ...(readings ? ["readings"] : []))], { timeout: CHECK_LIMIT, signal });
     const [, runs, load, processors] = /^hive has (\d+) runs, with a load of (\S+) (\S+)$/m.exec(stdout) ?? [];
-    return { machine, busy: runs !== "0", load: Number(load) / Number(processors), why: null };
+    return { machine, busy: runs !== "0", load: Number(load) / Number(processors), why: null, ...(readings ? { readings: stdout } : {}) };
   } catch (error) {
     if ((error as { killed?: boolean }).killed) return { machine, why: `it gave no answer in ${CHECK_LIMIT / 1000} seconds` };
     // What the script says starts with the machine's name. When ssh itself failed, why comes last.
