@@ -22,6 +22,8 @@ export interface Run {
   folder: string;
   /** When it began, in UTC. A run saved before hive kept this has none. */
   started?: string;
+  /** The step it starts at, which its card's labels settled as it began. A run saved before hive kept this has none, and starts at the factory's `first`. */
+  start?: string;
   /** What became of its issue when it merged. It is kept only when the worktree couldn't be removed, so that the issue isn't seen to again. */
   closing?: Closing;
   handoffs: Handoff[];
