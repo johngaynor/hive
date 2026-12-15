@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupsOf } from "../herdr/mods/hive/groups.js";
+import { chainsOf, groupsOf } from "../herdr/mods/hive/groups.js";
 
 const STATES = {
   Triage: { name: "Triage", type: "triage", position: 0 },
@@ -15,12 +15,16 @@ function issue(id: string, state: keyof typeof STATES, parent: string | null = n
   return { id, identifier: id, title: `Issue ${id}`, state: STATES[state], parent: parent === null ? null : { id: parent } };
 }
 
-/** Each group's name, with its rows as they show: an indent of two spaces for each level, and a star on one that has a card. */
+type Row = { issue: { id: string }; depth: number; hasCard: boolean };
+
+/** Rows as they show: an indent of two spaces for each level, and a star on one that has a card. */
+function written(rows: Row[]): string[] {
+  return rows.map(({ issue, depth, hasCard }) => `${"  ".repeat(depth)}${issue.id}${hasCard ? "*" : ""}`);
+}
+
+/** Each group's name, with its rows as they show. */
 function shown(issues: object[], cards: object[] = []): [name: string, rows: string[]][] {
-  return groupsOf(issues, cards).map(({ name, rows }: { name: string; rows: { issue: { id: string }; depth: number; hasCard: boolean }[] }) => [
-    name,
-    rows.map(({ issue, depth, hasCard }) => `${"  ".repeat(depth)}${issue.id}${hasCard ? "*" : ""}`),
-  ]);
+  return groupsOf(issues, cards).map(({ name, rows }: { name: string; rows: Row[] }) => [name, written(rows)]);
 }
 
 // Each list has the newest issue first, as openIssues gives it.
@@ -50,6 +54,44 @@ const LISTS: [what: string, issues: object[], groups: [name: string, rows: strin
 for (const [what, issues, groups] of LISTS) {
   test(`in the Issues tab, ${what}`, () => {
     assert.deepEqual(shown(issues), groups);
+  });
+}
+
+/** The same, with the ids of the issues that block it, in Linear's order. */
+function blocked(id: string, state: keyof typeof STATES, ...blockers: string[]) {
+  return { ...issue(id, state), blockers: blockers.map((id) => ({ id })) };
+}
+
+/** Each row is a list, the newest issue first, and the rows that it shows, written as above. Only 2 has a card. */
+const CHAINS: [what: string, issues: object[], rows: string[]][] = [
+  [
+    "an issue is one level further in than the one that blocks it, to any depth, and keeps its card's mark",
+    [blocked("4", "Todo", "3"), blocked("3", "Todo", "2"), blocked("2", "Todo", "1"), blocked("1", "Todo")],
+    ["1", "  2*", "    3", "      4"],
+  ],
+  [
+    "one with several blockers is there once, under the first of them in Linear's order",
+    [blocked("9", "Todo", "1", "5"), blocked("5", "Todo"), blocked("1", "Todo")],
+    ["5", "1", "  9"],
+  ],
+  ["those that nothing blocks and that block nothing are all at the top level", [blocked("3", "Todo"), blocked("1", "Todo")], ["3", "1"]],
+  ["one whose blockers aren't in the list is at the top level", [blocked("3", "Todo", "gone", "lost"), blocked("1", "Todo")], ["3", "1"]],
+  ["one whose first blocker isn't in the list is under the next that is", [blocked("3", "Todo", "gone", "1"), blocked("1", "Todo")], ["1", "  3"]],
+  [
+    "issues that block each other in a loop are under the first listed of them, with what they block",
+    [blocked("9", "Todo", "5"), blocked("7", "Todo", "5"), blocked("6", "Todo", "7"), blocked("5", "Todo", "6")],
+    ["7", "  6", "    5", "      9"],
+  ],
+  [
+    "the newest is first at the top level and under a blocker, whatever the statuses",
+    [blocked("9", "Triage"), blocked("8", "Backlog", "2"), blocked("7", "In Progress"), blocked("6", "In Review", "2"), blocked("2", "Todo")],
+    ["9", "7", "2*", "  8", "  6"],
+  ],
+  ["a sub-issue isn't put under its parent", [{ ...issue("3", "Todo", "1"), blockers: [] }, blocked("1", "Todo")], ["3", "1"]],
+];
+for (const [what, issues, rows] of CHAINS) {
+  test(`in the Block Chains tab, ${what}`, () => {
+    assert.deepEqual(written(chainsOf(issues, [{ id: "2" }])), rows);
   });
 }
 

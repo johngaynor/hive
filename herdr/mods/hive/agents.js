@@ -3,7 +3,8 @@
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
 // in the Dashboard, and one on a stuck card why it is stuck. The Issues tab beside it lists the open issues of the
-// space's Linear team, which issues.js reads and draws.
+// space's Linear team by status, and the Block Chains tab by what blocks them.
+// issues.js reads and draws both.
 //
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
@@ -16,7 +17,7 @@ import { shownAs, stopOf } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { Issues, SAMPLES, SEARCHED_SAMPLES, body as issuesBody } from "./issues.js";
+import { Issues, SAMPLES, SEARCHED_SAMPLES, body as issuesBody, chainsBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { age, goTo, tabFor } from "./tabs.js";
 import { small } from "./watch.js";
@@ -29,6 +30,8 @@ const ISSUES_MS = 60_000;
 const STOP_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
+/** What draws each tab that lists the open issues. */
+const ISSUE_TABS = { issues: issuesBody, chains: chainsBody };
 
 /** The colour of each status. */
 export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked", Asking: "blocked", "See PR": "blocked", Working: "working", "On PR": "muted", Finished: "done" };
@@ -59,7 +62,7 @@ export class AgentsSection {
   constructor(cx) {
     this.search = InputState.new({ placeholder: "Search" });
     this.search.on("change", (_event, cx) => cx.notify());
-    /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team ("issues"). */
+    /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team, by status ("issues") or by what blocks them ("chains"). */
     this.tab = "agents";
     this.issues = new Issues();
     /** The presses of Stop, as stopOf in answers.js has them. */
@@ -81,7 +84,7 @@ export class AgentsSection {
       issues: this.issues.state(),
       pick: (tab, cx) => {
         this.tab = tab;
-        if (tab === "issues") this.issues.open(cx);
+        if (tab in ISSUE_TABS) this.issues.open(cx);
         cx.notify();
       },
       presses: this.presses,
@@ -123,7 +126,7 @@ export class AgentsSection {
       [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: SAMPLES[4] }],
       [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
       [{ repo: null, cards: [] }, "", agents],
-      ...[...SAMPLES.map((issues) => [issues, ""]), ...SEARCHED_SAMPLES].map(([issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab: "issues", issues, pick: none }]),
+      ...Object.keys(ISSUE_TABS).flatMap((tab) => [...SAMPLES.map((issues) => [issues, ""]), ...SEARCHED_SAMPLES].map(([issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none }])),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
 }
@@ -133,7 +136,7 @@ function section(t, box, at, search, steps, clear, view) {
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
   const count = view.issues.list?.length ?? 0;
   const top = head(t, box, cards.length, count, search, clear, view);
-  if (view.tab === "issues") return v_flex().size_full().bg(t.background).child(top).child(issuesBody(t, view.issues, search, cards));
+  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
   return v_flex().size_full().bg(t.background)
@@ -166,11 +169,12 @@ function pill(t, name, shows, count, click) {
     .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
 }
 
-/** The two tabs, and the search box, which is for the list that shows. What is typed in it stays when the other one is picked. */
+/** The three tabs, and the search box, which is for the list that shows. What is typed in it stays when another one is picked. Block Chains has no count, since it lists as many issues as Issues does. */
 function head(t, box, count, issues, search, clear, { tab, pick }) {
   return h_flex().h(40).flex_none().pl(besideLights()).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
     .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
     .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
+    .child(pill(t, "Block Chains", tab === "chains", 0, (cx) => pick("chains", cx)))
     .child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
       .on_key_down((event, cx) => {
         if (event.key !== "escape" || search === "") return;

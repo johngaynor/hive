@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
 const TEAMS = { "hive-teams": { s1: "LAB", s2: "OPS" } };
-const OK = (...names: string[]) => ({ code: 0, stdout: JSON.stringify({ issues: names.map((name) => ({ id: name, identifier: name, title: `About ${name}`, url: `https://linear.app/acme/issue/${name}`, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null })) }), stderr: "" });
+const ISSUE = (name: string, ...blockers: string[]) => ({ id: name, identifier: name, title: `About ${name}`, url: `https://linear.app/acme/issue/${name}`, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: blockers.map((id) => ({ id })) });
+const LISTS = (...issues: object[]) => ({ code: 0, stdout: JSON.stringify({ issues }), stderr: "" });
+const OK = (...names: string[]) => LISTS(...names.map((name) => ISSUE(name)));
 const NO_CONNECTION = { code: 1, stdout: "", stderr: "Error: Couldn't reach Linear. Check your connection, and try again.\n" };
 
 /** The Agents section as it is when Herdr starts, with what a person and the clock do to it. */
@@ -72,6 +74,30 @@ test("the issues are read again every minute, whichever tab shows, one read at a
   minute();
   await answer(OK("LAB-2", "LAB-3", "LAB-4"));
   assert.deepEqual(pill(), ["Issues", "3"], "the count is kept up to date with the Agents tab showing too");
+});
+
+test("the Block Chains tab, after Issues, shows what the one read found, each issue under its blocker, with no status headings", async () => {
+  newWorld({ kept: { ...TEAMS } });
+  const { minute, pick, answer, draw } = await panel();
+  /** The texts of the list itself, under the row of tabs. */
+  const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
+  pick("Issues");
+  await answer(LISTS(ISSUE("LAB-3"), ISSUE("LAB-2", "LAB-1"), ISSUE("LAB-1")));
+  assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents", "tab-Issues", "tab-Block Chains"]);
+  const rows = (...names: string[]) => names.flatMap((name) => [name, `About ${name}`, "Todo"]);
+  assert.deepEqual(listed("issues"), ["Todo", ...rows("LAB-3", "LAB-2", "LAB-1")]);
+
+  pick("Block Chains");
+  assert.deepEqual(listed("chains"), rows("LAB-3", "LAB-1", "LAB-2"), "the list is there before the click's own read ends");
+  const opened: string[] = [];
+  draw().ids.get("issue-LAB-2").click({}, { open_url: (url: string) => opened.push(url) });
+  assert.deepEqual(opened, ["https://linear.app/acme/issue/LAB-2"]);
+
+  await answer(OK("LAB-4")); // The click reads the issues again, as one on Issues does.
+  assert.deepEqual(listed("chains"), rows("LAB-4"));
+  minute();
+  await answer(OK("LAB-5")); // It says that the minute started one read, and not one for each tab.
+  assert.deepEqual(listed("chains"), rows("LAB-5"));
 });
 
 /** Each row is a way for the space you are in to have another team. */

@@ -9,7 +9,7 @@
 //
 // The layout has this mod thirteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space: for the word, the
-// Agents section, which agents.js draws, with the Issues tab that issues.js draws,
+// Agents section, which agents.js draws, with the Issues and Block Chains tabs that issues.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Usage
 // section, which limits.js draws, the grid of Machines, which grid.js

@@ -1,18 +1,21 @@
 // The Issues tab of the Agents section: the open issues of the Linear team that
 // the space you are in has, by status, with the sub-issues under their parents.
 // One that has a card in the repo is marked. A click on one opens it in Linear.
+// The Block Chains tab has the same issues in one list, each under the one that
+// blocks it.
 //
-// issues.ts reads them, with hive's own code, as load.ts does for load.js. They
-// are read whichever tab shows, since this one always has their count: when the
-// panel starts, every minute, which agents.js times, and when you go to a space
-// with another team, or set another one in the settings. A click on the tab
-// reads them too. Nothing is read while the window can't be seen, or for a space
-// with no team. This also keeps each space's team.
+// issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
+// one read for both tabs. They are read whichever tab shows, since Issues always
+// has their count: when the panel starts, every minute, which agents.js times,
+// and when you go to a space with another team, or set another one in the
+// settings. A click on either tab reads them too. Nothing is read while the
+// window can't be seen, or for a space with no team. This also keeps each
+// space's team.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
 import { foundIssues } from "./find.js";
-import { groupsOf } from "./groups.js";
+import { chainsOf, groupsOf } from "./groups.js";
 import { issuesNote, noMatch, teamOf, withTeam } from "./teams.js";
 
 /** What Herdr keeps of the teams: the key of each space's, by the space's id. */
@@ -26,7 +29,7 @@ const activeSpace = () => spaces().find((space) => space.active);
  * to say why before this stops it.
  */
 export const READ_MS = 90_000;
-/** How much further in a sub-issue starts than its parent. */
+/** How much further in a sub-issue starts than its parent, and a blocked issue than its blocker. */
 const INDENT = 20;
 
 /** The key of the team of the space with the id `id`, or null. */
@@ -44,12 +47,12 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
+/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list. */
 const ISSUES = [
-  { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null },
-  { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i1" } },
-  { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" } },
-  { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null },
+  { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null, blockers: [{ id: "closed" }] },
+  { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i1" }, blockers: [{ id: "i1" }, { id: "i4" }] },
+  { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, blockers: [{ id: "i2" }] },
+  { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, ...issue }));
 export const SAMPLES = [
   { team: "LAB", list: ISSUES, problem: null },
@@ -59,7 +62,7 @@ export const SAMPLES = [
   { team: null, list: null, problem: null },
   { team: "LAB", list: ISSUES, problem: "Couldn't reach Linear. Check your connection, and try again." },
 ];
-/** The same for a search: one that finds a sub-issue without its parent, and one that finds nothing, also in a list from an earlier read. */
+/** The same for a search: one that finds a sub-issue without its parent and its blockers, and one that finds nothing, also in a list from an earlier read. */
 export const SEARCHED_SAMPLES = [
   [SAMPLES[0], "csv"],
   [SAMPLES[0], "no such issue"],
@@ -73,14 +76,14 @@ export class Issues {
   problem = null;
   busy = false;
 
-  /** What the tab shows now. Nothing of another team shows, and what was read of this one stays up while it is read again. */
+  /** What the tabs show now. Nothing of another team shows, and what was read of this one stays up while it is read again. */
   state() {
     const now = team();
     const mine = now !== null && now === this.of;
     return { team: now, list: mine ? this.list : null, problem: mine ? this.problem : null };
   }
 
-  /** Reads the issues again, as the tab is clicked, and every minute whichever tab shows. */
+  /** Reads the issues again, as either tab is clicked, and every minute whichever tab shows. */
   open(cx) {
     if (!checking() && !this.busy && team() !== null) this.read(cx);
   }
@@ -118,8 +121,21 @@ export class Issues {
   }
 }
 
-/** What the search finds of the list, or why there is nothing to show. `cards` are the repo's. */
-export function body(t, { team, list, problem }, search, cards) {
+/** The Issues tab, by status. `cards` are the repo's. */
+export function body(t, state, search, cards) {
+  return found(t, state, search, "issues", (shown) => groupsOf(shown, cards).flatMap(({ name, rows }) => [
+    div().flex_none().px(10).pt(8).pb(2).truncate().text_size(11).font_semibold().text_color(t.muted).child(name),
+    ...rows.map((one) => row(t, one)),
+  ]));
+}
+
+/** The Block Chains tab, by what blocks what. */
+export function chainsBody(t, state, search, cards) {
+  return found(t, state, search, "chains", (shown) => chainsOf(shown, cards).map((one) => row(t, one)));
+}
+
+/** What the search finds of the list, as `arranged` draws it in the element `id`, or why there is nothing to show. */
+function found(t, { team, list, problem }, search, id, arranged) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search);
   const note = issuesNote({ team, count, problem });
@@ -127,11 +143,7 @@ export function body(t, { team, list, problem }, search, cards) {
   return v_flex().flex_1().min_h(0).w_full()
     .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
     .when(none !== null, (el) => el.child(line(none, t.muted)))
-    .child(v_flex().id("issues").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
-      .children(groupsOf(shown, cards).flatMap(({ name, rows }) => [
-        div().flex_none().px(10).pt(8).pb(2).truncate().text_size(11).font_semibold().text_color(t.muted).child(name),
-        ...rows.map((one) => row(t, one)),
-      ])));
+    .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(arranged(shown)));
 }
 
 function line(text, color) {
