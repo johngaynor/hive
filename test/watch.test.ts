@@ -9,7 +9,7 @@ import { END } from "../src/factory.ts";
 import { readDid } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { git, lockRun, readRun, saveRun } from "../src/store.ts";
+import { git, holdOf, lockRun, readRun, saveRun } from "../src/store.ts";
 import { isOutOfDate, newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
@@ -113,6 +113,49 @@ for (const [handoffs, running, text, goesOn] of OFF_BRANCH) {
     assert.equal(calls().length, 0);
   });
 }
+
+/** Each row is where a card had got to that the human has stopped, whether it is on its branch, how it stands, and whether `hive answer` goes on with it too. */
+const HELD: [where: string, handoffs: Handoff[], onBranch: boolean, text: string, answer: boolean][] = [
+  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], true, "stopped by you before review was done", true],
+  ["at its end, with a conflict", [opened], true, "stopped by you after pr was done", false],
+  ["partway through a fix, on no branch", [...sentBack(1), handoff("pr", "review")], false, `stopped by you before review was done ${NOTE}`, true],
+];
+
+for (const [where, handoffs, onBranch, text, answer] of HELD) {
+  test(`a card that the human stopped ${where} is left stopped`, async (t) => {
+    const { folder, gh, calls, watch } = watched(t, handoffs);
+    gh.set({ [BRANCH]: ghPull(CONFLICT) });
+    if (!onBranch) detach(folder);
+    holdOf(folder).put();
+    const stands = await pass(watch);
+    await idle(watch);
+    assert.deepEqual(stands, [{ card: "a-card", folder, text, needsYou: true, resume: true, answer }]);
+    assert.equal(calls().length, 0);
+  });
+}
+
+test("a card that is stopped just as a step hands off keeps that, and doesn't go on to the next step", async (t) => {
+  const { folder, gh, calls, watch } = watched(t, [opened], REVIEWED);
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  watch.on.handoff = () => holdOf(folder).put();
+  await pass(watch);
+  await idle(watch);
+  assert.equal(calls().length, 1);
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ text }) => text), [opened.text, "Settled, not pushed."]);
+});
+
+test("a session that a stop ended doesn't keep the watch from the card once the stop is lifted", async (t) => {
+  const { folder, gh, calls, watch } = watched(t, [opened], [""], 1);
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  await pass(watch);
+  holdOf(folder).put();
+  await idle(watch);
+  holdOf(folder).lift();
+  const [status] = await pass(watch);
+  await idle(watch);
+  assert.match(status!.text, /^pr is running/);
+  assert.equal(calls().length, 2);
+});
 
 /** Each row is what GitHub says of the pull request of a card on no branch, and what the watch does once the card is back on its branch. */
 const BACK: [what: string, pull: object, then: RegExp | null][] = [

@@ -9,11 +9,11 @@ import { logStep } from "./log.ts";
 import { runStep } from "./step.ts";
 import type { Handoff, Note } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { saveRun } from "./store.ts";
+import { holdOf, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 
-/** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, or it keeps going round. */
-export type Stop = "end" | "sliced" | "failed" | "gate" | "looping";
+/** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, it keeps going round, or the human stopped it between two steps. */
+export type Stop = "end" | "sliced" | "failed" | "gate" | "looping" | "stopped";
 
 /** How often one step may run, or the watch may send a card back, without getting anywhere, so that a card that keeps going round stops by itself. */
 export const MOST_TIMES = 5;
@@ -86,11 +86,13 @@ export async function runCard(
   run: Run,
   on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void } = {},
 ): Promise<Stop> {
+  const hold = holdOf(run.folder);
   for (;;) {
     const { next, gate, slices } = position(factory, run);
     if (gate !== undefined) return "gate";
     if (next === END) return slices === undefined ? "end" : "sliced";
     if (ranTooOften(run, next)) return "looping";
+    if (hold.isOn()) return "stopped";
 
     const step = factory.steps[next]!;
     on.start?.(step);

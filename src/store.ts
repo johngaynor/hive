@@ -93,10 +93,28 @@ export function agentNote(checkout: string): (pid: number) => void {
   return (pid) => writeFileSync(file, holder(pid));
 }
 
+/** The process of the agent that is at work in `checkout`, or null when there is none. */
+export function agentIn(checkout: string): number | null {
+  const file = fileOf(checkout, AGENT_LOCK);
+  return isHeld(file, RUNNING) ? parseInt(read(file) ?? "") || null : null;
+}
+
 /** The process of an agent that is still at work in `checkout` though its hive is gone, or null when there is none. */
 export function agentLeftIn(checkout: string): number | null {
-  const file = fileOf(checkout, AGENT_LOCK);
-  return isHeld(file, RUNNING) && !isHeld(fileOf(checkout, RUN_LOCK), RUNNING) ? parseInt(readFileSync(file, "utf8")) : null;
+  const agent = agentIn(checkout);
+  return agent !== null && !isHeld(fileOf(checkout, RUN_LOCK), RUNNING) ? agent : null;
+}
+
+/**
+ * The hold on the card in `checkout`, which is on from when the human stops the
+ * card until they go on with it. Until then, no watch runs it. It is a file of
+ * its own, since the hive that has the run locked is another one, and saves the
+ * run whole. Only getting the hold runs git, so it can be asked after the
+ * worktree has gone too, and is off then.
+ */
+export function holdOf(checkout: string): { isOn: () => boolean; put: () => void; lift: () => void } {
+  const file = fileOf(checkout, HOLD);
+  return { isOn: () => existsSync(file), put: () => writeFileSync(file, ""), lift: () => rmSync(file, { force: true }) };
 }
 
 /** Keeps the tests in `checkout` to this process, as lockRun does its run. */
@@ -247,6 +265,7 @@ const WATCHING = "a hive watch is running for this repo";
 
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
+const HOLD = "hive-stopped";
 const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";

@@ -15,7 +15,7 @@ import { plain } from "./plain.ts";
 import { howEnded, routines, runRoutine } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { checkoutOf, lockWatch, readRun, saveRun } from "./store.ts";
+import { checkoutOf, holdOf, lockWatch, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
@@ -35,7 +35,8 @@ const USAGE = `Usage:
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
-  hive stop                   In a card's worktree, stop its run, whichever terminal it is in. Resume or answer goes on with it
+  hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
+                              No watch runs it again until resume or answer goes on with it
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
@@ -104,6 +105,7 @@ async function answer(text: string): Promise<void> {
     const run = keptRun();
     const factory = readFactory(run.factory);
     answerGate(factory, run, text);
+    holdOf(run.folder).lift();
     await goOn(factory, run);
   });
 }
@@ -114,6 +116,7 @@ async function resume(): Promise<void> {
     const factory = readFactory(run.factory);
     if (position(factory, run).gate !== undefined) console.log(plain(run.handoffs.at(-1)!.text));
     else resumeRun(run);
+    holdOf(run.folder).lift();
     await goOn(factory, run);
   });
 }
@@ -121,7 +124,7 @@ async function resume(): Promise<void> {
 async function stop(): Promise<void> {
   const { folder } = runHere();
   await stopRun(folder);
-  console.log(`The card has stopped. To go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+  console.log(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
 }
 
 async function doRoutine(name?: string): Promise<void> {
@@ -250,7 +253,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
       doing: (text) => console.log(styleText("dim", `  ${text}`)),
       handoff: (handoff) => printHandoff(handoff),
     });
-    if (stop === "sliced") await hearInterrupt(); // No sub-issue is to be made after it. Any other run ends here by itself.
+    if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.
   } catch (error) {
     await hearInterrupt(); // It may be why this failed.
     if (!(error instanceof SessionError)) throw error;

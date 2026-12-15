@@ -6,7 +6,8 @@
 // the repo's main folder up to date, and says when another machine can't run
 // the tests. It merges no pull request itself, but has GitHub do it once the
 // checks pass, when the repo's hive.yaml asks for that and the pull request
-// leaves alone what only a human may change.
+// leaves alone what only a human may change. It runs no card that the human has
+// stopped until they go on with it.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
 // time, and the next one goes on from there. That is also how it goes on when a
@@ -31,7 +32,7 @@ import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
 import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
-import { checkoutOf, git, isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { checkoutOf, git, holdOf, isLocked, lockRun, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import type { Machine } from "./tests.ts";
@@ -263,6 +264,7 @@ function stopOf(card: Worktree | OffBranch, run: Run) {
   const { next, gate, slices } = position(readFactory(run.factory), run);
   const last = run.handoffs.at(-1);
   const waits = () => {
+    if (holdOf(card.folder).isOn()) return next === END ? needsResume(`stopped by you after ${last!.step} was done`) : stuck(`stopped by you before ${next} was done`);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
     if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
     return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
@@ -432,6 +434,7 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; 
 function carryOn(watch: Watch, run: Run, free: () => void, first = async () => true): void {
   const { folder } = run;
   const name = issueOf(run);
+  const hold = holdOf(folder); // Asked for now, since git can't say once the card's worktree has gone.
   watch.stuck.delete(folder);
   const go = async () => {
     const factory = readFactory(run.factory);
@@ -442,7 +445,9 @@ function carryOn(watch: Watch, run: Run, free: () => void, first = async () => t
     if (await first()) await runCard(factory, run, { handoff });
   };
   const work = go()
-    .catch((error: unknown) => void watch.stuck.set(folder, wrongWith(error)))
+    .catch((error: unknown) => {
+      if (!hold.isOn()) watch.stuck.set(folder, wrongWith(error)); // One that the human stopped isn't stuck once they go on with it.
+    })
     .finally(() => {
       free();
       watch.working.delete(folder);
