@@ -65,14 +65,14 @@ test("the row of tabs has Tests between Hive and Machines, each has its part of 
   assert.deepEqual(find(layout, "runs").content, { mod: "hive", props: { part: "runs" } });
 });
 
-/** The tab, as it is when Herdr starts, over the terminals. `see` draws it, `draw` does too and gives its words, and `tick` is its timer. */
-async function tab() {
+/** The tab, as it is when Herdr starts, over the terminals, and so many pixels wide. `see` draws it, `draw` does too and gives its words, and `tick` is its timer. */
+async function tab(width = 800) {
   fakeHerdr();
   newWorld({ layout: stack("work"), tabs: [{ id: "t1", active: true }] });
   const { RunsView }: any = await import("../herdr/mods/hive/runs.js"); // TypeScript takes it for runs.ts, which is beside it.
   const start = context();
   const view = new RunsView(start);
-  const see = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx));
+  const see = (cx = context()) => drawn(view.draw(THEME, false, width, 600, cx));
   const draw = (cx = context()) => see(cx).texts.map(({ text }) => text);
   const answer = async (said: object) => {
     const cx = context();
@@ -86,26 +86,48 @@ async function tab() {
 
 const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 
-test("the Tests tab draws the chart above the vCPU-hours, with a key and each machine's colour, this Mac at the bottom", async (t) => {
+test("the Tests tab draws both charts above the vCPU-hours, each with its own scale, with one key and each machine's colour, this Mac at the bottom", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
   const { see, answer } = await tab();
   world.layout = stack("runs");
+  const first = new Date(2026, 11, 15, 9, 30).toISOString();
   const ended = new Date(2026, 11, 15, 10, 36).toISOString();
-  const ran = [{ on: "you@mini-1", ended, seconds: 9 * 60 }, { on: null, ended, seconds: 19 * 60 }];
-  const words = await answer(says(usage({ since: ended, machines: [machine("you@mini-1"), machine(null)], ran })));
+  const ran = [{ on: null, ended: first, seconds: 60 * 60 }, { on: "you@mini-1", ended, seconds: 9 * 60 }, { on: null, ended, seconds: 19 * 60 }];
+  const words = await answer(says(usage({ since: first, machines: [machine("you@mini-1"), machine(null)], ran })));
   assert.deepEqual(words.slice(0, words.indexOf("vCPU-hours used") + 1), [
     "When each machine was running tests", "This Mac", "mini-1",
     "Last 24 hours", "minutes in each half hour",
     "0", "10", "20", "30", "40", "nothing counted before 15 Dec",
     "24h ago", "10:37", "18h ago", "16:37", "12h ago", "22:37", "6h ago", "04:37", "now", "10:37",
+    "Last 5 days", "minutes in each 2½ hours",
+    "0", "30", "60", "90", "120", "nothing counted before 15 Dec",
+    "5d ago", "Thu", "4d ago", "Fri", "3d ago", "Sat", "2d ago", "Sun", "1d ago", "Mon", "now", "Tue",
     "vCPU-hours used",
   ]);
   const { ids } = see();
-  assert.equal([...ids.keys()].filter((id) => /^runs-bar-\d+$/.test(id)).length, 48);
-  const last = ids.get("runs-bar-47");
-  assert.equal(last.tip, "10:07 to now · 28m · This Mac 19m · mini-1 9m");
-  assert.deepEqual(drawn(last).fills, ["#ffaf00", "#875f00"], "from the bottom up");
+  for (const [bar, tip] of [["runs-bar", "10:07 to now · 28m · This Mac 19m · mini-1 9m"], ["runs-days-bar", "Tue 08:07 to now · 1h 28m · This Mac 1h 19m · mini-1 9m"]]) {
+    assert.equal([...ids.keys()].filter((id) => new RegExp(`^${bar}-\\d+$`).test(id)).length, 48);
+    const last = ids.get(`${bar}-47`);
+    assert.equal(last.tip, tip);
+    assert.deepEqual(drawn(last).fills, ["#ffaf00", "#875f00"], "from the bottom up");
+  }
 });
+
+/** Each row is how wide the tab is, and the charts in each row of it. At 724 each chart is 340 wide, beside the gap between them and the tab's sides. */
+const ACROSS: [width: number, rows: string[][]][] = [
+  [724, [["runs-plot", "runs-days-plot"]]],
+  [723, [["runs-plot"], ["runs-days-plot"]]],
+];
+for (const [width, rows] of ACROSS) {
+  test(`in a tab ${width} wide the two charts are ${rows.length === 1 ? "side by side" : "one above the other"}`, async () => {
+    const { see, answer } = await tab(width);
+    world.layout = stack("runs");
+    await answer(says(usage()));
+    const { ids } = see();
+    const found = [...ids.keys()].filter((id) => /^runs-charts-\d+$/.test(id)).map((id) => [...drawn(ids.get(id)).ids.keys()].filter((id) => /-plot$/.test(id)));
+    assert.deepEqual(found, rows);
+  });
+}
 
 test("the chart goes on to now once a minute has passed, also with no new run, and isn't drawn again before", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });

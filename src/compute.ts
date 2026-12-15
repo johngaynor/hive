@@ -83,11 +83,11 @@ export interface Usage {
   rent: number;
   /** Those that have run tests, in the order of their first run. */
   machines: MachineUsage[];
-  /** The runs that ended in the last 24 hours, in the order that they did. */
+  /** The runs that ended in the last 5 days, in the order that they did. */
   ran: Ran[];
 }
 
-/** A run of the tests, for the chart of when each machine ran them. */
+/** A run of the tests, for the charts of when each machine ran them. */
 export interface Ran {
   /** As in MachineUsage. */
   on: string | null;
@@ -111,12 +111,14 @@ export interface MachineUsage {
 /** Sums up every run that was counted, by machine. It throws when they can't be read, so that this isn't taken for no runs. */
 export function usage(now = new Date()): Usage {
   const uses = readUses().sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-  const inDay = ({ time }: Use) => now.getTime() - Date.parse(time) < 24 * HOUR * 1000;
+  const inLast = (days: number) => uses.filter(({ time }) => now.getTime() - Date.parse(time) < days * 24 * HOUR * 1000);
+  const day = inLast(1);
   const machines = [...new Set(uses.map(({ on }) => on ?? null))].map((on) => {
-    const its = uses.filter((use) => (use.on ?? null) === on);
-    return { on, hours: hours(its), day: hours(its.filter(inDay)), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
+    const isIts = (use: Use) => (use.on ?? null) === on;
+    const its = uses.filter(isIts);
+    return { on, hours: hours(its), day: hours(day.filter(isIts)), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
   });
-  const ran = uses.filter(inDay).map(({ on = null, time, seconds }) => ({ on, ended: time, seconds }));
+  const ran = inLast(5).map(({ on = null, time, seconds }) => ({ on, ended: time, seconds }));
   return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, rent: hours(uses) * RENT, machines, ran };
 }
 
