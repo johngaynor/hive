@@ -324,6 +324,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **The watch says so,** such as `build is running the tests, since 14:05`, and so does the Herdr panel.
 - **The log has each run,** with how long it took and whether the tests passed.
 - **There is no time limit,** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit. Tests that hang are yours to stop, with Ctrl-C in the terminal that the card runs in.
+- **hive ends a run in one case only:** when every test [has reported](#how-far-the-tests-are), and the run still hasn't ended a minute later, such as when a test left a process running. hive stops all that the run started, prints which processes those were, and the run has failed, even if every test passed.
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
@@ -346,6 +347,11 @@ To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` name
 
 Several test runners can add to the same file, each with a total of its own, which hive adds up, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
 
+**With a total, `just test` has a minute to end once that many tests have reported.** After that, [hive ends the run as failed](#the-tests). The minute is fixed, so see to these:
+
+- **Work after the last test,** such as a coverage report, may take longer. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out, and hive never ends the run.
+- **Runners that go one after another** should all have their totals in the file before the first test ends. Otherwise, the first one's tests look like all there are while the next one starts.
+
 Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which the `test` script in [`package.json`](package.json) gives to Node's. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](test/count.ts) counts them first.
 
 ### Running the tests on other machines
@@ -361,7 +367,7 @@ Each is whatever you give `ssh`, such as a name from `~/.ssh/config` or `you@min
 hive sends the checkout as it stands, with what isn't committed and without what git ignores. The output comes back as it is printed, and `hive test` ends as the tests did.
 
 - **Each machine runs one at a time, and yours goes first.** While yours has a run, the next one goes to the least busy of the others that are free, by its load for each processor it has.
-- **When all are busy, runs wait in one line,** in the order they were started, whichever repo they are of. The first in line takes the first machine to be free, and yours if several are. There is no time limit on a run or on its wait.
+- **When all are busy, runs wait in one line,** in the order they were started, whichever repo they are of. The first in line takes the first machine to be free, and yours if several are. There is no time limit on a run or on its wait, but a run that [doesn't end after its last test](#the-tests) is ended there too.
 - **When one of the others can't run them,** such as when it is off or the connection is lost partway, the run goes back to the front of the line, and starts from the beginning on the next machine to be free. hive says so each time.
 - **Stopping `hive test` stops them there too,** or takes them out of the line.
 - **The watch and the Herdr panel say where they run,** such as `build is running the tests on mini-1`, or their place in line, such as `build is waiting to run the tests, 2nd in line`.
@@ -398,7 +404,7 @@ Rent        $0.20     $1.22     $4.48
 ```
 
 - **A vCPU-hour is one processor kept busy for an hour.** A run that keeps four busy for 15 minutes is one too. It is what the system measured for `just test` and all that it started, and not how long the run took.
-- **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. A run that was stopped isn't counted, and neither is what the agents themselves use.
+- **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that hive ended [after its last test](#the-tests). A run that you or an agent stopped isn't counted, and neither is what the agents themselves use.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
 
 Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It stays on the computer that started the run.

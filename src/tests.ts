@@ -63,8 +63,9 @@ exit $code`;
  * back the exit code. They run here, but when HIVE_TESTS_ON names other machines,
  * with a space between them, each machine takes one run at a time, and this one
  * goes first. There is no time limit, since a busy machine can make any run a
- * long one. While a step of a card is running there, the run is logged as that
- * step's. Every run that isn't stopped counts in hive compute.
+ * long one. Only a run that hasn't ended a minute after its last test reported
+ * is ended, as failed. While a step of a card is running there, the run is
+ * logged as that step's. Every run that no one stops counts in hive compute.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);
@@ -150,12 +151,41 @@ async function testNoted(folder: string): Promise<Tested> {
 /** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are in the file that HIVE_TESTS_REPORT names. */
 async function testHere(folder: string): Promise<Tested> {
   noteTests(folder, "running the tests");
-  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", "inherit", "inherit", "pipe"], env: { ...process.env, HIVE_TESTS_REPORT: testsReport(folder) } });
+  const report = testsReport(folder);
+  const watch = await watchRun(report);
+  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", "inherit", "inherit", "pipe"], env: { ...process.env, HIVE_TESTS_REPORT: report } });
+  watch.begin(tests);
   let times = "";
   tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
   const tested = await end(tests, (signal) => stopUnder(tests, signal));
+  const overdue = await watch.end();
   if (tested.code === 127 && times === "") throw new HiveError("just isn't installed, or isn't on your PATH");
-  return { ...tested, cpu: cpuIn(times) };
+  return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
+}
+
+/**
+ * Has overdue.sh watch over a run here that is about to begin and reports in
+ * `report`, from a process group of its own, so that Ctrl-C doesn't reach it.
+ * `begin` tells it the run's shell. `end` is for when the run has ended, and
+ * says whether overdue.sh ended it, once that has stopped all that was left.
+ */
+async function watchRun(report: string): Promise<{ begin: (shell: ChildProcess) => void; end: () => Promise<boolean> }> {
+  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\nwatch_run "$1"`, "hive", report], { stdio: ["pipe", "pipe", "inherit"], detached: true });
+  const exited = once(watcher, "exit") as Promise<[number | null]>;
+  watcher.stdin.on("error", () => {}); // It may have failed. The tests run all the same.
+  watcher.stdout.resume();
+  await once(watcher.stdout, "close"); // It has seen what was there before the run.
+  return {
+    begin: (shell) => watcher.stdin.end(`${shell.pid}\n`),
+    end: async () => {
+      try {
+        process.kill(-watcher.pid!, "SIGTERM");
+      } catch {
+        // It has ended already.
+      }
+      return (await exited)[0] === 1;
+    },
+  };
 }
 
 /** Sends the signal to what `shell` is running, which may be only about to start. */
@@ -285,10 +315,14 @@ function show(output: Readable, folder: string, took: (times: string) => void): 
   output.resume();
 }
 
-/** What to give ssh to run take-tests.sh on `machine`. */
+/** What to give ssh to run take-tests.sh on `machine`, with the functions it uses. */
 function takeTests(machine: string, ...more: string[]): string[] {
-  const script = readFileSync(path.join(import.meta.dirname, "take-tests.sh"), "utf8");
-  return onMachine(machine, script, machine, ...more);
+  return onMachine(machine, scriptText("overdue.sh") + scriptText("take-tests.sh"), machine, ...more);
+}
+
+/** The text of one of the shell scripts that are beside this file. */
+function scriptText(name: string): string {
+  return readFileSync(path.join(import.meta.dirname, name), "utf8");
 }
 
 /** What to give ssh to run `script` with bash on `machine`, with `args` as its $1 and on. The script goes whole, so nothing of hive has to be there. */

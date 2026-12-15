@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -16,7 +16,7 @@ import type { Entry } from "../src/log.ts";
 import { readFactory } from "../src/factory.ts";
 import { takeMachine } from "../src/line.ts";
 import { runCard } from "../src/run.ts";
-import { git, saveRun, lockRun, lockWatch, readTests } from "../src/store.ts";
+import { git, save, saveRun, lockRun, lockWatch, readTests, testsReport } from "../src/store.ts";
 import { askMachines } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
@@ -460,6 +460,103 @@ for (const [where, set] of WHERE) {
     assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), ["passed", "failed", "passed", "passed", "passed"].flatMap((event) => [["started", undefined], [event, 4]]));
   });
 }
+
+/** Puts a date first on the PATH, whose clock is ahead by as many seconds as the function it gives back was last given. */
+function clock(t: TestContext): (seconds: number) => void {
+  const folder = commands(t, { date: 'echo "$(($(/bin/date "$@") + $(cat "$(dirname "$0")/ahead")))"' });
+  const setAhead = (seconds: number) => save(path.join(folder, "ahead"), String(seconds));
+  setAhead(0);
+  return setAhead;
+}
+
+/** Leaves sleep 1003 in a process group of its own, and ends 3 seconds later. */
+const LEAVER = `const left = require("node:child_process").spawn("sleep", ["1003"], { detached: true, stdio: "ignore" });
+left.unref();
+console.log(left.pid);
+setTimeout(() => {}, 3000);`;
+
+/** A just test whose tests have all passed, and which then waits for what they left running. It notes the processes in "left", and ends at once when there is a file "again". */
+const WONT_END = `[ ! -e "$HOME/again" ] || exit 0
+printf "total 2\\npassed one\\npassed two\\n" >> "$HIVE_TESTS_REPORT"
+sleep 1001 & echo $! >> "$HOME/left"
+sh -c 'sleep 1002 & echo $!' >> "$HOME/left"
+(trap "" TERM; exec sleep 1004) & echo $! >> "$HOME/left"
+"${process.execPath}" -e '${LEAVER}' >> "$HOME/left"
+touch "$HOME/waits"
+wait`;
+
+for (const [where, set] of WHERE) {
+  test(`a run ${where} that hasn't ended a minute after its last test is stopped with all it started, and has failed`, async (t) => {
+    const home = set(t, WONT_END);
+    const setAhead = clock(t);
+    const before = uses().length;
+    fakeGh(t);
+    const { checkout } = repoWithFile(t);
+    const card = makeWorktree(checkout, "A card");
+    saveRun(newRun("A card", card.folder));
+    t.after(lockRun(card.folder)!);
+    const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: ["ignore", "pipe", "pipe"] });
+    let said = "";
+    for (const output of [tests.stdout, tests.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+    let code: number | null | undefined;
+    tests.on("close", (ended) => (code = ended));
+
+    await until("only what the tests left is running", () => existsSync(path.join(home, "waits")));
+    const left = readFileSync(path.join(home, "left"), "utf8").trim().split("\n");
+    const running = () => left.filter((pid) => spawnSync("kill", ["-0", pid]).status === 0);
+    t.after(() => {
+      tests.kill("SIGKILL");
+      for (const pid of running()) process.kill(Number(pid), "SIGKILL");
+    });
+    setAhead(30);
+    await setTimeout(2500); // It has looked again.
+    assert.deepEqual([code, running()], [undefined, left]);
+    assert.equal(left.length, 4);
+
+    setAhead(61);
+    await until("the run ends", () => code !== undefined);
+    assert.notEqual(code, 0);
+    await until("what the tests left is gone", () => running().length === 0); // The system may take a moment to clear them away.
+    for (const n of [1001, 1002, 1003, 1004]) assert.match(said, new RegExp(`^  \\d+ sleep ${n}$`, "m"));
+    assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), [["started", undefined], ["failed", 2]]);
+    assert.equal(uses().length, before + 1, "it is counted");
+
+    assert.equal(readTests(card.folder), null);
+    assert.match((await pass(newWatch(checkout)))[0]!.text, /^plan is running, since \d\d:\d\d$/);
+    const { rows } = lineOf((await macs()).map((mac) => ({ ...mac, since: 0 })));
+    assert.notEqual(rows.find(({ name }) => name === "mini")?.state, "busy");
+    if (where !== "here") assert.deepEqual(readdirSync(path.join(home, "hive-tests")), []);
+    writeFileSync(path.join(home, "again"), "");
+    assert.equal(hiveTest(card.folder).status, 0, "the next run goes there, and ends as its tests do"); // It would be 4 here, with another machine.
+  });
+}
+
+/** Each row is what a run's tests report, an hour apart, none of which says that they have all ended. */
+const GOES_ON: [what: string, reports: string[]][] = [
+  ["one has still to report", ["total 2\npassed\n"]],
+  ["each takes an hour", ["total 4\npassed\n", "passed\n", "failed\n"]],
+  ["they give no total", ["passed\npassed\n"]],
+  ["more have ended than the total", ["total 1\npassed\npassed\n"]],
+  ["they report nothing", []],
+];
+
+test("a run whose tests haven't all said that they ended is never stopped, however long it takes", async (t) => {
+  commands(t, { just: "until [ -e go ]; do sleep 0.05; done" });
+  const setAhead = clock(t);
+  const runs = GOES_ON.map(([what, reports]) => ({ what, reports, ...startTest(t) }));
+  for (const { what, doing } of runs) await until(`the tests run when ${what}`, () => doing() === "running the tests");
+  for (const hour of [0, 1, 2]) {
+    for (const { reports, checkout } of runs) appendFileSync(testsReport(checkout), reports[hour] ?? "");
+    await setTimeout(2500); // It has looked at them.
+    setAhead((hour + 1) * 3600);
+    await setTimeout(2500);
+  }
+  for (const { what, process: running, checkout, said, ended } of runs) {
+    assert.equal(running.exitCode, null, what);
+    writeFileSync(path.join(checkout, "go"), "");
+    assert.deepEqual([await ended, said()], [0, ""], what);
+  }
+});
 
 test("what the tests print on another machine comes back byte for byte, without the counts", (t) => {
   // It prints for long enough that counts come in between, with a byte that is no text and marks like those of a count.
