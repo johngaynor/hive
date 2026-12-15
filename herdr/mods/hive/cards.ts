@@ -11,8 +11,8 @@ import { readLog } from "../../../src/log.ts";
 import type { Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
-import { checkoutOf, git, isLocked, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
-import type { Run } from "../../../src/store.ts";
+import { checkoutOf, git, isLocked, readLook, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
+import type { Need, Run } from "../../../src/store.ts";
 import { worktreesOf } from "../../../src/worktree.ts";
 
 /** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
@@ -98,6 +98,10 @@ export interface Asks {
 export interface Watch {
   /** The process that watches the repo, and since when, in milliseconds since 1970, or null when none does. */
   running: { pid: number; since: number } | null;
+  /** When it last looked, in milliseconds since 1970, or null when it has yet to. With none running, it is when the last one did, or null when that isn't known. */
+  looked: number | null;
+  /** What the watch that runs now says needs the human that isn't a card. */
+  needs: Need[];
   /** The command that starts one, in the repo's main folder. It is of the hive that the panel is linked from. */
   start: string[];
 }
@@ -115,8 +119,13 @@ export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]
 
 function readWatch(repo: string): Watch {
   const running = watchOf(repo);
+  const look = readLook(repo);
+  // What an earlier watch found may have been put right since. Nothing has looked again.
+  const now = running !== null && look !== null && look.at >= running.since;
   return {
     running: running && { pid: running.pid, since: running.since.getTime() },
+    looked: look !== null && (now || running === null) ? look.at.getTime() : null,
+    needs: now ? look.needs : [],
     start: [...HIVE, "watch"],
   };
 }

@@ -19,8 +19,8 @@ import type { Pull } from "./github.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, runCard, sentFor } from "./run.ts";
 import type { Handoff, Note } from "./step.ts";
-import { isLocked, lockRun, readRun, savedAt, saveRun, saveSeen, readTests } from "./store.ts";
-import type { Run, Seen } from "./store.ts";
+import { isLocked, lockRun, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import { isWorktree, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
@@ -92,10 +92,20 @@ export async function pass(watch: Watch): Promise<Status[]> {
   const stands = await Promise.all(worktreesOf(watch.repo).worktrees.map((worktree) => look(watch, worktree)));
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
-  const down = (await machines)
-    .filter(({ why }) => why !== null)
-    .map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false, answer: false }));
+  const broken = (await machines).flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));
+  const down = broken.map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false, answer: false }));
+  tellPanel(watch, [
+    ...(updated === null ? [] : [{ kind: "repo" as const, name: updated.card, text: updated.text }]),
+    ...broken.map(({ machine, why }) => ({ kind: "machine" as const, name: machine, text: why })),
+  ]);
   return [...stands, updated, ...down].filter((status) => status !== null);
+}
+
+/** Saves that the watch has looked, and what needs the human that isn't a card, for the Herdr panel. The watch goes on without it when that fails, as on a full disk. */
+function tellPanel({ repo }: Watch, needs: Need[]): void {
+  try {
+    saveLook(repo, needs);
+  } catch {}
 }
 
 /** Keeps the default branch in the repo's main folder up to date, whoever merged what. Gives null when it is. */

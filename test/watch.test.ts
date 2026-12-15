@@ -440,6 +440,17 @@ test("the checkout's main follows origin's, whoever merged what, and keeps edits
   assert.deepEqual(await pass(watch), [], "a commit of yours with nothing new on origin is no trouble");
 });
 
+test("a watch that can't save its look for the panel goes on, and says the same", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  git(checkout, "switch", "--quiet", "--create", "mine");
+  commitToOrigin("a.txt");
+  const watch = newWatch(checkout);
+  const before = await pass(watch);
+  assert.equal(before.length, 1);
+  mkdirSync(path.join(checkout, ".git/hive-watch.json.new"));
+  assert.deepEqual(await pass(watch), before);
+});
+
 /** Each row is a checkout whose main can't follow origin's: how it got so, and the reason given. */
 const BEHIND: [what: string, spoil: (checkout: string) => void, reason: RegExp][] = [
   ["another branch", (checkout) => git(checkout, "switch", "--quiet", "--create", "mine"), /^main isn't up to date, since the checkout is on mine$/],

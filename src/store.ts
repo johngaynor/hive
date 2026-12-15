@@ -171,9 +171,43 @@ export function watchOf(checkout: string): { pid: number; since: Date } | null {
   return since !== undefined && isHeld(file) ? { pid, since } : null;
 }
 
-/** It is in the folder that all of the repo's worktrees share, since a watch is over them all. */
 function watchLock(checkout: string): string {
-  return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-watch.lock");
+  return sharedFile(checkout, "hive-watch.lock");
+}
+
+/** A file in the folder that all of the repo's worktrees share, since a watch is over them all. */
+function sharedFile(checkout: string, name: string): string {
+  return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), name);
+}
+
+/** What the watch says needs the human that isn't a card: a machine that can't run the tests, or the repo's main folder when its default branch can't be brought up to date. */
+export interface Need {
+  kind: "machine" | "repo";
+  /** The machine's name, or the repo's. */
+  name: string;
+  /** Why. */
+  text: string;
+}
+
+/** Saves that the watch over the repo that `checkout` is of has just looked, and what it found, for the Herdr panel. */
+export function saveLook(checkout: string, needs: Need[]): void {
+  save(sharedFile(checkout, LOOK), JSON.stringify({ at: new Date(), needs }));
+}
+
+/** When a watch last looked at the repo that `checkout` is of, and what it found, or null when that isn't saved or can't be read. */
+export function readLook(checkout: string): { at: Date; needs: Need[] } | null {
+  try {
+    const { at: time, needs } = JSON.parse(readFileSync(sharedFile(checkout, LOOK), "utf8"));
+    const at = new Date(time);
+    const whole = typeof time === "string" && !Number.isNaN(at.getTime()) && Array.isArray(needs) && needs.every(isNeed);
+    return whole ? { at, needs } : null;
+  } catch {
+    return null;
+  }
+}
+
+function isNeed(need: Partial<Need> | null): boolean {
+  return (need?.kind === "machine" || need?.kind === "repo") && typeof need.name === "string" && typeof need.text === "string";
 }
 
 const RUN_LOCK = "hive-run.lock";
@@ -182,6 +216,7 @@ const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
 const SEEN = "hive-pull.json";
+const LOOK = "hive-watch.json";
 
 /** Makes `file` name this process, until the function it gives back is called. Gives null when it names another that is still going. */
 export function lock(file: string): (() => void) | null {

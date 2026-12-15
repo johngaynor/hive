@@ -110,18 +110,24 @@ for (const [what, folder, first, questions, also] of PICKED) {
   });
 }
 
-/** Each row is the cards of a repo, the keys of what is on its way, and the questions and other cards that need you, by status, and how many the tab counts. */
-const NEEDING: [what: string, cards: object[], sent: string[], questions: string[], also: string[], count: number][] = [
+const MACHINE = { kind: "machine", name: "mini", text: "Operation timed out" };
+const REPO = { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" };
+
+/** Each row is the cards of a repo, the keys of what is on its way, the questions and other cards that need you, by status, how many the tab counts, and what its watch says needs you that isn't a card. */
+const NEEDING: [what: string, cards: object[], sent: string[], questions: string[], also: string[], count: number, needs?: object[]][] = [
   ["no cards", [], [], [], [], 0],
   ["only cards that are in hand", [other("Working"), other("On PR"), other("Finished")], [], [], [], 0],
   ["a question", [card()], [], ["Asking"], [], 1],
   ["a question and each kind of card with nothing to answer", [card(), other("See PR"), other("No PR"), stuck()], [], ["Asking"], ["See PR", "No PR", "Stuck"], 4],
   ["a question and a resume that are on their way", [card(), stuck(), other("No PR")], ["q1", "r1"], ["Asking"], ["Stuck", "No PR"], 1],
   ["cards with no resume or link, as an older panel gave them", [{ ...stuck(), resume: undefined }, { ...other("See PR"), link: undefined }], [], [], ["Stuck", "See PR"], 2],
+  ["only a machine and the main folder", [], [], [], [], 2, [REPO, MACHINE]],
+  ["a question, one that is on its way, and a machine", [card(), card({ asks: asks("q2") })], ["q1"], ["Asking", "Asking"], [], 2, [MACHINE]],
 ];
-for (const [what, cards, sent, questions, also, count] of NEEDING) {
+for (const [what, cards, sent, questions, also, count, needs] of NEEDING) {
   test(`the Dashboard lists and counts, with ${what}`, () => {
-    const got = needing(cards as any[], new Set(sent));
+    const got = needing(cards as any[], new Set(sent), needs as any[] | undefined);
     assert.deepEqual([got.questions.map(({ status }: any) => status), got.also.map(({ status }: any) => status), got.count], [questions, also, count]);
+    assert.deepEqual(got.needs, needs ?? []);
   });
 }

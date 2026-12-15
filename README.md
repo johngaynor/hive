@@ -184,7 +184,21 @@ Click a **Stuck** card in Agents to go to it in the Dashboard, where it then com
 
 A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer.
 
-The Dashboard's tab says how many questions and other cards need you, without those whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
+After the cards, the same list has what `hive watch` says needs you that isn't a card:
+
+- **A machine that can't run the tests,** as **Unreachable**, with why. It is one of those that [`HIVE_TESTS_ON` names](#running-the-tests-on-other-machines).
+- **The repo's main folder,** as **Stuck**, when its default branch can't be brought up to date, with why, such as that it is on another branch.
+
+Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
+
+Below that list, **Watch** says whether a watch runs for the repo, since when, and how long ago it last looked:
+
+- **Start** shows when none runs. It runs `hive watch` in a new tab, as the Start further down the sidebar does.
+- **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the Dashboard says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the Dashboard says why.
+
+Neither can be pressed again here while it is at work, wherever it was pressed.
+
+The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. A click on any other that asks nothing and isn't stuck, such as one on **See PR**, opens a tab in its folder.
 
@@ -206,7 +220,7 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 
 Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
-The list is read when the tab opens, and again when you go to a space with another team. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. It shows Linear's first page of issues, which is the newest 50.
+The list has all of the team's open issues, however many there are. It is read when the tab opens, every minute while it shows, and when you go to a space with another team. It isn't read while Agents shows, or while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 

@@ -507,15 +507,30 @@ test("the open issues of a team are asked for by its key and the types of state 
   const older = LISTED("1", "2026-01-01T10:00:00.000Z");
   const newest = { ...LISTED("3", "2026-03-01T10:00:00.000Z"), parent: { id: "id-1" } };
   const middle = LISTED("2", "2026-02-01T10:00:00.000Z");
-  const requests = fakeLinear(t, { data: { issues: { nodes: [older, newest, middle] } } });
+  const requests = fakeLinear(t, { data: { issues: all([older, newest, middle]) } });
   assert.deepEqual(await openIssues("LAB"), [newest, middle, older], "every field is kept, the newest first whatever the order of Linear's answer");
   const { query, variables } = JSON.parse(requests[0]!.init.body as string);
   assert.deepEqual(variables, { team: "LAB" });
   assert.match(query, /team: \{ key: \{ eq: \$team \} \}/);
   assert.match(query, /type: \{ in: \["triage", "backlog", "unstarted", "started"\] \}/);
-  assert.match(query, /issues\(first: 50,/, "one page");
+  assert.match(query, /issues\(first: 50,/, "a page at a time");
   assert.doesNotMatch(query, /includeArchived/, "what is archived is left out");
   assert.match(query, /id identifier title url createdAt state \{ name type position \} parent \{ id \}/);
+});
+
+/** A page of the open issues in Linear's answer that has another after it, which the cursor `endCursor` asks for. */
+const pageOf = (nodes: object[], endCursor: string) => ({ data: { issues: { nodes, pageInfo: { hasNextPage: true, endCursor } } } });
+
+test("a team with more open issues than a page has them all listed, the newest first across the pages", async (t) => {
+  const [first, second, third, fourth] = ["1", "2", "3", "4"].map((id) => LISTED(id, `2026-0${id}-01T10:00:00.000Z`)) as [object, object, object, object];
+  const requests = fakeLinear(t, (_query: string, { after }: Record<string, string>) =>
+    after === undefined ? pageOf([third, first], "c1") : after === "c1" ? pageOf([fourth], "c2") : { data: { issues: all([second]) } });
+  assert.deepEqual(await openIssues("LAB"), [fourth, third, second, first]);
+  const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
+  assert.deepEqual(asked.map(({ variables }) => variables), [{ team: "LAB" }, { team: "LAB", after: "c1" }, { team: "LAB", after: "c2" }], "each page is asked for once, and none after the last");
+  assert.match(asked[0]!.query, /^query \(\$team: String!, \$after: String\)/);
+  assert.match(asked[0]!.query, /issues\(first: 50, after: \$after,/);
+  assert.match(asked[0]!.query, /pageInfo \{ hasNextPage endCursor \}/);
 });
 
 /** Each row is what Linear has of the key LAB, and the team that is found. */
@@ -538,6 +553,11 @@ const NOT_LISTED: [what: string, spoil: (t: TestContext) => void, reason: RegExp
   ["Linear refuses the key", (t) => fakeLinear(t, refused, 400), /refused the key in LINEAR_API_KEY.*Create a new one/],
   ["Linear can't be reached", (t) => (fakeLinear(t, {}), t.mock.method(globalThis, "fetch", () => Promise.reject(new TypeError(`fetch failed ${KEY}`)))), /^Couldn't reach Linear/],
   ["Linear gives an error", (t) => fakeLinear(t, { errors: [{ message: `Not allowed for ${KEY}` }] }), /^Linear couldn't list the open issues of the team LAB: Not allowed for <the key>\nCheck the team's key/],
+  [
+    "Linear gives an error for a later page",
+    (t) => fakeLinear(t, (_query: string, { after }: Record<string, string>) => (after === undefined ? pageOf([LISTED("1", "2026-01-01T10:00:00.000Z")], "c1") : { errors: [{ message: "Too many requests" }] })),
+    /^Linear couldn't list the open issues of the team LAB: Too many requests\nCheck the team's key/,
+  ],
 ];
 
 for (const [what, spoil, reason] of NOT_LISTED) {

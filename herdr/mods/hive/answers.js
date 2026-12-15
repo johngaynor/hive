@@ -29,21 +29,23 @@ export function mayTell(card, sent, text) {
 }
 
 /**
- * What needs you in `cards`: the questions, and the cards that wait for you with
- * no question. `count` is both, less those whose answer or resume is on its way,
- * by the keys in `sent`. One of an older panel has no `resume` or `link`.
+ * What needs you: the questions in `cards`, the cards that wait for you with
+ * no question, and `needs`, which is what the watch says needs you that isn't a
+ * card. `count` is all of them, less the cards whose answer or resume is on its
+ * way, by the keys in `sent`. A card of an older panel has no `resume` or `link`,
+ * and a watch of one, like no watch at all, has no `needs`.
  */
-export function needing(cards, sent) {
+export function needing(cards, sent, needs = []) {
   const questions = cards.filter(({ asks }) => asks);
   const also = cards.filter(({ asks, status }) => !asks && ALSO.includes(status));
-  return { questions, also, count: [...questions, ...also].filter((card) => !isSent(card, sent)).length };
+  return { questions, also, needs, count: [...questions, ...also].filter((card) => !isSent(card, sent)).length + needs.length };
 }
 
 /** The questions and the other cards as the Dashboard has them, with the one in `folder` taken out as `first`, or null when it is none of them. */
-export function withFirst({ questions, also }, folder) {
+export function withFirst({ questions, also, needs }, folder) {
   const first = [...questions, ...also].find((card) => card.folder === folder) ?? null;
   const rest = (cards) => cards.filter((card) => card !== first);
-  return { first, questions: rest(questions), also: rest(also) };
+  return { first, questions: rest(questions), also: rest(also), needs };
 }
 
 /** Whether `text` can be sent as the answer to what the card asks. */
