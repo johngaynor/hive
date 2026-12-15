@@ -1,33 +1,49 @@
 // What becomes of an answer on its way to a card. It imports nothing of
 // Herdr's, so that the tests can run it.
 //
-// `sent` has the keys of the questions that were answered here. A card's next
-// question has another key, so it can be answered as soon as it is read.
+// `sent` has the keys of what was answered here: a question, or a stuck card,
+// which was resumed or told what to do differently. A card's next question, and
+// the next time it is stuck, has another key, so it can be answered as soon as
+// it is read. Resuming a stuck card and telling it something share one key, so
+// that only one of them is sent.
 
-/** The statuses of a card that needs you with nothing to answer. */
+/** The statuses of a card that needs you with no question to answer. */
 const ALSO = ["See PR", "No PR", "Stuck"];
 
-/** The card as it shows. One whose answer or resume is on its way is as good as running, though the panel has yet to read it so. */
+/** The card as it shows. One whose answer or resume is on its way is as good as running, though the panel has yet to read it so. `sent` is a map, with the text of each answer by its key, or null for a resume. */
 export function shownAs(card, sent) {
   if (!isSent(card, sent)) return card;
-  const text = card.asks ? "your answer is on its way" : "hive resume is on its way";
-  return { ...card, status: "Working", text, asks: null, resume: null };
+  const resumed = !card.asks && sent.get(card.resume.key) === null;
+  const text = resumed ? "hive resume is on its way" : "your answer is on its way";
+  return { ...card, status: "Working", text, asks: null, resume: null, answer: null };
 }
 
-/** Whether `card` can be resumed, which is when hive resume goes on with it and none is on its way. */
+/** Whether `card` can be resumed, which is when hive resume goes on with it and nothing is on its way. */
 export function mayResume(card, sent) {
-  return Boolean(card.resume) && !sent.has(card.resume.key);
+  return Boolean(card.resume) && !isSent(card, sent);
+}
+
+/** Whether the stuck `card` can be told `text`, which is what to do differently. */
+export function mayTell(card, sent, text) {
+  return Boolean(card.answer) && !isSent(card, sent) && text.trim() !== "";
 }
 
 /**
  * What needs you in `cards`: the questions, and the cards that wait for you with
- * nothing to answer. `count` is both, less those whose answer or resume is on
- * its way, by the keys in `sent`. One of an older panel has no `resume` or `link`.
+ * no question. `count` is both, less those whose answer or resume is on its way,
+ * by the keys in `sent`. One of an older panel has no `resume` or `link`.
  */
 export function needing(cards, sent) {
   const questions = cards.filter(({ asks }) => asks);
   const also = cards.filter(({ asks, status }) => !asks && ALSO.includes(status));
   return { questions, also, count: [...questions, ...also].filter((card) => !isSent(card, sent)).length };
+}
+
+/** The questions and the other cards as the Dashboard has them, with the one in `folder` taken out as `first`, or null when it is none of them. */
+export function withFirst({ questions, also }, folder) {
+  const first = [...questions, ...also].find((card) => card.folder === folder) ?? null;
+  const rest = (cards) => cards.filter((card) => card !== first);
+  return { first, questions: rest(questions), also: rest(also) };
 }
 
 /** Whether `text` can be sent as the answer to what the card asks. */
@@ -56,18 +72,19 @@ export function whyNotTaken(read, card) {
   return whyNot(read, card) === null ? `hive hasn't taken the answer. Its tab, hive: ${card.name}, says why.` : null;
 }
 
-/** Why `card` can't be resumed after all, by what was `read` since it was drawn, or null when it is still stuck the same. */
-export function whyNotResumed({ cards, problem }, card) {
+/** Why the stuck `card` can't be resumed after all, or answered, as `of` says, by what was `read` since it was drawn, or null when it is still stuck the same. */
+export function whyNotResumed({ cards, problem }, card, of) {
   if (problem) return `Couldn't read the card: ${problem}`;
   const now = cards.find(({ folder }) => folder === card.folder);
   if (now === undefined) return "The card is gone.";
   if (now.status === "Working") return "The card is running already.";
-  if (!now.resume) return `The card can't be resumed now. It is ${now.status}: ${now.text}`;
-  return now.resume.key === card.resume.key ? null : "The card has run since, and is stuck again. Read how it stands first.";
+  if (!now[of]) return `The card can't be ${of === "resume" ? "resumed" : "answered"} now. It is ${now.status}: ${now.text}`;
+  return now[of].key === card[of].key ? null : "The card has run since, and is stuck again. Read how it stands first.";
 }
 
-/** What went wrong with a resume that was sent a while ago, by what was `read` since, or null when hive has taken it. */
-export function whyNotResumedYet(read, card) {
-  if (read.problem) return `Couldn't see whether hive resumed the card: ${read.problem}`;
-  return whyNotResumed(read, card) === null ? `hive hasn't resumed the card. Its tab, hive: ${card.name}, says why.` : null;
+/** What went wrong with a resume, or an answer to a stuck card, that was sent a while ago, by what was `read` since, or null when hive has taken it. */
+export function whyNotResumedYet(read, card, of) {
+  const [took, hasNot] = of === "resume" ? ["resumed the card", "resumed the card"] : ["took the answer", "taken the answer"];
+  if (read.problem) return `Couldn't see whether hive ${took}: ${read.problem}`;
+  return whyNotResumed(read, card, of) === null ? `hive hasn't ${hasNot}. Its tab, hive: ${card.name}, says why.` : null;
 }

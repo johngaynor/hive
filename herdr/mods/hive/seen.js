@@ -3,7 +3,7 @@
 import { panes, setShared, shared, terminals } from "herdr";
 
 const KEY = "hive-seen";
-/** What was answered in the Dashboard, by the key of its question, for the other sections to show too. */
+/** What was answered in the Dashboard, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
 const SENT = "hive-answers";
 /** The tabs that those answers run in, for tabs.js to close once they have done. */
 const TABS = "hive-answer-tabs";

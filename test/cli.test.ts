@@ -180,12 +180,17 @@ for (const [what, output, code] of STOPPED) {
     const { checkout } = clonedRepo(t);
     const { status, stderr } = hive(checkout, "run", FACTORY, "A card");
     assert.equal(status, 1);
-    assert.ok(stderr.endsWith(`:\n  cd "${checkout}-worktrees/a-card"\n  node ${CLI} resume\n`), stderr);
+    const ways = `  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\n`;
+    assert.ok(stderr.endsWith(`:\n  cd "${checkout}-worktrees/a-card"\n${ways}`), stderr);
     for (let times = 1; times <= MOST_TIMES; times++) {
       const before = claude.calls().length;
-      hive(`${checkout}-worktrees/a-card`, "resume");
+      const resumed = hive(`${checkout}-worktrees/a-card`, "resume");
       assert.ok(claude.calls().length > before, `resume ${times} starts a session`);
+      assert.ok(resumed.stderr.endsWith(`:\n${ways}`), resumed.stderr);
     }
+    const before = claude.calls().length;
+    hive(`${checkout}-worktrees/a-card`, "answer", "Do it differently");
+    assert.match(claude.calls()[before]?.message ?? "no session starts", /Do it differently/);
   });
 }
 
@@ -276,7 +281,9 @@ test("the watch lists every card, those that need you first, and goes on when th
   setEnv(t, "LINEAR_API_KEY", undefined);
   const { checkout, commitToOrigin } = clonedRepo(t);
   const [one, three, four] = ["one", "three", "four"].map((name) => path.join(`${checkout}-worktrees`, name)) as [string, string, string];
-  for (const card of ["One", "Two", "Three", "Four"]) hive(checkout, "run", FACTORY, card);
+  for (const card of ["One", "Two", "Three", "Four", "Zero"]) hive(checkout, "run", FACTORY, card);
+  const zero = path.join(`${checkout}-worktrees`, "zero");
+  saveRun({ ...readRun(zero)!, handoffs: [{ step: "plan", text: "No.", next: null, session: "main", answers: [] }] });
   saveRun({ ...readRun(three)!, card: "#12 Three\n\nLink: https://github.com/acme/api/issues/12" });
   saveRun({ ...readRun(four)!, card: "LAB-4 Four\n\nLink: https://linear.app/acme/issue/LAB-4" });
   commitToOrigin();
@@ -300,7 +307,8 @@ test("the watch lists every card, those that need you first, and goes on when th
   assert.ok(printed.includes(`\n${checkout} has the latest main.\n`), printed);
   const two = `- two: plan asks you: Text or a number?\n  cd "${checkout}-worktrees/two"\n  node ${CLI} resume\n`;
   assert.match(printed.slice(printed.indexOf("Needs you:")), /^Needs you:\n- two: [^]*\nIn hand:\n- one: plan is running, since \d\d:\d\d\n$/);
-  assert.ok(printed.includes(`Needs you:\n${two}In hand:`), printed);
+  const failed = `- zero: plan failed: No.\n  cd "${zero}"\n  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\n`;
+  assert.ok(printed.includes(`Needs you:\n${two}${failed}In hand:`), printed);
   assert.equal(existsSync(three), false);
 });
 

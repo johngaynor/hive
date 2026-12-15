@@ -2,7 +2,7 @@
 // first, each with its steps, the model of the step it is on, how it stands and
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
-// in the Dashboard. The Issues tab beside it lists the open issues of the
+// in the Dashboard, and one on a stuck card why it is stuck. The Issues tab beside it lists the open issues of the
 // space's Linear team, which issues.js reads and draws.
 //
 // main.js reads the cards. This only draws them.
@@ -89,7 +89,7 @@ export class AgentsSection {
 }
 
 function section(t, box, at, search, steps, clear, view) {
-  const answered = new Set(Object.keys(sent()));
+  const answered = new Map(Object.entries(sent()));
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
   const count = view.issues.list?.length ?? 0;
   const top = head(t, box, cards.length, count, search, clear, view);
@@ -157,7 +157,7 @@ function row(t, card, withIds, withSteps) {
   const color = t[COLORS[status]];
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
-    .on_click(() => (asks ? openDashboard(asks.key) : goTo(card)))
+    .on_click(() => (asks || status === "Stuck" ? openDashboard(folder) : goTo(card)))
     .when(withIds, (el) => el.child(div().flex_none().w(54).truncate().text_color(t.dim).child(id ?? "")))
     .child(v_flex().flex_1().min_w(0)
       .child(div().id(`title-${folder}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title))

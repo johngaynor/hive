@@ -2,10 +2,12 @@
 // the repo you are in ask you, each in full, with a button for the answer that
 // its step recommends and a box for any other.
 //
-// Below them, Also needs you has the cards that wait for you with nothing to
-// answer: See PR, No PR and Stuck. A card whose line names a pull request has
-// Open PR, which opens it in the browser. One that `hive resume` goes on with has
-// Resume.
+// Below them, Also needs you has the cards that wait for you with no question:
+// See PR, No PR and Stuck. A card whose line names a pull request has Open PR,
+// which opens it in the browser. A stuck one has all that its last step said, and
+// the command that opens that step's session. One that `hive resume` goes on with
+// has Resume, and one that `hive answer` does has a box for what its step is to do
+// differently.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -15,17 +17,18 @@
 // looks mean. The Dashboard's tab counts the questions and these cards, less
 // those whose answer or resume is on its way.
 //
-// views.js switches to this. A click on a card that asks you something, in the
-// Agents section, does too, and puts that card first. Going to another tab of the
-// same space shows your terminals again. Another space has its own questions here.
+// views.js switches to this. A click on a card that asks you something or is
+// stuck, in the Agents section, does too, and puts that card first. Going to
+// another tab of the same space shows your terminals again. Another space has its
+// own questions here.
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces } from "herdr";
 import { COLORS, unreadNote } from "./agents.js";
-import { maySend, mayResume, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
+import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
 import { lineOf } from "./find.js";
 import { seen, sent, tellSent } from "./seen.js";
-import { age, closedHere, goTo, openAnswer } from "./tabs.js";
+import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { small } from "./watch.js";
 
@@ -34,33 +37,41 @@ const TAKES_MS = 20_000;
 /** How often it looks for new questions, which each need a box. One can't be made while drawing. */
 const BOXES_MS = 300;
 
-/** The key of the question that shows first. */
+/** The folder of the card that shows first. It is no key, since a card whose run can't be read has none. */
 let first = null;
 
-/** Shows the Dashboard, with this question first. */
-export function openDashboard(key) {
-  first = key;
+/** Shows the Dashboard, with the card in this folder first. */
+export function openDashboard(folder) {
+  first = folder;
   show("dashboard");
 }
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const ask = (key, quick, text) => ({ key, quick, text, command: ["node", "cli.ts", "answer"] });
 const resumes = (key) => ({ key, command: ["node", "cli.ts", "resume"] });
+const tells = (key) => ({ key, command: ["node", "cli.ts", "answer"] });
+const says = (text, session = "0a1b2c3d") => ({ step: "build", text, session });
 const CARDS = [
   { id: "LAB-128", title: "Filter the orders", name: "filter", status: "Approve?", asks: ask("q1", "approve", "**Type:** feat\n\n- [ ] It filters.\n\nApprove the plan.") },
   { id: null, title: "Export orders as CSV", name: "export", status: "Asking", asks: ask("q2", "yes", "Should the file have a header line?\n\nI recommend yes.") },
-  { id: "LAB-131", title: "Sort the orders", name: "sort", status: "Stuck", text: "build failed: There is no orders table.", resume: resumes("r1") },
-].map((card) => ({ text: "", steps: ["plan", "build"], at: 0, since: 0, folder: `/code/${card.name}`, pid: null, cost: null, model: "", asks: null, link: null, resume: null, ...card }));
+  { id: "LAB-131", title: "Sort the orders", name: "sort", status: "Stuck", text: "build failed: There is no orders table.", resume: resumes("r1"), answer: tells("r1"), said: says("There is no orders table.\n\n- The migration isn't on main.\n- `orders.ts` expects it.") },
+].map((card) => ({ text: "", steps: ["plan", "build"], at: 0, since: 0, folder: `/code/${card.name}`, pid: null, cost: null, model: "", asks: null, link: null, resume: null, answer: null, said: null, ...card }));
 const OTHERS = [
   { id: "LAB-126", title: "Show an order's total", name: "total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", link: "https://github.com/acme/api/pull/31" },
   { id: "LAB-125", title: "Page through the orders", name: "page", status: "No PR", text: "ended after review, with no pull request" },
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read." },
   { id: "LAB-129", title: "Round the prices", name: "round", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33" },
-].map((card) => ({ ...CARDS[2], resume: null, ...card, folder: `/code/${card.name}` }));
+].map((card) => ({ ...CARDS[2], resume: null, answer: null, said: null, ...card, folder: `/code/${card.name}` }));
+/** Other ways to be stuck: with one line and no session, and broken down, which can only be resumed. */
+const STUCK = [
+  { name: "crashed", text: "build stopped: claude isn't installed", resume: resumes("r2"), answer: tells("r2"), said: says("claude isn't installed", null) },
+  { name: "sliced", text: "broken down, but its worktree is still there", resume: resumes("r3"), answer: null, said: says("It is too big.") },
+].map((card) => ({ ...CARDS[2], ...card, folder: `/code/${card.name}` }));
 const API = { repo: "/code/api", cards: CARDS };
 const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
 const FAILED = { repo: "/code/api", title: "Export orders as CSV", text: "Name the columns", why: "The card is gone." };
 const NOT_RESUMED = { repo: "/code/api", title: "Sort the orders", text: null, why: "hive hasn't resumed the card. Its tab, hive: sort, says why." };
+const NOT_TOLD = { ...NOT_RESUMED, text: "Sort by date", why: "hive hasn't taken the answer. Its tab, hive: sort, says why." };
 const SAMPLES = [
   [API, {}],
   [API, { sent: { q1: "approve", q2: "Name the columns" } }],
@@ -71,7 +82,12 @@ const SAMPLES = [
   [{ repo: null, cards: [] }, {}],
   [{}, {}],
   [ALSO, {}],
-  [ALSO, { sent: { r1: "resume" } }],
+  [ALSO, { sent: { r1: null } }],
+  [ALSO, { sent: { r1: "Sort by date" } }],
+  [ALSO, { failures: new Map([["r1", NOT_TOLD]]) }],
+  [{ ...API, cards: STUCK }, {}],
+  [API, { first: "/code/sort" }],
+  [API, { first: "/code/export" }],
   [ALSO, { failures: new Map([["r1", NOT_RESUMED]]) }],
   [ALSO, { failures: new Map([["r0", NOT_RESUMED]]) }],
   [{ ...API, cards: [OTHERS[3]] }, {}],
@@ -82,7 +98,7 @@ export function samples(t) {
 }
 
 export class Dashboard {
-  /** The box for each question's answer, by its key. They stay while another repo's questions show. */
+  /** The box for the answer to each question, and to each stuck card, by its key. They stay while another repo's questions show. */
   boxes = new Map();
   /** The answers that hive didn't get, by the key of their question, and why. */
   failures = new Map();
@@ -100,15 +116,18 @@ export class Dashboard {
 
   /** Makes the boxes that are missing, and says whether there were any. */
   makeBoxes() {
-    const missing = (seen().cards ?? []).filter(({ asks }) => asks && !this.boxes.has(asks.key));
-    for (const { folder, asks } of missing) {
-      const box = InputState.new({ placeholder: asks.quick === "approve" ? "Or say what to change" : "Or type another answer" });
+    const keyOf = ({ asks, answer }) => (asks ?? answer)?.key; // A stuck card asks nothing.
+    const missing = (seen().cards ?? []).filter((card) => keyOf(card) !== undefined && !this.boxes.has(keyOf(card)));
+    for (const { folder, asks, answer } of missing) {
+      const { key } = asks ?? answer;
+      const box = InputState.new({ placeholder: !asks ? "Say what to do differently" : asks.quick === "approve" ? "Or say what to change" : "Or type another answer" });
       box.on("change", (_event, cx) => cx.notify());
       box.on("submit", (_event, cx) => {
-        const card = seen().cards?.find((card) => card.folder === folder && card.asks?.key === asks.key);
-        if (card !== undefined) this.send(card, box.value(), cx);
+        const card = seen().cards?.find((card) => card.folder === folder && keyOf(card) === key);
+        if (card?.asks) this.send(card, box.value(), cx);
+        else if (card !== undefined) this.carryOn(card, box.value(), cx);
       });
-      this.boxes.set(asks.key, box);
+      this.boxes.set(key, box);
     }
     return missing.length > 0;
   }
@@ -142,33 +161,35 @@ export class Dashboard {
     });
   }
 
-  /** Resumes the card, once a fresh look has shown that it is stuck the same. */
-  resume(card, cx) {
-    if (!mayResume(card, new Set(Object.keys(sent())))) return;
-    const { key, command } = card.resume;
+  /** Resumes the stuck card, or with a `text` tells it that, as what to do differently, once a fresh look has shown that it is stuck the same. */
+  carryOn(card, text, cx) {
+    const keys = new Set(Object.keys(sent()));
+    if (text === null ? !mayResume(card, keys) : !mayTell(card, keys, text)) return;
+    const of = text === null ? "resume" : "answer";
+    const { key, command } = card[of];
     const { repo } = seen();
     const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
-    tellSent({ ...sent(), [key]: "resume" });
+    tellSent({ ...sent(), [key]: text });
     this.failures.delete(key);
     cx.notify();
     cx.spawn(async (cx) => {
-      let why = whyNotResumed(await look(card.folder), card);
+      let why = whyNotResumed(await look(card.folder), card, of);
       try {
-        if (why === null) await openAnswer(card, command, key, space);
+        if (why === null) await openAnswer(card, text === null ? command : [...command, text], key, space);
       } catch (error) {
         why = `Couldn't open a tab: ${error.message}`;
       }
-      if (why !== null) this.fail(card, key, { repo, text: null, why }, cx);
-      else this.cx.timer.after(TAKES_MS, (cx) => this.checkResume(card, { repo, text: null }, cx));
+      if (why !== null) this.fail(card, key, { repo, text, why }, cx);
+      else this.cx.timer.after(TAKES_MS, (cx) => this.checkCarriedOn(card, of, { repo, text }, cx));
     });
   }
 
-  /** Sees whether hive has resumed the card. The key is let go whatever it finds, or a card that is stuck again could never be resumed. */
-  checkResume(card, resumed, cx) {
-    const { key } = card.resume;
+  /** Sees whether hive has gone on with the card. The key is let go whatever it finds, or a card that is stuck again could never be resumed. */
+  checkCarriedOn(card, of, how, cx) {
+    const { key } = card[of];
     cx.spawn(async (cx) => {
-      const why = whyNotResumedYet(await look(card.folder), card);
-      if (why !== null) this.fail(card, key, { ...resumed, why }, cx);
+      const why = whyNotResumedYet(await look(card.folder), card, of);
+      if (why !== null) this.fail(card, key, { ...how, why }, cx);
       else this.letGo(key, cx);
     });
   }
@@ -197,7 +218,7 @@ export class Dashboard {
     const { over } = this;
     this.over = now;
     if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
-    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, send: this.send.bind(this), resume: this.resume.bind(this), dismiss: this.dismiss.bind(this) });
+    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, first, send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
 
@@ -212,18 +233,20 @@ async function look(folder) {
   }
 }
 
-/** `on` has how answering stands, and what a click does. */
+/** `on` has how answering stands, the folder of the card that shows first, and what a click does. */
 function page(t, at, on) {
-  const { questions, also } = needing(at.cards ?? [], new Set(Object.keys(on.sent)));
-  const waiting = [...questions.filter(({ asks }) => asks.key === first), ...questions.filter(({ asks }) => asks.key !== first)];
-  const note = unreadNote(at) ?? (questions.length + also.length === 0 ? "Nothing needs you." : null);
+  const needs = needing(at.cards ?? [], new Set(Object.keys(on.sent)));
+  const { first, questions, also } = withFirst(needs, on.first);
+  const all = [...needs.questions, ...needs.also];
+  const note = unreadNote(at) ?? (all.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
-  const listed = (key) => [...questions, ...also].some(({ asks, resume }) => asks?.key === key || resume?.key === key);
+  const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
   const lost = [...on.failures].filter(([key, { repo }]) => repo === at.repo && !listed(key));
   return v_flex().id("dashboard").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .children(lost.map((each) => unsent(t, each, on)))
-    .children(waiting.map((card) => question(t, card, on)))
+    .when(first !== null, (el) => el.child(first.asks ? question(t, first, on) : other(t, first, on)))
+    .children(questions.map((card) => question(t, card, on)))
     .when(also.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you")).children(also.map((card) => other(t, card, on))));
 }
 
@@ -239,14 +262,17 @@ function unsent(t, [key, { title, text, why }], on) {
     .when(text !== null, (el) => el.child(div().text_color(t.muted).child(`You answered: ${text}`)));
 }
 
-/** A card that needs you with nothing to answer, how it stands, and what you can do about it. */
+/** A card that needs you with no question, how it stands, and what you can do about it. One of an older panel has no `answer` or `said`. */
 function other(t, card, on) {
-  const { id, title, status, steps, at, since, folder, link, resume } = card;
+  const { id, title, status, steps, at, since, folder, link, resume, answer, said } = card;
   const failure = resume && on.failures.get(resume.key);
+  const way = resume ? on.sent[resume.key] : undefined;
+  const waits = way === undefined; // For you, since nothing is on its way.
   const text = lineOf(card);
   const buttons = [
     ...(link ? [small(t, `open-${folder}`, "Open PR", "Open its pull request in the browser", (_event, cx) => cx.open_url(link))] : []),
-    ...(resume && on.sent[resume.key] === undefined ? [small(t, `resume-${folder}`, "Resume", "Go on with it, as hive resume does", (_event, cx) => on.resume(card, cx))] : []),
+    ...(status === "Stuck" && waits ? [small(t, `shell-${folder}`, "Open a terminal", "Go to a shell in its folder", (_event, cx) => cx.spawn(() => openShell(card)))] : []),
+    ...(resume && waits ? [small(t, `resume-${folder}`, "Resume", "Go on with it as it was, as hive resume does", (_event, cx) => on.carryOn(card, null, cx))] : []),
   ];
   return panel(t, `other-${folder}`)
     .child(h_flex().gap(8).items_center().text_size(12)
@@ -255,9 +281,28 @@ function other(t, card, on) {
       .child(div().flex_none().text_color(t.dim).child(`${steps[at] ?? ""} · ${age(since)}`))
       .child(div().flex_none().font_semibold().text_color(t[COLORS[status]]).child(status)))
     .child(div().id(`other-text-${folder}`).text_color(t.muted).tooltip(text).child(text))
+    // The line above has the whole of it already when it is one line and the card is stuck on that.
+    .when(Boolean(said) && !text.includes(said.text), (el) => el
+      .child(div().text_size(12).text_color(t.dim).child(`How ${said.step} ended:`))
+      .child(div().w_full().child(TextView.markdown(`other-said-${folder}`, said.text).raw_html(false).selectable(true))))
+    .when(Boolean(said?.session), (el) => el
+      .child(div().w_full().text_size(12).child(TextView.markdown(`other-session-${folder}`, `To see how ${said.step} went: \`claude --resume ${said.session}\``).raw_html(false).selectable(true))))
     .when(failure !== undefined && failure !== null, (el) => el.child(div().text_size(12).text_color(t.ansi1).child(failure.why)))
-    .when(resume && on.sent[resume.key] !== undefined, (el) => el.child(div().text_color(t.working).child("hive resume is on its way")))
+    .when(!waits, (el) => el.child(div().text_color(t.working).child(way === null ? "hive resume is on its way" : `Your answer is on its way: ${way}`)))
+    .when(Boolean(answer) && waits, (el) => el.child(h_flex().w_full().gap(8).items_center().children(typed(t, answer.key, on, (text, cx) => on.carryOn(card, text, cx)))))
     .when(buttons.length > 0, (el) => el.child(h_flex().gap(8).items_center().children(buttons)));
+}
+
+/** The box with this key, and Send beside it, which does nothing until something is typed. */
+function typed(t, key, on, send) {
+  const box = on.boxes.get(key);
+  const text = box?.value() ?? "";
+  const click = text.trim() === "" ? [] : ["Send what you typed", (_event, cx) => send(text, cx)];
+  return [
+    h_flex().flex_1().min_w(0).h(28).items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
+      .when(box !== undefined, (el) => el.child(Input.new(box).flex_1().min_w(0).h(26).px(8).text_size(12).text_color(t.foreground))),
+    small(t, `send-${key}`, "Send", ...click),
+  ];
 }
 
 /** A card, all that it asks, and what you can answer. */
@@ -279,14 +324,9 @@ function question(t, card, on) {
 
 function reply(t, card, on) {
   const { key, quick } = card.asks;
-  const box = on.boxes.get(key);
-  const text = box?.value() ?? "";
   const [label, tip] = quick === "approve" ? ["Approve", "Approve it, and the card goes on"] : ["Yes", "Say yes to what it recommends"];
-  const send = text.trim() === "" ? [] : ["Send what you typed", (_event, cx) => on.send(card, text, cx)];
   return h_flex().w_full().gap(8).items_center()
     .child(small(t, `quick-${key}`, label, tip, (_event, cx) => on.send(card, quick, cx)))
-    .child(h_flex().flex_1().min_w(0).h(28).items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
-      .when(box !== undefined, (el) => el.child(Input.new(box).flex_1().min_w(0).h(26).px(8).text_size(12).text_color(t.foreground))))
-    .child(small(t, `send-${key}`, "Send", ...send))
+    .children(typed(t, key, on, (text, cx) => on.send(card, text, cx)))
     .child(small(t, `terminal-${key}`, "Open a terminal", "Go to its tab, or open one in its folder", () => goTo(card)));
 }
