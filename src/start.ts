@@ -23,16 +23,18 @@ export interface Started {
  * Starts the card in the repo that `checkout` is of, to go through the factory
  * in the folder `factory`. When it can't, it throws a HiveError and leaves
  * nothing behind. Nothing else runs in this process meanwhile, so that two
- * that start the same card can't get in each other's way.
+ * that start the same card can't get in each other's way. `byWatch` is whether
+ * a watch starts it, which the run keeps from the first, so that the next watch
+ * carries it on whenever its watch is stopped.
  */
-export function startCard(checkout: string, factory: string, { card, labels, issue }: Card): Started {
+export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false): Started {
   const start = firstStep(readFactory(factory), labels); // When the factory can't be read, nothing is made.
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
   const started = lockStart(checkout, cardName(card));
   if (started === null) throw new HiveError("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card);
-    const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, handoffs: [] };
+    const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, ...(byWatch ? { byWatch } : {}), handoffs: [] };
     let free: (() => void) | undefined;
     try {
       free = holdRun(folder);
