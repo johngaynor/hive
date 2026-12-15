@@ -469,6 +469,8 @@ Each line has the time, the card, when its run began, the step and what happened
 
 Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were.
 
+Both lines of a run of the tests have `commit`, the full hash of the commit that the checkout was on as the run started. They also have `uncommitted`, which is `true`, when the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. A new file is such a change, and a file that git ignores isn't. Lines from before hive kept these have neither.
+
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
 
@@ -476,6 +478,12 @@ To see how often each step ran, how long it took and what it cost, run this from
 
 ```sh
 jq -rs 'map(select(.seconds)) | group_by(.step)[] | "\(.[0].step): \(length) runs, \(map(.seconds) | add / 60 | round) minutes, $\(map(.cost // 0) | add * 100 | round / 100)"' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
+```
+
+To list the commits whose tests both failed and passed, with no uncommitted changes either time, run this. Some of their tests may be flaky:
+
+```sh
+jq -rs 'map(select(.commit and (.uncommitted | not))) | group_by(.commit)[] | select(any(.event == "failed") and any(.event == "passed")) | .[0].commit' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
 ```
 
 ### What a repo needs

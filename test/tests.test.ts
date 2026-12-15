@@ -83,6 +83,14 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   saveRun(run);
   const watch = newWatch(checkout);
   const stands = async () => (await pass(watch))[0]!.text;
+  const commit = git(card.folder, "rev-parse", "HEAD");
+  appendFileSync(path.join(checkout, ".git/info/exclude"), "ignored\n");
+  writeFileSync(path.join(card.folder, "ignored"), "");
+  /** What changes in the checkout while each run goes on, which that run's lines say nothing of. */
+  const changes = [
+    () => writeFileSync(path.join(card.folder, "a new file"), ""),
+    () => git(card.folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--message=Later"),
+  ];
 
   const free = lockRun(card.folder)!;
   const running = runCard(factory, run);
@@ -92,6 +100,7 @@ test("while a step runs the tests, the watch says so, and the log has when they 
     const second = spawnSync(process.execPath, [CLI, "test"], { cwd: card.folder, encoding: "utf8" });
     assert.equal(second.status, 1);
     assert.match(second.stderr, /^The tests are running in this checkout already/);
+    changes[n]!();
     writeFileSync(path.join(folder, `go${n}`), "");
   }
   assert.equal(await running, "gate");
@@ -99,14 +108,14 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   assert.match(await stands(), /^build asks you/);
 
   assert.deepEqual(
-    logOf(checkout).map(({ card: name, run: began, step, event, seconds }) => [name, began, step, event, typeof seconds]),
+    logOf(checkout).map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted }) => [name, began, step, event, typeof seconds, on, uncommitted]),
     [
-      ["a-card", run.started, "build", "started", "undefined"],
-      ["a-card", run.started, "build/tests", "started", "undefined"],
-      ["a-card", run.started, "build/tests", "failed", "number"],
-      ["a-card", run.started, "build/tests", "started", "undefined"],
-      ["a-card", run.started, "build/tests", "passed", "number"],
-      ["a-card", run.started, "build", "needs-human", "number"],
+      ["a-card", run.started, "build", "started", "undefined", undefined, undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined],
+      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, true],
+      ["a-card", run.started, "build/tests", "passed", "number", commit, true],
+      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined],
     ],
   );
 });
@@ -741,7 +750,11 @@ test("the log says which machine a step's tests ran on", (t) => {
   freeHere();
   assert.equal(hiveTest(card.folder).status, 4);
   free();
-  assert.deepEqual(logOf(checkout).map(({ event, on }) => [event, on]), [["started", undefined], ["passed", "mini"], ["started", undefined], ["failed", undefined]]);
+  const commit = git(card.folder, "rev-parse", "HEAD");
+  assert.deepEqual(
+    logOf(checkout).map(({ event, on, commit: ranOn }) => [event, on, ranOn]),
+    [["started", undefined, commit], ["passed", "mini", commit], ["started", undefined, commit], ["failed", undefined, commit]],
+  );
 });
 
 test("the hook takes any time limit off a command, and keeps it in the foreground", (t) => {

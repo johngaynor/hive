@@ -38,6 +38,10 @@ export interface Entry {
   on?: string | undefined;
   /** How many tests there were, when they report it. */
   tests?: number | undefined;
+  /** The full hash of the commit that the checkout was on when the tests started. */
+  commit?: string;
+  /** Whether the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. With none, the line doesn't say. */
+  uncommitted?: true | undefined;
 }
 
 /** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
@@ -72,10 +76,16 @@ export interface Tested {
 
 /** Does `work`, which runs the tests for `step` of `run`, and logs when it starts and how it ends. */
 export async function logTests(run: Run, step: string, work: () => Promise<Tested>): Promise<Tested> {
-  const { write, seconds } = begin(run, `${step}/tests`);
+  const { write, seconds } = begin(run, `${step}/tests`, codeIn(run.folder));
   const tested = await work();
   if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on, tests: countTests(run.folder).ended || undefined });
   return tested;
+}
+
+/** Which code `checkout` has now: its commit, and whether there are changes that aren't committed. Files that git ignores don't count, and new ones do, whatever the user's own settings for git say. */
+function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted"> {
+  const changes = git(checkout, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal");
+  return { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: changes !== "" || undefined };
 }
 
 /** How many tests the last run of them that passed had, for any card of the repo that `checkout` is of, or undefined when the log doesn't say. One that failed may have ended early. */
@@ -88,12 +98,12 @@ function logOf(checkout: string): string {
   return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
 }
 
-/** Logs that `step` of `run` starts, and gives back what it takes to log how it ends. */
-function begin(run: Run, step: string) {
+/** Logs that `step` of `run` starts, and gives back what it takes to log how it ends. Both lines have what is in `also`. */
+function begin(run: Run, step: string, also: Partial<Entry> = {}) {
   const file = logOf(run.folder);
   const began = Date.now();
   const write = (entry: Pick<Entry, "event"> & Partial<Entry>) => {
-    const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...entry };
+    const line: Entry = { time: new Date().toISOString(), card: path.basename(run.folder), run: run.started, step, ...also, ...entry };
     appendLine(file, line);
   };
   write({ event: "started" });
