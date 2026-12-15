@@ -1,7 +1,8 @@
 // Gives a card's text, from what the person wrote: the text itself, or the
 // link or the name of the issue that holds it. Breaks that issue down into the
 // slices that a step gave, moves it to In Progress as the card starts, closes
-// it once the card has merged, and says what it blocked.
+// it once the card has merged, and its parent once it was the last open part of
+// that, and says what it blocked.
 
 import { HiveError } from "./error.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -35,7 +36,7 @@ export interface Slice {
   linked?: boolean;
 }
 
-/** What became of the issue that a card came from, once the card had merged. */
+/** What became of the issue that a card came from, or of that issue's parent, once the card had merged. */
 export interface Closing {
   /** What its tracker calls it, such as `#12`. */
   name: string;
@@ -153,9 +154,11 @@ export interface Dependent extends IssueName {
  * Gives null for a card that came from none. It never throws, since the rest of
  * what a merge calls for goes on without it. `dependents` reads what the issue
  * blocked, and throws a HiveError when it can't. It is there only once the
- * issue is closed, in a tracker whose issues the watch starts.
+ * issue is closed, in a tracker whose issues the watch starts. `closeParent`
+ * does what the function of that name says, and is there only once the issue is
+ * closed, when it is a part of another.
  */
-export async function closeIssue(card: string): Promise<{ closing: Closing; dependents?: () => Promise<Dependent[]> } | null> {
+export async function closeIssue(card: string): Promise<{ closing: Closing; dependents?: () => Promise<Dependent[]>; closeParent?: () => Promise<Closing | null> } | null> {
   const source = sourceOf(card);
   if (source === null) return null;
   try {
@@ -163,9 +166,31 @@ export async function closeIssue(card: string): Promise<{ closing: Closing; depe
     if (found === null) return null;
     const { tracker, issue } = found;
     if (!issue.closed) await tracker.close(issue);
-    return { closing: { ...source, closed: issue.closed ? "before" : "now" }, ...(tracker.dependents === undefined ? {} : { dependents: () => dependentsOf(found) }) };
+    const { parent } = issue;
+    return {
+      closing: { ...source, closed: issue.closed ? "before" : "now" },
+      ...(tracker.dependents === undefined ? {} : { dependents: () => dependentsOf(found) }),
+      ...(parent === null ? {} : { closeParent: () => closeParent(parent, issue) }),
+    };
   } catch (error) {
     return { closing: { ...source, closed: null, why: wrongWith(error) } };
+  }
+}
+
+/**
+ * Closes `parent` as done, once its sub-issue `merged` has been closed. Gives
+ * null when it leaves it alone, since it is closed already or another of its
+ * sub-issues is open. It never throws, as closeIssue doesn't.
+ */
+async function closeParent({ name, link }: IssueName, merged: Issue): Promise<Closing | null> {
+  try {
+    const { tracker, issue } = (await findIssue(link))!;
+    // The tracker may still have the merged one as open, so soon after it was closed.
+    if (issue.closed || issue.subIssues.some(({ id, closed }) => !closed && id !== merged.id)) return null;
+    await tracker.close(issue);
+    return { name, link, closed: "now" };
+  } catch (error) {
+    return { name, link, closed: null, why: wrongWith(error) };
   }
 }
 
@@ -255,7 +280,7 @@ function whyBlocked({ blockers, parent, ...issue }: Issue, waits: IssueName[]): 
   return `${title(issue)} is blocked, so hive doesn't start it yet. It waits for:
 ${lines.join("\n")}
 
-hive watch closes an issue once the pull request of its own card has merged. Close any other yourself once its work is done. If one doesn't hold this up after all, take the blocker off the issue. Then start this again.`;
+hive watch closes an issue once the pull request of its own card has merged, and one that was broken down once that of its last open sub-issue has. Close any other yourself once its work is done. If one doesn't hold this up after all, take the blocker off the issue. Then start this again.`;
 }
 
 /** Both lists as one, with each issue once. */

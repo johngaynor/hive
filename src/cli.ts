@@ -199,6 +199,7 @@ async function watch(): Promise<void> {
       if (closing?.closed === null) say(leftOpen(closing));
     },
     chained: (text) => say(`\n${text}`),
+    parent: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
     outOfDate: (cards) => say(`\nhive itself has changed, so the watch ${cards.length === 0 ? "starts again" : `is restarting, and waits for ${listed(cards)}`}.`),
   });
