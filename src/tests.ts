@@ -288,7 +288,12 @@ function show(output: Readable, folder: string, took: (times: string) => void): 
 /** What to give ssh to run take-tests.sh on `machine`. */
 function takeTests(machine: string, ...more: string[]): string[] {
   const script = readFileSync(path.join(import.meta.dirname, "take-tests.sh"), "utf8");
-  return [...SSH, "--", machine, `exec bash -c ${[script, "hive", machine, ...more].map(quoted).join(" ")}`];
+  return onMachine(machine, script, machine, ...more);
+}
+
+/** What to give ssh to run `script` with bash on `machine`, with `args` as its $1 and on. The script goes whole, so nothing of hive has to be there. */
+export function onMachine(machine: string, script: string, ...args: string[]): string[] {
+  return [...SSH, "--", machine, `exec bash -c ${[script, "hive", ...args].map(quoted).join(" ")}`];
 }
 
 /** Quotes it for any shell that the other machine may have. */

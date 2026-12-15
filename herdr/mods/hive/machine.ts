@@ -1,16 +1,22 @@
-// Prints what this Mac is and how it stands, as JSON, for the Machines tab to
+// Prints what a Mac is and how it stands, as JSON, for the Machines tab to
 // draw: its chip and cores, and its use of processors, GPU, memory, swap and disk,
-// the version of macOS it runs and the update that is ready for it.
+// the version of macOS it runs and the update that is ready for it. That is this
+// Mac, or the machine that it is given the name of, which it asks over SSH.
 //
 // Each reading is taken by itself, so that one that can't be leaves the others.
 // A reading is `{ value }`, or `{ problem }` with why it couldn't be taken, and
-// the panel draws no figure for it. load.ts reads the processors and the memory,
-// as it does for the sidebar. readings.js has the rules for what each figure means.
+// the panel draws no figure for it. For this Mac, load.ts reads the processors
+// and the memory, as it does for the sidebar. For another, read-machine.sh runs
+// there and prints what all the tools say. readings.js has the rules for what
+// each figure means.
 
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { cpus, totalmem, uptime } from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
-import { cpu, memory } from "./load.ts";
+import { onMachine } from "../../../src/tests.ts";
+import { cpu, memory, usedOf } from "./load.ts";
 
 const run = promisify(execFile);
 
@@ -35,14 +41,18 @@ export interface Disk {
   free: number;
 }
 
-export interface Machine {
+/** What the Mac is, each null when it can't be told. */
+export interface Facts {
   /** Without the Apple in front, such as M5 Max. */
-  chip: string;
-  cores: number;
+  chip: string | null;
+  cores: number | null;
   /** In bytes. */
-  memory: number;
+  memory: number | null;
   /** How long the Mac has been up, in seconds. */
-  up: number;
+  up: number | null;
+}
+
+export interface Machine extends Facts {
   /** In bytes, as the disk itself is sold, or null when that can't be told. */
   diskSize: number | null;
   /** In percent. */
@@ -56,8 +66,9 @@ export interface Machine {
   update: Tried<string | null>;
 }
 
-/** What it takes to read the Mac, each as the text that its tool prints. The tests give others. */
+/** What it takes to read a Mac, most as the text that its tool prints. The tests give others. */
 export interface Tools {
+  facts: () => Promise<Facts>;
   ioreg: () => Promise<string>;
   profiler: () => Promise<string>;
   swap: () => Promise<string>;
@@ -72,7 +83,12 @@ export interface Tools {
 
 const out = (file: string, ...args: string[]) => async () => (await run(file, args)).stdout;
 
+/** A chip's name, without the Apple in front. */
+const chipOf = (name: string) => name.replace(/^Apple /, "");
+
+/** Those of this Mac. */
 export const TOOLS: Tools = {
+  facts: async () => ({ chip: chipOf(cpus()[0]?.model ?? ""), cores: cpus().length, memory: totalmem(), up: uptime() }),
   ioreg: out("/usr/sbin/ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"),
   profiler: out("/usr/sbin/system_profiler", "SPDisplaysDataType"),
   swap: out("/usr/sbin/sysctl", "vm.swapusage"),
@@ -178,10 +194,11 @@ async function gpuIn(tools: Tools): Promise<Gpu> {
   }
 }
 
-/** Reads the Mac. The processors take a second, which is kept free of the rest of the reading. */
+/** Reads a Mac. The processors take a second, which is kept free of the rest of the reading. */
 export async function look(tools: Tools = TOOLS): Promise<Machine> {
   const os = tools.swVers().then((text) => text.trim());
-  const [gpu, mem, swap, disk, size, osRead, update] = await Promise.all([
+  const [facts, gpu, mem, swap, disk, size, osRead, update] = await Promise.all([
+    tried(tools.facts),
     tried(() => gpuIn(tools)),
     tried(tools.memory),
     tried(async () => swapOf(await tools.swap())),
@@ -190,13 +207,9 @@ export async function look(tools: Tools = TOOLS): Promise<Machine> {
     tried(() => os),
     tried(async () => readUpdate(tools.defaults, await os)),
   ]);
-  const chip = cpus()[0]?.model ?? "";
   const sold = "value" in size ? size.value : null;
   return {
-    chip: chip.replace(/^Apple /, ""),
-    cores: cpus().length,
-    memory: totalmem(),
-    up: uptime(),
+    ...("value" in facts ? facts.value : { chip: null, cores: null, memory: null, up: null }),
     diskSize: sold ?? ("value" in disk ? disk.value.total : null),
     cpu: await tried(tools.cpu),
     gpu,
@@ -208,4 +221,78 @@ export async function look(tools: Tools = TOOLS): Promise<Machine> {
   };
 }
 
-if (import.meta.main) console.log(JSON.stringify(await look()));
+/** How long a machine has to give all its readings, in milliseconds, with the 5 seconds that ssh has to connect. The panel asks again after 15 seconds. */
+const LIMIT = 12_000;
+
+/** Reads the machine of this name, which HIVE_TESTS_ON has, or says why it can't be reached. It throws when the machine was reached, but nothing could be read. */
+export async function readMachine(name: string, limit = LIMIT): Promise<Machine | { unreachable: string }> {
+  const script = readFileSync(path.join(import.meta.dirname, "read-machine.sh"), "utf8");
+  try {
+    const { stdout, stderr } = await run("ssh", ["-oConnectTimeout=5", ...onMachine(name, script)], { timeout: limit });
+    return await look(toolsOf(stdout, stderr));
+  } catch (error) {
+    const { killed, code, stderr } = error as { killed?: boolean; code?: unknown; stderr?: string };
+    if (killed) return { unreachable: `it gave no answer in ${limit / 1000} seconds` };
+    const said = lastSaid(stderr ?? "");
+    if (code === 255) return { unreachable: said ?? "ssh lost the connection" }; // It is ssh's own, as the script never ends with it.
+    throw new Error(said ?? why(error));
+  }
+}
+
+/** The last thing said, which comes after any banner, or null when nothing was. A line of the script's own, with a tool's name, is no word of anyone's. */
+function lastSaid(stderr: string): string | null {
+  return stderr.split("\n").map((line) => line.trim()).findLast((line) => line !== "" && !line.startsWith("\x1e")) ?? null;
+}
+
+/** The tools of a machine, from what read-machine.sh printed there. */
+function toolsOf(stdout: string, stderr: string): Tools {
+  const ended = new Map([...stdout.matchAll(/\x1e(\w+)\n([^\x1e]*)\x1e(\d+)\n/g)].map(([, tool, text, code]) => [tool, { text: text!, code: Number(code) }]));
+  const complaints = new Map([...stderr.matchAll(/\x1e(\w+)\n([^\x1e]*)/g)].map(([, tool, text]) => [tool, text!]));
+  const said = (tool: string) => async () => {
+    const { text, code } = ended.get(tool) ?? { text: "", code: null };
+    if (code === 0) return text;
+    const complaint = complaints.get(tool) ?? "";
+    throw Object.assign(new Error(lastSaid(complaint) ?? `it ended with ${code ?? "nothing"}`), { stderr: complaint });
+  };
+  const facts = async () => factsOf(await said("facts")(), Number(await said("now")()));
+  return {
+    facts,
+    ioreg: said("ioreg"),
+    profiler: said("profiler"),
+    swap: said("swap"),
+    df: said("df"),
+    diskutil: said("diskutil"),
+    swVers: said("swVers"),
+    defaults: said("defaults"),
+    cpu: async () => cpuOf(await said("top")()),
+    memory: async () => {
+      const used = usedOf(await said("vmStat")());
+      const total = (await facts()).memory;
+      if (total === null) throw new Error("macOS didn't say how much memory there is");
+      return { used, total };
+    },
+  };
+}
+
+/** Reads what `sysctl machdep.cpu.brand_string hw.ncpu hw.memsize kern.boottime` prints at `now`, in seconds since 1970. */
+function factsOf(sysctl: string, now: number): Facts {
+  const number = (pattern: RegExp) => {
+    const value = pattern.exec(sysctl)?.[1];
+    return value === undefined ? null : Number(value);
+  };
+  const started = number(/^kern\.boottime: \{ sec = (\d+)/m);
+  const chip = /^machdep\.cpu\.brand_string: (.+)$/m.exec(sysctl)?.[1];
+  return { chip: chip === undefined ? null : chipOf(chip), cores: number(/^hw\.ncpu: (\d+)$/m), memory: number(/^hw\.memsize: (\d+)$/m), up: started === null ? null : now - started };
+}
+
+/** Reads how busy the processors are, in percent, from the last sample that top prints. */
+function cpuOf(top: string): number {
+  const [, user, sys] = [...top.matchAll(/^CPU usage: ([\d.]+)% user, ([\d.]+)% sys/gm)].at(-1) ?? [];
+  if (user === undefined || sys === undefined) throw new Error("macOS didn't say how busy the processors are");
+  return Number(user) + Number(sys);
+}
+
+if (import.meta.main) {
+  const name = process.argv[2];
+  console.log(JSON.stringify(name === undefined ? await look() : await readMachine(name)));
+}

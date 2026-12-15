@@ -9,7 +9,8 @@
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
-import { age, keepReadings, short } from "./cells.js";
+import { keepReadings } from "./cells.js";
+import { age, short } from "./readings.js";
 
 const KEY = "hive-macs";
 const STANDS = "hive-machines";
@@ -51,7 +52,7 @@ function keep(macs) {
   if (JSON.stringify(readings) !== JSON.stringify(shared(READINGS))) setShared(READINGS, readings);
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive and the Machines section. None until they have been asked. */
+/** The machines and how each stands, this computer first, for the pixel hive, the grid of Machines and the Machines tab. None until they have been asked, or when they couldn't be. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -61,8 +62,13 @@ export function readings() {
   return shared(READINGS) ?? {};
 }
 
-/** How a machine stands, as the pixel hive and the Machines section have it. */
-const stands = ({ name, state, text, since, id = null }) => ({ name, state, text, since, id });
+/** The other machines that HIVE_TESTS_ON names, each once, in its order. They stay when they can't be asked. None until they have been. */
+export function otherNames() {
+  return [...new Set((shared(KEY)?.macs ?? []).map(({ name }) => name))];
+}
+
+/** How a machine stands, as the pixel hive, the grid and the tab have it. */
+const stands = ({ name, state, text, more, since, id = null }) => ({ name, state, text, more, since, id });
 
 function tell(rows = []) {
   const now = rows.map(stands);

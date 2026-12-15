@@ -2,7 +2,7 @@
 // and gives back what it handed off. Nothing here knows what a step is for.
 
 import type { Slice } from "./card.ts";
-import { runSession } from "./claude.ts";
+import { ALLOWED, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readCommands } from "./commands.ts";
 import { designLinks, designPrompt, ignoreDesign } from "./design.ts";
 import { END } from "./factory.ts";
@@ -78,8 +78,12 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   return { ...ended, next: END, slices: tidied };
 }
 
+/** How many slices a card can be broken down into, since each is made a sub-issue with no one asked. */
+const MOST_SLICES = 20;
+
 /** Why the slices can't each be made a sub-issue of its own, after those it needs, or null when they can. */
 function whatIsWrong(slices: Slice[]): string | null {
+  if (slices.length > MOST_SLICES) return `there are ${slices.length}, and there can be at most ${MOST_SLICES}`;
   for (const [i, { title, needs }] of slices.entries()) {
     const wrong = needs.find((number) => number < 1 || number > i);
     if (wrong !== undefined) return `slice ${i + 1} needs ${wrong}, which isn't before it`;
@@ -96,8 +100,13 @@ const REFUSED = `- A command with a substitution, \`$(…)\` or backticks: run t
 
 A refusal is no reason to stop, unless the step's own rules say to ask the human about it: go on another way, and don't try the same again.`;
 
+/** The commands, as an agent is told of them. */
+function quoted(commands: string[]): string {
+  return commands.map((command) => `\`${command}\``).join(", ");
+}
+
 // What these say an agent may do is what claude.ts allows it. A test compares the two.
-const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run \`hive test\`, \`git\` and \`gh\`, and commands that only read. \`hive test\` runs all of the repo's tests and has no time limit. Any other command that changes something is refused, unless you are told that this repo allows it. These are always refused:
+const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(ALLOWED.exact)}; these with any arguments: ${quoted(ALLOWED.withAny)}; and commands that only read. \`hive test\` runs all of the repo's tests and has no time limit. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
 
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Edit and Write tools.
 - A file written outside this folder, \`/tmp\` included: write it in this folder, or pass the text on stdin, as with \`gh pr create --body-file - <<'EOF'\`.
@@ -110,12 +119,12 @@ ${REFUSED}`;
 
 /** What an agent is told of the commands that its repo allows, and of how a human can allow another. */
 function moreCommands(commands: string[]): string {
-  const own = commands.length === 0 ? "" : `This repo also lets you run these, each on its own and exactly as it is here: ${commands.map((command) => `\`${command}\``).join(", ")}. `;
+  const own = commands.length === 0 ? "" : `This repo also lets you run these, each on its own and exactly as it is here: ${quoted(commands)}. `;
   return `${own}Only a human can allow ${own === "" ? "more" : "others"}: the list \`commands\` in \`${COMMANDS_FILE}\`, at the repo's root on origin's default branch, holds exact commands, with no wildcard or anything else that means something to the shell. A change to it in this folder allows nothing. One that they merge counts from the next time a step starts, once \`git fetch\` has run.`;
 }
 
 /** What a step is told when it may break the card down. */
-const SLICES = `Leave this out, unless the card is to be broken down into smaller ones. The card then ends with this step: each slice is made at once, word for word, as a sub-issue of the card's issue, and is later run as a card of its own. When you have a doubt that the human should settle first, ask them, and leave this out until they have. Unless the step is done, it isn't used. Give every slice, in the order to build them. Each has:
+const SLICES = `Leave this out, unless the card is to be broken down into smaller ones. The card then ends with this step: each slice is made at once, word for word, as a sub-issue of the card's issue, and is later run as a card of its own. When you have a doubt that the human should settle first, ask them, and leave this out until they have. Unless the step is done, it isn't used. Give at most ${MOST_SLICES} slices: with more, the step fails and none is made. When the card needs more, ask the human. Give every slice, in the order to build them. Each has:
   - title: a short name for what it does, on one line.
   - text: its description.
   - needs: the numbers of the slices before it that have to be merged first, such as [1], or [] when there are none.`;
