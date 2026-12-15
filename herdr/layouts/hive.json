@@ -168,7 +168,7 @@
           "id": "hive-load",
           "type": "block",
           "size": {
-            "px": 128
+            "px": 182
           },
           "content": {
             "mod": "hive",

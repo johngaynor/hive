@@ -1,6 +1,7 @@
 # Takes a run of the tests that hive sends to this machine, which hive calls $1.
-# hive gives ssh the whole of this script as its command (see takeTests in tests.ts),
-# so nothing of hive is installed here. It needs bash, git, tar and just.
+# hive gives ssh the whole of this script as its command, after overdue.sh, whose
+# functions it uses (see takeTests in tests.ts), so nothing of hive is installed
+# here. It needs bash, git, tar and just.
 #
 # hive sends the checkout on stdin, as a line with the size of the archive and
 # then the archive. It sends one run at a time, but other computers may send
@@ -10,6 +11,8 @@
 # how many there are in all, for hive to take out, when they report it in the
 # file that HIVE_TESTS_REPORT names.
 # Once they have ended, it puts there how much processor time they took.
+# When all have reported and the run still goes on a minute later, it ends the
+# run, which has then failed.
 #
 # stdin stays open for as long as hive wants the run, so the run stops when
 # stdin ends. sshd tells a command in no other way that its caller has gone.
@@ -17,7 +20,10 @@
 # It exits as the tests did. 255 says they didn't run, as it does from ssh.
 #
 # With check as $2, it only says whether this machine can take a run, how many
-# it has already, and how busy it is.
+# it has already, and how busy it is. With readings as $3 too, it then prints what
+# its system says of its processors and memory, for the Herdr panel, as parts that
+# each start with a line `@@ name`. That takes a second. A tool that fails leaves
+# its part out, and never changes how this ends.
 
 set -u
 exec 3<&0 < /dev/null
@@ -96,6 +102,26 @@ busy() {
   echo "$(LC_ALL=C uptime | sed "s/.*load average[s]*: *//; s/[ ,].*//") $(getconf _NPROCESSORS_ONLN)"
 }
 
+# What a Mac or a machine with /proc says of how busy it is, which load.ts reads. The
+# first row that iostat prints is since the machine started, so it prints a second.
+readings() {
+  case "$(uname -s)" in
+    Darwin)
+      echo "@@ darwin"
+      echo "@@ iostat"; iostat -w 1 -c 2
+      echo "@@ vm_stat"; vm_stat
+      echo "@@ sysctl"; sysctl hw.memsize kern.memorystatus_vm_pressure_level vm.swapusage # load.ts reads the swap too
+      ;;
+    Linux)
+      echo "@@ linux"
+      echo "@@ stat"; head -n 1 /proc/stat; sleep 1
+      echo "@@ stat"; head -n 1 /proc/stat
+      echo "@@ meminfo"; cat /proc/meminfo
+      ;;
+  esac 2> /dev/null
+  return 0
+}
+
 # Tests can count on git, as they can in a check on GitHub, which has one commit too.
 unpack() {
   local size
@@ -103,21 +129,26 @@ unpack() {
     git -c user.name=hive -c user.email=hive@localhost -c commit.gpgsign=false commit -q --no-verify -m "The checkout as it stood"
 }
 
-# How many tests have passed and failed, and how many there are in all, or 0 when
-# they don't say, between two marks that text doesn't have.
+# What counts says of the tests, between two marks that text doesn't have.
 tests_ended() {
-  printf "\036%s %s %s\036" "$(grep -c "^passed" "$report")" "$(grep -c "^failed" "$report")" \
-    "$(awk '/^total [0-9]+$/ { all += $2 } END { printf "%d", all }' "$report")"
+  printf "\036%s\036" "$1"
 }
 
-# Says so every second that it has changed.
+# Says so every second that it has changed, and ends the run when it is overdue.
 keep_counting() {
-  local before= now
+  local before= count
+  exec 5>&2 2> /dev/null
   while sleep 1 && kill -0 $$; do
-    now=$(tests_ended)
-    [ "$now" = "$before" ] || printf %s "$now"
-    before=$now
-  done 2> /dev/null
+    count=$(counts "$report")
+    [ "$count" = "$before" ] || tests_ended "$count"
+    before=$count
+    shell=$(cat "$own/shell") && [ -n "$shell" ] || continue
+    group=$shell # It has one of its own, with nothing in it from before.
+    if is_overdue "$count"; then
+      ! stop_run || : > "$own/overdue"
+      return
+    fi
+  done
 }
 
 # times says how much processor time this shell has taken, and then, in a line of
@@ -134,6 +165,7 @@ just_test() {
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
 if [ "${2-}" = check ]; then
   echo "hive has $(ahead) runs, with a load of $(busy)"
+  [ "${3-}" != readings ] || readings
   exit 0
 fi
 
@@ -167,11 +199,15 @@ start keep_counting
 counter=$!
 disown "$counter" # Or a newer bash says that it was killed, in what hive shows.
 testing=yes
-run just_test
+start just_test
+echo $! > "$own/shell"
+wait $!
 code=$?
-{ kill -KILL -- "-$counter"; while kill -0 "$counter"; do sleep 0.1; done; } 2> /dev/null # So that the last count is the one below.
+# So that the last count is the one below. When it is ending the run, it takes no notice, and finishes that first.
+{ kill -TERM -- "-$counter"; while kill -0 "$counter"; do sleep 0.1; done; } 2> /dev/null
 counter=
-tests_ended
+tests_ended "$(counts "$report")"
 printf "\036%s\036" "$(tail -n 1 "$own/times")"
 [ "$code" != 255 ] || code=1
+[ ! -e "$own/overdue" ] || [ "$code" != 0 ] || code=1
 exit "$code"
