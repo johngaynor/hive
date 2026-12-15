@@ -27,32 +27,37 @@ const SAMPLES = [
 ];
 
 export class WatchSection {
-  starting = null; // The repo whose watch Start has just started.
-  stopping = null; // The pid of the watch that Stop has interrupted.
+  // Each repo has a watch of its own, so these are kept for each.
+  starting = new Map(); // The repo whose watch Start has just started, with a number for that Start, so that only its own timer ends it.
+  stopping = new Set(); // The watches that Stop has interrupted, each as its pid and when it started, since a pid comes again.
+  starts = 0;
 
   draw(t, narrow) {
     const { repo, watch, problem } = seen();
     if (repo === undefined) return section(t, narrow, null);
     const running = watch?.running;
-    const at = { repo, problem, running, tab: running && tabOf(running.pid), starting: this.starting === repo, stopping: !!running && this.stopping === running.pid };
+    const key = running && `${running.pid} ${running.since}`;
+    const at = { repo, problem, running, tab: running && tabOf(running.pid), starting: this.starting.has(repo), stopping: !!running && this.stopping.has(key) };
     return section(t, narrow, at, {
       start: (cx) => {
+        const start = ++this.starts;
         run("tab.new", { name: "hive watch", folder: repo, argv: watch.start, focus: false });
-        this.starting = repo;
+        this.starting.set(repo, start);
         cx.notify();
         cx.timer.after(STARTS_MS, (cx) => {
-          this.starting = null;
+          if (this.starting.get(repo) === start) this.starting.delete(repo);
           cx.notify();
         });
       },
       stop: (cx) => {
-        const { pid } = running;
-        this.stopping = pid;
+        // A watch that was started a moment ago and has ended since is Off, not Starting….
+        this.starting.delete(repo);
+        this.stopping.add(key);
         cx.notify();
         cx.spawn(async (cx) => {
-          const { code } = await exec("node", [`${appHome()}/mods/hive/stop.ts`, String(pid)]).catch(() => ({ code: 1 }));
+          const { code } = await exec("node", [`${appHome()}/mods/hive/stop.ts`, String(running.pid)]).catch(() => ({ code: 1 }));
           // One that couldn't be interrupted can be tried again. A second Ctrl-C would make a watch that is on its way out quit without waiting.
-          if (code !== 0 && this.stopping === pid) this.stopping = null;
+          if (code !== 0) this.stopping.delete(key);
           cx.notify();
         });
       },

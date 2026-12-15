@@ -325,9 +325,15 @@ for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits f
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, env: { ...process.env, SLOW_GIT: "yes" }, stdio: ["ignore", "pipe", "ignore"], detached: true });
   let printed = "";
   watching.stdout.on("data", (text) => (printed += text));
+  // A stop that misses the session leaves the watch waiting for it, so this fails in time and leaves nothing running.
+  t.after(() => {
+    try {
+      process.kill(-watching.pid!, "SIGKILL");
+    } catch {} // The group is gone already, when it was stopped.
+  });
   while (!existsSync(started)) await setTimeout(20);
   stop(watching.pid!);
-  const [code] = await once(watching, "exit");
+  const [code] = await once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
   assert.ok(existsSync(ended));
   assert.equal(code, 130);
   assert.doesNotMatch(printed, /went wrong|Couldn't/, "stopping it is no fault to tell of");
