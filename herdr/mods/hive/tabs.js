@@ -27,9 +27,9 @@ async function probe(tabs) {
 /** The tabs that this closed. Herdr shows another tab in place of one that was closed, which isn't you going to look at another. */
 const closed = new Set();
 
-/** Whether the panel closed the tab, so that the Dashboard and the pixel hive that were over it needn't give way. */
+/** Whether the panel closed the tab, and it is gone, so that the Dashboard and the pixel hive that were over it needn't give way. A close that Herdr refused leaves the tab there, and it counts for nothing. */
 export function closedHere(id) {
-  return closed.has(id);
+  return closed.has(id) && !spaces().some((space) => space.tabs.some((tab) => tab.id === id));
 }
 
 async function close(ids) {
@@ -69,9 +69,14 @@ export async function closeIdle(id, cards) {
   }
 }
 
-/** Runs `argv` in a new tab for the card's answer. Idle tabs of the card are closed first, so that it has one at most. */
-export async function openAnswer(card, argv, key) {
-  const space = spaces().find((space) => space.active);
+/**
+ * Runs `argv` in a new tab for the card's answer, in the space with the id
+ * `spaceId`, which is the one that the answer was sent from, however long the
+ * looks since have taken. Idle tabs of the card are closed first, so that it has
+ * one at most.
+ */
+export async function openAnswer(card, argv, key, spaceId) {
+  const space = spaces().find((space) => space.id === spaceId);
   let before = space?.tabs.map(({ id }) => id) ?? [];
   if (space !== undefined && !space.machine) {
     const tabs = hiveTabs(space, panes(), terminals());
@@ -80,7 +85,7 @@ export async function openAnswer(card, argv, key) {
     await close(old);
     before = before.filter((id) => !old.includes(id));
   }
-  await run("tab.new", { name: tabName(card.name), folder: card.folder, argv, focus: false });
+  await run("tab.new", { name: tabName(card.name), space: spaceId, folder: card.folder, argv, focus: false });
   if (space === undefined || space.machine) return; // Nothing here looks at the tabs of another computer.
   const wait = { space: space.id, name: tabName(card.name), folder: card.folder, key, before, at: Date.now() };
   tellAnswerTabs({ ...answerTabs(), pending: [...answerTabs().pending, wait] });

@@ -96,13 +96,14 @@ export class Dashboard {
     if (!maySend(card, new Set(Object.keys(sent())), text)) return;
     const { key, command } = card.asks;
     const { repo } = seen();
+    const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
     tellSent({ ...sent(), [key]: text });
     this.failures.delete(key);
     cx.notify();
     cx.spawn(async (cx) => {
       let why = whyNot(await look(card.folder), card);
       try {
-        if (why === null) await openAnswer(card, [...command, text], key);
+        if (why === null) await openAnswer(card, [...command, text], key, space);
       } catch (error) {
         why = `Couldn't open a tab: ${error.message}`;
       }

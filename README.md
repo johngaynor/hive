@@ -166,7 +166,7 @@ The Dashboard's tab says how many cards wait for an answer. Another space shows 
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other opens a tab in its folder, where `hive resume` works.
 
-The panel closes the tabs called `hive: <card>` that it opened, once nothing runs in them. Something runs in a tab while its foreground process is anything but a shell with no command under it, so a step, or a Claude Code session that you started there, keeps its tab. It looks every five seconds, in the space you are in:
+The panel closes the tabs called `hive: <card>` that it opened, once nothing runs in them. Something runs in a tab while its foreground process is anything but a shell with no command under it, so a step, or a Claude Code session that you started there, keeps its tab, and so does a shell that runs a script or a command, or has a job in the background. One thing it can't tell from a shell at its prompt is a script that you `source` and that waits for you, so don't leave one in a card's tab. It looks every five seconds, in the space you are in:
 
 - **When a card's worktree has been cleared away,** such as after its pull request merged, its tabs close, since the folder they are in is gone.
 - **When the step that an answer started has ended,** the answer's tab closes, unless the card is **Stuck** or still asks the same question, since hive didn't take the answer. The tab then stays, so that you can read why.

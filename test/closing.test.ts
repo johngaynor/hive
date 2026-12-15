@@ -99,18 +99,20 @@ after(() => rmSync(SCRIPTS, { recursive: true }));
 const SCRIPT = path.join(SCRIPTS, "deploy.sh");
 writeFileSync(SCRIPT, "#!/bin/sh\nread answer\n");
 
-const PROCESSES: [what: string, file: string, args: string[], idle: boolean][] = [
+/** Each row is what a shell is started as, what is typed to it, and whether it is at its prompt. */
+const PROCESSES: [what: string, file: string, args: string[], idle: boolean, typed?: string][] = [
   ["a shell waiting for input", "sh", [], true],
   ["an interactive shell", "sh", ["-i"], true],
-  ["a shell with a command running under it", "sh", ["-c", "sleep 30; true"], false],
+  ["a shell at which a command was typed, which runs under it", "sh", [], false, "sleep 5\n"],
   ["a shell that was given a command, which waits at a read", "sh", ["-c", "read answer"], false],
   ["a shell that runs a script, which waits at a read", "sh", [SCRIPT], false],
   ["a command that is no shell", "sleep", ["30"], false],
 ];
-for (const [what, file, args, idle] of PROCESSES) {
+for (const [what, file, args, idle, typed] of PROCESSES) {
   test(`${what} is ${idle ? "" : "not "}an idle shell`, async (t) => {
     const process = spawn(file, args, { stdio: ["pipe", "ignore", "ignore"] });
     t.after(() => process.kill("SIGKILL"));
+    if (typed !== undefined) process.stdin.write(typed);
     await new Promise((resolve) => setTimeout(resolve, 200)); // For a shell to start its command.
     assert.deepEqual(idleOf([process.pid!], []).idle, idle ? [process.pid] : []);
   });
