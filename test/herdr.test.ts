@@ -397,6 +397,41 @@ test("the panel says whether the repo has a watch, and how to start one", (t) =>
   free();
 });
 
+const LOOK = ".git/hive-watch.json";
+/** Each row is what becomes of a watch that has looked at a repo whose main can't be brought up to date, and whether the panel then says when it looked, and what needs you. */
+const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void, looked: boolean, needs: boolean][] = [
+  ["that runs and has looked", () => {}, true, true],
+  [
+    "that has yet to look, after one that has",
+    (checkout, stop) => {
+      stop();
+      lockWatch(checkout);
+    },
+    false,
+    false,
+  ],
+  ["that is gone", (_checkout, stop) => stop(), true, false],
+  ["whose look isn't there", (checkout) => rmSync(path.join(checkout, LOOK), { force: true }), false, false],
+  ["whose look was cut off", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","nee'), false, false],
+  ["whose look has something else in it", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","needs":[null]}'), false, false],
+];
+for (const [what, then, looked, needs] of WATCHES) {
+  test(`the panel says when it looked, and what needs you that isn't a card, of a watch ${what}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    git(checkout, "switch", "--quiet", "--create", "mine");
+    commitToOrigin("a.txt");
+    const stop = lockWatch(checkout)!;
+    const before = Date.now();
+    await pass(newWatch(checkout));
+    const after = Date.now();
+    then(checkout, stop);
+    const watch = cardsOf([checkout]).watch!;
+    if (looked) assert.ok(watch.looked! >= before && watch.looked! <= after, String(watch.looked));
+    else assert.equal(watch.looked, null);
+    assert.deepEqual(watch.needs, needs ? [{ kind: "repo", name: "repo", text: "main isn't up to date, since the checkout is on mine" }] : []);
+  });
+}
+
 for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {
   test(`a line of the log that ${what} does not get in the panel's way`, async (t) => {
     const { checkout } = clonedRepo(t);

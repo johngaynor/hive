@@ -1,5 +1,6 @@
-// How high the Watch section is, as the layout has it, and what it says when
-// hovered. It imports nothing of Herdr's, so that the tests can run it.
+// How high the Watch section is, as the layout has it, what it says when
+// hovered, and what the Dashboard says of the watch. It imports nothing of
+// Herdr's, so that the tests can run it.
 //
 // The section is one row in every state, so that it never changes height. What
 // would have been a line under the status is the tooltip of the status.
@@ -10,6 +11,48 @@ export const ROW = 36;
 /** `at` is what watch.js draws: null before the first look, else the repo, why it couldn't be read, and the watch. */
 export function heightOf(_at, _narrow) {
   return ROW;
+}
+
+/** How long Start reads as starting at most, in the Watch section and the Dashboard. The panel sees a new watch within five seconds. */
+export const STARTS_MS = 10_000;
+/** How long the Dashboard gives a watch to end, before Stop can be pressed again. It waits for its sessions, and a second Ctrl-C has it quit without that. */
+export const STOPS_MS = 20_000;
+
+/** Tells a watch from any other, as its pid and when it started, since a pid comes again. */
+export function keyOf({ pid, since }) {
+  return `${pid} ${since}`;
+}
+
+/** How long ago `since` was, in minutes, hours or days. */
+export function age(since, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - since) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
+}
+
+/**
+ * The Dashboard's Watch row: its dot's colour in the theme, its words, its
+ * button and whether that can be pressed, and what is said below it, with
+ * whether that is a fault. `at` is what the panel last read, and `presses` what
+ * was pressed, as seen.js has them. Null when there is no repo to watch, or
+ * before the first look.
+ */
+export function watchLine(at, presses, now) {
+  const { repo, watch, problem } = at;
+  if (problem) return { color: "ansi1", words: "unknown, since the cards couldn't be read", button: null, can: false, below: null, fault: false };
+  if (!repo || !watch) return null;
+  // A watch that an older panel read says nothing of when it looked.
+  const looked = watch.looked == null ? null : `looked ${now - watch.looked < 60_000 ? `${Math.max(0, Math.floor((now - watch.looked) / 1000))}s` : age(watch.looked, now)} ago`;
+  if (watch.running) {
+    const stop = presses.stops[keyOf(watch.running)];
+    if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };
+    const since = new Date(watch.running.since).toTimeString().slice(0, 5);
+    const below = stop ? stop.why ?? "It hasn't stopped yet. Stop again ends it at once, without waiting for its sessions." : null;
+    return { color: "ansi2", words: `running since ${since} · ${looked ?? "hasn't looked yet"}`, button: "Stop", can: true, below, fault: Boolean(stop?.why) };
+  }
+  if (now - (presses.starts[repo] ?? -Infinity) < STARTS_MS) return { color: "ansi3", words: "starting…", button: "Start", can: false, below: null, fault: false };
+  return { color: "dim", words: ["off, so pull requests aren't looked at", ...(looked === null ? [] : [looked])].join(" · "), button: "Start", can: true, below: null, fault: false };
 }
 
 /** What hovering the status says: why there is nothing to watch, or since when it runs, or what waits for it. Empty before the first look. */

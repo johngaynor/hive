@@ -5,34 +5,43 @@
 // Below them, Also needs you has the cards that wait for you with nothing to
 // answer: See PR, No PR and Stuck. A card whose line names a pull request has
 // Open PR, which opens it in the browser. One that `hive resume` goes on with has
-// Resume.
+// Resume. After those it has what the watch that runs says needs you that isn't
+// a card: the repo's main folder, when its default branch can't be brought up to
+// date, and each machine that can't run the tests.
+//
+// Last, Watch says whether the repo has a watch, since when, and when it last
+// looked, with Start or Stop, which do what the Watch section's do. watching.js
+// has its words, and when each can be pressed.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
 // closes first. tabs.js closes that tab once the step has ended and the card
 // doesn't stay stuck. The panel can't read what that prints, so it looks at the
 // card afresh just before, and again a while after. answers.js says what those
-// looks mean. The Dashboard's tab counts the questions and these cards, less
-// those whose answer or resume is on its way.
+// looks mean. The Dashboard's tab counts the questions and all of Also needs
+// you, less the cards whose answer or resume is on its way.
 //
 // views.js switches to this. A click on a card that asks you something, in the
 // Agents section, does too, and puts that card first. Going to another tab of the
 // same space shows your terminals again. Another space has its own questions here.
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, spaces } from "herdr";
+import { appHome, checking, exec, spaces, window } from "herdr";
 import { COLORS, unreadNote } from "./agents.js";
 import { maySend, mayResume, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
 import { lineOf } from "./find.js";
-import { seen, sent, tellSent } from "./seen.js";
+import { presses, seen, sent, tellSent } from "./seen.js";
 import { age, closedHere, goTo, openAnswer } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
-import { small } from "./watch.js";
+import { small, startWatch, stopWatch } from "./watch.js";
+import { STARTS_MS, STOPS_MS, keyOf, watchLine } from "./watching.js";
 
 /** How long hive has to take an answer, before the card can be answered again. */
 const TAKES_MS = 20_000;
 /** How often it looks for new questions, which each need a box. One can't be made while drawing. */
 const BOXES_MS = 300;
+/** How often it is drawn again while it shows, as when the watch last looked is in seconds. */
+const LOOKED_MS = 10_000;
 
 /** The key of the question that shows first. */
 let first = null;
@@ -61,7 +70,25 @@ const API = { repo: "/code/api", cards: CARDS };
 const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
 const FAILED = { repo: "/code/api", title: "Export orders as CSV", text: "Name the columns", why: "The card is gone." };
 const NOT_RESUMED = { repo: "/code/api", title: "Sort the orders", text: null, why: "hive hasn't resumed the card. Its tab, hive: sort, says why." };
+const NOW = new Date(2026, 0, 5, 14, 31).getTime();
+const RUNS = { pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime() };
+const NEEDS = [
+  { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" },
+  { kind: "machine", name: "mini-3", text: "ssh: connect to host mini-3 port 22: Operation timed out" },
+];
+const watched = (watch, more = {}) => ({ repo: "/code/api", cards: [], ...more, watch: { running: RUNS, looked: NOW - 20_000, needs: [], start: [], ...watch } });
+const stopped = (seconds, why) => ({ presses: { starts: {}, stops: { [keyOf(RUNS)]: { at: NOW - seconds * 1000, why } } } });
 const SAMPLES = [
+  [watched({ needs: NEEDS }), {}],
+  [watched({ needs: NEEDS }, { cards: ALSO.cards }), {}],
+  [watched({}), {}],
+  [watched({ looked: null }), {}],
+  [watched({}), stopped(1)],
+  [watched({}), stopped(30)],
+  [watched({}), stopped(1, "Couldn't stop it: kill EPERM")],
+  [watched({ running: null }, { cards: CARDS.slice(0, 1) }), {}],
+  [watched({ running: null, looked: null }), {}],
+  [watched({ running: null }), { presses: { starts: { "/code/api": NOW - 1000 }, stops: {} } }],
   [API, {}],
   [API, { sent: { q1: "approve", q2: "Name the columns" } }],
   [API, { failures: new Map([["q2", FAILED], ["gone", FAILED]]) }],
@@ -78,7 +105,7 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), ...state })));
+  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), presses: { starts: {}, stops: {} }, now: NOW, ...state })));
 }
 
 export class Dashboard {
@@ -95,6 +122,9 @@ export class Dashboard {
     this.makeBoxes();
     cx.timer.every(BOXES_MS, (cx) => {
       if (this.makeBoxes()) cx.notify();
+    });
+    cx.timer.every(LOOKED_MS, (cx) => {
+      if (shown() === "dashboard" && window()?.visible !== false) cx.notify();
     });
   }
 
@@ -186,6 +216,21 @@ export class Dashboard {
     this.letGo(key, cx);
   }
 
+  /** Starts a watch over the repo, or stops the one it has, unless that was pressed a moment ago, since a click can come before the button is drawn as dimmed. */
+  press(cx) {
+    const at = seen();
+    const line = watchLine(at, presses(), Date.now());
+    if (!line?.can) return;
+    const { repo, watch } = at;
+    if (line.button === "Start") startWatch(repo, watch);
+    else cx.spawn(async (cx) => {
+      await stopWatch(repo, watch.running); // Why it couldn't is among the presses.
+      cx.notify();
+    });
+    cx.notify();
+    this.cx.timer.after(line.button === "Start" ? STARTS_MS : STOPS_MS, (cx) => cx.notify());
+  }
+
   dismiss(key, cx) {
     this.failures.delete(key);
     cx.notify();
@@ -197,7 +242,7 @@ export class Dashboard {
     const { over } = this;
     this.over = now;
     if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
-    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, send: this.send.bind(this), resume: this.resume.bind(this), dismiss: this.dismiss.bind(this) });
+    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, presses: presses(), now: Date.now(), send: this.send.bind(this), resume: this.resume.bind(this), press: this.press.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
 
@@ -212,11 +257,12 @@ async function look(folder) {
   }
 }
 
-/** `on` has how answering stands, and what a click does. */
+/** `on` has how answering stands, what was pressed of the watch, the time, and what a click does. */
 function page(t, at, on) {
-  const { questions, also } = needing(at.cards ?? [], new Set(Object.keys(on.sent)));
+  const { questions, also, needs } = needing(at.cards ?? [], new Set(Object.keys(on.sent)), at.watch?.needs);
+  const line = watchLine(at, on.presses, on.now);
   const waiting = [...questions.filter(({ asks }) => asks.key === first), ...questions.filter(({ asks }) => asks.key !== first)];
-  const note = unreadNote(at) ?? (questions.length + also.length === 0 ? "Nothing needs you." : null);
+  const note = unreadNote(at) ?? (questions.length + also.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => [...questions, ...also].some(({ asks, resume }) => asks?.key === key || resume?.key === key);
   const lost = [...on.failures].filter(([key, { repo }]) => repo === at.repo && !listed(key));
@@ -224,7 +270,32 @@ function page(t, at, on) {
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .children(lost.map((each) => unsent(t, each, on)))
     .children(waiting.map((card) => question(t, card, on)))
-    .when(also.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you")).children(also.map((card) => other(t, card, on))));
+    .when(also.length + needs.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you"))
+      .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))))
+    .when(line !== null, (el) => el.child(watchRow(t, line, on)));
+}
+
+/** A machine that can't run the tests, or the repo's main folder that can't be brought up to date, and why. */
+function notACard(t, { kind, name, text }) {
+  const [title, status] = kind === "machine" ? ["Can't run the tests", "Unreachable"] : ["Can't be brought up to date", "Stuck"];
+  return panel(t, `need-${kind}-${name}`)
+    .child(h_flex().gap(8).items_center().text_size(12)
+      .child(div().flex_none().text_color(t.dim).child(name))
+      .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(title))
+      .child(div().flex_none().font_semibold().text_color(t[COLORS.Stuck]).child(status)))
+    .child(div().id(`need-text-${kind}-${name}`).text_color(t.muted).tooltip(text).child(text));
+}
+
+/** Whether the repo has a watch, as watchLine says it, with the button that starts or stops it. */
+function watchRow(t, { color, words, button, can, below, fault }, on) {
+  const tip = button === "Start" ? "Run hive watch in a tab of its own" : "Interrupt it, as Ctrl-C does";
+  return v_flex().id("dashboard-watch").flex_none().w_full().gap(4)
+    .child(h_flex().gap(8).items_center()
+      .child(div().flex_none().size(8).rounded_full().bg(t[color]))
+      .child(div().flex_none().font_semibold().text_color(t.muted).child("Watch"))
+      .child(div().flex_1().min_w(0).text_size(12).text_color(t.dim).child(words))
+      .when(button !== null, (el) => el.child(small(t, "dashboard-watch-button", button, ...(can ? [tip, (_event, cx) => on.press(cx)] : [])))))
+    .when(below !== null, (el) => el.child(div().text_size(12).text_color(fault ? t.ansi1 : t.muted).child(below)));
 }
 
 const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);
