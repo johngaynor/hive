@@ -364,3 +364,14 @@ for (const name of REPO_VARIABLES) delete process.env[name];
 export function git(folder: string, ...args: string[]): string {
   return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
+
+/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, gave no answer, so that is an error and not a no. */
+export function works(folder: string, ...args: string[]): boolean {
+  try {
+    git(folder, ...args);
+    return true;
+  } catch (error) {
+    if ((error as { signal?: string | null }).signal) throw error;
+    return false;
+  }
+}
