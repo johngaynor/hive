@@ -13,7 +13,7 @@ import { git, lockRun, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, breakPs, clonedRepo, closing, closingLinear, commitAll, copyOfDefault, didOf, fakeClaude, fakeGh, fakeLinear, ghPull, newRun, setEnv, swap } from "./fake-claude.ts";
+import { answered, breakPs, clonedRepo, closing, closingLinear, commitAll, copyOfDefault, cutOffGit, didOf, fakeClaude, fakeGh, fakeLinear, ghPull, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const BRANCH = "card/a-card";
 const URL = "https://gh.test/1";
@@ -671,6 +671,22 @@ test("the checkout's main follows origin's, whoever merged what, and keeps edits
   assert.deepEqual(await pass(watch), [], "a commit of yours with nothing new on origin is no trouble");
   assert.deepEqual(didOf(checkout), ["repo: Has the latest main"]);
 });
+
+/** Each row is a git command that asks whether main is up to date, where a failure means no. */
+for (const command of ["cat-file -e", "merge-base --is-ancestor"]) {
+  test(`a git ${command} that a signal ended isn't taken as main being behind`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const before = git(checkout, "rev-parse", "main");
+    const watch = newWatch(checkout);
+    cutOffGit(t, command);
+    const [status, ...others] = await pass(watch);
+    assert.deepEqual(didOf(checkout), [], "nothing was pulled");
+    assert.deepEqual(others, []);
+    assert.equal(status?.card, "repo");
+    assert.ok(status.needsYou && status.text.includes(command), status.text);
+    assert.equal(git(checkout, "rev-parse", "main"), before);
+  });
+}
 
 test("what the watches did is kept when another starts, but only the newest 100 lines", async (t) => {
   const { checkout, commitToOrigin } = clonedRepo(t);

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { parseHiveFile, readAutomerge, readRepo } from "../src/commands.ts";
 import { HiveError } from "../src/error.ts";
 import { latestOf } from "../src/origin.ts";
-import { TAMPERED, clonedRepo, tamperedRepo } from "./fake-claude.ts";
+import { TAMPERED, clonedRepo, cutOffGit, tamperedRepo } from "./fake-claude.ts";
 
 test("a repo's commands are those on origin's default branch, whatever the checkout's own file says", (t) => {
   const { checkout, commitToOrigin } = clonedRepo(t);
@@ -40,6 +40,12 @@ for (const [what, tamper] of TAMPERED) {
     assert.deepEqual(readRepo(checkout).commands, ["just lint"]);
   });
 }
+
+test("a repo isn't taken for one with no origin when a signal ended the git that looks for it", (t) => {
+  const { checkout } = clonedRepo(t);
+  cutOffGit(t, "remote get-url origin");
+  assert.throws(() => readRepo(checkout), /remote get-url origin/);
+});
 
 /** Each row is a .claude/settings.json on origin's default branch that hive can't take, and what it says is wrong. */
 const BAD_SETTINGS: [what: string, text: string, problem: RegExp][] = [
