@@ -14,7 +14,7 @@ import { END } from "../src/factory.ts";
 import { logStep, logTests } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { agentNote, git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
+import { agentNote, git, lockRun, lockTests, lockWatch, noteTests, readLook, reportTests, saveLook, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { all, clonedRepo, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
@@ -502,9 +502,18 @@ test("the panel says whether the repo has a watch, and how to start one", (t) =>
 });
 
 const LOOK = ".git/hive-watch.json";
-/** Each row is what becomes of a watch that has looked at a repo whose main can't be brought up to date, and whether the panel then says when it looked, and what needs you. */
-const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void, looked: boolean, needs: boolean][] = [
-  ["that runs and has looked", () => {}, true, true],
+/** Each row is what becomes of a watch that has looked at a repo whose main can't be brought up to date, and that waits for a card to start again, and whether the panel then says when it looked, what needs you, and which card it waits for. */
+const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void, looked: boolean, needs: boolean, waits?: boolean][] = [
+  ["that runs and has looked", () => {}, true, true, true],
+  [
+    "whose look has something else than names in it",
+    (checkout) => {
+      const file = path.join(checkout, LOOK);
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), waitsFor: [7] }));
+    },
+    true,
+    true,
+  ],
   [
     "that has yet to look, after one that has",
     (checkout, stop) => {
@@ -519,8 +528,8 @@ const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void
   ["whose look was cut off", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","nee'), false, false],
   ["whose look has something else in it", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","needs":[null]}'), false, false],
 ];
-for (const [what, then, looked, needs] of WATCHES) {
-  test(`the panel says when it looked, and what needs you that isn't a card, of a watch ${what}`, async (t) => {
+for (const [what, then, looked, needs, waits = false] of WATCHES) {
+  test(`the panel says when it looked, what needs you that isn't a card, and which cards it waits for, of a watch ${what}`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     git(checkout, "switch", "--quiet", "--create", "mine");
     commitToOrigin("a.txt");
@@ -528,8 +537,11 @@ for (const [what, then, looked, needs] of WATCHES) {
     const before = Date.now();
     await pass(newWatch(checkout));
     const after = Date.now();
+    const look = readLook(checkout)!;
+    saveLook(checkout, look.needs, ["LAB-796"], look.at);
     then(checkout, stop);
     const watch = cardsOf([checkout]).watch!;
+    assert.deepEqual(watch.waitsFor, waits ? ["LAB-796"] : []);
     if (looked) assert.ok(watch.looked! >= before && watch.looked! <= after, String(watch.looked));
     else assert.equal(watch.looked, null);
     assert.deepEqual(watch.needs, needs ? [{ kind: "repo", name: "repo", text: "main isn't up to date, since the checkout is on mine" }] : []);

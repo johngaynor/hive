@@ -253,18 +253,27 @@ export interface Need {
   text: string;
 }
 
-/** Saves that the watch over the repo that `checkout` is of has just looked, and what it found, for the Herdr panel. */
-export function saveLook(checkout: string, needs: Need[]): void {
-  save(sharedFile(checkout, LOOK), JSON.stringify({ at: new Date(), needs }));
+/** When a watch last looked, and what it found. */
+export interface Look {
+  at: Date;
+  needs: Need[];
+  /** The names of the cards that the watch waits for before it starts again with hive's new code. Empty when it isn't restarting. */
+  waitsFor: string[];
 }
 
-/** When a watch last looked at the repo that `checkout` is of, and what it found, or null when that isn't saved or can't be read. */
-export function readLook(checkout: string): { at: Date; needs: Need[] } | null {
+/** Saves what the watch over the repo that `checkout` is of found when it looked, which is now unless `at` says when, for the Herdr panel. */
+export function saveLook(checkout: string, needs: Need[], waitsFor: string[] = [], at = new Date()): void {
+  save(sharedFile(checkout, LOOK), JSON.stringify({ at, needs, waitsFor } satisfies Look));
+}
+
+/** The last look of a watch at the repo that `checkout` is of, or null when that isn't saved or can't be read. */
+export function readLook(checkout: string): Look | null {
   try {
-    const { at: time, needs } = JSON.parse(readFileSync(sharedFile(checkout, LOOK), "utf8"));
+    const { at: time, needs, waitsFor } = JSON.parse(readFileSync(sharedFile(checkout, LOOK), "utf8"));
     const at = new Date(time);
     const whole = typeof time === "string" && !Number.isNaN(at.getTime()) && Array.isArray(needs) && needs.every(isNeed);
-    return whole ? { at, needs } : null;
+    const named = Array.isArray(waitsFor) && waitsFor.every((name) => typeof name === "string"); // An older watch saved none.
+    return whole ? { at, needs, waitsFor: named ? waitsFor : [] } : null;
   } catch {
     return null;
   }

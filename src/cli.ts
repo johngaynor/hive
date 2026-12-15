@@ -185,7 +185,7 @@ async function watch(): Promise<void> {
     },
     chained: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
-    outOfDate: (cards) => say(`\nhive itself has changed, so the watch starts again${cards.length === 0 ? "" : ` once these cards have stopped: ${cards.join(", ")}`}.`),
+    outOfDate: (cards) => say(`\nhive itself has changed, so the watch ${cards.length === 0 ? "starts again" : `is restarting, and waits for ${listed(cards)}`}.`),
   });
   const free = lockWatch(own.repo);
   if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
@@ -208,6 +208,11 @@ async function watch(): Promise<void> {
   // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
   if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
   process.exit(130);
+}
+
+/** The names in a sentence, such as LAB-1, LAB-2 and LAB-3. The Dashboard's Watch row has them the same way. */
+function listed(names: string[]): string {
+  return names.join(", ").replace(/, ([^,]*)$/, " and $1");
 }
 
 /** How the cards stand, with those that wait for the human first. */

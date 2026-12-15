@@ -72,7 +72,7 @@ export interface Watch {
     chained?: (text: string) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
-    /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended. */
+    /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended, each named by its issue, or by its own name when it came from none. It is said again with those that are left each time that one ends, but not once none is. */
     outOfDate?: (cards: string[]) => void;
   };
 }
@@ -123,8 +123,7 @@ export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, s
     }
     if (stop.aborted) return false;
     noteDid(watch.repo, { name: repo, text: "hive itself has changed, so the watch starts again" });
-    watch.on.outOfDate?.([...watch.working.keys()].map((folder) => path.basename(folder)));
-    await Promise.allSettled(watch.working.values());
+    await sessionsEnd(watch, stop);
     return !(await isStopped(stop)); // The stop may be what ended the sessions.
   } catch (error) {
     if (!(await isStopped(stop))) throw error;
@@ -133,6 +132,30 @@ export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, s
     await Promise.allSettled(watch.working.values());
     noteDid(watch.repo, { name: repo, text: "The watch stopped" });
   }
+}
+
+/** Waits until the watch's sessions have ended, and says which cards it waits for, at first and each time that one of them ends. Once `stop` has come it says nothing more, and may leave sessions at work. */
+async function sessionsEnd(watch: Watch, stop: AbortSignal): Promise<void> {
+  if (watch.working.size === 0) return watch.on.outOfDate?.([]);
+  // Asked for now, since a card that was broken down takes its worktree with it before its session counts as ended.
+  const names = new Map([...watch.working.keys()].map((folder) => [folder, issueIn(folder)]));
+  while (watch.working.size > 0) {
+    const left = [...watch.working.keys()].map((folder) => names.get(folder)!);
+    tellWaits(watch, left);
+    watch.on.outOfDate?.(left);
+    await Promise.race(watch.working.values());
+    if (await isStopped(stop)) return; // The stop may be what ended it.
+  }
+  tellWaits(watch, []);
+}
+
+/** The name of the issue that the card in `folder` came from, as issueOf has it, or the folder's when the card's run can't be read. */
+function issueIn(folder: string): string {
+  try {
+    const run = readRun(folder);
+    if (run !== null) return issueOf(run);
+  } catch {}
+  return path.basename(folder);
 }
 
 /** Whether the watch was told to stop. Ctrl-C reaches a git or an ssh that a pass is running too, and what goes wrong by that can come just before the stop is heard of here, so this waits a moment first. */
@@ -183,6 +206,14 @@ function noteMachines({ repo }: Watch, asked: Machine[]): void {
 function tellPanel({ repo }: Watch, needs: Need[]): void {
   try {
     saveLook(repo, needs);
+  } catch {}
+}
+
+/** Saves which cards the watch waits for before it starts again, for the Herdr panel. The rest stays as the last look left it, since nothing is looked at here. The watch goes on without it when that fails, as tellPanel does. */
+function tellWaits({ repo }: Watch, cards: string[]): void {
+  try {
+    const look = readLook(repo);
+    if (look !== null) saveLook(repo, look.needs, cards, look.at);
   } catch {}
 }
 

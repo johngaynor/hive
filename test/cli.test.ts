@@ -953,44 +953,85 @@ test("a watch over hive's own repo starts itself again when a merge changes hive
   assert.equal(await ended(), 130);
 });
 
-/** A watch over hive's own repo that waits for a card's session, which goes on until `finish`, since a merge has changed hive. */
+/**
+ * A watch over hive's own repo that waits for the sessions of two cards, since
+ * a merge has changed hive. One card is from the issue LAB-7 and the other from
+ * none. Each session goes on until `finish` is given its card's folder name.
+ * `waits` is whom the watch has said that it waits for, each time it said so.
+ */
 async function waitsToStart(t: TestContext) {
-  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "Fixed.", next: END })]);
-  const [answers, done] = [path.join(claude.folder, "answers"), path.join(claude.folder, "done")];
+  const fixed = answered("main", { status: "done", handoff: "Fixed.", next: END });
+  const claude = fakeClaude(t, [fixed, fixed]);
+  const answers = path.join(claude.folder, "answers");
   renameSync(path.join(claude.folder, "claude"), answers);
-  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'exit 1' INT\nwhile [ ! -e "${done}" ]; do sleep 0.1; done\nexec "${answers}" "$@"\n`, { mode: 0o755 });
-  fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
+  // When they are interrupted, one takes longer to end than the other.
+  writeFileSync(
+    path.join(claude.folder, "claude"),
+    `#!/bin/sh\ncard=$(basename "$PWD")\ntrap '[ $card = a-card ] || sleep 0.5; exit 1' INT\nwhile [ ! -e "${claude.folder}/$card.done" ]; do sleep 0.1; done\nexec "${answers}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(path.join(claude.folder, "ssh"), "#!/bin/sh\necho It is off. >&2\nexit 255\n", { mode: 0o755 });
+  setEnv(t, "HIVE_TESTS_ON", "mini");
+  fakeGh(t).set({ "card/lab-7-fix-it": ghPull({ mergeable: "CONFLICTING" }), "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
   const { checkout, commitToOrigin } = clonedHive(t);
-  const { folder } = makeWorktree(checkout, "A card");
-  saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  const folders = ["LAB-7 Fix it\n\nLink: https://linear.app/acme/issue/LAB-7", "A card"].map((card) => {
+    const { folder } = makeWorktree(checkout, card);
+    saveRun({ ...newRun(card, folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+    return folder;
+  });
   commitToOrigin("src/new.ts", "");
   const watching = watchItself(checkout);
-  await until("the watch says what it waits for", () => watching.printed().includes("\nhive itself has changed, so the watch starts again once these cards have stopped: a-card.\n"));
-  assert.ok(isLocked(folder), "the session is still at work");
-  return { ...watching, checkout, finish: () => writeFileSync(done, "") };
+  const waits = () => [...watching.printed().matchAll(/\nhive itself has changed, so the watch is restarting, and waits for (.+)\.\n/g)].map(([, names]) => names!);
+  await until("the watch says what it waits for", () => waits().length > 0);
+  assert.deepEqual(folders.map(isLocked), [true, true], "the sessions are still at work");
+  return { ...watching, checkout, waits, finish: (card: string) => writeFileSync(path.join(claude.folder, `${card}.done`), "") };
 }
 
-/** What a watch has done by the time that it waits for the session. */
-const WAITED = ["repo: The watch started", "a-card: Sent back to pr, since #1 conflicts with main", "repo: Has the latest main", "repo: hive itself has changed, so the watch starts again"];
+/** What a watch has done by the time that it waits for the sessions. */
+const WAITED = [
+  "repo: The watch started",
+  "LAB-7: Sent back to pr, since #1 conflicts with main",
+  "a-card: Sent back to pr, since #1 conflicts with main",
+  "repo: Has the latest main",
+  "mini: Can't run the tests",
+  "repo: hive itself has changed, so the watch starts again",
+];
 
-test("a watch whose own code has changed starts again only once its sessions have ended", async (t) => {
-  const { pid, checkout, finish, printed, ended } = await waitsToStart(t);
-  assert.deepEqual(didOf(checkout), WAITED);
-  finish();
+/** What the watches did, with the two cards that the first one sent back in the order of WAITED, since either can come first. */
+function didInOrder(checkout: string): string[] {
+  const did = didOf(checkout);
+  return [...did.slice(0, 1), ...did.slice(1, 3).sort(), ...did.slice(3)];
+}
+
+test("a watch whose own code has changed starts again only once its sessions have ended, and says which it waits for", async (t) => {
+  const { pid, checkout, finish, waits, printed, ended } = await waitsToStart(t);
+  assert.deepEqual(didInOrder(checkout), WAITED);
+  const look = readLook(checkout)!;
+  assert.deepEqual([...look.waitsFor].sort(), ["LAB-7", "a-card"]);
+  assert.deepEqual(waits(), [look.waitsFor.join(" and ")]);
+  assert.deepEqual(look.needs, [{ kind: "machine", name: "mini", text: "It is off." }], "what it found when it last looked is kept");
+  finish("lab-7-fix-it");
+  await until("the watch says which card is left", () => waits().length === 2);
+  assert.equal(waits()[1], "a-card");
+  assert.deepEqual(readLook(checkout), { ...look, waitsFor: ["a-card"] }, "it hasn't looked again");
+  finish("a-card");
   await until("the watch has started again", () => didOf(checkout).filter((did) => did === WAITED[0]).length === 2);
-  assert.deepEqual(didOf(checkout), [...WAITED, "a-card: pr is done", "repo: The watch stopped", "repo: The watch started"]);
+  assert.deepEqual(didInOrder(checkout), [...WAITED, "LAB-7: pr is done", "a-card: pr is done", "repo: The watch stopped", "repo: The watch started"]);
   assert.ok(printed().includes("## a-card: pr\n\nFixed.\n"), "what the session said is still printed");
+  assert.equal(waits().length, 2, "with none left there is nothing to say");
+  assert.deepEqual(readLook(checkout)!.waitsFor, []);
   remember();
   process.kill(-pid, "SIGINT");
   assert.equal(await ended(), 130);
 });
 
-test("a watch that is stopped while it waits to start again ends", async (t) => {
-  const { pid, checkout, printed, ended } = await waitsToStart(t);
+test("a watch that is stopped while it waits to start again ends, and no longer says that it restarts", async (t) => {
+  const { pid, checkout, waits, printed, ended } = await waitsToStart(t);
   remember();
   process.kill(-pid, "SIGINT");
   assert.equal(await ended(), 130);
-  assert.deepEqual(didOf(checkout), [...WAITED, "repo: The watch stopped"]);
+  assert.deepEqual(didInOrder(checkout), [...WAITED, "repo: The watch stopped"]);
+  assert.equal(waits().length, 1);
   assert.equal(printed().split(STARTS).length, 2, "it started once");
   assert.equal(watchOf(checkout), null);
 });
