@@ -8,22 +8,24 @@
 // Resume.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
-// its own in the card's folder. The panel can't read what that prints, so it
-// looks at the card afresh just before, and again a while after. answers.js says
-// what those looks mean. The Dashboard's tab counts the questions and these
-// cards, less those whose answer or resume is on its way.
+// its own in the card's folder, in place of an idle tab of the card's, which it
+// closes first. tabs.js closes that tab once the step has ended and the card
+// doesn't stay stuck. The panel can't read what that prints, so it looks at the
+// card afresh just before, and again a while after. answers.js says what those
+// looks mean. The Dashboard's tab counts the questions and these cards, less
+// those whose answer or resume is on its way.
 //
-// views.js switches to this. A click on a card that waits, in the Agents
-// section, does too, and puts that card first. Going to another tab of the same
-// space shows your terminals again. Another space has its own questions here.
+// views.js switches to this. A click on a card that asks you something, in the
+// Agents section, does too, and puts that card first. Going to another tab of the
+// same space shows your terminals again. Another space has its own questions here.
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, run, spaces } from "herdr";
+import { appHome, checking, exec, spaces } from "herdr";
 import { COLORS, unreadNote } from "./agents.js";
 import { maySend, mayResume, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
 import { lineOf } from "./find.js";
 import { seen, sent, tellSent } from "./seen.js";
-import { age, goTo, tabName } from "./tabs.js";
+import { age, closedHere, goTo, openAnswer } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { small } from "./watch.js";
 
@@ -116,13 +118,14 @@ export class Dashboard {
     if (!maySend(card, new Set(Object.keys(sent())), text)) return;
     const { key, command } = card.asks;
     const { repo } = seen();
+    const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
     tellSent({ ...sent(), [key]: text });
     this.failures.delete(key);
     cx.notify();
     cx.spawn(async (cx) => {
       let why = whyNot(await look(card.folder), card);
       try {
-        if (why === null) await run("tab.new", { name: tabName(card.name), folder: card.folder, argv: [...command, text], focus: false });
+        if (why === null) await openAnswer(card, [...command, text], key, space);
       } catch (error) {
         why = `Couldn't open a tab: ${error.message}`;
       }
@@ -144,13 +147,14 @@ export class Dashboard {
     if (!mayResume(card, new Set(Object.keys(sent())))) return;
     const { key, command } = card.resume;
     const { repo } = seen();
+    const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
     tellSent({ ...sent(), [key]: "resume" });
     this.failures.delete(key);
     cx.notify();
     cx.spawn(async (cx) => {
       let why = whyNotResumed(await look(card.folder), card);
       try {
-        if (why === null) await run("tab.new", { name: tabName(card.name), folder: card.folder, argv: command, focus: false });
+        if (why === null) await openAnswer(card, command, key, space);
       } catch (error) {
         why = `Couldn't open a tab: ${error.message}`;
       }
@@ -192,7 +196,7 @@ export class Dashboard {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over } = this;
     this.over = now;
-    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab) show("work");
+    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, send: this.send.bind(this), resume: this.resume.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }

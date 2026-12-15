@@ -172,6 +172,13 @@ The Dashboard's tab says how many questions and other cards need you, without th
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. Any other, including one that is listed under **Also needs you**, opens a tab in its folder, where `hive resume` works.
 
+The panel closes the tabs called `hive: <card>` that it opened, once nothing runs in them. Something runs in a tab while its foreground process is anything but a shell with no command under it, so a step, or a Claude Code session that you started there, keeps its tab, and so does a shell that runs a script or a command, or has a job in the background. One thing it can't tell from a shell at its prompt is a script that you `source` and that waits for you, so don't leave one in a card's tab. It looks every five seconds, in the space you are in:
+
+- **When a card's worktree has been cleared away,** such as after its pull request merged, its tabs close, since the folder they are in is gone.
+- **When the step that an answer started has ended,** the answer's tab closes, unless the card is **Stuck** or still asks the same question, since hive didn't take the answer. The tab then stays, so that you can read why.
+- **A new answer reuses the card's idle tab,** in place of opening another: it closes that tab and opens a new one, so a card has one idle tab at most.
+- **It never closes the `hive watch` tab,** or a tab with another name, or a tab in another computer's space.
+
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
@@ -209,10 +216,10 @@ The hive sleeps only while no card is working and none of the machines runs test
 
 It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
-Further down, **Watch** says whether `hive watch` is running for that repo:
+Further down, **Watch** says whether `hive watch` is running for that repo. The section is one row high in every state, with the status on the left and the buttons on the right. Hover the status for more: when it is Off, that the repo's pull requests wait until the watch runs, or why there is nothing to watch.
 
 - **Off:** Start runs it in a new tab called `hive watch`, with the hive that the panel is linked from.
-- **Running:** the section is one row high, with the status on the left and the buttons on the right of one row. Hover the status for the repo and since when it runs. **Show** goes to its tab. **Stop** interrupts the watch as Ctrl-C does, on the first click and with no confirmation, and the section turns to Off once it has ended. A step it was running stops too, and the next watch runs it again. The tab stays, with a shell. A watch that runs outside Herdr has no tab, so it has Stop only.
+- **Running:** hover the status for the repo and since when it runs. **Show** goes to its tab. **Stop** interrupts the watch as Ctrl-C does, on the first click and with no confirmation, and the section turns to Off once it has ended. A step it was running stops too, and the next watch runs it again. The tab stays, with a shell. A watch that runs outside Herdr has no tab, so it has Stop only.
 
 The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
 
@@ -434,7 +441,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
 
-Each step [names its model](#setting-a-steps-model): plan runs on Fable, build and pr on Sonnet, and review on Opus.
+Each step [names its model](#setting-a-steps-model): plan and review run on Opus, and build and pr on Sonnet.
 pr has the same model as build, so the session changes its model only once, from plan to build.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
