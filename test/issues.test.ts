@@ -76,9 +76,9 @@ test("the issues are read again every minute, whichever tab shows, one read at a
   assert.deepEqual(pill(), ["Issues", "3"], "the count is kept up to date with the Agents tab showing too");
 });
 
-test("the Block Chains tab, after Issues, shows what the one read found, the blocked issues with their blockers over the unblocked ones, and those with sub-issues under both, dulled", async () => {
+test("the Block Chains tab, after Issues, shows what the one read found, the blocked issues under their blockers over the unblocked ones, and those with sub-issues under both, dulled", async () => {
   newWorld({ kept: { ...TEAMS } });
-  const { minute, pick, answer, draw } = await panel();
+  const { minute, pick, answer, draw, pill } = await panel();
   /** The texts of the list itself, under the row of tabs. */
   const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
   pick("Issues");
@@ -91,14 +91,18 @@ test("the Block Chains tab, after Issues, shows what the one read found, the blo
   assert.deepEqual(colours("LAB-0"), ["dim", "foreground", "muted"], "a parent isn't dulled in Issues");
 
   pick("Block Chains");
-  const blocked = ["LAB-4", "About LAB-4", "by LAB-3 +1", "Todo", "LAB-2", "About LAB-2", "by LAB-1", "Todo"];
+  const blocked = [...rows("LAB-3"), "LAB-4", "About LAB-4", "by LAB-3 +1", "Todo", ...rows("LAB-1"), "LAB-2", "About LAB-2", "by LAB-1", "Todo"];
   assert.deepEqual(listed("chains"), ["Blocked", ...blocked, "Unblocked", ...rows("LAB-3", "LAB-1"), "Has sub-issues, never built", ...rows("LAB-0")], "the list is there before the click's own read ends");
+  assert.deepEqual(pill(), ["Issues", "5"], "one that is in two sections counts once");
   assert.deepEqual(colours("LAB-0"), ["muted", "muted", "muted"]);
   assert.deepEqual(colours("LAB-1"), ["dim", "foreground", "muted"]);
-  assert.equal(draw().ids.get("issue-blockers-LAB-4").tip, "Blocked by LAB-3 and LAB-1");
+  const { ids } = draw();
+  const bold = [...ids].filter(([id, el]) => String(id).startsWith("issue-title-") && el.bold === true).map(([id]) => id);
+  assert.deepEqual(bold, ["issue-title-head-LAB-3", "issue-title-head-LAB-1"], "only the unblocked ones in Blocked stand out");
+  assert.equal(ids.get("issue-blockers-LAB-4").tip, "Blocked by LAB-3 and LAB-1");
   const opened: string[] = [];
-  draw().ids.get("issue-LAB-2").click({}, { open_url: (url: string) => opened.push(url) });
-  assert.deepEqual(opened, ["https://linear.app/acme/issue/LAB-2"]);
+  for (const id of ["issue-LAB-2", "issue-head-LAB-1", "issue-LAB-1"]) ids.get(id).click({}, { open_url: (url: string) => opened.push(url) });
+  assert.deepEqual(opened, ["LAB-2", "LAB-1", "LAB-1"].map((name) => `https://linear.app/acme/issue/${name}`));
 
   await answer(OK("LAB-4")); // The click reads the issues again, as one on Issues does.
   assert.deepEqual(listed("chains"), ["Unblocked", ...rows("LAB-4")]);

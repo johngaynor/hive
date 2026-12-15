@@ -2,8 +2,9 @@
 // the space you are in has, by status, with the sub-issues under their parents.
 // One that has a card in the repo is marked. A click on one opens it in Linear.
 // The Block Chains tab has the same issues in three sections: the blocked ones,
-// each with what blocks it, over the unblocked ones, and under both, dulled, those
-// with sub-issues, which hive never builds.
+// each under what blocks it, over the unblocked ones, and under both, dulled, those
+// with sub-issues, which hive never builds. An unblocked one that blocks others is
+// in the first two.
 //
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
 // one read for both tabs. They are read whichever tab shows, since Issues always
@@ -30,7 +31,7 @@ const activeSpace = () => spaces().find((space) => space.active);
  * to say why before this stops it.
  */
 export const READ_MS = 90_000;
-/** How much further in a sub-issue starts than its parent, and a blocked issue than its blocker when that is blocked too. */
+/** How much further in a sub-issue starts than its parent, and a blocked issue than its blocker. */
 const INDENT = 20;
 
 /** The key of the team of the space with the id `id`, or null. */
@@ -48,10 +49,10 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. */
+/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. */
 const ISSUES = [
   { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null, blockers: [{ id: "closed" }] },
-  { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i2" }, blockers: [{ id: "i1" }, { id: "i4" }] },
+  { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i2" }, blockers: [{ id: "i4" }, { id: "i1" }] },
   { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, blockers: [{ id: "i2" }] },
   { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, ...issue }));
@@ -127,7 +128,7 @@ export function body(t, state, search, cards) {
   return found(t, state, search, "issues", (shown) => groupsOf(shown, cards));
 }
 
-/** The Block Chains tab, with the blocked issues over the unblocked ones, and those with sub-issues under both. */
+/** The Block Chains tab, with the blocked issues, each under its blocker, over the unblocked ones, and those with sub-issues under both. */
 export function chainsBody(t, state, search, cards) {
   return found(t, state, search, "chains", (shown, all) => chainsOf(shown, all, cards));
 }
@@ -156,15 +157,16 @@ function line(text, color) {
   return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
 }
 
-/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. */
-function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [] }, dulled) {
+/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold, and its elements have ids of their own, since it has a row in Unblocked too. */
+function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false }, dulled) {
   const names = blockers.map((blocker) => blocker.identifier);
-  return h_flex().id(`issue-${id}`).flex_none().w_full().min_h(36).pl(10 + depth * INDENT).pr(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
+  const key = head ? `head-${id}` : id;
+  return h_flex().id(`issue-${key}`).flex_none().w_full().min_h(36).pl(10 + depth * INDENT).pr(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .hover((s) => s.bg(t.hover))
     .on_click((_event, cx) => cx.open_url(url))
     .child(div().flex_none().w(64).truncate().text_color(dulled ? t.muted : t.dim).child(identifier))
-    .child(div().id(`issue-title-${id}`).flex_1().min_w(0).truncate().text_size(13).text_color(dulled ? t.muted : t.foreground).tooltip(title).child(title))
-    .when(names.length > 0, (el) => el.child(div().id(`issue-blockers-${id}`).flex_none().text_color(t.muted).tooltip(`Blocked by ${names.join(" and ")}`).child(`by ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}`)))
-    .when(hasCard,(el) => el.child(div().id(`issue-card-${id}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip("It has a card in this repo already").child("card")))
+    .child(div().id(`issue-title-${key}`).flex_1().min_w(0).truncate().text_size(13).when(head, (el) => el.font_semibold()).text_color(dulled ? t.muted : t.foreground).tooltip(title).child(title))
+    .when(names.length > 0, (el) => el.child(div().id(`issue-blockers-${key}`).flex_none().text_color(t.muted).tooltip(`Blocked by ${names.join(" and ")}`).child(`by ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}`)))
+    .when(hasCard, (el) => el.child(div().id(`issue-card-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip("It has a card in this repo already").child("card")))
     .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name));
 }
