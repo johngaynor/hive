@@ -93,6 +93,7 @@ hive then makes each part a sub-issue of the card's issue, blocked by the parts 
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
+- **It makes at most 20 sub-issues.** A step that gives more parts than that fails, and none is made.
 - **If making them fails partway,** `hive resume` in the card's worktree makes the rest. It leaves alone what you have renamed, closed or deleted meanwhile. When they can't be made, `hive answer "<what to do instead>"` sends the card back to the step. What was made is then yours to close, since hive makes any new slices afresh. It names those that are still open when the card is broken down again.
 - **It goes one level deep.** A sub-issue isn't broken down again.
 - **A card that is only text** has no issue to break down, so the step asks you instead, with the parts for you to make cards of. It does the same for an issue in a GitHub repo where you can't manage issues.

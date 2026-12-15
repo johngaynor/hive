@@ -78,8 +78,12 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   return { ...ended, next: END, slices: tidied };
 }
 
+/** How many slices a card can be broken down into, since each is made a sub-issue with no one asked. */
+const MOST_SLICES = 20;
+
 /** Why the slices can't each be made a sub-issue of its own, after those it needs, or null when they can. */
 function whatIsWrong(slices: Slice[]): string | null {
+  if (slices.length > MOST_SLICES) return `there are ${slices.length}, and there can be at most ${MOST_SLICES}`;
   for (const [i, { title, needs }] of slices.entries()) {
     const wrong = needs.find((number) => number < 1 || number > i);
     if (wrong !== undefined) return `slice ${i + 1} needs ${wrong}, which isn't before it`;
@@ -115,7 +119,7 @@ function moreCommands(commands: string[]): string {
 }
 
 /** What a step is told when it may break the card down. */
-const SLICES = `Leave this out, unless the card is to be broken down into smaller ones. The card then ends with this step: each slice is made at once, word for word, as a sub-issue of the card's issue, and is later run as a card of its own. When you have a doubt that the human should settle first, ask them, and leave this out until they have. Unless the step is done, it isn't used. Give every slice, in the order to build them. Each has:
+const SLICES = `Leave this out, unless the card is to be broken down into smaller ones. The card then ends with this step: each slice is made at once, word for word, as a sub-issue of the card's issue, and is later run as a card of its own. When you have a doubt that the human should settle first, ask them, and leave this out until they have. Unless the step is done, it isn't used. Give at most ${MOST_SLICES} slices: with more, the step fails and none is made. When the card needs more, ask the human. Give every slice, in the order to build them. Each has:
   - title: a short name for what it does, on one line.
   - text: its description.
   - needs: the numbers of the slices before it that have to be merged first, such as [1], or [] when there are none.`;
