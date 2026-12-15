@@ -1,19 +1,23 @@
-// The Tests tab, over the side that your terminals are on: the vCPU-hours that
-// the tests used since the first run that was counted, what they would cost to
-// rent, and a row for each machine. The sidebar's Tests section is another
-// thing, which tests.js draws.
+// The Tests tab, over the side that your terminals are on: a chart of when each
+// machine ran tests in the last 24 hours, and the vCPU-hours that the tests used
+// since the first run that was counted, what they would cost to rent, and a row
+// for each machine. The sidebar's Tests section is another thing, which tests.js
+// draws.
 //
-// runs.ts reads the runs, every few seconds while the tab shows. used.js says
-// what they come to. This only draws it.
+// runs.ts reads the runs, every few seconds while the tab shows. chart.js works
+// out the chart, and used.js says what the runs come to. This only draws it.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
+import { chartOf } from "./chart.js";
 import { closedHere } from "./tabs.js";
 import { otherNames } from "./tests.js";
-import { usedOf } from "./used.js";
+import { machinesOf, usedOf } from "./used.js";
 import { asked, show, shown } from "./views.js";
 
 const READ_MS = 5000;
+/** How often the chart goes on to now when no run has ended. */
+const MOVE_MS = 60_000;
 const MONO = "JetBrains Mono";
 const NO_RUNS = "No run of the tests has been counted yet. From now on, each hive test is.";
 /** The columns after the machine's name and its bar, each with its key in a row and its width. */
@@ -21,29 +25,41 @@ const COLUMNS = [["Total", "total", 68], ["Last 24h", "day", 60], ["Runs", "runs
 const GAP = 20;
 /** The least that a bar is wide. In a narrower tab, the table scrolls. */
 const BAR = 60;
+/** The sides of the tab and of the cards in it. */
+const PAD = 16;
+/** The chart's height, the width of its figures and the gap after them, and the least that its bars are wide together, so that the times below them fit. In a narrower tab, it scrolls. */
+const PLOT = 190;
+const FIGURES = 24;
+const FIGURES_GAP = 8;
+const LEAST = 260;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
-const SINCE = "2026-12-14T12:00:00.000Z";
+const NOW = Date.parse("2026-12-15T02:07:00.000Z");
 const OTHERS = ["m6b", "you@older-mini", "m6a"];
+const ALL = [null, ...OTHERS];
 const machine = (on, hours, day, runs, cpu) => ({ on, hours, day, runs, cpu });
+const run = (on, ago, minutes) => ({ on, ended: new Date(NOW - ago * 60_000).toISOString(), seconds: minutes * 60 });
 const DAY = {
-  since: SINCE, hours: 6.05, runs: 170, rent: 0.242,
+  since: "2026-12-14T12:00:00.000Z", hours: 6.05, runs: 170, rent: 0.242,
   machines: [machine(null, 3.09, 3, 84, 134), machine("m6b", 0.95, 0.9, 34, 110), machine("you@older-mini", 1.12, 1.07, 21, 201), machine("m6a", 0.9, 0.87, 31, 115)],
+  ran: [run(null, 847, 2), run("m6b", 500, 0.2), ...ALL.flatMap((on, i) => [run(on, 80, 40 - 8 * i), run(on, 3 * i, 20 - 4 * i)])],
 };
 const BUSY = {
-  since: SINCE, hours: 205.37, runs: 5122, rent: 8.2148,
+  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, rent: 8.2148,
   machines: [machine(null, 94.17, 19.21, 2374, 143), machine("m6b", 31.36, 6.53, 962, 117), machine("you@older-mini", 49.41, 10.66, 847, 210), machine("m6a", 30.43, 6.78, 939, 117)],
+  ran: Array.from({ length: 48 }, (_, i) => ALL.map((on, j) => run(on, 30 * i, 5 + ((7 * i + 11 * j) % 24)))).flat(),
 };
-const MANY = { ...BUSY, machines: [...BUSY.machines, ...[1, 2, 3, 4].map((i) => machine(`you@a-mini-with-a-long-name-${i}.local`, i, 0, i, 3600))] };
+// Only one sample has a chart that is full, since Herdr's check gives all the samples together little time.
+const MANY = { ...BUSY, ran: DAY.ran, machines:[...BUSY.machines, ...[1, 2, 3, 4].map((i) => machine(`you@a-mini-with-a-long-name-${i}.local`, i, 0, i, 3600))] };
 // Each is what was read, and how wide the tab is.
 const SAMPLES = [
   [null, 890],
-  [{ since: null, hours: 0, runs: 0, rent: 0, machines: [] }, 890],
+  [{ since: null, hours: 0, runs: 0, rent: 0, machines: [], ran: [] }, 890],
   [{ problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }, 890],
   [DAY, 890],
   [BUSY, 890],
   [MANY, 890],
-  [BUSY, 300],
+  [{ ...BUSY, ran: DAY.ran }, 300],
 ];
 
 /** What runs.ts says, or `{ problem }` when the runs couldn't be read. Old figures would pass for the ones now. */
@@ -60,6 +76,8 @@ async function take() {
 export class RunsView {
   /** What runs.ts last said, and null before it has. */
   data = null;
+  /** The time that the chart goes up to. */
+  now = 0;
   busy = false;
   /** Whether the tab showed when last looked. */
   open = false;
@@ -81,11 +99,13 @@ export class RunsView {
       const before = JSON.stringify(this.data);
       this.data = await take();
       this.busy = false;
-      if (JSON.stringify(this.data) !== before) cx.notify(); // A redraw draws the whole window again.
+      if (JSON.stringify(this.data) === before && Date.now() - this.now < MOVE_MS) return; // A redraw draws the whole window again.
+      this.now = Date.now();
+      cx.notify();
     });
   }
 
-  draw(t, _narrow, _width, _height, cx) {
+  draw(t, _narrow, width, _height, cx) {
     const space = spaces().find((space) => space.active);
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over, open } = this;
@@ -93,27 +113,78 @@ export class RunsView {
     this.open = shown() === "runs"; // It is also drawn while it doesn't show.
     if (this.open && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     else if (!open || over.asked !== asked) this.read(cx);
-    return page(t, "runs", this.data, otherNames());
+    return page(t, "runs", this.data, otherNames(), this.now, width);
   }
 }
 
 export function samples(t) {
-  return SAMPLES.map(([data, width], i) => div().id(`runs-sample-${i}`).w(width).h(360).flex_none().child(page(t, `runs-sample-${i}-view`, data, OTHERS)));
+  return SAMPLES.map(([data, width], i) => div().id(`runs-sample-${i}`).w(width).h(640).flex_none().child(page(t, `runs-sample-${i}-view`, data, OTHERS, NOW, width)));
 }
 
-function page(t, id, data, others) {
+function page(t, id, data, others, now, width) {
   const used = data?.runs > 0 ? usedOf(data, others) : null;
-  return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(16)
-    .child(v_flex().flex_none().w_full().px(16).py(14).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted)
-      .child(h_flex().gap(8).items_baseline()
-        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child("vCPU-hours used"))
-        .child(div().flex_none().text_color(t.dim).child(used === null ? "by the tests" : `by the tests, ${used.since}`)))
+  // With no answer there is no chart, since an empty one would pass for machines that stood idle.
+  const read = data !== null && data.problem === undefined;
+  return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(PAD).gap(12)
+    .when(read, (el) => el.children(lastDay(t, id, data, machinesOf(others, data.machines.map(({ on }) => on)), now, width)))
+    .child(card(t, "vCPU-hours used", used === null ? "by the tests" : `by the tests, ${used.since}`)
       .when(used === null, (el) => el.child(note(t, data)))
       .when(used !== null, (el) => el
         .child(h_flex().flex_wrap().gap(8).items_baseline()
           .child(div().flex_none().font_family(MONO).text_size(32).line_height(1).font_semibold().text_color(t.foreground).child(used.total))
           .child(div().flex_none().child(used.about)))
         .child(table(t, id, used.rows))));
+}
+
+function card(t, title, about) {
+  return v_flex().flex_none().w_full().px(PAD).py(14).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted)
+    .child(h_flex().gap(8).items_baseline()
+      .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(title))
+      .child(div().flex_none().text_color(t.dim).child(about)));
+}
+
+/** The heading with the key to the machines' colours, and the chart of the last 24 hours. */
+function lastDay(t, id, { ran, since }, machines, now, width) {
+  const room = Math.max(LEAST, width - 4 * PAD - 2 - FIGURES - FIGURES_GAP); // 2 for the card's border.
+  const chart = chartOf(ran, machines, { since, now, hours: 24, bars: 48, width: room });
+  return [
+    h_flex().flex_none().w_full().flex_wrap().justify_between().items_center().gap(8).text_size(12)
+      .child(div().flex_none().font_semibold().text_color(t.foreground).child("When each machine was running tests"))
+      .child(h_flex().flex_wrap().gap(PAD).text_color(t.muted).children(machines.map(({ name, full, color }) => h_flex().id(`${id}-key-${full}`).flex_none().gap(6).items_center().when(full !== name, (el) => el.tooltip(full))
+        .child(div().flex_none().size(10).bg(color))
+        .child(div().flex_none().child(name))))),
+    card(t, "Last 24 hours", "minutes in each half hour").child(plot(t, id, chart)),
+  ];
+}
+
+/** A chart that chart.js has worked out. */
+function plot(t, id, { bars, scale, labels, note }) {
+  const part = (i) => (100 * i) / (scale.length - 1);
+  const half = part(1) / 2;
+  return div().id(`${id}-plot`).w_full().overflow_x_scroll()
+    .child(h_flex().w_full().min_w(FIGURES + FIGURES_GAP + LEAST).pt(7).gap(FIGURES_GAP).items_start().text_size(11).text_color(t.dim)
+      .child(div().relative().flex_none().w(FIGURES).h(PLOT)
+        .children(scale.map((figure, i) => h_flex().absolute().right(0).top(`${100 - part(i)}%`).mt(-7).h(14).items_center().child(String(figure)))))
+      .child(v_flex().flex_1().min_w(0).gap(6)
+        .child(div().relative().w_full().h(PLOT).bg(t.surface)
+          .children(scale.slice(1).map((_, i) => div().absolute().left(0).top(`${part(i)}%`).w_full().h(1).bg(t.border)))
+          .when(note !== null, (el) => el.child(h_flex().absolute().left(0).top("37.5%").mt(-7).w(`${note.share}%`).h(14).items_center().justify_center().child(note.text)))
+          .child(div().absolute().left(0).top(0).size_full().flex().children(bars.map((each, i) => bar(t, `${id}-bar-${i}`, each)))))
+        // Each is under its line in the chart, and the first and the last are at the edges.
+        .child(div().relative().w_full().h(28).children(labels.map(({ ago, time }, i) => {
+          const at = v_flex().absolute().top(0);
+          const placed = i === 0 ? at.left(0) : i === labels.length - 1 ? at.right(0).items_end() : at.left(`${part(i) - half}%`).w(`${2 * half}%`).items_center();
+          return placed.child(div().when(i === labels.length - 1, (el) => el.font_semibold().text_color(t.foreground)).child(ago)).child(div().child(time));
+        })))));
+}
+
+/** A bar is as wide as its share of the chart, and the parts are from the bottom up. */
+function bar(t, id, { parts, tip }) {
+  const box = div().id(id).flex_1().min_w(0);
+  if (tip === null) return box;
+  return box.h_full().px(1).flex().flex_col_reverse().overflow_hidden().hover((s) => s.bg(t.hover)).tooltip(tip)
+    .children(parts.map(({ color, percent }, i) => div().flex_none().w_full().h(`${percent}%`).bg(color)
+      .when(i < parts.length - 1, (el) => el.border_t(1).border_color(t.surface)))); // The gap to the part above it.
 }
 
 /** What the tab says with no figures to show. */

@@ -40,6 +40,7 @@ hive run <hive>/factories/default LAB-123
 `LAB-123` is an issue in the Linear workspace that your key is for.
 
 The card is then the issue's title, link and description, without its comments. hive reads it when the run starts, and goes back to it only to move it as the card starts, to break the card down, or to close it once the card has merged, as below.
+hive also reads the issue's labels in Linear, only then, since a factory can have [a card with a label start at another step](#starting-at-another-step-by-a-label). A change of label after that moves nothing.
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
@@ -107,10 +108,12 @@ If that hive is killed, its agent goes on alone. hive starts no other beside it,
 
 ### Breaking a card down
 
-A card's first step can break it down into parts that are each a card of their own.
+The step that a card with no label starts at can break it down into parts that are each a card of their own. It still can when the card came to it from [a step that only a label leads to](#starting-at-another-step-by-a-label). No other step can.
 hive then makes each part a sub-issue of the card's issue, blocked by the parts it needs, without asking you first. A step still asks when it has a doubt.
 
 The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. The step's hand-off says why each part needs the parts it does, or why it needs none, so you can check their order. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
+
+It also asks when the card, or a part of it, has to wait for an open issue that isn't one of its parts, whether it breaks the card down or not. hive links the parts only to each other, so the question names that issue, what depends on it and what you can do, such as marking the card's issue as blocked by it.
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one with `hive run` and its link, once nothing blocks it.
 
@@ -177,7 +180,7 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 The line under a card's title starts with the model of the step it is on, such as `Fable · plan`, when its factory [names one](#setting-a-steps-model). It is the name that the factory has, not what Claude Code makes of it.
 
-Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. Search looks in all the words of a card's row. Escape clears it.
+Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. A step that [only a label leads to](#starting-at-another-step-by-a-label) has a box only on a card that started there. Search looks in all the words of a card's row. Escape clears it.
 
 Click a card that asks you something to go to its question in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
 
@@ -251,7 +254,11 @@ The list has all of the team's open issues, however many there are. It is read w
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
-The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. This is an instruction, and doesn't block the chat from doing either.
+The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes.
+
+The prompt also has the chat check the team's open issues, before it proposes a card, for any that the card has to wait for, or that have to wait for it. The proposal says which issue blocks which, or that there are none, so your yes covers that too. The chat sets those relations in Linear when it creates the card, and its reply says which ones it set, and any that it couldn't set. For a card that you ask for yourself, it sets what it finds without asking again.
+
+All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations are right.
 
 The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change. With the file empty or gone, a chat has no prompt from hive.
 
@@ -286,8 +293,12 @@ It never opens by itself. **Terminals** closes it, and so does a second click on
 
 The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
 
-**Tests**, the fourth tab, says how much processor time the tests used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
+**Tests**, the fourth tab, says when each machine ran tests and how much processor time they used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
 
+- **The chart** has a bar for each half hour of the last 24, up to now, with the minutes that each machine ran tests stacked in its colour, and this Mac at the bottom. The key above it has the colours. Point at a bar to see its times, such as `10:07 to 10:37 · 28m · This Mac 19m · mini-1 9m`.
+  - A run counts in each half hour that it went on in, for as long as it did there. Runs that go on at once add up, also on one machine, so a bar can have more than 30 minutes.
+  - A run is there once it has ended. One that was stopped never is.
+  - Where the chart starts before the first run that was counted, it says so if there is room, such as `nothing counted before 14 Dec`.
 - **The total** is in [vCPU-hours](#what-the-tests-use), since the day of the first run that was counted. Beside it are how many runs that is over, and what as much would cost to rent, such as `over 170 runs, $0.24 to rent`.
 - **A row for each machine that has run tests,** with yours first, then those that `HIVE_TESTS_ON` names, in its order, then any others. The bar is full for the machine with the highest total. After it are the machine's total, its last 24 hours, its runs, and how many seconds of processor time a run took on average.
 
@@ -442,7 +453,7 @@ Rent        $0.20     $1.22     $4.48
 
 Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It stays on the computer that started the run.
 
-The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours.
+The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, and a chart of when each machine ran them.
 
 ### The log
 
@@ -572,6 +583,25 @@ The main agent carries on its one session when the model changes between two of 
 Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
 When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
 
+### Starting at another step by a label
+
+The start of a factory can lead to more than one step, when each edge but one has an `x-label`, hive's own key as `x-model` is:
+
+```yaml
+start:
+  to:
+    - { stage: research, when: The card has the label research of the group Flow., x-label: Flow/research }
+    - { stage: plan, when: Any other card. }
+```
+
+A card starts at the first of these whose label its issue has, or else at the one with no `x-label`. `hive show` prints which label leads where.
+
+- **hive goes by `x-label` alone, and no agent has a say.** The Open Factory Spec asks for a `when` on each edge, and it is there for people to read.
+- **A label in a group is the group's name, `/` and its own,** such as `Flow/research`, and one in no group is only its name. Both are as Linear has them, capitals too.
+- **Only the issue's own labels count,** not those of the issue it is a part of. A GitHub issue and a card that is only text have none, as far as hive goes.
+- **It is settled once, as the run starts,** and kept with the run.
+- **It works only on the edges of the start.** On any other edge hive doesn't look at it.
+
 ### The code
 
 It needs Node 24 or newer, and there is nothing to build.
@@ -587,7 +617,13 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
 4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it.
 
-Each step [names its model](#setting-a-steps-model): plan, build and review run on Opus, and pr on Sonnet.
+**A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. hive makes neither the label nor the group. The card then starts at one more step, before plan:
+
+- **research** answers the question from the repo, with what the answer rests on, and lists what is worth doing. It can't search the web, and says what only the web could settle. It changes nothing.
+- **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
+- **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
+
+Each step [names its model](#setting-a-steps-model): research, plan, build and review run on Opus, and pr on Sonnet.
 The session changes its model only once, from build to pr.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.

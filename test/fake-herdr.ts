@@ -14,7 +14,7 @@ export function newWorld(more: object = {}): void {
   Object.assign(world, { reads: [], runs: [], sets: [], kept: {}, space: "s1", tabs: [], layout: null, visible: true }, more);
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, background, id, opacity and what a click does. */
+/** An element that takes every method of the kit's, and keeps its text, colour, background, id, opacity, tooltip and what a click does. */
 function element(): any {
   const node: any = { texts: [], kids: [] };
   const proxy: any = new Proxy(node, {
@@ -27,6 +27,7 @@ function element(): any {
       if (name === "opacity") return (value: number) => ((target.alpha = value), proxy);
       if (name === "text_color") return (color: string) => ((target.color = color), proxy);
       if (name === "bg") return (color: string) => ((target.fill = color), proxy);
+      if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
       if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
       return () => proxy;
     },

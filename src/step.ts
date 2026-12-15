@@ -50,8 +50,9 @@ export interface Note {
 export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, doing?: (text: string) => void): Promise<Handoff> {
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
-  // Once another step has begun on the card, there is work that breaking it down would leave behind.
-  const canSlice = issue !== undefined && handoffs.every((handoff) => handoff.step === step.name);
+  // Once a later step has begun on the card, there is work that breaking it down would leave behind. A step that only a label leads to comes before that.
+  const starts = [factory.first, ...factory.labelled.map((start) => start.step)];
+  const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const { commands, settings } = readRepo(folder);
   const before = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
