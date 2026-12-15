@@ -6,9 +6,10 @@
 
 import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { headOf } from "../../../src/card.ts";
 import { END, readFactory } from "../../../src/factory.ts";
-import { readLog } from "../../../src/log.ts";
-import type { Entry } from "../../../src/log.ts";
+import { readDid, readLog } from "../../../src/log.ts";
+import type { Did, Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
 import { checkoutOf, git, isLocked, readLook, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
@@ -102,6 +103,8 @@ export interface Watch {
   looked: number | null;
   /** What the watch that runs now says needs the human that isn't a card. */
   needs: Need[];
+  /** What the repo's watches did, the newest first, whether or not one runs now. */
+  did: Did[];
   /** The command that starts one, in the repo's main folder. It is of the hive that the panel is linked from. */
   start: string[];
 }
@@ -126,6 +129,7 @@ function readWatch(repo: string): Watch {
     running: running && { pid: running.pid, since: running.since.getTime() },
     looked: look !== null && (now || running === null) ? look.at.getTime() : null,
     needs: now ? look.needs : [],
+    did: readDid(repo).reverse(),
     start: [...HIVE, "watch"],
   };
 }
@@ -162,12 +166,6 @@ function look(folder: string, log: Entry[], watch: Watch["running"]): Card | nul
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     return made === undefined ? null : { ...card, since: card.since || made.mtimeMs, text: firstLine((error as Error).message) };
   }
-}
-
-/** The name of the issue that a card came from, and its title. The text of one that came from an issue starts with both, and then its link. */
-export function headOf(card: string): Pick<Card, "id" | "title"> {
-  const issue = /^(\S+) (.+)\n\nLink: /.exec(card);
-  return issue === null ? { id: null, title: firstLine(card.trim()).replace(/^#+ /, "") } : { id: issue[1]!, title: issue[2]! };
 }
 
 /** What the hive that has the card is at. */

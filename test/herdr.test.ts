@@ -442,6 +442,28 @@ for (const [what, then, looked, needs] of WATCHES) {
   });
 }
 
+const DID = [
+  { time: "2026-01-05T13:40:00.000Z", name: "repo", text: "The watch started" },
+  { time: "2026-01-05T13:41:00.000Z", name: "LAB-12", text: "Merged, #1. Its worktree and branch are gone.", pull: "#1" },
+];
+const [STARTED, MERGED] = DID.map((line) => `${JSON.stringify(line)}\n`) as [string, string];
+/** Each row is what the file of what the watches did has in it, if there is one, whether a watch runs, and what the panel has then. */
+const DONE: [what: string, file: string | null, runs: boolean, did: object[]][] = [
+  ["with a watch", STARTED + MERGED, true, DID.toReversed()],
+  ["with no watch", STARTED + MERGED, false, DID.toReversed()],
+  ["when nothing is noted", null, true, []],
+  ["without a line that was cut off", `${STARTED}${MERGED.slice(0, 30)}`, true, [DID[0]!]],
+  ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n${MERGED}`, true, [DID[1]!]],
+];
+for (const [what, file, runs, did] of DONE) {
+  test(`the panel has what the watches did, the newest first, ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    if (file !== null) writeFileSync(path.join(checkout, ".git/hive-watch.jsonl"), file);
+    if (runs) t.after(lockWatch(checkout)!);
+    assert.deepEqual(cardsOf([checkout]).watch!.did, did);
+  });
+}
+
 for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {
   test(`a line of the log that ${what} does not get in the panel's way`, async (t) => {
     const { checkout } = clonedRepo(t);

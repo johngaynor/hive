@@ -111,6 +111,12 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
   return issue;
 }
 
+/** The name of the issue that a card came from, or null when it came from none, and its title. The text of one that came from an issue starts with both, and then its link, as cardOf writes it. */
+export function headOf(card: string): { id: string | null; title: string } {
+  const issue = /^(\S+) (.+)\n\nLink: /.exec(card);
+  return issue === null ? { id: null, title: card.trim().split("\n")[0]!.replace(/^#+ /, "") } : { id: issue[1]!, title: issue[2]! };
+}
+
 /**
  * Closes the issue that a card came from, as done, unless it is closed already.
  * Gives null for a card that came from none. That goes by the card's text, as

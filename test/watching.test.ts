@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { heightOf, tipOf, watchLine } from "../herdr/mods/hive/watching.js";
+import { heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
 
 const API = "/code/api";
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
@@ -62,6 +62,17 @@ for (const [what, at, presses, words, button = null, can = false, below] of LINE
     if (below === undefined) assert.equal(line.below, null);
     else assert.match(line.below, below);
   });
+}
+
+/** Each row is when a watch did something, here in this computer's time, and how the Dashboard says that at 18:00 on January 5. */
+const WHENS: [at: Date, when: string][] = [
+  [new Date(2026, 0, 5, 14, 2), "14:02"],
+  [new Date(2026, 0, 5, 0, 0), "00:00"],
+  [new Date(2026, 0, 4, 18, 0), "Jan 4 18:00"],
+  [new Date(2025, 11, 14, 9, 5), "Dec 14 09:05"],
+];
+for (const [at, when] of WHENS) {
+  test(`what a watch did has the time "${when}"`, () => assert.equal(whenOf(at.toISOString(), NOW), when));
 }
 
 // What hovering the status says, for each state.

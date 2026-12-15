@@ -13,7 +13,9 @@
 //
 // Last, Watch says whether the repo has a watch, since when, and when it last
 // looked, with Start or Stop, which do what the Watch section's do. watching.js
-// has its words, and when each can be pressed.
+// has its words, and when each can be pressed. Under it is what the repo's
+// watches did, as cards.ts reads it, the newest first. It is dimmed while none
+// runs.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -37,7 +39,7 @@ import { presses, seen, sent, tellSent } from "./seen.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { small, startWatch, stopWatch } from "./watch.js";
-import { STARTS_MS, STOPS_MS, keyOf, watchLine } from "./watching.js";
+import { STARTS_MS, STOPS_MS, keyOf, watchLine, whenOf } from "./watching.js";
 
 /** How long hive has to take an answer, before the card can be answered again. */
 const TAKES_MS = 20_000;
@@ -87,6 +89,28 @@ const NEEDS = [
   { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" },
   { kind: "machine", name: "mini-3", text: "ssh: connect to host mini-3 port 22: Operation timed out" },
 ];
+/** What the watches did, the newest first, with each kind of line. */
+const DID = [
+  ["LAB-128", "Sent back to pr, since a check failed on #31: typecheck", "#31"],
+  ["LAB-126", "Sent back to pr, since #30 conflicts with main", "#30"],
+  ["api", "Has the latest main"],
+  ["LAB-125", "Merged, #29. Its worktree and branch are gone.", "#29"],
+  ["LAB-131", "review asks you"],
+  ["LAB-131", "build failed: There is no orders table."],
+  ["LAB-131", "plan is done, and waits for your answer"],
+  ["LAB-130", "plan is done, and breaks the card down"],
+  ["LAB-129", "build is done, on to review"],
+  ["LAB-129", "pr is done"],
+  ["mini-3", "Can run the tests again"],
+  ["mini-3", "Can't run the tests"],
+  ["api", "The watch started"],
+  ["api", "The watch stopped"],
+].map(([name, text, pull], i) => ({ time: new Date(NOW - i * 120_000).toISOString(), name, text, pull }));
+/** One that isn't from today, and one that has no room. */
+const OLD = [
+  { ...DID[12], time: new Date(2025, 11, 14, 9, 5).toISOString() },
+  { ...DID[0], name: "export-orders-as-csv-with-a-header-line", text: `${DID[0].text}, ${"and one more check, ".repeat(20)}` },
+];
 const watched = (watch, more = {}) => ({ repo: "/code/api", cards: [], ...more, watch: { running: RUNS, looked: NOW - 20_000, needs: [], start: [], ...watch } });
 const stopped = (seconds, why) => ({ presses: { starts: {}, stops: { [keyOf(RUNS)]: { at: NOW - seconds * 1000, why } } } });
 const SAMPLES = [
@@ -99,6 +123,10 @@ const SAMPLES = [
   [watched({}), stopped(1, "Couldn't stop it: kill EPERM")],
   [watched({ running: null }, { cards: CARDS.slice(0, 1) }), {}],
   [watched({ running: null, looked: null }), {}],
+  [watched({ did: DID }), {}],
+  [watched({ did: [...DID, ...OLD] }), {}],
+  [watched({ running: null, did: DID }), {}],
+  [watched({ did: [] }), {}],
   [watched({ running: null }), { presses: { starts: { "/code/api": NOW - 1000 }, stops: {} } }],
   [API, {}],
   [API, { sent: { q1: "approve", q2: "Name the columns" } }],
@@ -284,6 +312,7 @@ function page(t, at, on) {
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
   const line = watchLine(at, on.presses, on.now);
+  const did = at.watch?.did ?? []; // An older cards.ts gives none.
   const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
@@ -295,7 +324,8 @@ function page(t, at, on) {
     .children(questions.map((card) => question(t, card, on)))
     .when(also.length + needs.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you"))
       .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))))
-    .when(line !== null, (el) => el.child(watchRow(t, line, on)));
+    .when(line !== null, (el) => el.child(watchRow(t, line, on)))
+    .when(did.length > 0, (el) => el.child(didBox(t, did, at.watch.running !== null, on.now)));
 }
 
 /** A machine that can't run the tests, or the repo's main folder that can't be brought up to date, and why. */
@@ -319,6 +349,23 @@ function watchRow(t, { color, words, button, can, below, fault }, on) {
       .child(div().flex_1().min_w(0).text_size(12).text_color(t.dim).child(words))
       .when(button !== null, (el) => el.child(small(t, "dashboard-watch-button", button, ...(can ? [tip, (_event, cx) => on.press(cx)] : [])))))
     .when(below !== null, (el) => el.child(div().text_size(12).text_color(fault ? t.ansi1 : t.muted).child(below)));
+}
+
+/** What the repo's watches did, a line for each thing, dimmed while none runs. */
+function didBox(t, did, runs, now) {
+  const whens = did.map(({ time }) => whenOf(time, now));
+  const width = whens.some((when) => when.includes(" ")) ? 92 : 60; // With a day in front of some, all need more room.
+  return panel(t, "dashboard-did").p(6).gap(0).when(!runs, (el) => el.opacity(0.45))
+    .children(did.map(({ name, text, pull }, i) => {
+      const [before, after] = pull !== undefined && text.includes(pull) ? [text.slice(0, text.indexOf(pull)), text.slice(text.indexOf(pull) + pull.length)] : ["", text];
+      return h_flex().w_full().px(10).py(5).gap(10).text_size(12)
+        .child(div().flex_none().w(width).text_color(t.dim).child(whens[i]))
+        .child(div().id(`did-name-${i}`).flex_none().w(60).truncate().text_color(t.dim).tooltip(name).child(name))
+        .child(h_flex().id(`did-text-${i}`).flex_1().min_w(0).overflow_hidden().text_color(t.muted).tooltip(text)
+          .when(before !== "", (el) => el.child(div().flex_none().child(before)))
+          .when(after !== text, (el) => el.child(div().flex_none().text_color(t.foreground).child(pull)))
+          .child(div().flex_1().min_w(0).truncate().child(after)));
+    }));
 }
 
 const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);

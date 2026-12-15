@@ -4,12 +4,12 @@
 // computer, so the panel can run this often. It asks no machine anything.
 
 import path from "node:path";
+import { headOf } from "../../../src/card.ts";
 import { readFactory } from "../../../src/factory.ts";
 import { useOf, waiting } from "../../../src/line.ts";
 import { countOf } from "../../../src/progress.ts";
 import { position } from "../../../src/run.ts";
 import { isLocked, readRun } from "../../../src/store.ts";
-import { headOf } from "./cards.ts";
 import type { Mac } from "./macs.ts";
 
 /** How long after a run of ours a machine's own answer may still be about that run, in milliseconds. */

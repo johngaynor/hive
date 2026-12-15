@@ -20,7 +20,7 @@ import { git, save, saveRun, lockRun, lockWatch, readTests, testsReport } from "
 import { askMachines } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
+import { answered, clonedRepo, commands, didOf, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
@@ -590,19 +590,31 @@ test("the count of an earlier run is gone before the checkout is packed for the 
 });
 
 test("the watch says which machines can't run the tests, and why, until they can", async (t) => {
-  const broken = 'case "$machine" in off) echo "a warning"; echo "Operation timed out" >&2; exit 255;; bare) printf "#!/bin/sh\\nexit 1\\n" > "$SHELL";; esac';
+  const broken = 'case "$machine" in off) [ -e "$HOME/back" ] || { echo "a warning"; echo "Operation timed out" >&2; exit 255; };; bare) printf "#!/bin/sh\\nexit 1\\n" > "$SHELL";; esac';
   const homes = otherMachines(t, ["off", "mini"], "exit 0", broken);
   fakeGh(t);
   const { checkout } = repoWithFile(t);
-  const watch = newWatch(checkout);
+  let watch = newWatch(checkout);
   const says = async () => (await pass(watch)).map(({ card, text, needsYou }) => [card, text, needsYou]);
+  const down = [["off", "can't run the tests: Operation timed out", true]];
+  let did = ["off: Can't run the tests"];
 
   t.after(lockWatch(checkout)!);
-  assert.deepEqual(await says(), [["off", "can't run the tests: Operation timed out", true]]);
+  assert.deepEqual(await says(), down);
   assert.deepEqual(cardsOf([checkout]).watch!.needs, [{ kind: "machine", name: "off", text: "Operation timed out" }], "the panel has it too");
   assert.ok(!existsSync(path.join(homes.mini!, "hive-tests")), "asking takes no place in the queue");
+  assert.deepEqual(await says(), down);
+  watch = newWatch(checkout);
+  assert.deepEqual(await says(), down);
+  assert.deepEqual(didOf(checkout), did, "the Dashboard is told once, also when the watch starts again");
+  writeFileSync(path.join(homes.off!, "back"), "");
+  assert.deepEqual([await says(), await says()], [[], []]);
+  assert.deepEqual(didOf(checkout), did = [...did, "off: Can run the tests again"]);
+  rmSync(path.join(homes.off!, "back"));
+  assert.deepEqual(await says(), down);
   setEnv(t, "HIVE_TESTS_ON", "mini");
   assert.deepEqual(await says(), []);
+  assert.deepEqual(didOf(checkout), [...did, "off: Can't run the tests"], "no one knows whether a machine that isn't asked can again");
   commands(t, { git: 'case "$machine" in mini) echo "xcrun: error: invalid active developer path" >&2; echo "More." >&2; exit 1;; esac; PATH="${PATH#*:}" exec git "$@"' });
   assert.deepEqual(await says(), [["mini", "can't run the tests: git doesn't work: xcrun: error: invalid active developer path", true]]);
   setEnv(t, "HIVE_TESTS_ON", "bare");

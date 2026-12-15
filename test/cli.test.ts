@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { END } from "../src/factory.ts";
+import { readDid } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
-import { agentLeftIn, git, isLocked, lockRun, readRun, saveRun, watchOf } from "../src/store.ts";
+import { agentLeftIn, git, isLocked, lockRun, readLook, readRun, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { answered, breakPs, clonedRepo, commands, copyWithNoModels, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap, until } from "./fake-claude.ts";
+import { answered, breakPs, clonedRepo, commands, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -369,6 +370,9 @@ for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits f
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\ntouch "${started}"\nwhile :; do sleep 0.1; done\n`);
   // The watch's git is slow, so that it is always in the middle of one when it is stopped.
   writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\nif [ -n "$SLOW_GIT" ]; then sleep 0.1; fi\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
+  // It is still asking the other machine how it stands then, too.
+  writeFileSync(path.join(claude.folder, "ssh"), "#!/bin/sh\ntrap 'exit 255' INT\nwhile :; do sleep 0.1; done\n", { mode: 0o755 });
+  setEnv(t, "HIVE_TESTS_ON", "mini");
   fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
   const { checkout } = clonedRepo(t);
   const { folder } = makeWorktree(checkout, "A card");
@@ -386,6 +390,10 @@ for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits f
   assert.equal(code, 130);
   assert.doesNotMatch(printed, /went wrong|Couldn't/, "stopping it is no fault to tell of");
   assert.equal(isLocked(folder), false);
+  // Nothing of the machine, since it was only the stop that ended the ssh that asked it.
+  assert.deepEqual(didOf(checkout), ["repo: The watch started", "a-card: Sent back to pr, since #1 conflicts with main", "repo: The watch stopped"]);
+  assert.equal(readLook(checkout), null, "a look that was cut short doesn't count");
+  assert.ok(Date.parse(readDid(checkout).at(-1)!.time) >= Math.floor(statSync(ended).mtimeMs), "it has stopped once its sessions have");
 });
 
 test("a second watch on the same repo says that one is running already, until that one stops", async (t) => {
