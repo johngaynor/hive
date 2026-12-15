@@ -953,30 +953,35 @@ test("a watch over hive's own repo starts itself again when a merge changes hive
   assert.equal(await ended(), 130);
 });
 
-/** A watch over hive's own repo that waits for a card's session, which goes on until `finish`, since a merge has changed hive. */
-async function waitsToStart(t: TestContext) {
+/** A watch over hive's own repo, which has its cards merge by themselves, that waits for the sessions of `cards`, since a merge has changed hive. The session of the card called `name` goes on until `finish`. */
+async function waitsToStart(t: TestContext, ...cards: string[]) {
   const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "Fixed.", next: END })]);
-  const [answers, done] = [path.join(claude.folder, "answers"), path.join(claude.folder, "done")];
+  const answers = path.join(claude.folder, "answers");
   renameSync(path.join(claude.folder, "claude"), answers);
-  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'exit 1' INT\nwhile [ ! -e "${done}" ]; do sleep 0.1; done\nexec "${answers}" "$@"\n`, { mode: 0o755 });
-  fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
+  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'exit 1' INT\nwhile [ ! -e "${claude.folder}/$(basename "$PWD").done" ]; do sleep 0.1; done\nexec "${answers}" "$@"\n`, { mode: 0o755 });
   const { checkout, commitToOrigin } = clonedHive(t);
-  const { folder } = makeWorktree(checkout, "A card");
-  saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  const made = cards.map((card) => makeWorktree(checkout, card));
+  const pulls = Object.fromEntries(made.map(({ branch }, i) => [branch, ghPull({ mergeable: "CONFLICTING", url: `https://gh.test/${i + 1}` })]));
+  const gh = fakeGh(t);
+  gh.set(pulls);
+  for (const [i, { folder }] of made.entries()) saveRun({ ...newRun(cards[i]!, folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  commitToOrigin("hive.yaml", "automerge: true");
   commitToOrigin("src/new.ts", "");
   const watching = watchItself(checkout);
-  await until("the watch says what it waits for", () => watching.printed().includes("\nhive itself has changed, so the watch starts again once these cards have stopped: a-card.\n"));
-  assert.ok(isLocked(folder), "the session is still at work");
-  return { ...watching, checkout, finish: () => writeFileSync(done, "") };
+  const waitsFor = () => /\nhive itself has changed, so the watch starts again once these cards have stopped: (.*)\.\n/.exec(watching.printed())?.[1]!.split(", ").sort();
+  await until("the watch says what it waits for", () => waitsFor() !== undefined);
+  assert.deepEqual(waitsFor(), made.map(({ folder }) => path.basename(folder)).sort());
+  for (const { folder } of made) assert.ok(isLocked(folder), "the session is still at work");
+  return { ...watching, checkout, commitToOrigin, gh, pulls, folders: made.map(({ folder }) => folder), finish: (name: string) => writeFileSync(path.join(claude.folder, `${name}.done`), "") };
 }
 
 /** What a watch has done by the time that it waits for the session. */
 const WAITED = ["repo: The watch started", "a-card: Sent back to pr, since #1 conflicts with main", "repo: Has the latest main", "repo: hive itself has changed, so the watch starts again"];
 
 test("a watch whose own code has changed starts again only once its sessions have ended", async (t) => {
-  const { pid, checkout, finish, printed, ended } = await waitsToStart(t);
+  const { pid, checkout, finish, printed, ended } = await waitsToStart(t, "A card");
   assert.deepEqual(didOf(checkout), WAITED);
-  finish();
+  finish("a-card");
   await until("the watch has started again", () => didOf(checkout).filter((did) => did === WAITED[0]).length === 2);
   assert.deepEqual(didOf(checkout), [...WAITED, "a-card: pr is done", "repo: The watch stopped", "repo: The watch started"]);
   assert.ok(printed().includes("## a-card: pr\n\nFixed.\n"), "what the session said is still printed");
@@ -985,8 +990,29 @@ test("a watch whose own code has changed starts again only once its sessions hav
   assert.equal(await ended(), 130);
 });
 
+test("a watch that waits to start again looks at the cards as soon as one session ends, and starts again once the last has", async (t) => {
+  const { pid, checkout, commitToOrigin, gh, pulls, folders, finish, printed, ended } = await waitsToStart(t, "A card", "Other");
+  const commit = git(folders[0]!, "rev-parse", "HEAD");
+  gh.set({ ...pulls, "card/a-card": ghPull({ headRefOid: commit }) });
+  const latest = commitToOrigin("a.txt");
+  finish("a-card");
+  await until("it lists the card whose session ended", () => printed().includes("\n- a-card: GitHub merges it once its required checks pass, https://gh.test/1\n"));
+  assert.deepEqual(gh.merges().map(({ asked }) => asked), [`https://gh.test/1 --auto --squash --match-head-commit ${commit}`]);
+  assert.equal(git(checkout, "rev-parse", "main"), latest);
+  assert.ok(isLocked(folders[1]!), "the other session is still at work");
+  const times = (did: string) => didOf(checkout).filter((line) => line === did).length;
+  assert.equal(times("repo: The watch started"), 1);
+
+  finish("other");
+  await until("the watch has started again", () => times("repo: The watch started") === 2);
+  assert.equal(times("repo: hive itself has changed, so the watch starts again"), 1);
+  remember();
+  process.kill(-pid, "SIGINT");
+  assert.equal(await ended(), 130);
+});
+
 test("a watch that is stopped while it waits to start again ends", async (t) => {
-  const { pid, checkout, printed, ended } = await waitsToStart(t);
+  const { pid, checkout, printed, ended } = await waitsToStart(t, "A card");
   remember();
   process.kill(-pid, "SIGINT");
   assert.equal(await ended(), 130);
