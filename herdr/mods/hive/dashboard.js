@@ -2,7 +2,9 @@
 // the repo you are in ask you, each in full, with a button for the answer that
 // its step recommends and a box for any other.
 //
-// An answer is `hive answer`, run in a tab of its own in the card's folder. The
+// An answer is `hive answer`, run in a tab of its own in the card's folder, in
+// place of an idle tab of the card's, which it closes first. tabs.js closes that
+// tab once the step has ended and the card doesn't stay stuck. The
 // panel can't read what that prints, so it looks at the card afresh just before,
 // and again a while after. answers.js says what those looks mean.
 //
@@ -11,11 +13,11 @@
 // space shows your terminals again. Another space has its own questions here.
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, run, spaces } from "herdr";
+import { appHome, checking, exec, spaces } from "herdr";
 import { COLORS, noteOf } from "./agents.js";
 import { maySend, whyNot, whyNotTaken } from "./answers.js";
 import { seen, sent, tellSent } from "./seen.js";
-import { age, goTo, tabName } from "./tabs.js";
+import { age, closedHere, goTo, openAnswer } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { small } from "./watch.js";
 
@@ -94,13 +96,14 @@ export class Dashboard {
     if (!maySend(card, new Set(Object.keys(sent())), text)) return;
     const { key, command } = card.asks;
     const { repo } = seen();
+    const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
     tellSent({ ...sent(), [key]: text });
     this.failures.delete(key);
     cx.notify();
     cx.spawn(async (cx) => {
       let why = whyNot(await look(card.folder), card);
       try {
-        if (why === null) await run("tab.new", { name: tabName(card.name), folder: card.folder, argv: [...command, text], focus: false });
+        if (why === null) await openAnswer(card, [...command, text], key, space);
       } catch (error) {
         why = `Couldn't open a tab: ${error.message}`;
       }
@@ -135,7 +138,7 @@ export class Dashboard {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over } = this;
     this.over = now;
-    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab) show("work");
+    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, send: this.send.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
