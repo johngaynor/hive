@@ -4,7 +4,7 @@
 // worktree is removed. A repo's watch is kept to one hive in the same way.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Closing } from "./card.ts";
 import { HiveError } from "./error.ts";
@@ -85,8 +85,7 @@ export function isLocked(checkout: string): boolean {
 
 /** The hive that has the run in `checkout`, by its process, or null when none has. */
 export function runnerOf(checkout: string): number | null {
-  const file = fileOf(checkout, RUN_LOCK);
-  return isHeld(file, RUNNING) ? parseInt(read(file) ?? "") || null : null;
+  return heldBy(fileOf(checkout, RUN_LOCK), RUNNING);
 }
 
 /** Gives a function that notes which process is the agent at work in `checkout`, since an agent goes on when its hive is killed. Get it before the agent starts, as it runs git, which Ctrl-C stops too. The function throws a HiveError when ps fails. */
@@ -97,8 +96,7 @@ export function agentNote(checkout: string): (pid: number) => void {
 
 /** The process of the agent that is at work in `checkout`, or null when there is none. */
 export function agentIn(checkout: string): number | null {
-  const file = fileOf(checkout, AGENT_LOCK);
-  return isHeld(file, RUNNING) ? parseInt(read(file) ?? "") || null : null;
+  return heldBy(fileOf(checkout, AGENT_LOCK), RUNNING);
 }
 
 /** The process of an agent that is still at work in `checkout` though its hive is gone, or null when there is none. */
@@ -127,6 +125,11 @@ export function outputOf(checkout: string): string {
 /** Keeps the tests in `checkout` to this process, as lockRun does its run. */
 export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK), TESTING);
+}
+
+/** The hive that runs the tests in `checkout`, by its process, or null when none does. */
+export function testerIn(checkout: string): number | null {
+  return heldBy(fileOf(checkout, TESTS_LOCK), TESTING);
 }
 
 /** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`. None have ended yet. */
@@ -172,6 +175,16 @@ export function noteRoutine(checkout: string, name: string): void {
 /** The name of the routine whose checkout `checkout` is, or null when it is no routine's. */
 export function routineIn(checkout: string): string | null {
   return read(fileOf(checkout, ROUTINE));
+}
+
+/** Has git leave the folder called `name` at the root of `checkout` alone, so that it shows as no change. It does so in all of the repo's worktrees from then on. */
+export function ignoreFolder(checkout: string, name: string): void {
+  const file = fileOf(checkout, "info/exclude");
+  const line = `/${name}/`;
+  const had = read(file) ?? "";
+  if (had.split("\n").includes(line)) return;
+  mkdirSync(path.dirname(file), { recursive: true }); // A git folder made from an empty template has no info folder.
+  appendFileSync(file, `${had === "" || had.endsWith("\n") ? "" : "\n"}${line}\n`);
 }
 
 /** What the watch saw when it last looked at a card, for the Herdr panel, which asks GitHub nothing itself. */
@@ -321,6 +334,11 @@ export function isHeld(file: string, what: string): boolean {
   const by = read(file) ?? "";
   const pid = parseInt(by);
   return pid > 0 && by === asked(`Couldn't tell whether ${what}`, pid);
+}
+
+/** The process that holds the lock, or null when none does. Throws as isHeld does. */
+function heldBy(file: string, what: string): number | null {
+  return isHeld(file, what) ? parseInt(read(file) ?? "") || null : null;
 }
 
 /** What holder gives, or a HiveError that starts with `failure`. */

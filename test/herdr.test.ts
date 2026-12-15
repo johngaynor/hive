@@ -11,7 +11,7 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
 import { SessionError } from "../src/claude.ts";
 import { END } from "../src/factory.ts";
-import { logStep, logTests } from "../src/log.ts";
+import { appendLine, logStep, logTests } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
 import { agentNote, git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
@@ -399,6 +399,18 @@ test("the panel says why a step's session gave no answer, until the step has run
   await logStep(run, "plan", async () => handoff("plan", "build"));
   saveRun({ ...run, handoffs: [handoff("plan", "build")] });
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
+});
+
+test("the panel says that hive was killed during a step, also when the step had failed before and has run the tests", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", [handoff("build", null)]);
+  const log = (step: string, event: string) => appendLine(path.join(checkout, ".git/hive-log.jsonl"), { time: new Date().toISOString(), card: "a-card", run: run.started, step, event });
+  log("build", "killed");
+  log("build/tests", "failed"); // The tests are a process of their own, which can end after hive.
+  assert.deepEqual(only(checkout), [["Stuck", "hive was killed during build"]]);
+  const { resume, answer, said } = cardsOf([checkout]).cards[0]!;
+  assert.ok(resume !== null && answer !== null);
+  assert.equal(said!.text, "What build said.\nMore.");
 });
 
 const NOTE = "its worktree is on no branch, and needs to go back to card/a-card";

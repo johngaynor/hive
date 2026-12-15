@@ -11,7 +11,7 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { END } from "../src/factory.ts";
 import { readDid, readLog } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
-import { agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, outputOf, readLook, readRun, runnerOf, saveRun, watchOf } from "../src/store.ts";
+import { agentIn, agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, outputOf, readLook, readRun, runnerOf, saveRun, watchOf } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
@@ -617,6 +617,71 @@ function workingClaude(t: TestContext) {
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   return { started, ended, finish: () => writeFileSync(go, "") };
 }
+
+/** The lines that the log has on the steps of the card called `name`. */
+const logOf = (checkout: string, name: string) => readLog(path.join(checkout, ".git/hive-log.jsonl")).filter(({ card }) => card === name);
+
+/** Each row is a signal that ends hive, and whether its agent gets it too, or only from hive. */
+const KILLED: [how: string, signal: "SIGTERM" | "SIGHUP", both: boolean][] = [
+  ["by kill", "SIGTERM", false],
+  ["by a SIGHUP of its own", "SIGHUP", false],
+  ["with its agent, as when its terminal is closed", "SIGHUP", true],
+];
+for (const [how, signal, both] of KILLED) {
+  test(`a hive that is killed ${how} says so, its agent ends, and hive resume runs the step again`, async (t) => {
+    const { started, finish } = workingClaude(t);
+    fakeGh(t);
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(`${checkout}-worktrees`, "a-card");
+    const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: "ignore", detached: true });
+    await until("the agent is at work", () => existsSync(started));
+    remember();
+    const exited = once(running, "exit", { signal: AbortSignal.timeout(10_000) });
+    process.kill(both ? -running.pid! : running.pid!, signal);
+    assert.deepEqual(await exited, [null, signal]);
+    await until("the agent has ended", () => !isLocked(folder));
+
+    const logged = logOf(checkout, "a-card");
+    assert.deepEqual(logged.map(({ step, event }) => [step, event]), [["plan", "started"], ["plan", "killed"]]);
+    assert.equal(typeof logged[1]!.seconds, "number");
+    const stands = async () => {
+      const [card] = cardsOf([checkout]).cards;
+      const [status] = await pass(newWatch(checkout));
+      return [card!.status, card!.text, card!.resume !== null, status!.text, status!.needsYou, status!.resume];
+    };
+    assert.deepEqual(await stands(), ["Stuck", "hive was killed during plan", true, "hive was killed during plan", true, true]);
+
+    finish();
+    assert.match(hive(folder, "resume").stdout, /^Running plan,[^]*\nplan needs you\./);
+    assert.deepEqual(await stands(), ["Asking", "plan asks: Text or a number?", false, "plan asks you: Text or a number?", true, true]);
+  });
+}
+
+test("a watch that is killed says so for each step it was running, and the next one runs those again", async (t) => {
+  const { finish } = workingClaude(t);
+  fakeGh(t).set({ "card/one": ghPull({ mergeable: "CONFLICTING" }), "card/two": ghPull({ mergeable: "CONFLICTING", url: "https://gh.test/2" }) });
+  const { checkout } = clonedRepo(t);
+  const folders = ["One", "Two"].map((card) => {
+    const { folder } = makeWorktree(checkout, card);
+    saveRun({ ...newRun(card, folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+    return folder;
+  });
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: "ignore", detached: true });
+  await until("both agents are at work", () => folders.every((folder) => agentIn(folder) !== null));
+  remember();
+  const exited = once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
+  watching.kill("SIGTERM");
+  assert.deepEqual(await exited, [null, "SIGTERM"]);
+  await until("both agents have ended", () => !folders.some(isLocked));
+  for (const name of ["one", "two"]) assert.deepEqual(logOf(checkout, name).map(({ step, event }) => [step, event]), [["pr", "started"], ["pr", "killed"]]);
+  assert.deepEqual(cardsOf([checkout]).cards.map(({ status, text }) => [status, text]), Array(2).fill(["Stuck", "hive was killed during pr"]));
+
+  finish();
+  const next = newWatch(checkout);
+  for (const { text } of await pass(next)) assert.match(text, /^pr is running/);
+  await Promise.all(next.working.values());
+  for (const folder of folders) assert.equal(readRun(folder)!.handoffs.at(-1)!.text, "Text or a number?");
+});
 
 /** Has a stand-in for a chat run hive in `cwd`, and waits until that command has ended. The chat itself goes on. `printed` is what the command printed, and then its exit code. */
 async function fromChat(cwd: string, ...args: string[]) {

@@ -20,6 +20,8 @@ export interface Use {
   seconds: number;
   /** The processor time that it took, with all that it started, in seconds. A run that keeps four processors busy takes four for each second. */
   cpu: number;
+  /** How long it waited for its machine, as in Tested. A line from before hive kept this has none. */
+  waited?: number | undefined;
   /** Whether the tests passed. A line from before hive kept this has none, nor the two below. */
   passed?: boolean | undefined;
   /** How many tests ended, when they report it. */
@@ -38,6 +40,9 @@ const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["
 
 /** How many of the last runs the Tests tab in Herdr lists. */
 const LAST = 15;
+
+/** From how many seconds a run counts as having waited for a machine. A shorter time is what it takes to ask the other machines whether they are free. */
+const LONG_WAIT = 3;
 
 /** Counts a run of the tests of `checkout`. */
 export function countUse(checkout: string, run: Omit<Use, "time" | "repo">): void {
@@ -88,6 +93,8 @@ export interface Usage {
   /** In vCPU-hours. */
   hours: number;
   runs: number;
+  /** How many of those runs waited long for a machine, as LONG_WAIT has it. */
+  waited: number;
   /** What as much would cost to rent, in US dollars. */
   rent: number;
   /** Those that have run tests, in the order of their first run. */
@@ -98,10 +105,13 @@ export interface Usage {
   ran: Ran[];
 }
 
-export interface LastRun extends Omit<Use, "on" | "passed" | "tests" | "card"> {
+export interface LastRun extends Omit<Use, "on" | "waited" | "passed" | "tests" | "card"> {
   /** The machine's name, or null for this one. */
   on: string | null;
+  /** Whether it is one of those that waited long. */
+  waitedLong: boolean;
   /** These are as in Use, or null where the line has none. */
+  waited: number | null;
   passed: boolean | null;
   tests: number | null;
   card: { id: string | null; title: string } | null;
@@ -138,9 +148,16 @@ export function usage(now = new Date()): Usage {
     const its = uses.filter(isIts);
     return { on, hours: hours(its), day: hours(day.filter(isIts)), runs: its.length, cpu: (hours(its) * HOUR) / its.length };
   });
-  const last = uses.slice(-LAST).reverse().map(({ time, repo, on = null, seconds, cpu, passed = null, tests = null, card = null }) => ({ time, repo, on, seconds, cpu, passed, tests, card }));
+  const last = uses.slice(-LAST).reverse().map((use) => {
+    const { time, repo, on = null, waited = null, seconds, cpu, passed = null, tests = null, card = null } = use;
+    return { time, repo, on, waited, waitedLong: waitedLong(use), seconds, cpu, passed, tests, card };
+  });
   const ran = inLast(5).map(({ on = null, time, seconds }) => ({ on, ended: time, seconds }));
-  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, rent: hours(uses) * RENT, machines, last, ran };
+  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, waited: uses.filter(waitedLong).length, rent: hours(uses) * RENT, machines, last, ran };
+}
+
+function waitedLong({ waited = 0 }: Use): boolean {
+  return waited >= LONG_WAIT;
 }
 
 function readUses(): Use[] {
@@ -156,9 +173,9 @@ function readUses(): Use[] {
 
 /** Whether a line has all that a run has, for the sums, the chart and the list. A damaged one can still be JSON. */
 function isUse(line: unknown): line is Use {
-  const { time, repo, on, seconds, cpu, passed, tests, card } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
+  const { time, repo, on, waited, seconds, cpu, passed, tests, card } = (line ?? {}) as Partial<Record<keyof Use, unknown>>;
   return typeof time === "string" && !Number.isNaN(Date.parse(time)) && typeof repo === "string" && (on === undefined || typeof on === "string") && Number.isFinite(seconds) && Number.isFinite(cpu)
-    && (passed === undefined || typeof passed === "boolean") && (tests === undefined || Number.isFinite(tests)) && (card === undefined || isCard(card));
+    && (waited === undefined || Number.isFinite(waited)) && (passed === undefined || typeof passed === "boolean") && (tests === undefined || Number.isFinite(tests)) && (card === undefined || isCard(card));
 }
 
 function isCard(card: unknown): card is Use["card"] {

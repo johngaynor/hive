@@ -157,7 +157,7 @@ export function readFactory(folder: string): Factory {
   };
 }
 
-/** A task that ends in a report. Its spec is a factory's with no blueprint. */
+/** A task that ends in a report. Its spec is a factory's, with one step at most. */
 export interface Routine {
   /** The name of its folder, which it is run by. */
   name: string;
@@ -165,6 +165,14 @@ export interface Routine {
   description: string;
   /** How many times it runs the repo's tests. */
   testRuns: number;
+  /** The step in which an agent judges those runs, or null when its spec has no blueprint, and the report is only what hive counts. */
+  judge: Judge | null;
+}
+
+/** A routine's one step, and the agent that does it. */
+export interface Judge {
+  step: Step;
+  agent: Agent;
 }
 
 /** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
@@ -172,12 +180,30 @@ export function readRoutine(folder: string): Routine {
   const { data, problems } = readSpec(folder);
   if (problems.length > 0) throw new FactoryError(folder, problems);
   const { description, blueprint, [TEST_RUNS]: testRuns } = data as OfsFactory;
-  if (blueprint !== undefined) problems.push(`${SPEC}: it has a blueprint, and hive runs no steps in a routine`);
+  const judge = blueprint === undefined ? null : readJudge(folder, problems);
   // OFS's schema lets a tool's own keys hold anything.
   const isCount = typeof testRuns === "number" && Number.isSafeInteger(testRuns) && testRuns >= 1;
   if (!isCount) problems.push(`${SPEC}: its ${TEST_RUNS} must be a whole number, 1 or more`);
   if (!isCount || problems.length > 0) throw new FactoryError(folder, problems);
-  return { name: path.basename(folder), description: description?.trim() ?? "", testRuns };
+  return { name: path.basename(folder), description: description?.trim() ?? "", testRuns, judge };
+}
+
+/** The one step of the routine in `folder`, or null when it isn't one that hive can run, with why added to `problems`. */
+function readJudge(folder: string, problems: string[]): Judge | null {
+  let factory: Factory;
+  try {
+    factory = readFactory(folder);
+  } catch (error) {
+    if (!(error instanceof FactoryError)) throw error;
+    problems.push(...error.problems);
+    return null;
+  }
+  const steps = Object.values(factory.steps);
+  if (steps.length > 1) problems.push(`${SPEC}: it has ${steps.length} steps, and hive runs only one in a routine`);
+  const step = steps[0]!; // The start leads to one, so there is one.
+  if (step.gates.length > 0) problems.push(`${SPEC} ${step.name}: it has a gate, and no one is asked anything in a routine`);
+  if (step.web) problems.push(`${SPEC} ${step.name}: it has x-web, and a routine's agent can't use the web`);
+  return { step, agent: factory.agents[step.agent]! };
 }
 
 /** The step that a card with `labels` starts at: that of the first label in the factory's order that it has, or else `first`. */
