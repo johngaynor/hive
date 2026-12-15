@@ -68,14 +68,20 @@ function found(text: string, pattern: RegExp, what: string): string {
   return value;
 }
 
-/** Reads what vm_stat and `sysctl kern.memorystatus_vm_pressure_level vm.swapusage` print. */
-export function memoryOf(total: number, vmStat: string, sysctl: string, claude: string): Memory {
+/** The memory in use as Activity Monitor counts it, in bytes, from what vm_stat prints. */
+export function usedOf(vmStat: string): number {
   const page = Number(found(vmStat, /page size of (\d+) bytes/, "how big a page is"));
   const pages = (name: string) => Number(found(vmStat, new RegExp(`^${name}: +(\\d+)\\.$`, "m"), `how many ${name.toLowerCase()} there are`));
+  return page * (pages("Anonymous pages") - pages("Pages purgeable") + pages("Pages wired down") + pages("Pages occupied by compressor"));
+}
+
+/** Reads what vm_stat and `sysctl kern.memorystatus_vm_pressure_level vm.swapusage` print. */
+export function memoryOf(total: number, vmStat: string, sysctl: string, claude: string): Memory {
+  const used = usedOf(vmStat);
   const level = found(sysctl, /pressure_level: ([124])$/m, "its memory pressure");
   return {
     total,
-    used: page * (pages("Anonymous pages") - pages("Pages purgeable") + pages("Pages wired down") + pages("Pages occupied by compressor")),
+    used,
     pressure: PRESSURE[level]!,
     swap: 1024 ** 2 * Number(found(sysctl, /used = ([\d.]+)M/, "how much swap is in use")),
     claude: Number(claude),
