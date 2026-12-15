@@ -6,13 +6,14 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { Closing } from "../src/card.ts";
 import { END } from "../src/factory.ts";
+import { readDid } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
 import { git, lockRun, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, breakPs, clonedRepo, closing, closingLinear, fakeClaude, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { answered, breakPs, clonedRepo, closing, closingLinear, copyOfDefault, didOf, fakeClaude, fakeGh, fakeLinear, ghPull, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const BRANCH = "card/a-card";
 const URL = "https://gh.test/1";
@@ -187,7 +188,35 @@ test("a conflict and a failed check each send the card back once for each commit
   assert.equal((await sessions({ ...CONFLICT, headRefOid: "c2" })).sessions, 3, "the same problem with a later commit");
   assert.match((await sessions({ headRefOid: "c3" })).text, /^ready to merge/);
   assert.deepEqual(readRun(folder)!.handoffs.map(({ note }) => note?.commit), ["c1", "c1", "c2", undefined]);
+  const [conflict, failed, done] = ["Sent back to pr, since #1 conflicts with main", "Sent back to pr, since a check failed on #1: tests", "pr is done"].map((text) => `a-card: ${text}`);
+  assert.deepEqual(didOf(checkout), [conflict, done, failed, done, conflict, done]);
+  assert.deepEqual(readDid(checkout).map(({ pull }) => pull), ["#1", undefined, "#1", undefined, "#1", undefined]);
 });
+
+/** Puts a gate on the pr step of the factory in `folder`. */
+const gatePr = (folder: string) => swap(folder, "factory.yaml", "for the reviewer to check.\n", "for the reviewer to check.\n      gates: { ok: { prompt: Approve it., outputs: An approval. } }\n");
+
+/** Each row is what the steps answer once the watch has sent a card back to pr, and what the Dashboard is told of how they ended. */
+const ENDED: [what: string, claude: string[], did: string[], change?: (folder: string) => void][] = [
+  ["go on until the last is done", REVIEWED, ["pr is done, on to review", "review is done, on to pr", "pr is done"]],
+  ["ask", [answered("main", { status: "needs-human", handoff: "Which side?\nMore." })], ["pr asks you"]],
+  ["fail", [answered("main", { status: "failed", handoff: "It can't be settled.\nMore." })], ["pr failed: It can't be settled."]],
+  ["come to a gate", [fixed], ["pr is done, and waits for your answer"], gatePr],
+  ["break the card down", [answered("main", { status: "done", handoff: "Too big.", slices: [SLICE] })], ["pr is done, and breaks the card down"]],
+];
+
+for (const [what, claude, did, change = () => {}] of ENDED) {
+  test(`the Dashboard is told how the steps that the watch runs end when they ${what}`, async (t) => {
+    const { checkout, folder, gh, watch } = watched(t, [{ ...opened, answers: ["approve"] }], claude); // Or it would wait at the gate.
+    const factory = copyOfDefault(t);
+    change(factory);
+    saveRun({ ...readRun(folder)!, factory, issue: "https://linear.app/acme/issue/LAB-12" });
+    gh.set({ [BRANCH]: ghPull(CONFLICT) });
+    await pass(watch);
+    await idle(watch);
+    assert.deepEqual(didOf(checkout).slice(1), did.map((text) => `a-card: ${text}`));
+  });
+}
 
 /** Each row is what a card is sent back for, and what GitHub says after each time: that it is put right, or not yet. */
 const ROUNDS: [what: string, problem: object, after: object, stops: boolean][] = [
@@ -216,13 +245,14 @@ for (const [what, problem, after, stops] of ROUNDS) {
 
 test("a watch started since sees a fix through from the step it had got to", async (t) => {
   const note = { problem: "conflicts with main", commit: "c1", text: "It conflicts." };
-  const { folder, gh, calls, watch } = watched(t, [{ ...opened, note }, handoff("pr", "review")], REVIEWED.slice(1));
+  const { checkout, folder, gh, calls, watch } = watched(t, [{ ...opened, note }, handoff("pr", "review")], REVIEWED.slice(1));
   gh.set({ [BRANCH]: ghPull(CONFLICT) });
   const [status] = await pass(watch);
   assert.match(status!.text, /^review is running, since \d\d:\d\d, as its pull request conflicts with main$/);
   await idle(watch);
   assert.equal(calls().length, 2);
   assert.deepEqual(readRun(folder)!.handoffs.map(({ step }) => step), ["pr", "pr", "review", "pr"]);
+  assert.deepEqual(didOf(checkout), ["a-card: review is done, on to pr", "a-card: pr is done"], "it isn't sent back again");
 });
 
 test("a conflict that went away by itself and came back on the same commit sends the card back again", async (t) => {
@@ -342,6 +372,8 @@ test("a card that merged is cleared away, with its branch", async (t) => {
   gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
   assert.deepEqual(await pass(watch), []);
   assert.deepEqual(merged, ["a-card"]);
+  assert.deepEqual(didOf(checkout), ["a-card: Merged, #1. Its worktree and branch are gone."]);
+  assert.equal(readDid(checkout)[0]!.pull, "#1");
   assert.equal(existsSync(folder), false);
   assert.equal(git(checkout, "branch", "--list", BRANCH), "");
   assert.ok(existsSync(checkout));
@@ -361,9 +393,10 @@ function fromIssue(t: TestContext, state: "MERGED" | "CLOSED") {
 }
 
 test("the issue of a card that merged is closed, and no other", async (t) => {
-  const { folder, watch, told } = fromIssue(t, "MERGED");
+  const { checkout, folder, watch, told } = fromIssue(t, "MERGED");
   const { changes } = closingLinear(t, ISSUE);
   assert.deepEqual(await pass(watch), []);
+  assert.deepEqual(didOf(checkout), ["LAB-12: Merged, #1. Its worktree and branch are gone."], "the card goes by its issue's name");
   assert.deepEqual(changes(), [{ issue: "id-12", state: "done" }]);
   assert.deepEqual(told, [{ ...LAB, closed: "now" }]);
   assert.equal(existsSync(folder), false);
@@ -484,6 +517,7 @@ for (const [spoil, reason] of KEPT) {
     assert.ok(status!.needsYou && existsSync(folder));
     assert.notEqual(git(checkout, "branch", "--list", BRANCH), "");
     assert.notEqual(lockRun(folder), null, "the card isn't left locked");
+    assert.deepEqual(didOf(checkout), [], "its worktree isn't gone");
   });
 }
 
@@ -505,6 +539,28 @@ test("the checkout's main follows origin's, whoever merged what, and keeps edits
 
   git(checkout, "update-ref", "HEAD", commitOn(checkout));
   assert.deepEqual(await pass(watch), [], "a commit of yours with nothing new on origin is no trouble");
+  assert.deepEqual(didOf(checkout), ["repo: Has the latest main"]);
+});
+
+test("what the watches did is kept when another starts, but only the newest 100 lines", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  const before = Array.from({ length: 100 }, (_, i) => ({ time: new Date(i).toISOString(), name: "repo", text: `${i}` }));
+  writeFileSync(path.join(checkout, ".git/hive-watch.jsonl"), before.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  commitToOrigin();
+  await pass(newWatch(checkout));
+  const did = readDid(checkout);
+  assert.equal(did.map(({ text }) => text).join(), [...before.slice(1).map(({ text }) => text), "Has the latest main"].join());
+  assert.deepEqual(did[0], before[1]);
+  assert.ok(Math.abs(Date.parse(did.at(-1)!.time) - Date.now()) < 60_000);
+});
+
+test("a watch that can't note what it did goes on all the same", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  mkdirSync(path.join(checkout, ".git/hive-watch.jsonl.new"));
+  const latest = commitToOrigin();
+  assert.deepEqual(await pass(newWatch(checkout)), []);
+  assert.equal(git(checkout, "rev-parse", "main"), latest);
+  assert.deepEqual(didOf(checkout), []);
 });
 
 test("a watch that can't save its look for the panel goes on, and says the same", async (t) => {

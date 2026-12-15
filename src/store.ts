@@ -202,8 +202,8 @@ function watchLock(checkout: string): string {
   return sharedFile(checkout, "hive-watch.lock");
 }
 
-/** A file in the folder that all of the repo's worktrees share, since a watch is over them all. */
-function sharedFile(checkout: string, name: string): string {
+/** A file in the folder that all of the repo's worktrees share, for what is of no one card, such as a watch, which is over them all. */
+export function sharedFile(checkout: string, name: string): string {
   return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), name);
 }
 
