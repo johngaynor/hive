@@ -59,7 +59,7 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 
 **When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it. An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
 
-An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both. In Linear, a blocking relation starts cards too: while `hive watch` runs, every issue that a card's issue blocks starts by itself once nothing blocks it any more. So mark an issue as blocked by one that hive works on only when you trust its text as well, and keep in mind who else can.
+An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both. In Linear, a blocking relation starts cards too: while `hive watch` runs, every issue that a card's issue blocks, or the parent of that, starts by itself once nothing blocks it any more. So mark an issue as blocked by one that hive works on only when you trust its text as well, and keep in mind who else can.
 
 hive goes by the sub-issues and the blocking links that GitHub and Linear keep, and some issues it doesn't start:
 
@@ -67,7 +67,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 - **A closed issue** counts as done. Reopen it if it is to be built after all.
 - **A blocked issue** waits until every issue that blocks it is closed, and so does a sub-issue whose parent is blocked. hive says which ones it waits for.
 
-[`hive watch`](#watching-the-cards) closes a card's issue as done once the card's pull request has merged, so that whatever it blocks can start. In Linear, the watch then [starts that itself](#what-a-merge-starts). With no watch running, the issue stays open until the next one sees the merge. When that issue was the last open sub-issue of its parent, the watch closes the parent as done too. What the parent blocked is then yours to start, and the parent's own parent is yours to close.
+[`hive watch`](#watching-the-cards) closes a card's issue as done once the card's pull request has merged, so that whatever it blocks can start. In Linear, the watch then [starts that itself](#what-a-merge-starts). With no watch running, the issue stays open until the next one sees the merge. When that issue was the last open sub-issue of its parent, the watch closes the parent as done too, and in Linear starts what that blocked as well. The parent's own parent is yours to close.
 
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
@@ -150,18 +150,18 @@ For each card's pull request, it does what GitHub's answer calls for:
 | It conflicts, or a check failed | Sends the card back to its last step, once for each commit |
 | Its checks passed | Lists it as ready for you to merge, unless [GitHub merges it by itself](#merging-without-you) |
 | It was closed without merging | Lists it for you |
-| It merged | Closes the issue the card came from, and its parent when that has no other open sub-issue, [starts the Linear issues](#what-a-merge-starts) that it was the last blocker of, and removes the card's worktree, and its branch here and on GitHub |
+| It merged | Closes the issue the card came from, and its parent when that has no other open sub-issue, [starts the Linear issues](#what-a-merge-starts) that either was the last blocker of, and removes the card's worktree, and its branch here and on GitHub |
 
 It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
 
 - **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you). The watch then has GitHub merge each one once its required checks pass.
 - **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent is left alone, so that is yours to close too once all its sub-issues are closed.
-- **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It starts nothing that the parent blocked, and doesn't close the parent's own parent, so those are yours. When it can't read or close the parent, it says so once, and why, and you close it. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
+- **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. In Linear, it then [starts what the parent blocked](#what-a-merge-starts). It doesn't close the parent's own parent, so that is yours. When it can't read or close the parent, it says so once, and why. You then close it, and start what it blocks. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent with another open sub-issue stays open.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
-- **It starts itself again after a change to hive's own code.** That is only so for a watch on hive's own repo, run from the repo's main folder, once that folder has the commit. It says that it is restarting and which cards it waits for, and says so again with those that are left each time one stops. A card goes by its issue there, such as `LAB-796` or `#12`, or by its own name when it came from none. It waits until the cards it is running have stopped, and goes on in the same terminal with the new code. While it waits, it goes on looking after the pull requests of the other cards, but starts no session. A card that it would send back or carry on waits for the new code, and the list says so. One that has merged is cleared away as ever, with its issue closed, and the parent when that was its last open sub-issue, but [what that blocks](#what-a-merge-starts) starts only with the new code. Ctrl-C then ends the watch for good, and the next `hive watch` starts what is left. When the new code can't start, such as when it needs a package that isn't installed, the watch ends with the reason, and is yours to start again.
+- **It starts itself again after a change to hive's own code.** That is only so for a watch on hive's own repo, run from the repo's main folder, once that folder has the commit. It says that it is restarting and which cards it waits for, and says so again with those that are left each time one stops. A card goes by its issue there, such as `LAB-796` or `#12`, or by its own name when it came from none. It waits until the cards it is running have stopped, and goes on in the same terminal with the new code. While it waits, it goes on looking after the pull requests of the other cards, but starts no session. A card that it would send back or carry on waits for the new code, and the list says so. One that has merged is cleared away as ever, with its issue closed, and the parent when that was its last open sub-issue, but [what those blocked](#what-a-merge-starts) starts only with the new code. Ctrl-C then ends the watch for good, and the next `hive watch` starts what is left. When the new code can't start, such as when it needs a package that isn't installed, the watch ends with the reason, and is yours to start again.
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through. That holds for a card that it sent back, and for one that [a merge started](#what-a-merge-starts), whatever step it was at. A card that you started with `hive run` and stopped before a step was done waits for your `hive resume`.
 - **You can stop one card and keep the watch,** with `hive stop` in the card's worktree, also while the card only waits on its pull request. The watch then lists the card under what needs you, as stopped by you, with the link of its pull request, and never sends it back to a step or has GitHub merge it, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away.
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
@@ -175,18 +175,19 @@ It also keeps the default branch up to date in your own checkout, which is the r
 
 Once a card's pull request has merged and its Linear issue is closed, the watch starts each issue that this one blocked and that nothing blocks any more, as `hive run` would: with a worktree, a branch, the factory of the merged card, and a move to In Progress. So a chain of issues, or the sub-issues of one parent, goes on from merge to merge in the order that their blocking relations give. There is nothing to turn on, and any open issue starts, also one in triage or the backlog.
 
+When that merge leaves the parent of the card's issue with no open sub-issue, the watch [closes the parent](#watching-the-cards) and starts what the parent blocked in the same way. It does so too when the parent was closed already by then. So a chain goes on past an issue that was broken down.
+
 The watch says which issues it started, and why it left any other alone. It leaves one alone that:
 
 - **is closed,** or has sub-issues of its own.
 - **is still blocked,** or is part of an issue that is. It starts when the last blocker's card merges.
-- **is in another Linear team** than the merged card's issue, since that may be about another repo. The line has its link, for you to start it.
+- **is in another Linear team** than the merged card's issue, since that may be about another repo. That is so for what a parent blocked too, whichever team the parent is in. The line has its link, for you to start it.
 - **has a card already,** also when its title has changed since.
 
 Some of it is still yours:
 
 - **Only a merge that the watch sees starts anything.** A blocker that you close by hand, or cancel, starts nothing. A merge that a watch saw while it waited to [start itself again](#watching-the-cards) counts too: the next watch starts what that one blocked. When that can't be saved for it, as on a full disk, the merged card's worktree stays, and the watch says why and tries again.
-- **What a parent blocked** doesn't start when the watch [closes the parent](#watching-the-cards). Start that with `hive run`.
-- **It tries once.** When it can't read what the issue blocked, or can't start one of them, it says why, and you start that with `hive run`.
+- **It tries once.** When it can't read what an issue blocked, or can't start one of them, it says why, and you start that with `hive run`.
 - **A card that it started may need you,** as any other does, such as when a step asks you something or fails. If a step breaks the card down, it is listed under what needs you, and `hive resume` in its worktree goes on. If the watch is stopped while it runs the card, the next watch goes on with it.
 - **GitHub issues** don't start by themselves.
 
@@ -279,7 +280,7 @@ Under it is what the watch did, the newest first, each with its time, or the day
 - **A card it sent back,** and what for, which is a conflict or the checks that failed.
 - **A step it ran that handed off,** and whether it is done, failed or asks you something. Steps that `hive run`, `hive answer` or `hive resume` ran aren't listed.
 - **A pull request that merged,** once its card's worktree and branch are gone.
-- **A Linear issue that a merged one blocked,** and that it started it, or why not. So is an issue that couldn't be closed, or whose blocked issues couldn't be read.
+- **A Linear issue that a merged one blocked, or the parent of that,** and that it started it, or why not. So is an issue that couldn't be closed, or whose blocked issues couldn't be read.
 - **A parent whose last open sub-issue merged,** and that it was closed for that, or why it couldn't be read or closed.
 - **The repo's default branch,** when the main folder got the latest of it.
 - **A machine that can't run the tests,** once and not each time the watch looks, and when it can again.

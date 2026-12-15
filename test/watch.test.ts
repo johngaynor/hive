@@ -821,19 +821,20 @@ test("an issue that two cards blocked is started once when both have merged by t
 
 /**
  * The merged card of LAB-12, which is a part of LAB-10 as LAB-11 is. `parent`,
- * `first` and `sister` are what differs in each. `lines` is what the watch says
- * of LAB-10, and `noted` what it notes of it. `mergeSister` gives LAB-11 a card
- * that has merged too, and gives back its folder.
+ * `first` and `sister` are what differs in each, and `more` are other issues.
+ * `lines` is what the watch says of LAB-10, and `noted` what it notes of it.
+ * `mergeSister` gives LAB-11 a card that has merged too, and gives back its
+ * folder.
  */
-function family(t: TestContext, { parent = {}, first = {}, sister = { closed: true }, fails }: { parent?: Partial<Told>; first?: Partial<Told>; sister?: Partial<Told>; fails?: RegExp } = {}) {
+function family(t: TestContext, { parent = {}, first = {}, sister = { closed: true }, more = [], fails }: { parent?: Partial<Told>; first?: Partial<Told>; sister?: Partial<Told>; more?: Told[]; fails?: RegExp } = {}) {
   const other: Told = { number: 11, title: "Sister card", ...sister };
-  const card = chain(t, [{ ...ORDERS, ...parent, subIssues: [FIRST, other] }, { ...other, parent: ORDERS }], { first: { ...FIRST, ...first, parent: ORDERS }, ...(fails && { fails }) });
+  const card = chain(t, [{ ...ORDERS, ...parent, subIssues: [FIRST, other] }, { ...other, parent: ORDERS }, ...more], { first: { ...FIRST, ...first, parent: ORDERS }, ...(fails && { fails }) });
   const lines: string[] = [];
   card.watch.on.parent = (text) => lines.push(text);
   const noted = () => didOf(card.checkout).filter((line) => line.startsWith("LAB-10: "));
   const mergeSister = () => {
     const { folder, branch } = makeWorktree(card.checkout, "Sister card");
-    saveRun({ ...newRun("LAB-11 Sister card\n\nLink: https://linear.app/acme/issue/LAB-11", folder), handoffs: [opened] });
+    saveRun({ ...newRun("LAB-11 Sister card\n\nLink: https://linear.app/acme/issue/LAB-11", folder), factory: card.factory, handoffs: [opened] });
     const merged = ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") });
     card.gh.set({ [BRANCH]: merged, [branch]: merged });
     return folder;
@@ -843,6 +844,8 @@ function family(t: TestContext, { parent = {}, first = {}, sister = { closed: tr
 
 const NOTES_PARENT = "LAB-10: Closed, since its last open sub-issue, LAB-12, has merged";
 const DONE = (number: number) => ({ issue: `id-${number}`, state: "done" });
+/** An issue that the parent blocks. */
+const AFTER: Told = { ...NEXT, blockers: [ORDERS] };
 
 /** Each row is how a parent stands whose last open sub-issue has merged, and whether the watch waits to start again. */
 const LAST_PART: [what: string, differs: Parameters<typeof family>[1], restarting?: boolean][] = [
@@ -867,6 +870,7 @@ for (const [what, differs, restarting = false] of LAST_PART) {
 const LEFT_PARENT: [what: string, differs: Parameters<typeof family>[1]][] = [
   ["has another open sub-issue", { sister: {} }],
   ["is closed already", { parent: { closed: true } }],
+  ["is closed while another sub-issue is open, and blocks an issue", { parent: { closed: true }, sister: {}, more: [AFTER] }],
 ];
 
 for (const [what, differs] of LEFT_PARENT) {
@@ -897,16 +901,126 @@ const PARENT_FAILS: [what: string, fails: RegExp, why: string, both?: boolean][]
 
 for (const [what, fails, why, both = false] of PARENT_FAILS) {
   test(`when a parent ${what}, the watch says so once, and the merged card is cleared away all the same`, async (t) => {
-    const { folder, watch, lines, noted, mergeSister } = family(t, { fails, sister: { closed: !both } });
+    const { folder, watch, said, lines, noted, mergeSister } = family(t, { fails, sister: { closed: !both }, more: [AFTER] });
     const folders = [folder, ...(both ? [mergeSister()] : [])];
-    assert.deepEqual([await pass(watch), await pass(watch)], [[], []]);
+    assert.deepEqual([await pass(watch), await pass(watch)], [[], []], "nothing that it blocks has a card");
     assert.deepEqual(folders.map((gone) => existsSync(gone)), folders.map(() => false));
-    assert.deepEqual([lines.length, noted().length], [1, 1], lines.join("\n"));
+    assert.deepEqual([lines.length, noted().length, said], [1, 1, []], lines.join("\n"));
     const part = /which (LAB-1[12]) is/.exec(lines[0]!)?.[1];
     assert.ok(lines[0]!.startsWith(`hive couldn't read or close LAB-10, which ${part} is a part of. Close it yourself once all its sub-issues are closed: https://linear.app/acme/issue/LAB-10\n${why}`), lines[0]);
-    assert.equal(noted()[0], `LAB-10: Couldn't be read or closed after ${part}, a part of it, merged: ${why}`);
+    assert.ok(lines[0]!.endsWith("\nhive started nothing that LAB-10 blocks. Once it is closed, start that with hive run."), lines[0]);
+    assert.equal(noted()[0], `LAB-10: Couldn't be read or closed after ${part}, a part of it, merged, so nothing that it blocks was started: ${why}`);
   });
 }
+
+/** Each row is a parent whose last open sub-issue has merged, and whether the other one merges by the same look. */
+const PARENT_FREES: [what: string, differs: Parameters<typeof family>[1], both?: boolean][] = [
+  ["the merge closes", {}],
+  ["was closed already", { parent: { closed: true } }],
+  ["is in another team than the merged card's issue", { parent: { team: "other" } }],
+  ["had its last two sub-issues merge by the same look", { sister: {} }, true],
+];
+
+for (const restarting of [false, true]) {
+  for (const [what, differs, both = false] of PARENT_FREES) {
+    test(`what a parent blocked that ${what} is started once${restarting ? " by the next watch, when this one waits to start again" : ""}`, async (t) => {
+      const { checkout, factory, watch, said, lines, calls, go, mergeSister } = family(t, { ...differs, more: [AFTER] });
+      if (both) mergeSister();
+      await go();
+      watch.restarting = restarting;
+      let stands = await pass(watch);
+      let last = watch;
+      if (restarting) {
+        assert.deepEqual([stands, said, calls()], [[], [], []]);
+        last = newWatch(checkout, { ...watch.on });
+        stands = await pass(last);
+      }
+      await idle(last);
+      assert.deepEqual(stands.map(({ card }) => card), ["lab-13-next-card"]);
+      await pass(last);
+      const own = folderOf(checkout, "lab-13-next-card");
+      assert.deepEqual([calls().map(({ cwd }) => cwd), readRun(own)!.factory], [[own], factory]);
+      assert.deepEqual([...said].sort(), ["LAB-13 is now In Progress.", `LAB-13 has started, since LAB-10 is closed and nothing blocks it any more. It runs in ${own}, on the branch card/lab-13-next-card.`].sort());
+      assert.ok(didOf(checkout).includes("LAB-13: Started, since LAB-10 is closed"), didOf(checkout).join("\n"));
+      assert.equal(lines.length, differs?.parent?.closed ? 0 : 1, "one that was closed already isn't said to be closed");
+    });
+  }
+}
+
+/** Each row is an issue that a parent blocked and that isn't to be started, and why the watch says it left it. */
+const PARENT_LEAVES: [what: string, differs: Partial<Told>, reason: string, parent?: Partial<Told>][] = [
+  ["is still blocked", { blockers: [ORDERS, LOGIN] }, "it waits for LAB-9"],
+  ["is in the parent's team but not in the merged card's", { team: "other" }, "it is in another team", { team: "other" }],
+];
+
+for (const [what, differs, reason, parent = {}] of PARENT_LEAVES) {
+  test(`an issue that a parent blocked is left alone when it ${what}`, async (t) => {
+    const { checkout, watch, said } = family(t, { parent, more: [{ ...AFTER, ...differs }] });
+    assert.deepEqual(await pass(watch), []);
+    assert.deepEqual(said, [`hive didn't start LAB-13 after LAB-10 was closed, since ${reason}: https://linear.app/acme/issue/LAB-13`]);
+    assert.ok(didOf(checkout).includes(`LAB-13: Not started after LAB-10 was closed, since ${reason}`), didOf(checkout).join("\n"));
+  });
+}
+
+test("an issue that both a parent and its merged sub-issue blocked is started once, and nothing says that it wasn't", async (t) => {
+  const { checkout, watch, said, calls, go } = family(t, { more: [{ ...NEXT, blockers: [FIRST, ORDERS] }] });
+  await go();
+  assert.deepEqual((await pass(watch)).map(({ card }) => card), ["lab-13-next-card"]);
+  await idle(watch);
+  assert.deepEqual([said.length, said.filter((line) => line.startsWith("LAB-13 has started, ")).length, calls().length], [2, 1, 1], said.join("\n"));
+  assert.equal(didOf(checkout).filter((line) => line.startsWith("LAB-13: Not started")).length, 0);
+});
+
+/** The queries for what the issue with this number blocks. */
+const readsBlocked = (number: number) => new RegExp(`\\brelations\\([^]*"id":"id-${number}"`);
+
+for (const [number, started] of [[10, 13], [12, 14]] as const) {
+  test(`when what LAB-${number} blocked can't be read, the watch says so once, and starts what the ${number === 10 ? "sub-issue" : "parent"} blocked`, async (t) => {
+    const { folder, watch, said, lines, go } = family(t, { fails: readsBlocked(number), more: [NEXT, { ...AFTER, number: 14 }] });
+    await go();
+    assert.deepEqual((await pass(watch)).map(({ card }) => card), [`lab-${started}-next-card`]);
+    await idle(watch);
+    await pass(watch);
+    assert.deepEqual([said.length, lines, existsSync(folder)], [3, [CLOSES_PARENT], false], said.join("\n"));
+    const unread = said.filter((line) => line.startsWith(`hive couldn't read what LAB-${number} blocks, so it started none of that. `));
+    assert.equal(unread.length, 1, said.join("\n"));
+  });
+}
+
+test("a watch that is stopped between closing a parent and starting what that blocked leaves it to the next one", async (t) => {
+  const { checkout, folder, watch, said, lines, calls, go } = family(t, { more: [AFTER] });
+  await go();
+  const stop = new AbortController();
+  const linear = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    if (stop.signal.aborted || !readsBlocked(10).test(init.body as string)) return linear(url, init);
+    stop.abort();
+    return Promise.reject(new TypeError("fetch failed"));
+  });
+  await pass(watch, stop.signal);
+  assert.deepEqual([said, calls(), lines, existsSync(folder)], [[], [], [CLOSES_PARENT], true]);
+  const next = newWatch(checkout, { ...watch.on });
+  assert.deepEqual((await pass(next)).map(({ card }) => card), ["lab-13-next-card"]);
+  await idle(next);
+  await pass(next);
+  assert.deepEqual([said.length, calls().length, lines, existsSync(folder)], [2, 1, [CLOSES_PARENT], false], said.join("\n"));
+});
+
+test("what a parent blocked is started by the next watch, also when the merge could be saved for that only after the parent was closed", async (t) => {
+  const { checkout, folder, watch, lines, calls, go } = family(t, { more: [AFTER] });
+  await go();
+  watch.restarting = true;
+  const inTheWay = path.join(checkout, ".git/hive-merged-a-card.json.new");
+  mkdirSync(inTheWay);
+  assert.match((await pass(watch))[0]!.text, /can't be saved/);
+  assert.deepEqual([lines, existsSync(folder)], [[CLOSES_PARENT], true]);
+  rmSync(inTheWay, { recursive: true });
+  assert.deepEqual([await pass(watch), existsSync(folder)], [[], false]);
+  const next = newWatch(checkout, { ...watch.on });
+  assert.deepEqual((await pass(next)).map(({ card }) => card), ["lab-13-next-card"]);
+  await idle(next);
+  assert.deepEqual([calls().length, lines], [1, [CLOSES_PARENT]]);
+});
 
 test("a parent that can't be closed is said only once while the merged card is kept, as what it blocked can't be saved", async (t) => {
   const { checkout, folder, watch, lines, noted } = family(t, { fails: ENDS_PARENT });

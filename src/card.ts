@@ -145,20 +145,25 @@ export function sourceOf(card: string): { name: string; link: string } | null {
 
 /** An issue that another one blocked. */
 export interface Dependent extends IssueName {
-  /** Whether it is in another team or repo than the one that blocked it. */
+  /** Whether it is in another team or repo than the issue of the card that merged. */
   elsewhere: boolean;
+}
+
+/** What became of an issue once a card had merged, and how to read what it blocked. */
+export interface Closed {
+  closing: Closing;
+  /** Reads what the issue blocked, and throws a HiveError when it can't. It is there only once the issue is closed, in a tracker whose issues the watch starts. */
+  dependents?: () => Promise<Dependent[]>;
 }
 
 /**
  * Closes the issue that a card came from, as done, unless it is closed already.
  * Gives null for a card that came from none. It never throws, since the rest of
- * what a merge calls for goes on without it. `dependents` reads what the issue
- * blocked, and throws a HiveError when it can't. It is there only once the
- * issue is closed, in a tracker whose issues the watch starts. `closeParent`
- * does what the function of that name says, and is there only once the issue is
- * closed, when it is a part of another.
+ * what a merge calls for goes on without it. `closeParent` does what the
+ * function of that name says, and is there only once the issue is closed, when
+ * it is a part of another.
  */
-export async function closeIssue(card: string): Promise<{ closing: Closing; dependents?: () => Promise<Dependent[]>; closeParent?: () => Promise<Closing | null> } | null> {
+export async function closeIssue(card: string): Promise<(Closed & { closeParent?: () => Promise<Closed | null> }) | null> {
   const source = sourceOf(card);
   if (source === null) return null;
   try {
@@ -169,7 +174,7 @@ export async function closeIssue(card: string): Promise<{ closing: Closing; depe
     const { parent } = issue;
     return {
       closing: { ...source, closed: issue.closed ? "before" : "now" },
-      ...(tracker.dependents === undefined ? {} : { dependents: () => dependentsOf(found) }),
+      ...(tracker.dependents === undefined ? {} : { dependents: () => dependentsOf(found, issue.home) }),
       ...(parent === null ? {} : { closeParent: () => closeParent(parent, issue) }),
     };
   } catch (error) {
@@ -178,41 +183,55 @@ export async function closeIssue(card: string): Promise<{ closing: Closing; depe
 }
 
 /**
- * Closes `parent` as done, once its sub-issue `merged` has been closed. Gives
- * null when it leaves it alone, since it is closed already or another of its
- * sub-issues is open. It never throws, as closeIssue doesn't.
+ * Closes `parent` as done, once its sub-issue `merged` has been closed, unless
+ * it is closed already. Gives null when another of its sub-issues is open, and
+ * leaves it alone then. It never throws, as closeIssue doesn't.
  */
-async function closeParent({ name, link }: IssueName, merged: Issue): Promise<Closing | null> {
+async function closeParent({ name, link }: IssueName, merged: Issue): Promise<Closed | null> {
   try {
-    const { tracker, issue } = (await findIssue(link))!;
+    const found = (await findIssue(link))!;
+    const { tracker, issue } = found;
     // The tracker may still have the merged one as open, so soon after it was closed.
-    if (issue.closed || issue.subIssues.some(({ id, closed }) => !closed && id !== merged.id)) return null;
-    await tracker.close(issue);
-    return { name, link, closed: "now" };
+    if (issue.subIssues.some(({ id, closed }) => !closed && id !== merged.id)) return null;
+    if (!issue.closed) await tracker.close(issue);
+    return {
+      closing: { name, link, closed: issue.closed ? "before" : "now" },
+      ...(tracker.dependents === undefined ? {} : { dependents: () => dependentsOf(found, merged.home) }),
+    };
   } catch (error) {
-    return { name, link, closed: null, why: wrongWith(error) };
+    return { closing: { name, link, closed: null, why: wrongWith(error) } };
   }
 }
 
 /**
- * What closeIssue gives, for a card whose issue it has closed earlier. This
- * changes nothing, also when the issue has been reopened since, and looks the
- * issue up only once `dependents` is called.
+ * What closeIssue gives, for a card whose issue it has closed earlier, and what
+ * closeParent gave for `parent`, if that was closed then too. This changes
+ * nothing, also when an issue has been reopened since, and looks them up only
+ * once `dependents` is called.
  */
-export function closedBefore(card: string): { closing: Closing; dependents: () => Promise<Dependent[]> } | null {
+export function closedBefore(card: string, parent?: Pick<Closing, "name" | "link">): { issue: Closed; parent: Closed | null } | null {
   const source = sourceOf(card);
   if (source === null) return null;
-  const dependents = async () => {
-    const found = await lookUp(source.link);
-    return found === null ? [] : dependentsOf(found);
+  let looked: ReturnType<typeof lookUp> | undefined;
+  const merged = () => (looked ??= lookUp(source.link)); // Once, since what either blocked calls for it.
+  const ofIssue = async () => {
+    const found = await merged();
+    return found === null ? [] : dependentsOf(found, found.issue.home);
   };
-  return { closing: { ...source, closed: "before" }, dependents };
+  const ofParent = async ({ link }: Pick<Closing, "link">) => {
+    const part = await merged();
+    return part === null ? [] : dependentsOf((await findIssue(link))!, part.issue.home);
+  };
+  return {
+    issue: { closing: { ...source, closed: "before" }, dependents: ofIssue },
+    parent: parent === undefined ? null : { closing: { ...parent, closed: "before" }, dependents: () => ofParent(parent) },
+  };
 }
 
-/** What the issue blocks, which is nothing in a tracker whose issues the watch doesn't start. */
-async function dependentsOf({ tracker, issue }: { tracker: Tracker; issue: Issue }): Promise<Dependent[]> {
+/** What the issue blocks, which is nothing in a tracker whose issues the watch doesn't start. `home` is that of the merged card's issue, which the issue's own can differ from when it is the parent of that. */
+async function dependentsOf({ tracker, issue }: { tracker: Tracker; issue: Issue }, home: string): Promise<Dependent[]> {
   const found = (await tracker.dependents?.(issue)) ?? [];
-  return found.map(({ home, ...dependent }) => ({ ...dependent, elsewhere: home !== issue.home }));
+  return found.map(({ home: own, ...dependent }) => ({ ...dependent, elsewhere: own !== home }));
 }
 
 /** Whether the sub-issue with the id `id` is what hive made of one of `slices`. */

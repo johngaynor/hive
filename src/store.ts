@@ -297,11 +297,15 @@ function isNeed(need: Partial<Need> | null): boolean {
 }
 
 /** A card that merged and was cleared away while the watch waited to start again, so that what its issue blocked is still to be started. */
-export type Merged = Pick<Run, "factory" | "card">;
+export interface Merged extends Pick<Run, "factory" | "card"> {
+  /** The parent of its issue, when that was closed too, so that what it blocked is to be started as well. One saved before hive started that has none. */
+  parent?: Pick<Closing, "name" | "link">;
+}
 
-/** Saves what the next watch needs to start what the card of `run` blocked. Each card has a file of its own, so that it can be dropped on a full disk too. */
-export function saveMerged(checkout: string, { folder, factory, card }: Run): void {
-  save(sharedFile(checkout, `${MERGED}${path.basename(folder)}.json`), JSON.stringify({ factory, card } satisfies Merged));
+/** Saves what the next watch needs to start what the card of `run` blocked, and what `parent` did, if that is closed too. Each card has a file of its own, so that it can be dropped on a full disk too. */
+export function saveMerged(checkout: string, { folder, factory, card }: Run, parent?: Closing): void {
+  const merged: Merged = { factory, card, ...(parent && { parent: { name: parent.name, link: parent.link } }) };
+  save(sharedFile(checkout, `${MERGED}${path.basename(folder)}.json`), JSON.stringify(merged));
 }
 
 /** The cards that saveMerged has saved in the repo that `checkout` is of, by name. `read` throws a HiveError when the file is damaged, and `drop` is for once all that the card blocked is seen to. */
@@ -315,7 +319,7 @@ export function mergedIn(checkout: string): { name: string; read: () => Merged; 
       try {
         return JSON.parse(readFileSync(file, "utf8")) as Merged;
       } catch (error) {
-        throw new HiveError(`merged, but hive can't read what to start after it from ${file}. Start what its issue blocked with hive run, and delete that file. ${(error as Error).message}`);
+        throw new HiveError(`merged, but hive can't read what to start after it from ${file}. Start what its issue blocked with hive run, and what the parent of that issue did if it is closed, and delete that file. ${(error as Error).message}`);
       }
     };
     return { name: name.slice(MERGED.length, -".json".length), read, drop: () => rmSync(file, { force: true }) };

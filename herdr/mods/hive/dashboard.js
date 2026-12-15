@@ -112,8 +112,10 @@ const DID = [
   ["LAB-134", "Couldn't be started after LAB-125 merged: There is a branch card/lab-134-sort-the-orders already."],
   ["LAB-124", "Couldn't read what it blocks, so nothing was started: Couldn't reach Linear."],
   ["LAB-123", "Couldn't be closed, so nothing that it blocks was started"],
+  ["LAB-136", "Not started after LAB-120 was closed, since it waits for LAB-130"],
+  ["LAB-135", "Started, since LAB-120 is closed"],
   ["LAB-120", "Closed, since its last open sub-issue, LAB-125, has merged"],
-  ["LAB-119", "Couldn't be read or closed after LAB-124, a part of it, merged: Couldn't reach Linear."],
+  ["LAB-119", "Couldn't be read or closed after LAB-124, a part of it, merged, so nothing that it blocks was started: Couldn't reach Linear."],
   ["LAB-131", "review asks you"],
   ["LAB-131", "build failed: There is no orders table."],
   ["LAB-131", "plan is done, and waits for your answer"],
@@ -128,7 +130,7 @@ const DID = [
 ].map(([name, text, pull], i) => ({ time: new Date(NOW - i * 120_000).toISOString(), name, text, pull }));
 /** One that isn't from today, and one that has no room. */
 const OLD = [
-  { ...DID[14], time: new Date(2025, 11, 14, 9, 5).toISOString() },
+  { ...DID[16], time: new Date(2025, 11, 14, 9, 5).toISOString() },
   { ...DID[0], name: "export-orders-as-csv-with-a-header-line", text: `${DID[0].text}, ${"and one more check, ".repeat(20)}` },
 ];
 const watched = (watch, more = {}) => ({ repo: "/code/api", cards: [], ...more, watch: { running: RUNS, looked: NOW - 20_000, needs: [], start: [], ...watch } });
