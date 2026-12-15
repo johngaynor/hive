@@ -5,8 +5,19 @@ workerDefaults:
   harness: { type: claude-code, model: "" }
 blueprint:
   worker: foreman               # the main agent
-  start: { to: plan }
+  start:
+    to:                         # hive chooses, by the labels of the card's issue
+      - { stage: research, when: The card has the label research of the group Flow., x-label: Flow/research }
+      - { stage: plan, when: Any other card. }
   stages:
+    research:
+      worker: foreman
+      x-model: opus
+      prompt: { file: stages/research.md }
+      outputs: The Research section, with what the human approved and turned down at its end.
+      to:
+        - { stage: plan, when: The human approved something. }
+        - { stage: end, when: The human approved nothing. }
     plan:
       worker: foreman
       x-model: opus

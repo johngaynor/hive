@@ -248,20 +248,26 @@ for (const [card, id, title] of HEADS) {
   });
 }
 
-const PLACES: [what: string, handoffs: Handoff[], at: number][] = [
+/** Each row is how far a card has got, how many of its steps are behind it, and the step that it starts at, when its run says so. */
+const PLACES: [what: string, handoffs: Handoff[], at: number, start?: string][] = [
   ["that hasn't begun", [], 0],
+  ["that hasn't begun, and has no label", [], 0, "plan"],
   ["whose plan is done", [handoff("plan", "build")], 1],
   ["that went back from its review", [handoff("build", "review"), handoff("review", "build")], 1],
   ["whose build asks something", [handoff("build", null, { needsHuman: true })], 1],
   ["that was broken down", [handoff("plan", END, { slices: [SLICE] })], 0],
   ["that has ended", [handoff("pr", END)], 4],
+  ["that is to be researched", [], 0, "research"],
+  ["whose research is done", [handoff("research", "plan")], 1, "research"],
+  ["that ended with its research", [handoff("research", END)], 5, "research"],
 ];
-for (const [what, handoffs, at] of PLACES) {
+for (const [what, handoffs, at, start] of PLACES) {
   test(`the panel has a card ${what} past ${at} of its steps`, (t) => {
     const { checkout } = clonedRepo(t);
-    cardAt(checkout, "A card", handoffs);
+    const { run } = cardAt(checkout, "A card", handoffs);
+    if (start !== undefined) saveRun({ ...run, start });
     const [card] = cardsOf([checkout]).cards;
-    assert.deepEqual([card!.steps, card!.at], [["plan", "build", "review", "pr"], at]);
+    assert.deepEqual([card!.steps, card!.at], [[...(start === "research" ? ["research"] : []), "plan", "build", "review", "pr"], at]);
   });
 }
 

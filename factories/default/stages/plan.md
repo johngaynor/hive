@@ -1,6 +1,6 @@
 # Plan a card
 
-Plan is the first step. It takes a card that holds a title and a sentence or two, and leaves a Plan of about one page that says what is wanted, how anyone can tell it is done, and how it will be built.
+Plan is the first step, except on a card that asks a question and was researched first. It takes a card that holds a title and a sentence or two, and leaves a Plan of about one page that says what is wanted, how anyone can tell it is done, and how it will be built.
 
 Everything after this step is checked against the Plan. The build step follows it and the reviewer starts with nothing else, so the Plan has to be exact enough to build from cold. The human isn't asked to approve it, so a doubt you don't raise here is one they find in the pull request. A vague Plan doesn't slow an agent down. It gets built as whatever the agent guessed.
 
@@ -9,6 +9,8 @@ Plan only reads. It writes no code.
 If the human has answered a question, take the answer into the Plan. Don't write a second one.
 
 A card that was cut from a larger one comes with its own Done when list, which comes from what the human asked for. Keep to it. Ask them before you drop an item or change what one asks for. It also says what value it gives by itself and how it is proven. Keep to those too: the value goes into the Plan's Why, and the demonstration into the Shown by line of the item it proves, beside that item's test. Where the agents can't run the demonstration, the line says that it is for the human to do.
+
+A researched card comes with a Research section, from the research step. The human has read it, and chose what the card is to do. So plan from its **Approved** list alone: that is what is wanted, in place of the question that the card asks. Leave out everything under **Turned down**, and don't offer it again. The Findings and the Material say why each thing is wanted and where it lives in the code, so build on them, and look again only at what you need for the Plan.
 
 Work in two parts, in order. Write what is wanted before you work out how, because doing it the other way round tends to leak files and design into what was asked for.
 
@@ -164,7 +166,7 @@ With a doubt, ask first, as section 9 says, and name the slices you would make i
 
 Where the end of this step has no place for slices, ask the human too, with the slices in full in your question, so that they can make a card of each.
 
-Each slice is planned and built by a session that sees the slice's text and the card's, and none of what you found. So whatever it needs from your Plan goes into its text, in this form. Value, Done when and Proven by are always there. Leave out another part that has nothing in it.
+Each slice is planned and built by a session that sees the slice's text and the card's, and none of what you found. So whatever it needs from your Plan, and from the Research section of a researched card, goes into its text, in this form. Value, Done when and Proven by are always there. Leave out another part that has nothing in it.
 
 ```
 <One or two sentences on what this slice delivers, and who for.>

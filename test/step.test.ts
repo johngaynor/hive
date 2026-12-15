@@ -255,11 +255,18 @@ test("the first step can break an issue down, which is where its card ends", asy
   const asked = { ...handoff, next: null, needsHuman: true, slices: undefined, answers: ["yes"] };
   assert.equal((await runStep(factory, factory.steps.plan!, { ...run, handoffs: [asked] })).next, "build");
 
-  // Where it can't, no step is told that it could: a card that is only text, and one whose work has begun.
+  // So it can after a step that only a card with a label starts at.
+  const researched = { ...handoff, step: "research", next: "plan", slices: undefined };
+  await runStep(factory, factory.steps.plan!, { ...run, start: "research", handoffs: [researched] });
+  await runStep(factory, factory.steps.plan!, { ...run, start: "research", handoffs: [researched, asked] });
+
+  // Where it can't, no step is told that it could: a card that is only text, one whose work has begun, and a step that only a label leads to.
   await runStep(factory, factory.steps.plan!, { ...run, issue: undefined });
   await runStep(factory, factory.steps.build!, { ...run, handoffs: [{ ...handoff, next: "build" }] });
+  await runStep(factory, factory.steps.build!, { ...run, start: "research", handoffs: [researched, { ...handoff, next: "build" }] });
+  await runStep(factory, factory.steps.research!, { ...run, start: "research" });
   const told = claude.calls().map(({ args, message }) => [args.some((arg) => arg.startsWith("--json-schema=") && arg.includes('"slices"')), message.includes("**slices:**")]);
-  assert.deepEqual(told, [[true, true], [true, true], [true, true], [true, true], [true, true], [false, false], [false, false]]);
+  assert.deepEqual(told, [...Array(7).fill([true, true]), ...Array(4).fill([false, false])]);
 });
 
 const ARTBOARD = "https://claude.ai/public/artifacts/abc-123?x=1#artboard-HiveV1MachinesTab";

@@ -50,13 +50,13 @@ export function isFinished(slices: Slice[]): boolean {
 }
 
 /** Where a card goes next, the gate it waits at first, if any, and what it is broken down into at its end, if it is. */
-export function position(factory: Factory, { handoffs }: Run): { next: string; gate?: Gate | undefined; slices?: Slice[] | undefined } {
-  const named = handoffs.flatMap(({ step, next }) => [step, next ?? step]);
+export function position(factory: Factory, { start = factory.first, handoffs }: Run): { next: string; gate?: Gate | undefined; slices?: Slice[] | undefined } {
+  const named = handoffs.length === 0 ? [start] : handoffs.flatMap(({ step, next }) => [step, next ?? step]);
   const gone = named.find((name) => name !== END && !Object.hasOwn(factory.steps, name));
   if (gone !== undefined) throw new HiveError(`${factory.name} has no step ${gone} any more, so this run can't go on. Start it again.`);
 
   const last = handoffs.at(-1);
-  if (last === undefined) return { next: factory.first };
+  if (last === undefined) return { next: start };
   if (last.needsHuman && last.answers.length === 0) return { next: last.step, gate: QUESTION };
   // A step that failed runs again, and so does one the human has answered or wants changed, or the watch has a note on.
   if (last.next === null || last.note !== undefined || !last.answers.every(approves)) return { next: last.step };
