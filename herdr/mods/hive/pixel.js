@@ -49,7 +49,7 @@ export class PixelHive {
     if (closedHere(this.over)) this.over = tab; // Herdr shows another tab in place of one that the panel closed.
     if (shown() === "pixel" && tab !== this.over) show("work"); // It is also drawn while it doesn't show.
     // Drawn again whenever main.js has read a change in the cards, which it does every 5 seconds, so the bees follow them.
-    return scene(machines(), workingCount(seen().cards ?? [], new Set(Object.keys(sent()))), width, height);
+    return scene(machines(), workingCount(seen().cards ?? [], sent()), width, height);
   }
 }
 

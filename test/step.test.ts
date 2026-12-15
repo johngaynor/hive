@@ -11,6 +11,26 @@ import { KEY, answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeKey
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
+/** What Claude Code is told that the main agent may run, in a repo that names no commands. */
+const MAIN_TOOLS = [
+  "Bash(hive test),Bash(git branch --show-current)",
+  "Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git fetch:*)",
+  "Bash(git merge:*),Bash(git push:*),Bash(git checkout:*),Bash(git restore:*),Bash(git rm:*),Bash(git mv:*)",
+  "Bash(gh pr create:*),Bash(gh pr edit:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr checks:*),Bash(gh pr diff:*)",
+  "Bash(gh run view:*),Bash(gh run list:*),Bash(gh issue view:*),Bash(gh issue list:*)",
+].join(",");
+
+/** The rules for Bash in what claude was given, without the `Bash()` around each. */
+function rulesIn(args: string[]): string[] {
+  const tools = args.find((arg) => arg.startsWith("--allowedTools=")) ?? "";
+  return [...tools.matchAll(/Bash\(([^)]+)\)/g)].map((match) => match[1]!);
+}
+
+/** Whether one of the rules allows the command, as Claude Code reads them: `git log:*` is git log with any arguments, and one with no `:*` is that command alone. */
+function allows(rules: string[], command: string): boolean {
+  return rules.some((rule) => (rule.endsWith(":*") ? `${command} `.startsWith(`${rule.slice(0, -2)} `) : command === rule));
+}
+
 test("the main agent is told the step, the card and how to end, and may change files", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." }, 0.25)]);
   const handoff = await runStep(factory, factory.steps.plan!, newRun("Add a --json flag", claude.folder));
@@ -19,7 +39,7 @@ test("the main agent is told the step, the card and how to end, and may change f
   const { args, message, cwd } = claude.calls()[0]!;
   assert.equal(cwd, claude.folder);
   assert.ok(args.includes("--permission-mode=acceptEdits"));
-  assert.ok(args.includes("--allowedTools=Bash(hive test),Bash(git:*),Bash(gh:*)"));
+  assert.ok(args.includes(`--allowedTools=${MAIN_TOOLS}`));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.equal(settings.hooks.PreToolUse[0].hooks[0].if, "Bash(hive test)", "only the tests have no time limit");
   assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes(factory.agents.foreman!.prompt)));
@@ -54,9 +74,10 @@ for (const [step, instead] of TOLD) {
 
     const told = /You may run [^.]*\./.exec(prompt);
     assert.ok(told, "it says what the agent may run");
-    const named = [...told[0].matchAll(/`([^`]+)`/g)].map((match) => match[1]);
-    const allowed = [...given("allowedTools").matchAll(/Bash\(([^)]+?)(:\*)?\)/g)].map((match) => match[1]);
-    assert.deepEqual(named.sort(), allowed.sort(), "it names the commands that are allowed, and no others");
+    const [exact = "", withAny = ""] = told[0].split("with any arguments");
+    const namedIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
+    const named = [...namedIn(exact), ...namedIn(withAny).map((command) => `${command}:*`)];
+    assert.deepEqual(named.sort(), rulesIn(args).sort(), "it names the commands that are allowed, and no others, and says which take any arguments");
 
     const mayEdit = given("permission-mode") === "acceptEdits" && !/Edit|Write/.test(given("disallowedTools"));
     assert.equal(prompt.includes("You may read and change files in this folder"), mayEdit);
@@ -66,24 +87,61 @@ for (const [step, instead] of TOLD) {
   });
 }
 
-/** Each row is a step, and what its agent may run in a repo that names the command `just lint`. */
+/** Each row is a git or gh command that changes more than the card's own work, or gives away a secret. */
+const NOT_ALLOWED: [what: string, command: string][] = [
+  ["git -c", "git -c alias.x=!touch x"],
+  ["git config", "git config alias.x !touch"],
+  ["a git alias", "git x"],
+  ["git update-ref", "git update-ref refs/heads/main HEAD"],
+  ["git symbolic-ref", "git symbolic-ref HEAD refs/heads/main"],
+  ["gh pr merge", "gh pr merge 1 --admin"],
+  ["gh auth", "gh auth token"],
+  ["gh api", "gh api user"],
+];
+
+for (const [what, command] of NOT_ALLOWED) {
+  test(`the main agent isn't allowed ${what}`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", claude.folder));
+    const rules = rulesIn(claude.calls()[0]!.args);
+    assert.ok(allows(rules, "git status"), "it is allowed something");
+    assert.ok(!allows(rules, command), `${command} is allowed`);
+  });
+}
+
+/** What the main agent's prompts name and it doesn't run: one that they tell it never to use, and one for the human. */
+const NOT_ITS_OWN = ["git stash", "git remote add origin <the repo's URL>"];
+
+test("the main agent is allowed each git and gh command that its steps tell it to run", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await runStep(factory, factory.steps.build!, newRun("A card", claude.folder));
+  const rules = rulesIn(claude.calls()[0]!.args);
+  const prompts = Object.values(factory.steps).filter((step) => step.agent === factory.mainAgent).map((step) => step.prompt);
+  const named = prompts.flatMap((prompt) => [...prompt.matchAll(/`((?:git|gh) [^`]+)`/g)].map((match) => match[1]!));
+  assert.ok(named.includes("git merge origin/main"), "the commands are found in the prompts");
+  assert.deepEqual(named.filter((command) => !allows(rules, command) && !NOT_ITS_OWN.includes(command)), []);
+});
+
+/** Each row is a step, and what its agent may run in a repo that names the commands `just lint` and `gh api user`. */
 const ALLOWED: [step: string, tools: string][] = [
-  ["plan", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
-  ["build", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
-  ["review", "Bash(just lint)"],
-  ["pr", "Bash(hive test),Bash(git:*),Bash(gh:*),Bash(just lint)"],
+  ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
+  ["build", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
+  ["review", "Bash(just lint),Bash(gh api user)"],
+  ["pr", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
 ];
 
 for (const [step, tools] of ALLOWED) {
   test(`the agent of ${step} may run the commands that the repo names, and is told so`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
-    commitToOrigin("hive.yaml", "commands: [just lint]");
+    commitToOrigin("hive.yaml", "commands: [just lint, gh api user]");
     git(checkout, "fetch", "--quiet", "origin");
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
     await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
     const { args } = claude.calls()[0]!;
     assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), [`--allowedTools=${tools}`]);
-    assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("`just lint`")));
+    const blocked = args.filter((arg) => arg.startsWith("--disallowedTools"));
+    assert.ok(!blocked.some((arg) => arg.includes("Bash")), "no command is blocked, as that would go before what the repo allows");
+    assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("`just lint`, `gh api user`")));
   });
 }
 
@@ -102,13 +160,19 @@ test("a step with one way on takes it without asking, and a step that isn't done
 const csv = { title: "Download a CSV", text: "Done when: there is a button.", needs: [] };
 const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
 const sliced = (status: string, ...slices: object[]) => JSON.stringify({ type: "result", session_id: "s1", structured_output: { status, handoff: "It is too big.", slices } });
+/** As many slices as `count`, with nothing wrong with any of them. */
+const many = (count: number) => Array.from({ length: count }, (_, i) => ({ ...csv, title: `Part ${i + 1}` }));
 
 test("the first step can break an issue down, which is where its card ends", async (t) => {
-  const claude = fakeClaude(t, [sliced("done", csv, filters), sliced("needs-human", csv), sliced("done")]);
+  const claude = fakeClaude(t, [sliced("done", csv, filters), sliced("done", ...many(20)), sliced("needs-human", csv), sliced("done")]);
   const run = { ...newRun("#12 Export orders", claude.folder), issue: "https://github.com/acme/api/issues/12" };
   const handoff = await runStep(factory, factory.steps.plan!, run);
   assert.deepEqual(handoff.slices, [csv, { ...filters, title: "Keep the filters" }]);
   assert.equal(handoff.next, END);
+
+  const most = await runStep(factory, factory.steps.plan!, run);
+  assert.deepEqual([most.slices, most.next], [many(20), END]);
+  assert.ok(/\*\*slices:\*\*.* at most 20 /.test(claude.calls()[0]!.message), "it is told how many there can be");
 
   // Slices count only when the step is done and there are some.
   for (const next of [null, "build"]) {
@@ -127,7 +191,7 @@ test("the first step can break an issue down, which is where its card ends", asy
   await runStep(factory, factory.steps.plan!, { ...run, issue: undefined });
   await runStep(factory, factory.steps.build!, { ...run, handoffs: [{ ...handoff, next: "build" }] });
   const told = claude.calls().map(({ args, message }) => [args.some((arg) => arg.startsWith("--json-schema=") && arg.includes('"slices"')), message.includes("**slices:**")]);
-  assert.deepEqual(told, [[true, true], [true, true], [true, true], [true, true], [false, false], [false, false]]);
+  assert.deepEqual(told, [[true, true], [true, true], [true, true], [true, true], [true, true], [false, false], [false, false]]);
 });
 
 const ARTBOARD = "https://claude.ai/public/artifacts/abc-123?x=1#artboard-HiveV1MachinesTab";
@@ -186,6 +250,7 @@ const UNMAKEABLE: [what: string, slices: object[], reason: string][] = [
   ["needs a later one", [{ ...csv, needs: [2] }, filters], "slice 1 needs 2, which isn't before it"],
   ["needs itself", [csv, { ...filters, needs: [2] }], "slice 2 needs 2, which isn't before it"],
   ["has the title of another", [csv, { ...filters, title: csv.title }], "two slices are called Download a CSV"],
+  ["is one of 21", many(21), "there are 21, and there can be at most 20"],
 ];
 
 for (const [what, slices, reason] of UNMAKEABLE) {

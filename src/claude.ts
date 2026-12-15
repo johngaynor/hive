@@ -22,7 +22,7 @@ export interface SessionSpec {
   message: string;
   /** The shape its answer must have, as a JSON Schema. Claude Code holds it to this. */
   answer: object;
-  /** Whether it may change files, run the tests and use git and GitHub, or only read. */
+  /** Whether it may change files and run what ALLOWED has, or only read. */
   mayChange: boolean;
   /** More commands that it may run, each exactly as it is here. */
   commands: string[];
@@ -158,9 +158,25 @@ const UNLIMITED = {
   },
 };
 
+/**
+ * What an agent that may change files can run, beside commands that only read.
+ * All of git would be any command, through an alias, and all of gh would be a
+ * merge and the GitHub sign-in. None of those is blocked by name, since that
+ * would go before a repo's own list, which may allow one.
+ */
+export const ALLOWED = {
+  /** Each exactly as it is here. Tests run only through hive, which marks and logs them, and knows where to run them. Any other git branch could delete another card's. */
+  exact: ["hive test", "git branch --show-current"],
+  /** Each with any arguments. */
+  withAny: [
+    ...["status", "log", "diff", "show", "add", "commit", "fetch", "merge", "push", "checkout", "restore", "rm", "mv"].map((command) => `git ${command}`),
+    ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command}`),
+  ],
+};
+
 function sessionArgs({ resume, model, prompt, answer, mayChange, commands }: SessionSpec): string[] {
-  // Tests run only through hive, which marks and logs them, and knows where to run them.
-  const allowed = [...(mayChange ? ["hive test", "git:*", "gh:*"] : []), ...commands].map((command) => `Bash(${command})`);
+  const always = mayChange ? [...ALLOWED.exact, ...ALLOWED.withAny.map((command) => `${command}:*`)] : [];
+  const allowed = [...always, ...commands].map((command) => `Bash(${command})`);
   return [
     "--print",
     ...(resume === undefined ? [] : [`--resume=${resume}`]),

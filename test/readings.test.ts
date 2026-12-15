@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aboutOf, lastLineOf, readingsOf, runningTests, specTagsOf, upFor, verdictOf } from "../herdr/mods/hive/readings.js";
+import { aboutOf, keepRead, lastLineOf, machineCards, otherMac, readingsOf, runningTests, specTagsOf, sumOf, thisMac, upFor, verdictOf } from "../herdr/mods/hive/readings.js";
 
 const GB = 1024 ** 3;
 const ok = (value: unknown) => ({ value });
@@ -119,3 +119,88 @@ const RUNS: [status: string, text: string, runs: boolean][] = [
   ["Finished", "running the tests", false],
 ];
 for (const [status, text, runs] of RUNS) test(`a card that is ${status} and whose text is "${text}" ${runs ? "runs" : "doesn't run"} its tests here`, () => assert.equal(runningTests([CARD(status, text)]), runs));
+
+const NOON = new Date(2026, 0, 5, 12, 13).getTime();
+const MINUTE = 60_000;
+/** What is kept of a machine that was read with nothing wrong at 11:51, and couldn't be reached from then on. */
+const lost = (last: object = mac()) => keepRead(keepRead(undefined, last, NOON - 22 * MINUTE), { unreachable: "Operation timed out" }, NOON - 22 * MINUTE);
+const idle = { state: "idle", text: "idle", more: null, since: NOON - 9 * MINUTE };
+
+// Each row is the machines that HIVE_TESTS_ON names, and the names on the cards.
+const NAMED: [what: string, names: string[], cards: string[]][] = [
+  ["no other machine", [], ["This Mac"]],
+  ["three others, one read, one with a user in front and one not asked yet", ["mini-2", "you@mini-1", "studio.local"], ["This Mac", "mini-2", "mini-1", "studio.local"]],
+];
+for (const [what, names, cards] of NAMED) {
+  test(`with ${what}, there is a card for this Mac, and then one for each other in order`, () => {
+    const kept = { "you@mini-1": keepRead(undefined, mac({ cpu: ok(80) }), NOON), gone: keepRead(undefined, mac(), NOON) };
+    const stands = [{ name: "this Mac", ...idle }, { name: "you@mini-1", ...idle, state: "busy", text: "a-card · build" }];
+    const drawn = machineCards(thisMac(mac(), 3, false), names, kept, stands, NOON);
+    assert.deepEqual(drawn.map(({ name }: { name: string }) => name), cards);
+    assert.deepEqual(drawn.map(({ full }: { full: string }) => full), ["This Mac", ...names]);
+    const [, second, read] = drawn;
+    if (read !== undefined) assert.deepEqual([second!.verdict.text, read.verdict.text, read.about, read.state], ["reading…", "1 to watch", "a-card · build · 9m", "busy"]);
+  });
+}
+
+// Each row is what the Tests section knows of a machine that was read, and what the line under its name says, with the light.
+const DOES: [what: string, stand: object | undefined, about: string, state: string][] = [
+  ["runs a card's tests", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOON - 4 * MINUTE }, "a-card · build · 4m", "busy"],
+  ["is idle", idle, "idle · 9m", "idle"],
+  ["is idle since no one knows when", { ...idle, since: null }, "idle", "idle"],
+  ["can't run tests", { state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: NOON }, "can't run the tests: just isn't installed", "idle"],
+  ["hasn't been asked yet", undefined, "looking…", "idle"],
+];
+for (const [what, stand, about, state] of DOES) {
+  test(`a machine that was read and ${what} says ${about}, with its own verdict`, () => {
+    const card = otherMac("mini", keepRead(undefined, mac({ cpu: ok(80) }), NOON), stand, NOON);
+    assert.deepEqual([card.about, card.state, card.verdict], [about, state, { count: 1, level: "warning", text: "1 to watch" }]);
+  });
+}
+
+// Each row is what is kept of a machine that can't be reached now, with the figures, what they are out of, the tags and the last line that stay.
+const LOST: [what: string, kept: object, figures: string[], of: string[], tags: number, last: string][] = [
+  ["was read before, with a disk past its limit and an update", lost(mac({ disk: ok({ total: 494e9, free: 44e9 }), update: ok("27.3") })),
+    ["–", "–", "25.8 GB", "0 GB", "91%"], ["on 18 cores", "on 32 GPU cores", "of 36 GB", "", "44 GB free of 494"], 5, "macOS 27.2.1, as of 11:51"],
+  ["was read before, but for its memory", lost(mac({ mem: { problem: "no" } })), ["–", "–", "–", "0 GB", "19%"], ["on 18 cores", "on 32 GPU cores", "", "", "391 GB free of 483"], 5, "macOS 27.2.1, as of 11:51"],
+  ["was never reached", keepRead(undefined, { unreachable: "Operation timed out" }, NOON - 22 * MINUTE), ["–", "–", "–", "–", "–"], ["", "", "", "", ""], 0, ""],
+];
+for (const [what, kept, figures, of, tags, last] of LOST) {
+  test(`a machine that can't be reached and ${what} says so, and only its last readings stay, greyed`, () => {
+    const card = otherMac("mini", kept, idle, NOON);
+    assert.deepEqual([card.about, card.state, card.tip, card.verdict], ["unreachable · 22m", "unreachable", "Operation timed out", { count: 1, level: "critical", text: "unreachable" }]);
+    assert.deepEqual(card.rows.map(({ figure }: { figure: string }) => figure), figures);
+    assert.deepEqual(card.rows.map((row: { of: string }) => row.of), of);
+    assert.deepEqual([...new Set(card.rows.map(({ level }: { level: string }) => level))], ["stale"]);
+    assert.deepEqual(card.rows.slice(0, 2).map(({ share }: { share: number }) => share), [0, 0]);
+    assert.deepEqual([card.tags.length, card.last], [tags, { text: last, warning: false }]);
+  });
+}
+
+test("a machine is out of reach since the first time in a row, and its last readings are those before any that failed as a whole", () => {
+  let kept = keepRead(undefined, mac(), 1);
+  kept = keepRead(kept, { problem: "node ended with 1" }, 2);
+  assert.deepEqual([verdictOf(readingsOf(kept.data), undefined).text, kept.lost], ["can't tell", null]);
+  for (const now of [3, 4]) kept = keepRead(kept, { unreachable: "off" }, now);
+  assert.deepEqual([kept.lost, kept.last], [{ since: 3, why: "off" }, { data: mac(), at: 1 }]);
+  kept = keepRead(kept, mac({ cpu: ok(1) }), 5);
+  assert.deepEqual([kept.lost, kept.last!.at], [null, 5]);
+  assert.equal(keepRead(kept, { unreachable: "off" }, 6).lost!.since, 6);
+});
+
+const FINE = { count: 0, level: "ok" };
+// Each row is how the cards stand, and the count that the tab says, with its level, which is its colour.
+const SUMS: [what: string, verdicts: { count: number; level: string }[], sum: object][] = [
+  ["nothing to do on any", [FINE, FINE, { count: 0, level: "problem" }, { count: 0, level: "pending" }], FINE],
+  ["some to watch on two", [{ count: 1, level: "warning" }, FINE, { count: 2, level: "warning" }], { count: 3, level: "warning" }],
+  ["one to do, and more to watch", [{ count: 1, level: "warning" }, { count: 2, level: "critical" }], { count: 3, level: "critical" }],
+  ["one that can't be reached", [FINE, otherMac("mini", lost(), idle, NOON).verdict], { count: 1, level: "critical" }],
+];
+for (const [what, verdicts, sum] of SUMS) test(`the tab's count is the sum over the cards, with ${what}`, () => assert.deepEqual(sumOf(verdicts), sum));
+
+test("a machine whose facts couldn't be read leaves them out", () => {
+  const data = mac({ chip: null, cores: null, memory: null, up: null });
+  assert.deepEqual(specTagsOf(data), ["32-core GPU", "500 GB"]);
+  assert.equal(readingsOf(data)[0]!.of, "");
+  assert.equal(lastLineOf(data).text, "macOS 27.2.1");
+});

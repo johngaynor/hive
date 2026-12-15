@@ -290,7 +290,35 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
   });
 }
 
-test("an issue in a repo that isn't yours to change is never broken down", async (t) => {
+test("a breakdown goes on where it stopped when Linear gives the issue's sub-issues in several pages", async (t) => {
+  const { link, make, block } = MAKERS.Linear!;
+  const old: Told[] = Array.from({ length: 107 }, (_, i) => ({ number: 100 + i, title: `Old part ${i + 1}` }));
+  const [csv, filters, dates]: [Told, Told, Told] = [{ number: 11, title: "Download a CSV" }, { number: 12, title: "Keep the filters" }, { number: 13, title: "Pick the dates" }];
+  const noted = ({ number, title }: Told): Slice => ({ title, text: "", needs: [], made: { id: `id-${number}`, name: `LAB-${number}`, title, link: link(number) }, linked: true });
+  const pages = [old.slice(0, 50), [...old.slice(50, 99), csv], [...old.slice(99), filters]];
+  const requests = fakeLinear(t, (query: string, { after }: Record<string, string>) => {
+    if (query.includes("issueCreate")) return { data: { issueCreate: { issue: linearIssue(dates) } } };
+    if (query.includes("issueRelationCreate")) return { data: { issueRelationCreate: { success: true } } };
+    const page = after === undefined ? 0 : Number(after.replace("cursor-", ""));
+    const children = { nodes: pages[page]!.map(linearIssue), pageInfo: { hasNextPage: page < 2, endCursor: `cursor-${page + 1}` } };
+    return { data: { issue: { ...linearIssue({ number: 10, title: "Export orders" }), children } } };
+  });
+  // The first is noted as made. The second was made just as hive stopped, so only its title tells.
+  const own = [noted(csv), { title: filters.title, text: "The ones on screen.", needs: [1] }, { title: dates.title, text: "From a calendar.", needs: [1, 2] }];
+  const issue = await breakDown(link(10), own, old.map(noted), () => {});
+
+  const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> });
+  const reads = asked.filter(({ query }) => query.startsWith("query"));
+  assert.deepEqual(reads.map(({ variables }) => variables.after), [undefined, "cursor-1", "cursor-2"], "each page is asked for once, from where the one before ended");
+  for (const { query } of reads) assert.match(query, /children\([^)]*includeArchived: true\)/, "an archived one isn't made again");
+  assert.deepEqual(
+    asked.filter(({ query }) => query.startsWith("mutation")).map(({ query, variables }) => inputOf(query, variables)),
+    [block("id-12", "id-11"), make("Pick the dates", "From a calendar."), block("id-13", "id-11"), block("id-13", "id-12")],
+  );
+  assert.equal(issue.subIssues.length, old.length + 3);
+});
+
+test("an issue in a repo that isn't yours to change is never broken down",async (t) => {
   fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }));
   assert.equal((await readCard(GITHUB)).issue, GITHUB);
   fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }).replace('"WRITE"', '"READ"'));
@@ -483,7 +511,6 @@ const UNREADABLE: [what: string, link: string, spoil: (t: TestContext) => void, 
     },
     /Couldn't reach Linear/,
   ],
-  ["an issue has too many sub-issues", LINEAR, (t) => fakeLinear(t, { data: { issue: { ...ISSUE, children: unread } } }), /LAB-123 has more sub-issues than hive can read/],
   ["an issue has too many relations", LINEAR, (t) => fakeLinear(t, { data: { issue: { ...ISSUE, inverseRelations: unread } } }), /LAB-123 has more relations than hive can read/],
   ["the page isn't an issue", "https://github.com/acme/api/pull/12", () => {}, /can't read a card from https:.*\/pull\/12\. .*paste/s],
   ["the link is broken", "https://[", () => {}, /can't read a card from/],

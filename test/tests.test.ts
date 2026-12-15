@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -17,24 +17,13 @@ import { readFactory } from "../src/factory.ts";
 import { takeMachine } from "../src/line.ts";
 import { runCard } from "../src/run.ts";
 import { git, save, saveRun, lockRun, lockWatch, readTests, testsReport } from "../src/store.ts";
+import { askMachines } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, fakeGh, newRun, setEnv } from "./fake-claude.ts";
+import { answered, clonedRepo, commands, fakeGh, newRun, setEnv } from "./fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
-
-/** Puts commands first on the PATH, each a shell script, and gives back the folder they are in. */
-function commands(t: TestContext, scripts: Record<string, string>): string {
-  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  t.after(() => rmSync(folder, { recursive: true }));
-  for (const [name, script] of Object.entries(scripts)) {
-    writeFileSync(path.join(folder, name), `#!/bin/sh\n${script}\n`);
-    chmodSync(path.join(folder, name), 0o755);
-  }
-  setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
-  return folder;
-}
 
 async function until(what: string, isSo: () => boolean | Promise<boolean>): Promise<void> {
   for (let tries = 0; !(await isSo()); tries++) {
@@ -71,6 +60,20 @@ for (const [what, script, expected] of ENDS) {
     assert.deepEqual(logOf(checkout), [], "a run by hand isn't a step's, so it isn't logged");
   });
 }
+
+test("hive test gives the tests none of the variables that git sets to say which repo it is in", (t) => {
+  const { checkout } = clonedRepo(t);
+  const names = git(checkout, "rev-parse", "--local-env-vars").split("\n");
+  commands(t, { just: `for name in ${names.join(" ")}; do if printenv "$name" > /dev/null; then echo "$name"; fi; done` });
+  // They name this same repo, so that hive would get as far as the tests with them.
+  const set = Object.fromEntries(names.map((name) => [name, path.join(checkout, ".git")]));
+  // These two are on git's list, but hold settings, which someone may have set on purpose.
+  const settings = { GIT_CONFIG_COUNT: "0", GIT_CONFIG_PARAMETERS: "'hive.test=yes'" };
+  const env = { ...process.env, ...set, GIT_WORK_TREE: checkout, ...settings };
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, env, encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.trim().split("\n").sort(), Object.keys(settings));
+});
 
 test("while a step runs the tests, the watch says so, and the log has when they started and how they ended", async (t) => {
   const answer = answered("main", { status: "needs-human", handoff: "Which one?" });
@@ -628,6 +631,48 @@ test("the panel says which machines are running tests, idle, or can't be reached
   assert.deepEqual(await says(), ["mini is idle: idle", "studio is idle: idle", off]);
 });
 
+test("with no other machine named, the panel says that this computer is in use while tests run here, and the runs still go at once", async (t) => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
+  t.after(() => rmSync(home, { recursive: true }));
+  setEnv(t, "HOME", home);
+  setEnv(t, "HIVE_TESTS_ON", undefined);
+  commands(t, { just: "touch began; until [ -e go ]; do sleep 0.05; done" });
+  const began = ({ checkout }: Started) => existsSync(path.join(checkout, "began"));
+  const goOn = ({ checkout }: Started) => writeFileSync(path.join(checkout, "go"), "");
+  const here = () => lineOf([]).rows[0]!;
+  assert.deepEqual([here().state, here().since], ["idle", null]);
+
+  const first = startTest(t);
+  await until("this computer is in use", () => here().state === "busy");
+  assert.deepEqual([here().text, here().more], [path.basename(first.checkout), `${path.basename(first.checkout)}, in ${first.checkout}`]);
+  assert.ok(here().since! > Date.now() - 60_000);
+  await until("the first runs", () => began(first));
+  const second = startTest(t);
+  await until("the second runs, and doesn't wait", () => began(second));
+  const bothRan = Date.now();
+  goOn(first);
+  assert.equal(await first.ended, 0);
+  await until("this computer is in use by the second", () => here().more === `${path.basename(second.checkout)}, in ${second.checkout}`);
+  assert.ok(here().state === "busy" && here().since! <= bothRan, "since it began, and not since the first ended");
+  goOn(second);
+  assert.equal(await second.ended, 0);
+  assert.equal(here().state, "idle");
+});
+
+test("the panel gets how busy each machine's processors and memory are, and one whose tools say nothing still stands as idle, while the watch asks for none", async (t) => {
+  otherMachines(t, ["mini", "bare", "off"], "exit 0", '[ "$machine" != off ] || { echo "Operation timed out" >&2; exit 255; }');
+  // As a machine of a kind that hive has no tools for.
+  commands(t, { uname: '[ "$machine" != bare ] || { echo Plan9; exit; }; exec /usr/bin/uname "$@"' });
+  const [mini, bare, off] = await macs(true);
+  const { cpu, memory, pressure } = mini!.reading!;
+  assert.deepEqual([mini!.state, bare!.state, off!.state], ["idle", "idle", "unreachable"]);
+  assert.ok(cpu >= 0 && cpu <= 100 && memory > 0 && memory <= 100, `${cpu}% and ${memory}% are no shares`);
+  assert.ok(process.platform === "darwin" ? ["normal", "warning", "critical"].includes(pressure!) : pressure === null);
+  assert.deepEqual([bare!.reading, off!.reading], [null, null]);
+  assert.deepEqual((await macs()).map(({ reading }) => reading), [undefined, undefined, undefined], "none unless asked");
+  assert.ok((await askMachines()).every((asked) => !("readings" in asked)), "the watch asks for none");
+});
+
 /** A command that keeps a processor busy for half a second, in a process that another one waits for. */
 const BUSY = `sh -c '"${process.execPath}" -e "while (Object.values(process.cpuUsage()).reduce((a, b) => a + b) < 500_000);"; true'`;
 
@@ -659,14 +704,24 @@ test("Ctrl-C stops the tests here, and hive waits for them to end", async (t) =>
   assert.notEqual(code, 0);
 });
 
-test("tests whose use can't be saved end as they would", (t) => {
-  commands(t, { just: "exit 3" });
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  t.after(() => rmSync(home, { recursive: true }));
-  setEnv(t, "HOME", home);
-  mkdirSync(path.join(home, ".hive/compute.jsonl"), { recursive: true });
-  assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: "" });
-});
+/** Each row is what hive can't save in its folder, and what is in the way of it there. */
+const UNSAVED: [what: string, block: (folder: string) => void][] = [
+  ["use can't be saved", (folder) => mkdirSync(path.join(folder, "compute.jsonl"))],
+  ["note for the panel can't be saved", (folder) => writeFileSync(path.join(folder, "tests"), "")],
+];
+
+for (const [what, block] of UNSAVED) {
+  test(`tests whose ${what} end as they would`, (t) => {
+    commands(t, { just: "exit 3" });
+    const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(home, { recursive: true }));
+    setEnv(t, "HOME", home);
+    setEnv(t, "HIVE_TESTS_ON", undefined);
+    mkdirSync(path.join(home, ".hive"));
+    block(path.join(home, ".hive"));
+    assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: "" });
+  });
+}
 
 test("the log says which machine a step's tests ran on", (t) => {
   otherMachine(t, "exit 0");

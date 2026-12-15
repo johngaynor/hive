@@ -3,7 +3,7 @@
 import { panes, setShared, shared, terminals } from "herdr";
 
 const KEY = "hive-seen";
-/** What was answered in the Dashboard, by the key of its question, for the other sections to show too. */
+/** What was answered in the Dashboard, by the key of its question or of the stuck card, for the other sections to show too. A resume has null in place of a text. */
 const SENT = "hive-answers";
 /** The tabs that those answers run in, for tabs.js to close once they have done. */
 const TABS = "hive-answer-tabs";
@@ -41,15 +41,25 @@ export function tellPresses(now) {
   setShared(PRESSES, now);
 }
 
-const VERDICT = "hive-this-mac";
+const VERDICT = "hive-all-machines";
+const READS = "hive-machine-reads";
 
-/** How this Mac stands, as readings.js's verdictOf gives it, for the Machines tab to count. Shared, so that the tab and the card say the same. */
+/** How all the machines stand, as readings.js's sumOf gives it, for the Machines tab to count. Shared, so that the tab and the cards say the same. */
 export function verdict() {
-  return shared(VERDICT) ?? { count: 0, level: "pending", text: "reading…" };
+  return shared(VERDICT) ?? { count: 0, level: "pending" };
 }
 
 export function tellVerdict(now) {
   if (JSON.stringify(now) !== JSON.stringify(verdict())) setShared(VERDICT, now); // It has every part of Herdr drawn again.
+}
+
+/** What is kept of each of the other machines, as readings.js's keepRead gives it, by its name. Shared, so that it outlives Herdr's window. */
+export function reads() {
+  return shared(READS) ?? {};
+}
+
+export function tellRead(name, kept) {
+  setShared(READS, { ...reads(), [name]: kept });
 }
 
 /** The tabs that answers opened, as closing.js's `claim` has them. */

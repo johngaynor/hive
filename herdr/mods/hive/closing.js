@@ -1,5 +1,6 @@
-// Which `hive: <card>` tabs of a space to close, and which an answer replaces.
-// It imports nothing of Herdr's, so that the tests can run it.
+// Which `hive: <card>` tabs of a space to close, which an answer replaces, and
+// which has a shell for you to type in. It imports nothing of Herdr's, so that the
+// tests can run it.
 //
 // A tab closes only when nothing runs in it: every terminal in it has a shell at
 // its prompt, as idle.ts says. What can't be told counts as running, and stays.
@@ -76,6 +77,11 @@ export function toClose({ tabs, cards, idle, gone, answers }) {
     const card = answer && cards.find(({ folder }) => folder === answer.folder);
     return card !== undefined && card.pid === null && card.status !== "Working" && card.status !== "Stuck" && card.asks?.key !== answer.key;
   }).map(({ id }) => id);
+}
+
+/** The id of the card's tab with a shell that takes what you type, in the card's own folder, or null when there is none. A tab whose command has ended has no process that is known, so it is never that one. */
+export function shellOf({ tabs, card, idle }) {
+  return tabs.find((tab) => tab.name === tabName(card.name) && isIdle(tab, idle) && tab.folders.every((folder) => folder === card.folder))?.id ?? null;
 }
 
 /** The tabs that a new answer to the card replaces: those named for it, with nothing running in them, in whatever folder a `cd` has taken them to. */

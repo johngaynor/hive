@@ -25,6 +25,15 @@ export interface Run {
   /** What became of its issue when it merged. It is kept only when the worktree couldn't be removed, so that the issue isn't seen to again. */
   closing?: Closing;
   handoffs: Handoff[];
+  /** What the human said to do differently each time it was stuck. It isn't kept with a hand-off, since a step that crashed has none. */
+  told?: Told[];
+}
+
+/** What the human said to do differently to a step that the card was stuck at. */
+export interface Told {
+  text: string;
+  /** How many hand-offs there were then. The next one is of the step that it was said to. */
+  after: number;
 }
 
 /** The checkout that `folder` is in, or null when it isn't in one. */
@@ -262,6 +271,27 @@ export function savedAt(checkout: string): Date {
 function fileOf(checkout: string, name = "hive-run.json"): string {
   return git(checkout, "rev-parse", "--path-format=absolute", "--git-path", name);
 }
+
+/** What git sets to say which repo it is in, for what it runs itself, such as a hook. `git rev-parse --local-env-vars` lists them, with two more that hold settings, which someone may have set on purpose. */
+const REPO_VARIABLES = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_CONFIG",
+  "GIT_DIR",
+  "GIT_GRAFT_FILE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_PREFIX",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_SHALLOW_FILE",
+  "GIT_WORK_TREE",
+];
+
+// With them, git goes to that repo whatever folder it is run in. They go as this file loads, which every script
+// of hive's that starts git does, and so do its tests. So nothing that hive starts gets them, such as gh or a repo's tests.
+for (const name of REPO_VARIABLES) delete process.env[name];
 
 /** Runs git in `folder` and gives back what it printed. When git fails, the error's `stderr` says why. */
 export function git(folder: string, ...args: string[]): string {

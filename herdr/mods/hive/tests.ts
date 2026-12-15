@@ -9,6 +9,7 @@ import { useOf, waiting } from "../../../src/line.ts";
 import { countOf } from "../../../src/progress.ts";
 import { position } from "../../../src/run.ts";
 import { isLocked, readRun } from "../../../src/store.ts";
+import { headOf } from "./cards.ts";
 import type { Mac } from "./macs.ts";
 
 /** How long after a run of ours a machine's own answer may still be about that run, in milliseconds. */
@@ -28,6 +29,8 @@ export interface Row {
   since: number | null;
   /** How many of its tests have ended and failed, and how many there are, or null when that isn't known. */
   tests: { ended: number; failed: number; all: number | null } | null;
+  /** The ID of the card whose tests it runs, such as LAB-718. Left out when there is none: the card didn't come from an issue, or it is a run by hand. */
+  id?: string;
 }
 
 /** How many runs wait, and a row for this computer, which runs go to first, and for each of the others. */
@@ -52,14 +55,14 @@ function rowOf(mac: SeenMac | null, now: number): Row {
 const UNNAMED = { text: "running tests", more: null, tests: null };
 
 /** What the run of the tests of `checkout` is for, and how far it is. A run by hand has no step. */
-function runIn(checkout: string): Pick<Row, "text" | "more" | "tests"> {
+function runIn(checkout: string): Pick<Row, "text" | "more" | "tests" | "id"> {
   const name = path.basename(checkout);
-  const doing = (text: string, tests: Row["tests"]) => ({ text, more: `${text}, in ${checkout}`, tests });
+  const doing = (text: string, tests: Row["tests"], id: string | null = null) => ({ text, more: `${text}, in ${checkout}`, tests, ...(id === null ? {} : { id }) });
   try {
     const run = readRun(checkout);
     const { ended, failed, all } = countOf(checkout);
     const inStep = run !== null && isLocked(checkout);
-    return doing(inStep ? `${name} · ${position(readFactory(run.factory), run).next}` : name, { ended, failed, all });
+    return doing(inStep ? `${name} · ${position(readFactory(run.factory), run).next}` : name, { ended, failed, all }, inStep ? headOf(run.card).id : null); // A run by hand in a card's worktree is no step's.
   } catch {
     return doing(name, null); // Such as a checkout that is being removed.
   }

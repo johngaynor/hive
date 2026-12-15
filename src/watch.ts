@@ -35,6 +35,8 @@ export interface Status {
   needsYou: boolean;
   /** Whether `hive resume` in its folder is how to go on. */
   resume: boolean;
+  /** Whether `hive answer` there can say what its step is to do differently. */
+  answer: boolean;
 }
 
 export interface Watch {
@@ -91,7 +93,7 @@ export async function pass(watch: Watch): Promise<Status[]> {
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
   const broken = (await machines).flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));
-  const down = broken.map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false }));
+  const down = broken.map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false, answer: false }));
   tellPanel(watch, [
     ...(updated === null ? [] : [{ kind: "repo" as const, name: updated.card, text: updated.text }]),
     ...broken.map(({ machine, why }) => ({ kind: "machine" as const, name: machine, text: why })),
@@ -113,14 +115,14 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
     if (branch !== null) on.updated?.(branch);
     return null;
   } catch (error) {
-    return { card: path.basename(repo), folder: repo, text: wrongWith(error), needsYou: true, resume: false };
+    return { card: path.basename(repo), folder: repo, text: wrongWith(error), needsYou: true, resume: false, answer: false };
   }
 }
 
-/** Says how a card stands, in each of the three ways it can. */
+/** Says how a card stands, in each of the four ways it can. A stuck one can be resumed, or told what to do differently. */
 function standsOf(card: Worktree) {
-  const stands = (needsYou: boolean, resume: boolean) => (text: string): Status => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume });
-  return { inHand: stands(false, false), needsYou: stands(true, false), needsResume: stands(true, true) };
+  const stands = (needsYou: boolean, resume: boolean, answer: boolean) => (text: string): Status => ({ card: nameOf(card), folder: card.folder, text, needsYou, resume, answer });
+  return { inHand: stands(false, false, false), needsYou: stands(true, false, false), needsResume: stands(true, true, false), stuck: stands(true, true, true) };
 }
 
 /**
@@ -158,20 +160,20 @@ async function look(watch: Watch, card: Worktree): Promise<Status | null> {
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. */
 function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null): Status {
-  const { inHand, needsYou, needsResume } = standsOf(card);
+  const { inHand, needsYou, needsResume, stuck } = standsOf(card);
   const { next, gate, slices } = position(readFactory(run.factory), run);
   const last = run.handoffs.at(-1);
   if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
   if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
-  if (ranTooOften(run, next)) return needsResume(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
+  if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
   if (last === undefined || (failed === null && next !== END)) {
-    if (sentFor(run) === undefined) return needsResume(`stopped before ${next} was done`);
+    if (sentFor(run) === undefined) return stuck(`stopped before ${next} was done`);
     // The watch sent it back, so it sees it through, from wherever a watch that was stopped left it.
     const why = watch.stuck.get(card.folder);
-    return why === undefined ? inHand(sendBack(watch, card, run)) : needsResume(`${next} stopped: ${why}`);
+    return why === undefined ? inHand(sendBack(watch, card, run)) : stuck(`${next} stopped: ${why}`);
   }
-  if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : needsResume(failed);
+  if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : stuck(failed);
 
   if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
   if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}`);
