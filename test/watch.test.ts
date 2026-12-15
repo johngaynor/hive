@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { Closing } from "../src/card.ts";
 import { END } from "../src/factory.ts";
-import { readDid } from "../src/log.ts";
+import { appendLine, readDid } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
 import { git, holdOf, lockRun, readRun, saveRun } from "../src/store.ts";
@@ -114,6 +114,26 @@ for (const [handoffs, running, text, goesOn] of OFF_BRANCH) {
     if (typeof text === "string") assert.equal(status!.text, text);
     else assert.match(status!.text, text);
     assert.deepEqual([status!.needsYou, status!.resume, status!.answer], [!running, goesOn.includes("resume"), goesOn.includes("answer")]);
+    assert.equal(calls().length, 0);
+  });
+}
+
+/** Each row is where a card had got to whose hive was killed during `step`, whether it is on its branch, and how it stands. Its pull request has a conflict. */
+const KILLED: [where: string, handoffs: Handoff[], step: string, onBranch: boolean, text: string][] = [
+  ["at a step that had failed before", [handoff("pr", null)], "pr", true, "hive was killed during pr"],
+  ["at a step that had failed after the watch sent the card back", [...sentBack(1), handoff("pr", null)], "pr", true, "hive was killed during pr"],
+  ["partway through a fix, on no branch", [...sentBack(1), handoff("pr", "review")], "review", false, `hive was killed during review ${NOTE}`],
+];
+
+for (const [where, handoffs, step, onBranch, text] of KILLED) {
+  test(`a card whose hive was killed ${where} is stuck on that`, async (t) => {
+    const { checkout, folder, gh, calls, watch } = watched(t, handoffs);
+    gh.set({ [BRANCH]: ghPull(CONFLICT) });
+    if (!onBranch) detach(folder);
+    appendLine(path.join(checkout, ".git/hive-log.jsonl"), { time: new Date().toISOString(), card: "a-card", run: readRun(folder)!.started, step, event: "killed" });
+    const stands = await pass(watch);
+    await idle(watch);
+    assert.deepEqual(stands, [{ card: "a-card", folder, text, needsYou: true, resume: true, answer: true }]);
     assert.equal(calls().length, 0);
   });
 }

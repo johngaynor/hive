@@ -25,7 +25,7 @@ import { END, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { readPull, turnOffAutoMerge, turnOnAutoMerge } from "./github.ts";
 import type { Pull } from "./github.ts";
-import { noteDid } from "./log.ts";
+import { linesOf, noteDid, stepsLogged } from "./log.ts";
 import { filesChanged, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
@@ -249,16 +249,17 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
 /** How a card stands that is on no branch, by its run alone. The watch leaves such a card as it is, and doesn't ask for its pull request: what it did there could spoil a rebase that is stopped partway. */
 function leftOff(watch: Watch, card: OffBranch, run: Run): Status {
   const { needsYou, stuck } = standsOf(card);
-  const { waits, next, last, failed } = stopOf(card, run);
+  const { waits, next, last, killed, failed } = stopOf(card, run);
   const stopped = () => {
     const why = watch.stuck.get(card.folder);
     return stuck(why === undefined ? `stopped before ${next} was done` : `${next} stopped: ${why}`);
   };
-  const stands = waits ?? (failed !== null ? stuck(failed) : last === undefined || next !== END ? stopped() : needsYou(`ended after ${last.step}`));
+  const why = killed ?? failed;
+  const stands = waits ?? (why !== null ? stuck(why) : last === undefined || next !== END ? stopped() : needsYou(`ended after ${last.step}`));
   return { ...stands, text: `${stands.text} (${offBranch(card.folder)})` };
 }
 
-/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, and `failed` is what its last step said when that failed. */
+/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `killed` says so when its hive was killed during the step it is at, and `failed` is what its last step said when that failed, which may be before that. */
 function stopOf(card: Worktree | OffBranch, run: Run) {
   const { needsResume, stuck } = standsOf(card);
   const { next, gate, slices } = position(readFactory(run.factory), run);
@@ -270,14 +271,17 @@ function stopOf(card: Worktree | OffBranch, run: Run) {
     return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
   };
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
-  return { waits: waits(), next, last, failed };
+  const killed = linesOf(run, stepsLogged(card.folder)).at(-1)?.event === "killed" ? `hive was killed during ${next}` : null;
+  return { waits: waits(), next, last, killed, failed };
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. Once `stop` has come, it leaves a card that was stopped partway to the next watch, since this one would wait for its session. */
 async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks, stop?: AbortSignal): Promise<Status> {
   const { inHand, needsYou, stuck } = standsOf(card);
-  const { waits, next, last, failed } = stopOf(card, run);
+  const { waits, next, last, killed, failed } = stopOf(card, run);
   if (waits !== null) return waits;
+  // One that a watch started or sent back goes on below, unless its step had failed since.
+  if (killed !== null && (failed !== null || (run.byWatch !== true && sentFor(run) === undefined))) return stuck(killed);
   if (last === undefined || (failed === null && next !== END)) {
     const why = watch.stuck.get(card.folder);
     if (why !== undefined) return stuck(`${next} stopped: ${why}`);

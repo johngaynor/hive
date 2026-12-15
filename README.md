@@ -109,7 +109,9 @@ Ctrl-C in the terminal of the card's own `hive run` stops it too, but doesn't ke
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card. When hive can't tell whether one is running it already, such as when the computer can start no more processes, it starts nothing and says why.
-If that hive is killed, its agent goes on alone. hive starts no other beside it, and tells you how to stop it.
+
+If hive is killed in the middle of a step, such as when its terminal is closed or by `kill`, it ends the step's agent too. The Dashboard and `hive watch` then say "hive was killed during plan", or whichever step it was, and `hive resume` runs the step again. A watch does that by itself for a card that it started or had sent back, unless its step had failed before and you resumed it: then it waits for you.
+Only a hive that has no chance to do so, as with `kill -9`, leaves its agent to go on alone. hive starts no other beside it, and tells you how to stop it.
 
 ### Breaking a card down
 
@@ -576,11 +578,12 @@ Each line has the time, the card, when its run began, the step and what happened
 
 | Event | Meaning |
 |---|---|
-| `started` | The step began. With no other line after it, it is still running, or it was stopped |
+| `started` | The step began. With no other line after it, it is still running, or you stopped it, or hive ended with no chance to say so |
 | `done` | It handed off, and `next` is where the card went |
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said |
+| `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
 
 Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were.
 
