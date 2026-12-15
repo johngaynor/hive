@@ -152,13 +152,13 @@ Then check the set:
 - **Each slice has its own Done when**, one to four items written by the rules in section 3.
 - **Each slice says how it is proven.** Name one demonstration of it working end to end: the exact command or click, and what the human sees after it. "The tests pass" isn't one.
 - **Each slice says what value it gives by itself**, in one line, as if no later slice ever ships. If you can't write that line, cut in another place.
-- **Each slice needs only what it builds on.** It needs each slice before it whose work it can't be built or merged without, and no other. A slice that only changes the same files as another, with none of its work to build on, doesn't need it.
+- **Each slice needs only what it builds on.** It needs each slice before it whose work it can't be built or merged without, and no other. A slice that only changes the same files as another, with none of its work to build on, doesn't need it. Check every pair before you hand off: for each slice, ask of each one before it whether this one could be built and merged if that one never were. It needs those where the answer is no.
 
 Make as many slices as the card holds. hive makes at most 20 of a card, so ask the human when it needs more.
 
 ### Hand off the slices
 
-The human doesn't approve the slices, so don't ask them only because you cut the card. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off what the smallest version that works end to end is and why you cut the rest where you did, then the card's type, its Done when list and the approach in a sentence or two.
+The human doesn't approve the slices, so don't ask them only because you cut the card. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off what the smallest version that works end to end is and why you cut the rest where you did, then the card's type, its Done when list and the approach in a sentence or two. Then give each slice a line that says why it needs each slice it names, or why it needs none, so that the human can see whether the order is right. These reasons go only here, not in a slice's text.
 
 With a doubt, ask first, as section 9 says, and name the slices you would make in a line each. Hand them off once the human has answered.
 
@@ -257,6 +257,13 @@ If something fails that isn't on this list, hand off as failed, with what went w
 **The slices**
 
 It would fit in one pull request, but it holds two pieces that each work end to end. The smallest is a download of every order. Making the file follow the filters on screen widens it.
+
+The hand-off says why each slice needs what it needs:
+
+```
+1. Download every order as a CSV: needs none, since the orders page and its list endpoint are there already.
+2. Download only the orders on screen: needs 1, since it passes the page's filters to the CSV response that 1 adds, and renames the button that 1 adds.
+```
 
 The first, "Download every order as a CSV", needs `[]`. Managers only is in this one, since it is the first to expose the orders as a file:
 
