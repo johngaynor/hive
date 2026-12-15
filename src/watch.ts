@@ -1,13 +1,14 @@
 // Watches every card of a repo at once. On each pass it reads where each card
 // has got to and what GitHub says of its pull request, sends a card back to
 // its last step when something went wrong there, closes the issue of what has
-// merged, starts the issues that it was the last blocker of, clears the merged
-// card away, and says how each card stands. It also keeps the default branch in
-// the repo's main folder up to date, and says when another machine can't run
-// the tests. It merges no pull request itself, but has GitHub do it once the
-// checks pass, when the repo's hive.yaml asks for that and the pull request
-// leaves alone what only a human may change. It runs no card that the human has
-// stopped, and keeps GitHub from merging it, until they go on with it.
+// merged, and that issue's parent when it was the last open part of it, starts
+// the issues that it was the last blocker of, clears the merged card away, and
+// says how each card stands. It also keeps the default branch in the repo's main
+// folder up to date, and says when another machine can't run the tests. It
+// merges no pull request itself, but has GitHub do it once the checks pass, when
+// the repo's hive.yaml asks for that and the pull request leaves alone what only
+// a human may change. It runs no card that the human has stopped, and keeps
+// GitHub from merging it, until they go on with it.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
 // time, and the next one goes on from there. That is also how it goes on when a
@@ -73,12 +74,18 @@ export interface Watch {
   restarting: boolean;
   /** Once it is restarting, the name of the issue of each card that it waits for, by folder, or the card's own name when it came from none. */
   waits: Map<string, string>;
+  /** Ends once each parent that a pass has come to so far is seen to. They are seen to one at a time, since two that merge by the same look may be the last open parts of one parent. It never fails. */
+  parents: Promise<unknown>;
+  /** What this pass has said became of each parent, by its link, so that none is said twice. */
+  saidParents: Map<string, Closing["closed"]>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
     merged?: (card: string, pull: Pull, closing: Closing | null) => void;
     /** What became of the issues that a merged card's issue blocked: a line or more for each, as it was started, moved or left alone. */
     chained?: (text: string) => void;
+    /** What became of the parent of a merged card's issue, when that was its last open sub-issue, or when the parent couldn't be read. */
+    parent?: (text: string) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
     /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended, each named by its issue, or by its own name when it came from none. It is said again with those that are left each time that one ends, but not once none is. */
@@ -93,7 +100,7 @@ const HIVE = path.join(import.meta.dirname, "..");
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? { folder: hive, commit: git(hive, "rev-parse", "HEAD") } : null;
-  return { repo, code, working: new Map(), stuck: new Map(), restarting: false, waits: new Map(), on };
+  return { repo, code, working: new Map(), stuck: new Map(), restarting: false, waits: new Map(), parents: Promise.resolve(), saidParents: new Map(), on };
 }
 
 /** What a hive loads once, as it starts. It reads the rest, such as a factory, each time that it needs it. */
@@ -191,6 +198,7 @@ async function isStopped(stop: AbortSignal): Promise<boolean> {
  */
 export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
   const machines = askMachines(); // Asked meanwhile, since one that is off takes a while to find out about.
+  watch.saidParents.clear();
   let asks: Asks | undefined;
   const asksOnce = () => (asks ??= readAsks(watch.repo));
   // First, so that the cards it starts are looked at with the rest.
@@ -566,11 +574,12 @@ function howEnded(factory: Factory, run: Run): string {
 }
 
 /**
- * Closes the issue of a card that has merged, starts those that it blocked, and
- * removes the card's worktree and its branch, or gives back why those are kept,
- * with what became of the issue. The worktree goes last, since a card whose
- * worktree is gone isn't looked at again. A watch that is to start again saves
- * the card in place of starting what it blocked, for startLeft of the next one.
+ * Closes the issue of a card that has merged, and its parent once no other part
+ * of that is open, starts those that the issue blocked, and removes the card's
+ * worktree and its branch, or gives back why those are kept, with what became of
+ * the issue. The worktree goes last, since a card whose worktree is gone isn't
+ * looked at again. A watch that is to start again saves the card in place of
+ * starting what it blocked, for startLeft of the next one.
  */
 async function clearAway(watch: Watch, card: Worktree, pull: Pull, stop?: AbortSignal): Promise<string | null> {
   const free = lockRun(card.folder);
@@ -578,6 +587,9 @@ async function clearAway(watch: Watch, card: Worktree, pull: Pull, stop?: AbortS
   try {
     const run = readRun(card.folder)!;
     const closed = run.closing === undefined ? await closeIssue(run.card) : null;
+    // Before what it blocked, since the card is kept when the watch is stopped here, and the next one would see to all of that again.
+    const parent = closed === null ? null : await seeToParent(watch, closed, stop);
+    if (parent === "stopped") return "the watch was stopped";
     if (watch.restarting && closed?.dependents !== undefined) {
       try {
         saveMerged(watch.repo, run);
@@ -586,6 +598,8 @@ async function clearAway(watch: Watch, card: Worktree, pull: Pull, stop?: AbortS
       }
     } else if (closed !== null && !(await startNext(watch, run, closed, stop))) return "the watch was stopped";
     const closing = run.closing ?? closed?.closing ?? null;
+    // Only now, since a card that was kept until here has its parent tried again by the next look.
+    if (parent?.closed === null) tellParent(watch, parent, closing!.name);
     const kept = removeWorktree(card, pull.commit);
     if (kept === null) {
       const told = run.closing?.closed === null; // By how the card stood until now.
@@ -602,6 +616,39 @@ async function clearAway(watch: Watch, card: Worktree, pull: Pull, stop?: AbortS
   }
 }
 
+/** What closeIssue gives for a card that came from an issue. */
+type Closed = NonNullable<Awaited<ReturnType<typeof closeIssue>>>;
+
+/**
+ * Closes the parent of a merged card's issue when no other part of it is open,
+ * and says so at once, since the next look finds it closed. Gives back what
+ * became of it, for the caller to say when it couldn't be closed, or null when
+ * there is nothing to say. When the watch was stopped meanwhile, that may be all
+ * that was wrong, so the parent is left to the next one.
+ */
+async function seeToParent(watch: Watch, { closing, closeParent }: Closed, stop?: AbortSignal): Promise<Closing | "stopped" | null> {
+  if (closeParent === undefined) return null;
+  const seen = watch.parents.then(closeParent);
+  watch.parents = seen;
+  const parent = await seen;
+  if (parent?.closed === "now") tellParent(watch, parent, closing.name);
+  else if (stop !== undefined && (await isStopped(stop))) return "stopped";
+  return parent;
+}
+
+/** Says what became of the parent of the merged issue called `part`, unless this pass has said it of that parent already. One that couldn't be closed for one part, and then was for another, is said again. */
+function tellParent(watch: Watch, { name, link, closed, why = "" }: Closing, part: string): void {
+  const said = watch.saidParents.get(link);
+  if (said === "now" || said === closed) return;
+  watch.saidParents.set(link, closed);
+  const [line, text] =
+    closed === null
+      ? [`hive couldn't read or close ${name}, which ${part} is a part of. Close it yourself once all its sub-issues are closed: ${link}\n${why}`, `Couldn't be read or closed after ${part}, a part of it, merged: ${firstLine(why)}`]
+      : [`${name} is closed, since its last open sub-issue, ${part}, has merged: ${link}`, `Closed, since its last open sub-issue, ${part}, has merged`];
+  watch.on.parent?.(line);
+  noteDid(watch.repo, { name, text });
+}
+
 /** Says that an issue couldn't be closed, and why. */
 export function leftOpen({ name, link, why }: Closing): string {
   return `hive couldn't close ${name}, so close it yourself: ${link}\n${why}\nhive started nothing that ${name} blocks. Once it is closed, start that with hive run.`;
@@ -614,7 +661,7 @@ export function leftOpen({ name, link, why }: Closing): string {
  * watch was stopped meanwhile, so that the next watch does the rest: it goes on
  * from what has a card by then.
  */
-async function startNext(watch: Watch, merged: Pick<Merged, "factory">, { closing, dependents }: Awaited<ReturnType<typeof closeIssue>> & {}, stop?: AbortSignal): Promise<boolean> {
+async function startNext(watch: Watch, merged: Pick<Merged, "factory">, { closing, dependents }: Closed, stop?: AbortSignal): Promise<boolean> {
   const { name } = closing;
   const stopped = async () => stop !== undefined && (await isStopped(stop));
   const tell = (issue: string, did: string, line: string) => {

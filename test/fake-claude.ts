@@ -164,9 +164,9 @@ export function closing(told: Told): (query: string, variables?: Record<string, 
   });
 }
 
-/** Stands in for Linear as `closing` has it. `changes` is what each change it was asked for was given. */
-export function closingLinear(t: TestContext, told: Told): { requests: object[]; changes: () => object[] } {
-  const requests = fakeLinear(t, closing(told));
+/** Stands in for Linear as `closing` has it, and tells of `parent` too when it is asked for that by its name. `changes` is what each change it was asked for was given. */
+export function closingLinear(t: TestContext, told: Told, parent = told): { requests: object[]; changes: () => object[] } {
+  const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => closing(variables.id === `LAB-${parent.number}` ? parent : told)(query, variables));
   return { requests, changes: () => changesIn(requests) };
 }
 
@@ -179,8 +179,9 @@ function changesIn(requests: { init: RequestInit }[]): object[] {
 /**
  * Stands in for Linear with all of `issues`, each asked for by its name or its
  * id. An issue blocks those that name it in their `blockers`, and once it is
- * closed, it is closed wherever it is named. The queries that `fails` finds get
- * an error. `requests` and `changes` are as in closingLinear.
+ * closed, it is closed wherever it is named. The queries that `fails` finds,
+ * each with its variables after it as JSON, get an error. `requests` and
+ * `changes` are as in closingLinear.
  */
 export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { requests: object[]; changes: () => object[] } {
   const done = new Set(issues.filter(({ closed }) => closed).map(({ number }) => number));
@@ -190,7 +191,7 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
     return { ...told, ...closed, blockers: blockers.map(now), subIssues: subIssues.map(now), ...(parent === undefined ? {} : { parent: now(parent) }) };
   };
   const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
-    if (fails?.test(query)) return { errors: [{ message: "It is down." }] };
+    if (fails?.test(`${query} ${JSON.stringify(variables)}`)) return { errors: [{ message: "It is down." }] };
     const number = Number(/\d+$/.exec(variables.issue ?? variables.id ?? "")?.[0]);
     if (variables.state === "done") done.add(number);
     const told = issues.find((issue) => issue.number === number);
