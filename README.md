@@ -218,7 +218,7 @@ herdr-app do layout.switch '{"name":"hive"}'
 - **Approve?** and **Asking:** it waits for what you say.
 - **See PR:** it has been through all its steps, and its pull request needs you, such as to merge it, or since it was closed without merging.
 - **No PR:** it has been through all its steps, but there is no pull request.
-- **Working:** a hive is running it.
+- **Working:** a hive is running it. **Stop** stops it.
 - **On PR:** it has been through all its steps, and waits on its pull request, such as for its checks.
 - **Finished:** its pull request has merged. It is listed until its worktree and branch are gone.
 
@@ -274,6 +274,8 @@ Under it is what the watch did, the newest first, each with its time, or the day
 The newest 100 lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again. With no watch running they are dimmed.
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
+
+**Stop** is on each **Working** card in Agents. It runs `hive stop` in the card's folder, on the first click and with no confirmation. It is dimmed until that has ended, and can't be pressed again meanwhile. The card then goes to **Stuck**, with Resume, as any stopped card does. When `hive stop` is refused or fails, the card says why in red, in that command's words, and Stop can be pressed again. It is refused for a card that `hive watch` is running, which stops only with the watch. Stop is dimmed too while an answer or a resume is on its way, since no hive runs the card yet.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. A click on any other that asks nothing and isn't stuck, such as one on **See PR**, opens a tab in its folder.
 
