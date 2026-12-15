@@ -139,6 +139,8 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through.
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
 - **What goes wrong with one card doesn't stop it for the others.** It lists that card for you, with what went wrong.
+- **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
+- **It lists a card whose start was cut off,** such as by Ctrl-C while git made the worktree, with the commands that clear it away. It doesn't run them itself. Until you do, starting the card again gives you the same commands. When they would lose work, it says so.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
 
@@ -154,7 +156,7 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 **Agents** lists the cards of the repo that your terminal is in, and looks again every five seconds. Those that need you come first:
 
-- **Stuck:** it failed, or stopped before its step was done. The line under its title says why, and a click shows all of it.
+- **Stuck:** it failed, or stopped before its step was done. So is one whose start was cut off, and one that has been through all its steps and whose worktree is on no branch. The line under its title says why, and a click shows all of it.
 - **Approve?** and **Asking:** it waits for what you say.
 - **See PR:** it has been through all its steps, and its pull request needs you, such as to merge it, or since it was closed without merging.
 - **No PR:** it has been through all its steps, but there is no pull request.
@@ -185,7 +187,7 @@ Click a **Stuck** card in Agents to go to it in the Dashboard, where it then com
 - **A box and Send,** for what the step is to do differently. Send runs `hive answer` with it in a new tab in the background, as it does for a question, and only one of Send and Resume can be on its way at a time. If it can't be sent, or hive hasn't taken it after about 20 seconds, the Dashboard says why, and keeps what you typed. A card that has been broken down, and waits only for its worktree to be cleared away, has Resume and no box.
 - **Open a terminal,** which goes to a shell in the card's folder: that of the card's own tab when it waits at its prompt there, or else a new one.
 
-A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer.
+A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer. One whose start was cut off also has the commands that clear it away, for you to copy.
 
 After the cards, the same list has what `hive watch` says needs you that isn't a card:
 

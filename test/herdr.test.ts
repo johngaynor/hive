@@ -13,7 +13,7 @@ import { END } from "../src/factory.ts";
 import { logStep } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun } from "../src/store.ts";
+import { git, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { all, clonedRepo, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
@@ -341,7 +341,42 @@ test("the panel says why a step's session gave no answer, until the step has run
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
 });
 
-test("the panel lists the cards that need you first, and leaves out worktrees that hold none", async (t) => {
+const NOTE = "its worktree is on no branch, and needs to go back to card/a-card";
+/** Each row is where a card has got to whose worktree is on no branch, what else is so of it, and how it stands. */
+const OFF_BRANCH: [handoffs: Handoff[], also: (folder: string, t: TestContext) => void, status: string, text: string][] = [
+  [[handoff("plan", null, { needsHuman: true })], () => {}, "Asking", `plan asks: What plan said. (${NOTE})`],
+  [[handoff("build", null)], () => {}, "Stuck", `build failed: What build said. (${NOTE})`],
+  [[handoff("plan", "build")], (folder, t) => t.after(lockRun(folder)!), "Working", "build"],
+  [[opened], () => {}, "Stuck", NOTE],
+  [[opened], (folder) => saveSeen(folder, { pull: "merged", text: "", needsYou: true, handoffs: 1 }), "Finished", `merged, but its worktree is still there (${NOTE})`],
+];
+for (const [handoffs, also, status, text] of OFF_BRANCH) {
+  test(`the panel lists a card on no branch as ${status}: ${text}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", handoffs);
+    git(folder, "checkout", "--quiet", "--detach");
+    also(folder, t);
+    assert.deepEqual(only(checkout), [[status, text]]);
+    assert.equal(cardsOf([checkout]).cards[0]!.asks?.text, status === "Asking" ? "What plan said.\nMore." : undefined);
+  });
+}
+
+/** Each row is a worktree that someone made by hand: what it is, where, and on which branch, or none. */
+const NOT_HIVES: [what: string, folder: string, branch: string | null][] = [
+  ["beside the cards, on a branch that isn't a card's", "repo-worktrees/mine", "mine"],
+  ["beside the cards, on another card's branch", "repo-worktrees/mine", "card/other"],
+  ["elsewhere, on a card's branch", "elsewhere/mine", "card/mine"],
+  ["beside the cards, on no branch, with no card's branch of its name", "repo-worktrees/mine", null],
+];
+for (const [what, place, branch] of NOT_HIVES) {
+  test(`a worktree ${what}, is in neither list when hive didn't make it`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    git(checkout, "worktree", "add", "--quiet", ...(branch === null ? ["--detach"] : ["-b", branch]), path.join(path.dirname(checkout), place));
+    assert.deepEqual([await pass(newWatch(checkout)), cardsOf([checkout]).cards], [[], []]);
+  });
+}
+
+test("the panel lists the cards that need you first", async (t) => {
   const gh = fakeGh(t);
   const { checkout } = clonedRepo(t);
   cardAt(checkout, "Is ready", [opened]);
@@ -351,7 +386,6 @@ test("the panel lists the cards that need you first, and leaves out worktrees th
   cardAt(checkout, "Is stuck", [handoff("plan", null)]);
   const { folder } = cardAt(checkout, "Runs", []);
   t.after(lockRun(folder)!);
-  makeWorktree(checkout, "No run");
   t.after(lockWatch(checkout)!);
   await pass(newWatch(checkout));
   assert.deepEqual(cardsOf([checkout]).cards.map(({ name }) => name), ["is-stuck", "asks", "is-ready", "runs", "ended"]);
