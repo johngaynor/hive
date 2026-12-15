@@ -4,11 +4,12 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Slice } from "./card.ts";
-import { ALLOWED, runSession } from "./claude.ts";
+import { ALLOWED, TESTS, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readRepo } from "./commands.ts";
-import { designLinks, designPrompt, ignoreDesign } from "./design.ts";
+import { DESIGN_FOLDER, designLinks, designPrompt } from "./design.ts";
 import { END } from "./factory.ts";
-import type { Factory, Step } from "./factory.ts";
+import type { Agent, Factory, Step } from "./factory.ts";
+import { ignoreFolder } from "./store.ts";
 import type { Run, Told } from "./store.ts";
 
 /** How a step ended. */
@@ -58,7 +59,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const designs = designLinks(card);
-  if (designs.length > 0) ignoreDesign(folder);
+  if (designs.length > 0) ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
@@ -66,7 +67,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
-    mayChange: isMain,
+    may: isMain ? "change" : "read",
     web: step.web,
     commands,
     settings,
@@ -99,9 +100,12 @@ function whatIsWrong(slices: Slice[]): string | null {
 
 const NO_ONE = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends.";
 
-/** What is refused to every agent, with what to do instead, and what a refusal means. */
-const REFUSED = `- A command with a substitution, \`$(…)\` or backticks: run the commands one by one.
-- A read outside this folder: go by what the repo has.
+/** What is refused to every agent, with what to do instead. */
+const ALWAYS_REFUSED = `- A command with a substitution, \`$(…)\` or backticks: run the commands one by one.
+- A read outside this folder: go by what the repo has.`;
+
+/** The same, and what a refusal means to a step's agent. */
+const REFUSED = `${ALWAYS_REFUSED}
 
 A refusal is no reason to stop, unless the step's own rules say to ask the human about it: go on another way, and don't try the same again.`;
 
@@ -116,11 +120,25 @@ const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You 
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Edit and Write tools.
 - A file written outside this folder, \`/tmp\` included: write it in this folder, or pass the text on stdin, as with \`gh pr create --body-file - <<'EOF'\`.
 ${REFUSED}`;
-const OTHER_AGENTS = `${NO_ONE} You may read files in this folder, and change none. You may run commands that only read, such as git log. Any command that changes something is refused, unless you are told that this repo allows it. You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too. These are always refused:
+const IN_PLACE = "You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too.";
+const READ_INSTEAD = "- A script inside a command, as with `python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool, and commands that only read.";
+const OTHER_AGENTS = `${NO_ONE} You may read files in this folder, and change none. You may run commands that only read, such as git log. Any command that changes something is refused, unless you are told that this repo allows it. ${IN_PLACE} These are always refused:
 
-- A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Read tool, and commands that only read.
+${READ_INSTEAD}
 - A file written anywhere, \`/tmp\` included: put what you have to say in your hand-off.
 ${REFUSED}`;
+const ROUTINE_AGENT = `No one is at the keyboard while you work, so nothing can be asked or approved. You may read files in this folder, and change none. You may run \`${TESTS}\`, exactly as it is here, and commands that only read, such as git log. \`${TESTS}\` runs all of the repo's tests and has no time limit. Any other command that changes something is refused. ${IN_PLACE} These are always refused:
+
+${READ_INSTEAD}
+- A file written anywhere, \`/tmp\` included: put what you have to say in your report.
+${ALWAYS_REFUSED}
+
+A refusal is no reason to stop: go on another way, and don't try the same again.`;
+
+/** Who the agent of a routine is, what it may do in `folder`, and the repo's own instructions. */
+export function routinePrompt(agent: Agent, folder: string): string {
+  return `${agent.prompt}\n\n${ROUTINE_AGENT}\n\n${guidance(folder)}`;
+}
 
 /** What an agent is told at a step that has the web. */
 const WEB = "You may search the web and read public pages in this step, with no one asked.";

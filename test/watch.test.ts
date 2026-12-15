@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { Closing } from "../src/card.ts";
 import { END } from "../src/factory.ts";
-import { readDid } from "../src/log.ts";
+import { appendLine, readDid } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
 import { git, holdOf, lockRun, readRun, saveRun } from "../src/store.ts";
@@ -114,6 +114,26 @@ for (const [handoffs, running, text, goesOn] of OFF_BRANCH) {
     if (typeof text === "string") assert.equal(status!.text, text);
     else assert.match(status!.text, text);
     assert.deepEqual([status!.needsYou, status!.resume, status!.answer], [!running, goesOn.includes("resume"), goesOn.includes("answer")]);
+    assert.equal(calls().length, 0);
+  });
+}
+
+/** Each row is where a card had got to whose hive was killed during `step`, whether it is on its branch, and how it stands. Its pull request has a conflict. */
+const KILLED: [where: string, handoffs: Handoff[], step: string, onBranch: boolean, text: string][] = [
+  ["at a step that had failed before", [handoff("pr", null)], "pr", true, "hive was killed during pr"],
+  ["at a step that had failed after the watch sent the card back", [...sentBack(1), handoff("pr", null)], "pr", true, "hive was killed during pr"],
+  ["partway through a fix, on no branch", [...sentBack(1), handoff("pr", "review")], "review", false, `hive was killed during review ${NOTE}`],
+];
+
+for (const [where, handoffs, step, onBranch, text] of KILLED) {
+  test(`a card whose hive was killed ${where} is stuck on that`, async (t) => {
+    const { checkout, folder, gh, calls, watch } = watched(t, handoffs);
+    gh.set({ [BRANCH]: ghPull(CONFLICT) });
+    if (!onBranch) detach(folder);
+    appendLine(path.join(checkout, ".git/hive-log.jsonl"), { time: new Date().toISOString(), card: "a-card", run: readRun(folder)!.started, step, event: "killed" });
+    const stands = await pass(watch);
+    await idle(watch);
+    assert.deepEqual(stands, [{ card: "a-card", folder, text, needsYou: true, resume: true, answer: true }]);
     assert.equal(calls().length, 0);
   });
 }
@@ -813,6 +833,69 @@ test("a watch that is stopped as it looks starts nothing, and the next one does"
   await idle(next);
   assert.equal(calls().length, 1);
   assert.equal(existsSync(folder), false);
+});
+
+test("a card that merges while the watch waits to start again is left to the new watch, with its issue and what it blocks", async (t) => {
+  const { checkout, folder, watch, said, calls, changes, go } = chain(t, [NEXT]);
+  await go();
+  watch.restarting = true;
+  const [status, ...others] = await pass(watch);
+  await idle(watch);
+  assert.deepEqual(others, []);
+  assert.deepEqual([status!.text, status!.needsYou], ["merged, and its issue, its worktree and what it blocks wait for the watch to start again", false]);
+  assert.deepEqual([said, calls(), changes(), didOf(checkout)], [[], [], [], []]);
+  assert.ok(existsSync(folder));
+
+  const next = newWatch(checkout);
+  assert.deepEqual((await pass(next)).map(({ card }) => card), ["lab-13-next-card"]);
+  await idle(next);
+  assert.equal(calls().length, 1);
+  assert.deepEqual(changes()[0], { issue: "id-12", state: "done" });
+  assert.equal(existsSync(folder), false);
+});
+
+/** Each row is a card that needs a session while the watch waits to start again: where it has got to, what GitHub says of its pull request, whether a watch started it, how it stands, and whether auto-merge is turned off. */
+const NEEDS_SESSION: [what: string, handoffs: Handoff[], pull: object, byWatch: boolean, text: string, turnsOff: boolean][] = [
+  ["whose pull request conflicts", [opened], { ...CONFLICT, ...ON }, false, `its pull request conflicts with main, ${URL}, and the card waits for the watch to start again, which sends it back`, true],
+  ["whose pull request has a failed check", [opened], { ...FAILED, ...ON }, false, `its pull request has a failed check, ${URL}, and the card waits for the watch to start again, which sends it back`, true],
+  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], CONFLICT, false, "waits for the watch to start again, which goes on with review", false],
+  ["that a watch started and left partway", [handoff("plan", "build")], {}, true, "waits for the watch to start again, which goes on with build", false],
+];
+
+for (const [what, handoffs, pull, byWatch, text, turnsOff] of NEEDS_SESSION) {
+  test(`a card ${what} is left to the new watch while the watch waits to start again`, async (t) => {
+    const { checkout, folder, gh, calls, watch } = watched(t, handoffs, [asks]);
+    if (byWatch) saveRun({ ...readRun(folder)!, byWatch });
+    gh.set({ [BRANCH]: ghPull(pull) });
+    const before = readRun(folder);
+    watch.restarting = true;
+    const [status] = await pass(watch);
+    await idle(watch);
+    assert.deepEqual([status!.text, status!.needsYou], [text, false]);
+    assert.equal(calls().length, 0);
+    assert.deepEqual(readRun(folder), before, "the new watch finds it as it was");
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), turnsOff ? [TURN_OFF] : []);
+
+    const next = newWatch(checkout);
+    await pass(next);
+    await idle(next);
+    assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
+  });
+}
+
+test("a card whose factory can't be read needs you, but not while the watch waits to start again with code that may read it", async (t) => {
+  const { folder, gh, watch } = watched(t, [opened]);
+  const factory = copyOfDefault(t);
+  const spec = path.join(factory, "factory.yaml");
+  writeFileSync(spec, `color: blue\n${readFileSync(spec, "utf8")}`);
+  saveRun({ ...readRun(folder)!, factory });
+  gh.set({ [BRANCH]: ghPull() });
+  const [before] = await pass(watch);
+  assert.match(before!.text, /can't be used:\n.*color/);
+  assert.equal(before!.needsYou, true);
+  watch.restarting = true;
+  const [status] = await pass(watch);
+  assert.deepEqual([status!.text, status!.needsYou], ["waits for the watch to start again, since only the new code may be able to read its factory", false]);
 });
 
 /** Each row is where a card that a merge started had got to when its watch was stopped, and the step that the next watch runs. */

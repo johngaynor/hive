@@ -1,6 +1,7 @@
 // Stops what a hive runs from another process, by interrupting it as Ctrl-C does
 // in its terminal. A card that is stopped so is held until the human goes on
-// with it, so that no watch runs it again.
+// with it, so that no watch runs it again. It also lets this hive do a last thing
+// when it is killed itself.
 
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -25,6 +26,33 @@ export function interrupt(pid: number): void {
  */
 export async function hearInterrupt(): Promise<void> {
   await setTimeout(100);
+}
+
+/** The signals that kill hive and that it hears first, as from kill, or when its terminal is closed. */
+const KILLS = ["SIGTERM", "SIGHUP"] as const;
+
+/** What is left to do when hive is killed, in the order it was asked for. */
+const lastThings = new Set<(signal: NodeJS.Signals) => void>();
+let listening = false;
+
+/**
+ * Has `work` done when this hive is killed by a signal that it hears, until the
+ * function it gives back is called. Nothing is waited for: hive ends by that
+ * signal right after. Once begun, it listens until hive ends, also with nothing
+ * left to do. A signal that comes while hive waits for a git is heard only after
+ * that, and would be lost if it had stopped listening by then.
+ */
+export function whenKilled(work: (signal: NodeJS.Signals) => void): () => void {
+  lastThings.add(work);
+  if (!listening) for (const signal of KILLS) process.on(signal, endBy);
+  listening = true;
+  return () => lastThings.delete(work);
+}
+
+function endBy(signal: NodeJS.Signals): void {
+  for (const work of lastThings) work(signal);
+  for (const signal of KILLS) process.off(signal, endBy);
+  process.kill(process.pid, signal);
 }
 
 /**

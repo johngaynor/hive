@@ -76,28 +76,30 @@ test("the issues are read again every minute, whichever tab shows, one read at a
   assert.deepEqual(pill(), ["Issues", "3"], "the count is kept up to date with the Agents tab showing too");
 });
 
-test("the Block Chains tab, after Issues, shows what the one read found, each issue under its blocker, with no status headings", async () => {
+test("the Block Chains tab, after Issues, shows what the one read found, the blocked issues with their blockers over the unblocked ones", async () => {
   newWorld({ kept: { ...TEAMS } });
   const { minute, pick, answer, draw } = await panel();
   /** The texts of the list itself, under the row of tabs. */
   const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
   pick("Issues");
-  await answer(LISTS(ISSUE("LAB-3"), ISSUE("LAB-2", "LAB-1"), ISSUE("LAB-1")));
+  await answer(LISTS(ISSUE("LAB-4", "LAB-3", "closed", "LAB-1"), ISSUE("LAB-3"), ISSUE("LAB-2", "LAB-1"), ISSUE("LAB-1")));
   assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents", "tab-Issues", "tab-Block Chains"]);
   const rows = (...names: string[]) => names.flatMap((name) => [name, `About ${name}`, "Todo"]);
-  assert.deepEqual(listed("issues"), ["Todo", ...rows("LAB-3", "LAB-2", "LAB-1")]);
+  assert.deepEqual(listed("issues"), ["Todo", ...rows("LAB-4", "LAB-3", "LAB-2", "LAB-1")]);
 
   pick("Block Chains");
-  assert.deepEqual(listed("chains"), rows("LAB-3", "LAB-1", "LAB-2"), "the list is there before the click's own read ends");
+  const blocked = ["LAB-4", "About LAB-4", "by LAB-3 +1", "Todo", "LAB-2", "About LAB-2", "by LAB-1", "Todo"];
+  assert.deepEqual(listed("chains"), ["Blocked", ...blocked, "Unblocked", ...rows("LAB-3", "LAB-1")], "the list is there before the click's own read ends");
+  assert.equal(draw().ids.get("issue-blockers-LAB-4").tip, "Blocked by LAB-3 and LAB-1");
   const opened: string[] = [];
   draw().ids.get("issue-LAB-2").click({}, { open_url: (url: string) => opened.push(url) });
   assert.deepEqual(opened, ["https://linear.app/acme/issue/LAB-2"]);
 
   await answer(OK("LAB-4")); // The click reads the issues again, as one on Issues does.
-  assert.deepEqual(listed("chains"), rows("LAB-4"));
+  assert.deepEqual(listed("chains"), ["Unblocked", ...rows("LAB-4")]);
   minute();
   await answer(OK("LAB-5")); // It says that the minute started one read, and not one for each tab.
-  assert.deepEqual(listed("chains"), rows("LAB-5"));
+  assert.deepEqual(listed("chains"), ["Unblocked", ...rows("LAB-5")]);
 });
 
 /** Each row is a way for the space you are in to have another team. */

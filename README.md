@@ -71,7 +71,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
-A control character in a hand-off or in one of these lines shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard.
+A control character in anything that hive prints, such as a hand-off, one of these lines, what `hive watch` lists or an error, shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard. Only what a repo's tests print comes through `hive test` as it is.
 The run stops for you only when a step needs you, with a question and the answer it recommends.
 Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
@@ -113,7 +113,9 @@ Ctrl-C in the terminal of the card's own `hive run` stops it too, but doesn't ke
 
 Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
 Only one `hive` at a time can run a card. When hive can't tell whether one is running it already, such as when the computer can start no more processes, it starts nothing and says why.
-If that hive is killed, its agent goes on alone. hive starts no other beside it, and tells you how to stop it.
+
+If hive is killed in the middle of a step, such as when its terminal is closed or by `kill`, it ends the step's agent too. The Dashboard and `hive watch` then say "hive was killed during plan", or whichever step it was, and `hive resume` runs the step again. A watch does that by itself for a card that it started or had sent back, unless its step had failed before and you resumed it: then it waits for you.
+Only a hive that has no chance to do so, as with `kill -9`, leaves its agent to go on alone. hive starts no other beside it, and tells you how to stop it.
 
 ### Breaking a card down
 
@@ -158,7 +160,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent stays open when a sub-issue closes.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
-- **It starts itself again after a change to hive's own code.** That is only so for a watch on hive's own repo, run from the repo's main folder, once that folder has the commit. It says so, waits until the cards it is running have stopped, and goes on in the same terminal with the new code. It looks at no card while it waits. Ctrl-C then ends it for good. When the new code can't start, such as when it needs a package that isn't installed, the watch ends with the reason, and is yours to start again.
+- **It starts itself again after a change to hive's own code.** That is only so for a watch on hive's own repo, run from the repo's main folder, once that folder has the commit. It says so, waits until the cards it is running have stopped, and goes on in the same terminal with the new code. While it waits, it goes on looking after the pull requests of the other cards, but starts no session. A card that it would send back or carry on waits for the new code, and so does one that has merged, with its issue and what that blocks. The list says so. Ctrl-C then ends it for good. When the new code can't start, such as when it needs a package that isn't installed, the watch ends with the reason, and is yours to start again.
 - **You can stop it at any time.** A step it was running stops too, and the next `hive watch` runs that step again and sees the card through. That holds for a card that it sent back, and for one that [a merge started](#what-a-merge-starts), whatever step it was at. A card that you started with `hive run` and stopped before a step was done waits for your `hive resume`.
 - **You can stop one card and keep the watch,** with `hive stop` in the card's worktree, also while the card only waits on its pull request. The watch then lists the card under what needs you, as stopped by you, with the link of its pull request, and never sends it back to a step or has GitHub merge it, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away.
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
@@ -304,12 +306,14 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 - **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
 - **The search box is for the list that shows,** Agents, Issues or Block Chains, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
 
-**Block Chains**, the tab after Issues, lists the same issues by what blocks them, so that you can see what can start now and what that frees up. Its rows are those of Issues, in one list with no groups, the newest first.
+**Block Chains**, the tab after Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in two sections, one over the other, each with the newest first. A section with no issues isn't there.
 
-- **An issue is indented under the one that blocks it,** to any depth. One with several blockers is there once, under the first of them that is listed, in Linear's order.
-- **Every other issue is at the top level:** one that nothing blocks, and one whose blockers are all closed or in another team.
-- **Of issues that block each other in a loop,** the newest is at the top level, with the others under it.
-- **A search leaves out what it doesn't find,** so an issue whose blocker it leaves out may show at the top level.
+- **Blocked** has each issue with a blocker that is listed too.
+- **Unblocked,** under it, has every other issue: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
+- **A blocked issue's row names what blocks it,** such as `by LAB-130`. One with several listed blockers names the first of them, in Linear's order, and says how many more there are, such as `by LAB-130 +1`. Point at that to see them all.
+- **A blocked issue is indented under the blocker that its row names,** to any depth, when that one is in Blocked too. Otherwise it is at the top level.
+- **Issues that block each other in a loop** are all in Blocked. The newest is at the top level, with the others under it.
+- **A search moves no issue to the other section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it.
 
 Each space has a team of its own. Click the gear at the end of the row of tabs, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
@@ -370,14 +374,16 @@ The small number under the word is the version of the hive that the panel is lin
   - Where a chart starts before the first run that was counted, it says so if there is room, such as `nothing counted before 14 Dec`.
 - **The total** is in [vCPU-hours](#what-the-tests-use), since the day of the first run that was counted. Beside it are how many runs that is over, and what as much would cost to rent, such as `over 170 runs, $0.24 to rent`.
 - **A row for each machine that has run tests,** with yours first, then those that `HIVE_TESTS_ON` names, in its order, then any others. The bar is full for the machine with the highest total. After it are the machine's total, its last 24 hours, its runs, and how many seconds of processor time a run took on average.
-- **Test runs** lists the last 15 runs, the newest first, and says how many of all there are, such as `the last 15 of 170`. In a narrow tab, the list scrolls sideways. Each run has:
+- **Test runs** lists the last 15 runs, the newest first, and says how many of all there are and how many of them all waited 3 seconds or more, such as `the last 15 of 170, 6 waited for a machine`. In a narrow tab, the list scrolls sideways. Each run has:
   - When it ended, in your local time.
   - The ID and title of the card whose step ran it. A card that didn't come from an issue has no ID. A run by hand has its repo instead, also in a card's worktree.
-  - Its machine, in the colour that it has above, how long it took without its wait in line, and its seconds of processor time.
+  - Its machine, in the colour that it has above.
+  - How long it waited for that machine, in bold from 3 seconds. A shorter wait is grey, since that is what it takes to ask the other machines whether they are free.
+  - How long it took without that wait, and its seconds of processor time.
   - How many tests ended, or a dash when the tests [don't report it](#how-far-the-tests-are).
   - `passed` with a filled light, or `failed` with an empty one.
 
-  A run from before hive kept all this has its repo, and a dash for its tests and its result.
+  A run from before hive kept all this has its repo, and a dash for its wait, its tests and its result. It doesn't count as one that waited.
 
 It goes by the file that `hive compute` does. Before the first run is counted it says that there is none, and when the file can't be read it says why. Going to another of Herdr's tabs shows your terminals again.
 
@@ -528,13 +534,13 @@ Rent        $0.20     $1.22     $4.48
 - **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that hive ended [after its last test](#the-tests). A run that you or an agent stopped isn't counted, and neither is what the agents themselves use.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
 
-Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. The file stays on the computer that started the run.
+Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and is 0 with no other machine in `HIVE_TESTS_ON`. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. The file stays on the computer that started the run.
 
 The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
 
 ### Routines
 
-A routine is a task that hive does on a repo and that ends in a report. It has no card, no issue and no branch, and it changes nothing in your checkout. So far a routine runs the repo's tests several times on one commit, and no agent is involved.
+A routine is a task that hive does on a repo and that ends in a report. It has no card, no issue and no branch, and it changes nothing in your checkout. It runs the repo's tests several times on one commit, and then an agent reads what they printed.
 
 From any checkout of the repo, list the routines, or do one:
 
@@ -543,7 +549,7 @@ hive do
 hive do flaky-tests
 ```
 
-`flaky-tests` runs the tests 10 times, one run after another. It says how each run ended, and then reports whether the tests passed every time, failed every time or did both:
+`flaky-tests` runs the tests 10 times, one run after another, and says how each run ended. Its report starts with what hive counted:
 
 ```
 10 runs on abc1234: 7 passed, 3 failed.
@@ -551,13 +557,17 @@ hive do flaky-tests
 The tests passed in some runs and failed in others, on the same commit.
 ```
 
+Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and the likely cause, such as a port, a timer or the order of the tests. Each finding ends with text for a card that would fix it, which you can give to `hive run` between double quotes. hive starts none itself. Tests that fail in every run are listed as failing, not as flaky.
+
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. hive never removes a report, so delete the folders you no longer need.
 - **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why and fails. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
-- **Ctrl-C stops the routine and its tests.** It then keeps no report, and no output of the runs before.
+- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in, also when every run passed, since a test may have passed only when it was tried again. Its own runs of the tests are on your machine, and are in `hive compute` and the log too, but not in the report's counts.
+- **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
+- **Ctrl-C stops the routine, its tests and its agent.** It then keeps no report, and no output of the runs before.
 
-To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec, with no `blueprint`:
+To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 
 ```yaml
 schemaVersion: "0.1"
@@ -567,10 +577,24 @@ repositories: []
 workerDefaults:
   harness: { type: claude-code, model: "" }
 x-test-runs: 10
+blueprint:
+  worker: judge
+  start: { to: judge }
+  stages:
+    judge:
+      worker: judge
+      x-model: opus
+      prompt: { file: stages/judge.md }
+      outputs: What the report has, in a line
+      to: end
 ```
 
-The Open Factory Spec asks for `workerDefaults`, though no agent runs yet.
-`x-test-runs` is hive's own key, as `x-model` is, and says how many times to run the tests. It is a whole number, 1 or more.
+- **`x-test-runs`** is hive's own key, as [`x-model`](#setting-a-steps-model) is, and says how many times to run the tests. It is a whole number, 1 or more.
+- **The `blueprint` has one step,** which an agent does once the tests have run. hive refuses a routine with more than one, or whose step has a gate or `x-web`. Without a `blueprint`, no agent runs, and the report is only what hive counts.
+- **`workers/judge/worker.md`** says who the agent is, as in a factory.
+- **`stages/judge.md`** says what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. hive itself tells the agent what it may do, how many runs passed and failed, and that what each printed is in `.hive-runs/` in its folder, as `run-1.txt` and on. What the agent answers is the report, below hive's counts.
+
+`.hive-runs/` is git's to ignore, through a line that hive adds to git's own `info/exclude`, so that the agent's own runs of the tests are logged as on the same code.
 
 ### The log
 
@@ -579,11 +603,12 @@ Each line has the time, the card, when its run began, the step and what happened
 
 | Event | Meaning |
 |---|---|
-| `started` | The step began. With no other line after it, it is still running, or it was stopped |
+| `started` | The step began. With no other line after it, it is still running, or you stopped it, or hive ended with no chance to say so |
 | `done` | It handed off, and `next` is where the card went |
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said |
+| `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
 
 Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were.
 
@@ -662,6 +687,8 @@ Any other agent gets a fresh session each time and can only read.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can search the web and read pages.
+
+The agent of a [routine](#routines) can read, run commands that only read, and run `hive test`, which has no time limit there either. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
