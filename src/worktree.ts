@@ -238,12 +238,12 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
   }
   bringIn(repo, latest); // The fetch has it, unless the branch was moved back meanwhile.
   if (works(repo, "merge-base", "--is-ancestor", commit, own)) return null;
-  const before = git(repo, "rev-parse", own);
 
   const behind = (why: string) => new HiveError(`${branch} isn't up to date, since ${why}`);
   const on = git(repo, "branch", "--show-current");
   if (on !== branch) throw behind(`the checkout is on ${on || "no branch"}`);
   if (!works(repo, "merge-base", "--is-ancestor", own, commit)) throw behind("it has commits that aren't on GitHub");
+  const before = git(repo, "rev-parse", own); // Only here, since the repo may have no such branch while it is on another.
   try {
     // Left to itself, git overwrites an ignored file that is in the way, such as a .env, and may stash edits and fail to put them back.
     git(repo, "merge", "--ff-only", "--quiet", "--no-overwrite-ignore", "--no-autostash", commit);

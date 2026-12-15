@@ -758,6 +758,7 @@ test("a watch that can't save its look for the panel goes on, and says the same"
 /** Each row is a checkout whose main can't follow origin's: how it got so, and the reason given. */
 const BEHIND: [what: string, spoil: (checkout: string) => void, reason: RegExp][] = [
   ["another branch", (checkout) => git(checkout, "switch", "--quiet", "--create", "mine"), /^main isn't up to date, since the checkout is on mine$/],
+  ["another branch and no main", (checkout) => git(checkout, "branch", "--quiet", "--move", "main", "master"), /^main isn't up to date, since the checkout is on master$/],
   ["no branch", (checkout) => git(checkout, "switch", "--quiet", "--detach"), /^main isn't up to date, since the checkout is on no branch$/],
   ["commits of its own", (checkout) => git(checkout, "update-ref", "HEAD", commitOn(checkout)), /^main isn't up to date, since it has commits that aren't on GitHub$/],
   ["a new file in the way", (checkout) => writeFileSync(path.join(checkout, "a.txt"), "Mine"), /^main isn't up to date, since git can't pull it: [^]*a\.txt/],
@@ -778,7 +779,7 @@ for (const [what, spoil, reason] of BEHIND) {
     spoil(checkout);
     commitToOrigin("a.txt");
     const file = path.join(checkout, "a.txt");
-    const state = () => [git(checkout, "rev-parse", "HEAD", "main"), git(checkout, "status", "--porcelain"), existsSync(file) && readFileSync(file, "utf8")];
+    const state = () => [git(checkout, "rev-parse", "HEAD"), git(checkout, "for-each-ref", "refs/heads"), git(checkout, "status", "--porcelain"), existsSync(file) && readFileSync(file, "utf8")];
     const before = state();
     const [status, ...others] = await pass(newWatch(checkout));
     assert.deepEqual(others, []);
