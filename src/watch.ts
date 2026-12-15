@@ -68,6 +68,8 @@ export interface Watch {
   stuck: Map<string, string>;
   /** Whether its own code has changed, so that it starts again once its sessions have ended. Until then it starts no other, and leaves what needs one to the new watch. Once on, it stays on. */
   restarting: boolean;
+  /** Once it is restarting, the name of the issue of each card that it waits for, by folder, or the card's own name when it came from none. */
+  waits: Map<string, string>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
@@ -76,7 +78,7 @@ export interface Watch {
     chained?: (text: string) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
-    /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended. */
+    /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended, each named by its issue, or by its own name when it came from none. It is said again with those that are left each time that one ends, but not once none is. */
     outOfDate?: (cards: string[]) => void;
   };
 }
@@ -88,7 +90,7 @@ const HIVE = path.join(import.meta.dirname, "..");
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? { folder: hive, commit: git(hive, "rev-parse", "HEAD") } : null;
-  return { repo, code, working: new Map(), stuck: new Map(), restarting: false, on };
+  return { repo, code, working: new Map(), stuck: new Map(), restarting: false, waits: new Map(), on };
 }
 
 /** What a hive loads once, as it starts. It reads the rest, such as a factory, each time that it needs it. */
@@ -118,13 +120,27 @@ const CHECKS_START = 3 * MINUTE;
  */
 export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<boolean> {
   const repo = path.basename(watch.repo);
+  let said: string[] = []; // The cards that it last said it waits for.
   const startsAgain = () => {
     if (!watch.restarting && isOutOfDate(watch)) {
       watch.restarting = true;
+      // Asked for now, since a card that was broken down takes its worktree with it before its session counts as ended.
+      for (const folder of watch.working.keys()) watch.waits.set(folder, issueIn(folder));
       noteDid(watch.repo, { name: repo, text: "hive itself has changed, so the watch starts again" });
-      watch.on.outOfDate?.([...watch.working.keys()].map((folder) => path.basename(folder)));
+      said = waitingFor(watch);
+      tellWaits(watch, said);
+      watch.on.outOfDate?.(said);
+    } else if (watch.restarting) {
+      const left = waitingFor(watch);
+      if (left.length > 0 && left.join() !== said.join()) {
+        said = left;
+        tellWaits(watch, left);
+        watch.on.outOfDate?.(left);
+      }
     }
-    return watch.restarting && watch.working.size === 0;
+    if (!watch.restarting || watch.working.size > 0) return false;
+    tellWaits(watch, []); // With none left, there is nothing to say: the new watch has its own first line.
+    return true;
   };
   noteDid(watch.repo, { name: repo, text: "The watch started" });
   try {
@@ -143,6 +159,20 @@ export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, s
     await Promise.allSettled(watch.working.values());
     noteDid(watch.repo, { name: repo, text: "The watch stopped" });
   }
+}
+
+/** The names of the cards whose sessions the watch still waits for before it starts again, or none while it isn't restarting. */
+function waitingFor({ waits, working }: Watch): string[] {
+  return [...waits].filter(([folder]) => working.has(folder)).map(([, name]) => name);
+}
+
+/** The name of the issue that the card in `folder` came from, as issueOf has it, or the folder's when the card's run can't be read. */
+function issueIn(folder: string): string {
+  try {
+    const run = readRun(folder);
+    if (run !== null) return issueOf(run);
+  } catch {}
+  return path.basename(folder);
 }
 
 /** Whether the watch was told to stop. Ctrl-C reaches a git or an ssh that a pass is running too, and what goes wrong by that can come just before the stop is heard of here, so this waits a moment first. */
@@ -190,9 +220,17 @@ function noteMachines({ repo }: Watch, asked: Machine[]): void {
 }
 
 /** Saves that the watch has looked, and what needs the human that isn't a card, for the Herdr panel. The watch goes on without it when that fails, as on a full disk. */
-function tellPanel({ repo }: Watch, needs: Need[]): void {
+function tellPanel(watch: Watch, needs: Need[]): void {
   try {
-    saveLook(repo, needs);
+    saveLook(watch.repo, needs, waitingFor(watch));
+  } catch {}
+}
+
+/** Saves which cards the watch waits for before it starts again, for the Herdr panel. The rest stays as the last look left it, since nothing is looked at here. The watch goes on without it when that fails, as tellPanel does. */
+function tellWaits({ repo }: Watch, cards: string[]): void {
+  try {
+    const look = readLook(repo);
+    if (look !== null) saveLook(repo, look.needs, cards, look.at);
   } catch {}
 }
 

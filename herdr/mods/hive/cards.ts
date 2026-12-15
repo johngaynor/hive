@@ -114,6 +114,8 @@ export interface Watch {
   looked: number | null;
   /** What the watch that runs now says needs the human that isn't a card. */
   needs: Need[];
+  /** The names of the cards that the watch that runs now waits for before it starts again with hive's new code. Empty when it isn't restarting. */
+  waitsFor: string[];
   /** What the repo's watches did, the newest first, whether or not one runs now. */
   did: Did[];
   /** The command that starts one, in the repo's main folder. It is of the hive that the panel is linked from. */
@@ -140,6 +142,7 @@ function readWatch(repo: string): Watch {
     running: running && { pid: running.pid, since: running.since.getTime() },
     looked: look !== null && (now || running === null) ? look.at.getTime() : null,
     needs: now ? look.needs : [],
+    waitsFor: now ? look.waitsFor : [],
     did: readDid(repo).reverse(),
     start: [...HIVE, "watch"],
   };
