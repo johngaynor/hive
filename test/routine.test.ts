@@ -161,6 +161,23 @@ test("with no dispatcher, the runs that a routine's agent starts at once go one 
   assert.equal(uses().length, counted + 3);
 });
 
+test("once this computer has a name, a routine's report has that for each run here, also one from before, the log has it from then on, and the runs are counted with no machine", async (t) => {
+  const name = path.join(process.env.HOME!, ".hive/name");
+  mkdirSync(path.dirname(name), { recursive: true });
+  t.after(() => rmSync(name, { force: true }));
+  const folder = commands(t, { just: "exit 0", claude: `${testing(1)}; echo john-ms-m5m > "$HOME/.hive/name"; ${testing(1)}; cp -R .hive-runs "$here/given"; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
+  const counted = uses().length;
+  const { checkout } = clonedRepo(t);
+  const report = (await runRoutine(FLAKY, checkout))!;
+  const onEach = (text: string) => [...text.matchAll(/^(?:- )?Run (\d) passed, in \d+ seconds?, on (.+?)(?:: |\. All)/gm)].map(([, n, on]) => [n, on]);
+  const named = [["1", "john-ms-m5m"], ["2", "john-ms-m5m"]];
+  assert.deepEqual(onEach(report.text), named);
+  assert.deepEqual(onEach(readFileSync(path.join(folder, "given/runs.txt"), "utf8")), named);
+  assert.deepEqual(onEach(readFileSync(path.join(folder, "said"), "utf8")), [["1", "this Mac"], ["2", "john-ms-m5m"]]);
+  assert.deepEqual(logOf(checkout).map(({ event, on }) => [event, on]), [["started", undefined], ["passed", undefined], ["started", undefined], ["passed", "john-ms-m5m"]]);
+  assert.deepEqual(uses().slice(counted).map(({ on }) => on), [undefined, undefined]);
+});
+
 /** Each row is how the runs that a routine's agent makes end, how many it makes,and how the report starts, whatever the agent says. */
 const ENDS: [what: string, runs: number, script: string, says: RegExp][] = [
   ["two runs that passed", 2, "exit 0", /^2 runs on \w{7}: 2 passed, 0 failed\.\n\nEvery run passed\.\n/],
