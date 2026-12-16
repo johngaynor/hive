@@ -118,6 +118,17 @@ export const linear: Tracker = {
     const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the issue ${title}`, canChange, ADD_ALONE, { home: team.id, title, text, labels });
     return { issue: nameOf(issueCreate.issue), labelled: labels.length > 0 };
   },
+  async findOpen(place, line) {
+    const { issues } = await ask<{ issues: { nodes: Found[] } }>(`look for the open issue that says "${line}"`, canSeeTeam, WITH_LINE, { team: place, line });
+    const found = issues.nodes.filter((issue) => !isClosed(issue) && (issue.description ?? "").split("\n").some((one) => one.trim() === line));
+    const [newest] = found.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return newest === undefined ? null : nameOf(newest);
+  },
+  async addComment({ id, name, title, link }, text) {
+    const what = `add a comment to ${name} ${title}, ${link}`;
+    const { commentCreate, place } = await ask<{ commentCreate: { success: boolean } }>(what, canChange, COMMENT, { issue: id, text });
+    if (!commentCreate.success) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
+  },
   async block(issue, blocker) {
     await ask(`mark ${issue.name} as blocked by ${blocker.name}`, canChange, BLOCK, { issue: issue.id, blocker: blocker.id });
   },
@@ -140,9 +151,20 @@ export const linear: Tracker = {
   },
 };
 
-/** One page of a team's issues that are in hand, the newest first: the first page, or the one after the cursor `after`. Linear leaves out the archived, and the trashed, unless asked. */
+/** The filter for a team's issues that are open. Linear leaves out the archived, and the trashed, unless asked. */
+const IN_HAND = 'team: { key: { eq: $team } }, state: { type: { in: ["triage", "backlog", "unstarted", "started"] } }';
+/** A team's open issues with `line` in their description, the newest first. One page is enough, since few have it. */
+const WITH_LINE = `query ($team: String!, $line: String!) {
+  issues(first: 50, orderBy: createdAt, filter: { ${IN_HAND}, description: { contains: $line } }) {
+    nodes { id identifier title url trashed state { type } description createdAt }
+  }
+}`;
+const COMMENT = `mutation ($issue: String!, $text: String!) {
+  commentCreate(input: { issueId: $issue, body: $text }) { success }
+}`;
+/** One page of a team's open issues, the newest first: the first page, or the one after the cursor `after`. */
 const OPEN = `query ($team: String!, $after: String) {
-  issues(first: 50, after: $after, orderBy: createdAt, filter: { team: { key: { eq: $team } }, state: { type: { in: ["triage", "backlog", "unstarted", "started"] } } }) {
+  issues(first: 50, after: $after, orderBy: createdAt, filter: { ${IN_HAND} }) {
     nodes { id identifier title url createdAt state { name type position } parent { id } inverseRelations(first: 20) { nodes { type issue { id } } } }
     pageInfo { hasNextPage endCursor }
   }
@@ -215,6 +237,11 @@ interface Name {
   url: string;
   trashed: boolean | null;
   state: { type: string };
+}
+/** An issue that was looked for by a line of its description. */
+interface Found extends Name {
+  description: string | null;
+  createdAt: string;
 }
 interface Blocked extends Name {
   /** What other issues are to this one. One of the type `blocks` is its blocker. */

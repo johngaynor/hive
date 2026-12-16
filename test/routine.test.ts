@@ -154,18 +154,26 @@ const FIX = { title: "Fix the timer's test", text: "It failed in 1 of 2 runs." }
 const LABEL = { id: "label", name: "research", parent: { name: "Flow" }, team: null };
 const NO_LABEL = "It has no label, since there is no label Flow/research there, and hive makes none.\n";
 
+/** The line of an issue that hive made of what flaky-tests found in the repo of these tests. */
+const FROM = "Made by hive's routine flaky-tests, in the repo repo.";
+/** Linear with an open issue that an earlier run of the routine made. */
+const OPEN = { "issues(": { data: { issues: { nodes: [{ ...linearIssue({ number: 7, title: "Fix the flaky tests", text: `One is flaky.\n\n${FROM}` }), createdAt: "2026-01-01T10:00:00.000Z" }] } } } };
+
 /**
  * Does flaky-tests in a repo whose hive.yaml has `issues: LAB`, with an agent
- * that gives the card FIX. What stands in for Linear in hive's own process,
- * where the test can't, has the team and the label, unless `has` says otherwise.
+ * that gives `card`. What stands in for Linear in hive's own process, where the
+ * test can't, has the team and the label, and no open issue of the routine,
+ * unless `has` says otherwise.
  */
-function makesIssue(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY) {
+function makesIssue(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX) {
   // With no key in the environment, hive asks the keychain, which isn't to be the real one.
-  commands(t, { just: "exit 0", security: "exit 1", claude: `${testing(2)}; cat << 'EOF'\n${answered("s1", { report: "One is flaky.", card: FIX })}\nEOF` });
+  commands(t, { just: "exit 0", security: "exit 1", claude: `${testing(2)}; cat << 'EOF'\n${answered("s1", { report: "One is flaky.", card })}\nEOF` });
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("hive.yaml", "issues: LAB\n");
   const [linear, log] = ["linear.mjs", "asked.jsonl"].map((name) => path.join(path.dirname(checkout), name)) as [string, string];
   const answers = {
+    "issues(": { data: { issues: { nodes: [] } } },
+    "commentCreate(": { data: { commentCreate: { success: true } } },
     "teams(": { data: { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } } },
     "issueLabels(": { data: { issueLabels: { nodes: [LABEL] } } },
     "issueCreate(": { data: { issueCreate: { issue: linearIssue({ number: 12, title: FIX.title }) } } },
@@ -197,32 +205,50 @@ for (const [what, has, says] of [["the label", {}, ""], ["no such label", { "iss
     assert.equal(after, `\nhive made the card an issue: LAB-12 ${FIX.title}, ${link}\n${says}To start it:\n  node ${CLI} run "${factory}" ${link}\n`);
     const text = String(asked().at(-1)!.variables.text);
     assert.ok(text.startsWith(`${FIX.text}\n\n`) && text.includes(kept), text);
-    assert.ok(text.endsWith("\n\nMade by hive's routine flaky-tests, in the repo repo."), text);
+    assert.ok(text.endsWith(`\n\n${FROM}`), text);
   });
 }
 
-/** Each row is why the card can't be made an issue: what Linear says, the key, and what hive says. */
-const NOT_MADE: [what: string, has: Record<string, object>, key: string | undefined, why: RegExp][] = [
-  ["there is no key", {}, "", /LINEAR_API_KEY isn't set/],
-  ["Linear has no such team", { "teams(": { data: { teams: { nodes: [] } } } }, KEY, /no team with the key LAB/],
-  ["Linear doesn't make it", { "issueCreate(": { errors: [{ message: "It is down." }] } }, KEY, /It is down\./],
+/** What hive asked Linear to make, such as `issueCreate`. */
+const madeOf = (asked: { query: string }[]) => asked.flatMap(({ query }) => /\w+Create/.exec(query)?.[0] ?? []);
+
+test("when the routine's issue is still open, hive do adds the card to it as a comment, prints its link, and makes no issue", (t) => {
+  const { status, stderr, after, kept, asked } = makesIssue(t, OPEN);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(after, "\nhive added what it found to the routine's open issue, as a comment: LAB-7 Fix the flaky tests, https://linear.app/acme/issue/LAB-7\n");
+  assert.deepEqual(madeOf(asked()), ["commentCreate"]);
+  const { issue, text } = asked().at(-1)!.variables;
+  assert.equal(issue, "id-7");
+  assert.ok(String(text).startsWith(`${FIX.text}\n\n`) && String(text).includes(kept), String(text));
+});
+
+const DOWN = { errors: [{ message: "It is down." }] };
+/** Each row is why the card can't be put in an issue: what Linear says, the key, what hive says, and what it had asked Linear to make. */
+const NOT_PUT: [what: string, has: Record<string, object>, key: string | undefined, why: RegExp, made: string[]][] = [
+  ["there is no key", {}, "", /LINEAR_API_KEY isn't set/, []],
+  ["Linear can't be asked for the open issue", { "issues(": DOWN }, KEY, /It is down\./, []],
+  ["Linear gives an error for the comment", { ...OPEN, "commentCreate(": DOWN }, KEY, /LAB-7 Fix the flaky tests, https:\/\/linear\.app\/acme\/issue\/LAB-7: It is down\./, ["commentCreate"]],
+  ["Linear doesn't add the comment", { ...OPEN, "commentCreate(": { data: { commentCreate: { success: false } } } }, KEY, /LAB-7 Fix the flaky tests, https:\/\/linear\.app\/acme\/issue\/LAB-7: it gave no reason/, ["commentCreate"]],
+  ["Linear has no such team", { "teams(": { data: { teams: { nodes: [] } } } }, KEY, /no team with the key LAB/, []],
+  ["Linear doesn't make the issue", { "issueCreate(": DOWN }, KEY, /It is down\./, ["issueCreate"]],
 ];
 
-for (const [what, has, key, why] of NOT_MADE) {
-  test(`when ${what}, hive do says why it made no issue, prints the card, keeps the report and fails`, (t) => {
-    const { status, stderr, after, kept } = makesIssue(t, has, key);
+for (const [what, has, key, why, made] of NOT_PUT) {
+  test(`when ${what}, hive do says why the card is in no issue, prints it, keeps the report and fails`, (t) => {
+    const { status, stderr, after, kept, asked } = makesIssue(t, has, key);
     assert.equal(status, 1);
-    assert.match(stderr, /^hive couldn't make the card an issue, so make it yourself\. /);
+    assert.match(stderr, /^hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one\. /);
     assert.match(stderr, why);
     assert.ok(after!.startsWith(`\nThe card to make, with the label Flow/research:\n\n${FIX.title}\n\n${FIX.text}\n\n`) && after!.includes(kept), after);
+    assert.deepEqual(madeOf(asked()), made);
   });
 }
 
-test("when the agent finds nothing to do, hive do says in one line that there is no card to make", (t) => {
-  commands(t, { just: "exit 1", claude: `${testing(2)}; printf '%s' '${answered("s1", { report: "One test fails in every run.", card: null })}'` });
-  const { status, stdout, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+test("when the agent finds nothing to do, hive do says in one line that there is no card to make, and asks Linear nothing", (t) => {
+  const { status, stderr, after, asked } = makesIssue(t, OPEN, KEY, null);
   assert.deepEqual([status, stderr], [0, ""]);
-  assert.ok(stdout.endsWith("\nThe output of each run is beside it.\n\nThere is no card to make.\n"), stdout);
+  assert.equal(after, "\nThere is no card to make.\n");
+  assert.deepEqual(asked(), []);
 });
 
 test("when the agent gives no answer, hive do says why and fails, and the counts and the output of the runs are kept", (t) => {

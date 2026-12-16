@@ -47,7 +47,7 @@ An issue that is part of another has its parent's title, link and description in
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in.
-- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues and [make one of a routine's card](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
+- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
 
   ```sh
   security add-generic-password -U -s hive-linear -a "$USER" -w
@@ -610,11 +610,18 @@ To start it:
   hive run "<hive>/factories/default" https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
 ```
 
-- **hive makes the issue and doesn't start it.** It makes a new one each time, also when one of an earlier run is still open.
+When the issue that an earlier run of the routine made is still open, hive adds the card's text to it as a comment, and makes no second issue. It then prints only this:
+
+```
+hive added what it found to the routine's open issue, as a comment: LAB-123 Fix the flaky test of the timer, https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
+```
+
+- **hive makes the issue and doesn't start it.** Adding a comment starts nothing either.
+- **A comment isn't part of a card.** hive [reads an issue without its comments](#hive), so the agents don't see what a later run added, whether the issue's card is running or starts after that. To have them see it, put it in the issue's description before you start the card.
 - **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. hive makes neither a label nor a group. Without the label, it makes the issue all the same, and says so in one line.
-- **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.`
-- **It needs a key for Linear that may write,** as [further up](#hive). No agent gets it, since hive makes the issue itself once the agent has ended.
-- **When the issue can't be made,** such as with no key or no such team, `hive do` says why, prints the card and exits with 1. The report is kept.
+- **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own. With more than one such issue open, the newest gets the comment. With none, such as once it is closed, hive makes a new one.
+- **It needs a key for Linear that may write,** as [further up](#hive). No agent gets it, since hive makes the issue or the comment itself once the agent has ended.
+- **When that can't be done,** such as with no key or no such team, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.
 - **Only `hive.yaml` on the default branch on GitHub counts,** as for [its other keys](#more-commands-for-the-agents).
 
 With no `issues` there, hive makes no issue. It prints the card, with its title, its text and the label to give it, for you to make an issue of as it is:
@@ -627,8 +634,8 @@ The card to make, with the label Flow/research:
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
-- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue, or printed.
-- **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
+- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue, added to one as a comment, or printed.
+- **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue or add it to one. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
 - **Ctrl-C stops the routine, its tests and its agent.** It then keeps no report, and no output of the runs before.
