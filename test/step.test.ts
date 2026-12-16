@@ -9,7 +9,7 @@ import { END, readFactory } from "../src/factory.ts";
 import { runRoutine } from "../src/routine.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { KEY, answered, breakPs, clonedRepo, commands, commitAll, copyOfDefault, copyOfRoutine, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -98,9 +98,8 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   commitToOrigin("hive.yaml", "commands: [just lint]");
   commitToOrigin("CLAUDE.md", "Indent with three spaces.");
   commitToOrigin(".claude/settings.json", JSON.stringify({ permissions: { allow: ["Bash(just deploy)"], deny: ["Read(secrets)"] } }));
-  commands(t, { just: "exit 0" });
   const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
-  await runRoutine(copyOfRoutine(t), checkout);
+  await runRoutine(path.join(import.meta.dirname, "../routines/flaky-tests"), checkout);
 
   const { args, message, hadKey } = claude.calls()[0]!;
   const prompt = toldAsAllowed(args);

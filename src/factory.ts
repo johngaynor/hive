@@ -157,21 +157,15 @@ export function readFactory(folder: string): Factory {
   };
 }
 
-/** A task that ends in a report. Its spec is a factory's, with one step at most. */
+/** A task that ends in a report. Its spec is a factory's, with one step. */
 export interface Routine {
   /** The name of its folder, which it is run by. */
   name: string;
   /** What it does, for the list of routines. */
   description: string;
-  /** How many times it runs the repo's tests. */
-  testRuns: number;
-  /** The step in which an agent judges those runs, or null when its spec has no blueprint, and the report is only what hive counts. */
-  judge: Judge | null;
-}
-
-/** A routine's one step, and the agent that does it. */
-export interface Judge {
+  /** Its one step. */
   step: Step;
+  /** The agent that does the step. */
   agent: Agent;
 }
 
@@ -179,17 +173,15 @@ export interface Judge {
 export function readRoutine(folder: string): Routine {
   const { data, problems } = readSpec(folder);
   if (problems.length > 0) throw new FactoryError(folder, problems);
-  const { description, blueprint, [TEST_RUNS]: testRuns } = data as OfsFactory;
-  const judge = blueprint === undefined ? null : readJudge(folder, problems);
-  // OFS's schema lets a tool's own keys hold anything.
-  const isCount = typeof testRuns === "number" && Number.isSafeInteger(testRuns) && testRuns >= 1;
-  if (!isCount) problems.push(`${SPEC}: its ${TEST_RUNS} must be a whole number, 1 or more`);
-  if (!isCount || problems.length > 0) throw new FactoryError(folder, problems);
-  return { name: path.basename(folder), description: description?.trim() ?? "", testRuns, judge };
+  const spec = data as OfsFactory;
+  if (Object.hasOwn(spec, TEST_RUNS)) problems.push(`${SPEC}: ${TEST_RUNS} is gone, and the prompt of its step says how many runs of the tests to make`);
+  const work = readWork(folder, problems);
+  if (work === null || problems.length > 0) throw new FactoryError(folder, problems);
+  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work };
 }
 
-/** The one step of the routine in `folder`, or null when it isn't one that hive can run, with why added to `problems`. */
-function readJudge(folder: string, problems: string[]): Judge | null {
+/** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
+function readWork(folder: string, problems: string[]): Pick<Routine, "step" | "agent"> | null {
   let factory: Factory;
   try {
     factory = readFactory(folder);
@@ -256,7 +248,6 @@ function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, p
 interface OfsFactory {
   name: string;
   description?: string | null;
-  [TEST_RUNS]?: unknown;
   repositories: { owner: string; name: string }[];
   workerDefaults: OfsModel;
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
@@ -286,7 +277,7 @@ interface OfsStage {
   stages?: unknown;
 }
 
-/** hive's own key in the spec of a routine: how many times it runs the repo's tests. */
+/** A key that the spec of a routine once had, for how many times hive ran the repo's tests. */
 const TEST_RUNS = "x-test-runs";
 
 /** hive's own key on an edge of the start: the label of the cards that take it. */
