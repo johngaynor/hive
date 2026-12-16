@@ -1,8 +1,8 @@
 # Ends a run of the tests that won't end by itself: a minute after every test has
 # reported, as when a test left a process behind that the test runner waits for,
-# or once no test has reported for 10 minutes, as when one hangs. There is no other
-# time limit on a run, so one that is still reporting goes on, and so does one
-# that reports nothing at all.
+# or once no test has reported for 10 minutes, as when one hangs. Here, one that is
+# still reporting goes on, and so does one that reports nothing at all. Only the
+# dispatcher has another limit: it ends each of its runs after 1 hour.
 #
 # These are only functions. tests.ts runs watch_run beside a run on this machine,
 # and puts this file before take-tests.sh, which goes by the rest, for one on
@@ -90,8 +90,8 @@ is_overdue() {
   [ "$1" = "$counted" ] || since=$now
   counted=$1
   set -- $1
+  look # Also when nothing is reported, since take-tests.sh stops what this finds when hive ends the run.
   [ $((${1:-0} + ${2:-0} + ${3:-0})) -gt 0 ] || return 1
-  look
   hung=
   if [ $(($1 + $2)) -eq "$3" ]; then
     why="Every test has reported, but a minute later the run still hadn't ended. So hive ends it as failed, and stops these processes:"
