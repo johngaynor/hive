@@ -561,7 +561,7 @@ The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for 
 
 ### Routines
 
-A routine is a task that hive has an agent do on a repo and that ends in a report. It has no card, no issue and no branch, and it changes nothing in your checkout. The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
+A routine is a task that hive has an agent do on a repo and that ends in a report. It runs from no card, has no issue and no branch, and changes nothing in your checkout. It can also give you a card for what is to be done about what it found. The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
 
 From any checkout of the repo, list the routines, or do one:
 
@@ -578,11 +578,19 @@ The agent of `flaky-tests` runs the tests 10 times, one run after another. The r
 The tests passed in some runs and failed in others, on the same commit.
 ```
 
-Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and the likely cause, such as a port, a timer or the order of the tests. Each finding ends with text for a card that would fix it, which you can give to `hive run` between double quotes. hive starts none itself. Tests that fail in every run are listed as failing, not as flaky.
+Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and what went wrong. Tests that fail in every run are listed as failing, not as flaky. It looks for no causes.
+
+Last comes one card for all the flaky tests, with its title, its text and the label to give it:
+
+```
+The card to make, with the label Flow/research:
+```
+
+Make an issue of it as it is, since hive makes none itself. It has what each failure printed, shortened, and names the folder that has the full output. With that label in Linear, its run [starts at research](#the-default-factory), which looks for the causes. When no test is flaky, `hive do` says that there is no card to make.
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
-- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need.
+- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card is only printed, and isn't kept there.
 - **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
@@ -604,6 +612,7 @@ blueprint:
     judge:
       worker: judge
       x-model: opus
+      x-card: Flow/research
       prompt: { file: stages/judge.md }
       outputs: What the report has, in a line
       to: end
@@ -612,8 +621,9 @@ blueprint:
 - **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate or `x-web`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change the 10 there. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
+- **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. The steps of a factory don't use it.
 
-hive itself tells the agent what it may do, which commit it is on, and where its runs are kept. What the agent answers is the report, below hive's counts.
+hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
 In a routine's checkout, `hive test` prints only one line, which says how the run ended and which it was. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
 
