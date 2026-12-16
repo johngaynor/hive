@@ -1,12 +1,11 @@
-# Takes a run of the tests that hive sends to this machine, which hive calls $1.
-# hive gives ssh the whole of this script as its command, after overdue.sh, whose
-# functions it uses (see takeTests in tests.ts), so nothing of hive is installed
-# here. It needs bash, git, tar and just. Each worker of hive's dispatcher runs it
-# too, on the worker's own computer and with no ssh (see worker.ts).
+# Does a run of the tests for a worker of hive's dispatcher, which calls this
+# machine $1. worker.ts runs it, after overdue.sh, whose functions it uses. It
+# needs bash, git, tar and just.
 #
-# hive sends the checkout on stdin, as a line with the size of the archive and
-# then the archive. It sends one run at a time, but other computers may send
-# theirs too, so each run waits for those that came before it.
+# The worker sends the checkout on stdin, as a line with the size of the archive
+# and then the archive. It sends one run at a time, but there may be another
+# worker on this machine, or one that was killed and whose tests still stop. So
+# each run waits for those that came before it.
 #
 # While they run, it puts in their output how many have passed and failed, and
 # how many there are in all, for hive to take out, when they report it in the
@@ -18,16 +17,16 @@
 # second case it also says which test files were still running, when the tests
 # report those.
 #
-# stdin stays open for as long as hive wants the run, so the run stops when
-# stdin ends. sshd tells a command in no other way that its caller has gone.
+# stdin stays open for as long as the worker wants the run, so the run stops when
+# stdin ends, which it also does when the worker is killed.
 #
-# It exits as the tests did. 255 says they didn't run, as it does from ssh.
+# It exits as the tests did. 255 says they didn't run.
 #
 # With run as $2, it runs the tests: those of the areas that come after it, or
 # all of them when none do. With check as $2, it only says whether this machine
-# can take a run, how many it has already, and how busy it is.
+# can take a run, by how it exits.
 # No $2 is a run of all the tests. A hive that was updated while it goes on, such
-# as a worker's, gives none, as it reads this file anew for each run.
+# as a worker, gives none, as it reads this file anew for each run.
 
 set -u
 exec 3<&0 < /dev/null
@@ -124,11 +123,6 @@ ahead() {
   echo "$count"
 }
 
-# The load of the last minute, and the processors it is shared by.
-busy() {
-  echo "$(LC_ALL=C uptime | sed "s/.*load average[s]*: *//; s/[ ,].*//") $(getconf _NPROCESSORS_ONLN)"
-}
-
 # Tests can count on git, as they can in a check on GitHub, which has one commit too.
 unpack() {
   local size
@@ -196,7 +190,7 @@ just_test() {
 "${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
 if [ "$what" = check ]; then
-  echo "hive has $(ahead) runs, with a load of $(busy)"
+  ahead > /dev/null # For what it clears away.
   exit 0
 fi
 

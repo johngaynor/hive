@@ -57,11 +57,9 @@ for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits f
   const [started, ended] = [path.join(claude.folder, "started"), path.join(claude.folder, "ended")];
   // This claude goes on until it is stopped, and takes a moment over it.
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\ntouch "${started}"\nwhile :; do sleep 0.1; done\n`);
-  // The watch's git is slow, so that it is always in the middle of one when it is stopped.
-  writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\nif [ -n "$SLOW_GIT" ]; then sleep 0.1; fi\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
-  // It is still asking the other machine how it stands then, too.
-  writeFileSync(path.join(claude.folder, "ssh"), "#!/bin/sh\ntrap 'exit 255' INT\nwhile :; do sleep 0.1; done\n", { mode: 0o755 });
-  setEnv(t, "HIVE_TESTS_ON", "mini");
+  // The watch's git is slow, and the fetch at the end of its look waits for the session to end, so that it is always in the middle of one when it is stopped.
+  const slow = `sleep 0.1; case "$*" in "fetch --quiet origin main") until [ -e "${ended}" ]; do sleep 0.1; done;; esac`;
+  writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\nif [ -n "$SLOW_GIT" ]; then ${slow}; fi\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
   fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
   const { checkout } = clonedRepo(t);
   const { folder } = makeWorktree(checkout, "A card");
@@ -79,7 +77,6 @@ for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits f
   assert.equal(code, 130);
   assert.doesNotMatch(printed, /went wrong|Couldn't/, "stopping it is no fault to tell of");
   assert.equal(isLocked(folder), false);
-  // Nothing of the machine, since it was only the stop that ended the ssh that asked it.
   assert.deepEqual(didOf(checkout), ["repo: The watch started", "a-card: Sent back to pr, since #1 conflicts with main", "repo: The watch stopped"]);
   assert.equal(readLook(checkout), null, "a look that was cut short doesn't count");
   assert.ok(Date.parse(readDid(checkout).at(-1)!.time) >= Math.floor(statSync(ended).mtimeMs), "it has stopped once its sessions have");

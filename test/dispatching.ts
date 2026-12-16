@@ -23,9 +23,8 @@ export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 /** How long a test can wait for a hive to end, in milliseconds. It is far more than any takes, also on a busy machine. */
 export const LIMIT = 60_000;
 
-/** What hive test says first when no dispatcher runs, with no other machine in HIVE_TESTS_ON, and with one. */
+/** What hive test says first when no dispatcher runs. */
 export const RUNS_HERE = "No dispatcher is running, so the tests run here.\n";
-export const NONE_RUNS = "No dispatcher is running.\n";
 
 /** What it says when the dispatcher has no worker free for it. */
 export const WAITS = "Waiting for this run's turn.\n";

@@ -46,7 +46,6 @@ import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
 import { carriedIn, checkoutOf, git, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, Updated } from "./store.ts";
-import { askMachines } from "./tests.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
@@ -180,7 +179,7 @@ function followRest(watch: Watch, stop: AbortSignal): void {
   }
 }
 
-/** Whether the watch was told to stop. Ctrl-C reaches a git or an ssh that a pass is running too, and what goes wrong by that can come just before the stop is heard of here, so this waits a moment first. */
+/** Whether the watch was told to stop. Ctrl-C reaches a git that a pass is running too, and what goes wrong by that can come just before the stop is heard of here, so this waits a moment first. */
 async function isStopped(stop: AbortSignal): Promise<boolean> {
   await setTimeout(100);
   return stop.aborted;
@@ -192,7 +191,7 @@ async function isStopped(stop: AbortSignal): Promise<boolean> {
  * found isn't saved for the panel, since the stop may be all that was wrong.
  */
 export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
-  const machines = machinesNow(watch); // Asked meanwhile, since one that is off takes a while to find out about.
+  const machines = machinesNow(watch); // Asked meanwhile, since the dispatcher may take a while to answer.
   watch.foundParents.clear();
   let asks: Asks | undefined;
   const asksOnce = () => (asks ??= readAsks(watch.repo));
@@ -224,11 +223,11 @@ interface Runner {
   why: string | null;
 }
 
-/** The machines that run the tests: those of the dispatcher, or the ones that HIVE_TESTS_ON names when none runs. When the dispatcher can't say, there are none, and `problem` says why. It never fails. */
+/** The machines of the dispatcher, which run the tests. There are none while none runs, as hive test then runs them here. When the dispatcher can't say, there are none either, and `problem` says why. It never fails. */
 async function machinesNow({ repo }: Watch): Promise<{ asked: Runner[]; problem: Status | null }> {
   try {
     const stands = await standsHere();
-    return { asked: stands === null ? await askMachines() : stands.machines.map(({ name, why }) => ({ machine: name, why })), problem: null };
+    return { asked: (stands?.machines ?? []).map(({ name, why }) => ({ machine: name, why })), problem: null };
   } catch (error) {
     return { asked: [], problem: { card: "hive dispatcher", folder: repo, text: wrongWith(error), needsYou: true, resume: false, answer: false } };
   }

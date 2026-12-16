@@ -7,9 +7,9 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { CLI, LIMIT, NONE_RUNS, HERE as ON_OWN, RUNS_HERE, WAITS, hiveTest, repoWithFile, runsOn } from "./dispatching.ts";
+import { CLI, LIMIT, HERE as ON_OWN, RUNS_HERE, WAITS, hiveTest, repoWithFile } from "./dispatching.ts";
 import { setEnv } from "./fake-claude.ts";
-import { DISPATCHED, HERE, ON_ANOTHER } from "./fake-machines.ts";
+import { DISPATCHED, HERE } from "./fake-machines.ts";
 import type { Where } from "./fake-machines.ts";
 
 export const HEADING = "\nThe tests that failed:\n";
@@ -17,7 +17,6 @@ export const HEADING = "\nThe tests that failed:\n";
 /** What is printed in each place before the tests print anything: by just on stdout, and by hive on stderr. */
 const BEFORE: Record<string, [just: string, hive: string]> = {
   [HERE[0]]: ["", RUNS_HERE],
-  [ON_ANOTHER[0]]: ["test on mini\n", `${NONE_RUNS}${runsOn("mini")}`],
   [DISPATCHED[0]]: ["", ON_OWN],
 };
 

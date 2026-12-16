@@ -1,9 +1,9 @@
-// Runs a repo's tests, here, on another machine or through the dispatcher. Every
-// run that an agent makes comes through here, and nothing else in hive knows how
-// the tests run, or chooses where, but for the dispatcher and its workers, which
-// run the ones that are handed in from here.
+// Runs a repo's tests, here or through the dispatcher. Every run that an agent
+// makes comes through here, and nothing else in hive knows how the tests run, or
+// chooses where, but for the dispatcher and its workers, which run the ones that
+// are handed in from here.
 
-import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, ftruncateSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
@@ -13,14 +13,13 @@ import { PassThrough } from "node:stream";
 import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
-import { promisify } from "node:util";
 import { headOf } from "./card.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
-import { isTaken, joinLine, takeMachine } from "./line.ts";
+import { noteInUse } from "./in-use.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
@@ -33,20 +32,11 @@ import type { RoutineNote } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/** It never asks for a password, since no one may be there. It gives up on a machine it can't reach, and on a lost connection after 5 minutes, but never on a slow run. */
+/** It never asks for a password, since no one may be there. It gives up on a machine it can't reach, and on a lost connection after 5 minutes. */
 const SSH = ["-T", ...["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=30", "ServerAliveCountMax=10"].map((option) => `-o${option}`)];
 
 /** How often a run that waits looks whether it can go on, in milliseconds. */
 const LOOK = 1000;
-
-/** How long the other machines get to answer once one is free, in milliseconds, so that the least busy can be chosen. */
-const GRACE = 500;
-
-/** How long until a machine that can't take a run is asked again, in milliseconds. */
-const ASK_AGAIN = 10_000;
-
-/** How long a machine has to say whether it can take a run, in milliseconds. It is never a limit on a run. */
-export const CHECK_LIMIT = 30_000;
 
 /** What is said of a run that the dispatcher has no worker free for. */
 const WAITING = "Waiting for this run's turn.";
@@ -55,7 +45,7 @@ const WAITING = "Waiting for this run's turn.";
 const OUTPUT = "hive-tests-output.txt";
 
 /**
- * What take-tests.sh puts in the output of the tests: a count of those that have
+ * What worker.sh puts in the output of the tests: a count of those that have
  * passed and failed, and of all there are, or at the end the processor time they
  * took, as a shell says it, and the lines of their report on those that failed.
  * The other is one that has come only in part. Neither takes more than it has to,
@@ -82,21 +72,21 @@ exit $code`;
  * Runs all the tests of `checkout`, with their output as it comes, or once they
  * have ended when an agent runs them, and gives back the exit code. After a run
  * that failed, the tests that did come last. While a dispatcher runs on this
- * computer, they go through that. Otherwise they run here, but when
- * HIVE_TESTS_ON names other machines, with a space between them, each machine
- * takes one run at a time, and this one goes first. However long a run takes, it
- * goes on while its tests report, since a busy machine can make any run a long
- * one. It is ended, as failed, when no test has reported for 10 minutes, or when
- * it hasn't ended a minute after its last test did. The dispatcher also ends one,
- * as failed, once its worker has had it for 1 hour. With no dispatcher, one that
- * reports nothing goes on until someone stops it. While a step of a card is
- * running there, the run is logged as that step's. Every run counts in hive
- * compute, with the card when it was a step's, but for one that someone stopped
- * or that the dispatcher ended. The checkout of a routine is for testForRoutine.
- * With `areas`, it runs only those, wherever that is, or throws why it can't, before it runs anything.
+ * computer, they go through that. Otherwise they run here at once. However long
+ * a run takes, it goes on while its tests report, since a busy machine can make
+ * any run a long one. It is ended, as failed, when no test has reported for 10
+ * minutes, or when it hasn't ended a minute after its last test did. The
+ * dispatcher also ends one, as failed, once its worker has had it for 1 hour.
+ * With no dispatcher, one that reports nothing goes on until someone stops it.
+ * While a step of a card is running there, the run is logged as that step's.
+ * Every run counts in hive compute, with the card when it was a step's, but for
+ * one that someone stopped or that the dispatcher ended. The checkout of a
+ * routine is for testForRoutine. With `areas`, it runs only those, wherever that
+ * is, or throws why it can't, before it runs anything.
  */
 export async function runTests(checkout: string, areas: string[] = []): Promise<number> {
   const routine = routineIn(checkout);
+  const dispatcher = dispatcherHere(); // Asked only once, so that areas never go to one that starts just now.
   if (areas.length > 0) {
     const why = whyNoAreas(checkout, areas, routine);
     if (why !== null) throw new HiveError(why);
@@ -109,15 +99,12 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
-    const machines = otherMachines();
-    const dispatcher = dispatcherHere();
-    const sayNone = () => console.error(`No dispatcher is running${machines.length > 0 ? "" : ", so the tests run here"}.`);
+    const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (dispatcher === null) sayNone();
     const test = async () => {
       const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`, { areas });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
-      const tested = through ?? (await (machines.length > 0 ? testInTurn(checkout, machines, areas) : testNoted(checkout, { areas })));
-      return counted(checkout, tested, { card, areas: some });
+      return counted(checkout, through ?? (await testNoted(checkout, { areas })), { card, areas: some });
     };
     const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test, some) : test());
     return code;
@@ -195,37 +182,6 @@ function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas
   const { code, stopped, on, waited, seconds, cpu } = tested;
   if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), ...of });
   return tested;
-}
-
-/** The machines that HIVE_TESTS_ON names. */
-function otherMachines(): string[] {
-  return (process.env.HIVE_TESTS_ON ?? "").split(/\s+/).filter((machine) => machine !== "");
-}
-
-/** One of the other machines, whether it has a run going, and its load for each processor it has, or else why it can't take any run. */
-export type Machine = { machine: string; busy: boolean; load: number; why: null } | { machine: string; why: string };
-
-/** Asks each of the other machines how it stands. */
-export async function askMachines(): Promise<Machine[]> {
-  return Promise.all(otherMachines().map((machine) => ask(machine)));
-}
-
-async function ask(machine: string, signal?: AbortSignal): Promise<Machine> {
-  try {
-    const { stdout } = await promisify(execFile)("ssh", ["-oConnectTimeout=5", ...takeTests(machine, "check")], { timeout: CHECK_LIMIT, signal });
-    const [, runs, load, processors] = /^hive has (\d+) runs, with a load of (\S+) (\S+)$/m.exec(stdout) ?? [];
-    return { machine, busy: runs !== "0", load: Number(load) / Number(processors), why: null };
-  } catch (error) {
-    return { machine, why: whyNot(error, machine) };
-  }
-}
-
-/** Why the machine can't take any run, from how take-tests.sh failed there when it was asked. */
-export function whyNot(error: unknown, machine: string): string {
-  if ((error as { killed?: boolean }).killed) return `it gave no answer in ${CHECK_LIMIT / 1000} seconds`;
-  // What the script says starts with the machine's name. When ssh itself failed, why comes last.
-  const said = saidBy(error).split("\n");
-  return said.find((line) => line.startsWith(`${machine}: `))?.slice(`${machine}: `.length) ?? said.at(-1)!;
 }
 
 /**
@@ -440,7 +396,7 @@ interface Own {
   areas?: string[];
 }
 
-/** Runs them here, with no other machine named, and so at once and with no line to wait in. */
+/** Runs them here at once, with no dispatcher to wait for. */
 async function testNoted(folder: string, own: Own): Promise<Tested> {
   return { ...(await noting(folder, () => testHere(folder, own))), waited: 0 };
 }
@@ -457,7 +413,7 @@ export async function noting<T>(folder: string, work: () => Promise<T>): Promise
   let free: (() => void) | null = null;
   const note = () => {
     try {
-      free ??= takeMachine(null, folder, began);
+      free ??= noteInUse(folder, began);
     } catch {
       // Such as a disk that is full.
     }
@@ -586,70 +542,6 @@ function cpuIn(times: string): number | undefined {
   return spent.length === 2 ? Number((spent[0]! + spent[1]!).toFixed(2)) : undefined;
 }
 
-/** Runs them on the first machine to be free, this one or one of `machines`, once no run is ahead. When another one can't run them to their end, they wait at the front for the rest. */
-async function testInTurn(folder: string, machines: string[], areas: string[]): Promise<Tested> {
-  const since = Date.now();
-  for (let left = machines; ; ) {
-    const { machine, free } = await waitForMachine(folder, since, left);
-    const waited = Math.floor((Date.now() - since) / 1000); // With the time on a machine that didn't run them to their end.
-    try {
-      console.error(`Running the tests ${machine === null ? "here" : `on ${machine}`}.`);
-      const tested = await (machine === null ? testHere(folder, { areas }) : testOn(machine, folder, areas));
-      if (tested !== null) return { ...tested, waited };
-      console.error(`The tests didn't run to their end on ${machine}.`);
-    } finally {
-      free();
-    }
-    left = left.filter((other) => other !== machine);
-  }
-}
-
-/** Waits in line until no run is ahead and a machine has none: this one, which null stands for, or else the least busy of `machines`. It is kept to this run until `free` is called. */
-async function waitForMachine(folder: string, since: number, machines: string[]): Promise<{ machine: string | null; free: () => void }> {
-  const place = joinLine(since);
-  const taken = new AbortController();
-  /** What each said last, and when. One that is still being asked has said nothing. */
-  const answers = new Map<string, { said?: Machine; at: number }>();
-  const told = new Set<string>();
-  let wake = () => {};
-  const nap = () => Promise.race([setTimeout(LOOK), new Promise<void>((resolve) => (wake = resolve))]);
-  const isAsking = () => [...answers.values()].some(({ said }) => said === undefined);
-  const freeOnes = () => [...answers.values()].flatMap(({ said }) => (said?.why === null && !said.busy ? [said] : [])).sort((a, b) => a.load - b.load);
-
-  try {
-    for (let before = -1; ; await nap()) {
-      const ahead = place.ahead();
-      if (ahead !== before) noteTests(folder, inLine(ahead));
-      before = ahead;
-      if (ahead > 0) continue;
-
-      if (freeOnes().length > 0 && isAsking()) await setTimeout(GRACE);
-      for (const machine of [null, ...freeOnes().map(({ machine }) => machine)]) {
-        const free = takeMachine(machine, folder);
-        if (free !== null) return { machine, free };
-      }
-
-      for (const machine of machines) {
-        const answer = answers.get(machine);
-        if (isTaken(machine)) answers.delete(machine); // A run of this computer's. No need to ask until it has ended.
-        else if (answer === undefined || (answer.said !== undefined && Date.now() - answer.at > ASK_AGAIN)) {
-          answers.set(machine, { at: Date.now() });
-          void ask(machine, taken.signal).then((said) => {
-            answers.set(machine, { said, at: Date.now() });
-            wake();
-            if (said.why === null || taken.signal.aborted || told.has(machine)) return;
-            told.add(machine);
-            console.error(`${machine}: can't run the tests: ${plain(said.why)}`);
-          });
-        }
-      }
-    }
-  } finally {
-    taken.abort();
-    place.leave();
-  }
-}
-
 /** What a run does that has `ahead` others before it. */
 function inLine(ahead: number): string {
   return `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
@@ -659,37 +551,6 @@ function inLine(ahead: number): string {
 function nth(n: number): string {
   const ending = { one: "st", two: "nd", few: "rd" }[new Intl.PluralRules("en", { type: "ordinal" }).select(n) as string] ?? "th";
   return `${n}${ending}`;
-}
-
-/** Runs them on another machine. Gives back null when it can't run them to their end. */
-async function testOn(machine: string, folder: string, areas: string[]): Promise<Tested | null> {
-  noteTests(folder, `running the tests on ${machine}`, areas);
-  let files: Buffer;
-  try {
-    files = pack(folder);
-  } catch (error) {
-    console.error(plain(saidBy(error)));
-    return null;
-  }
-  return printing(folder, undefined, async (output) => {
-    // Detached, so that Ctrl-C doesn't reach ssh, which would end before the tests there have stopped.
-    const ssh = spawn("ssh", takeTests(machine, "run", ...areas), { stdio: ["pipe", "pipe", output.file ?? "inherit"], detached: true });
-    const [stdin, stdout] = [ssh.stdin!, ssh.stdout!]; // Both are pipes.
-    stdin.on("error", () => {}); // ssh may end without reading it all. How it ended says why.
-    let cpu: number | undefined;
-    let report = "";
-    let failed = 0;
-    const count = (counts: Counts) => {
-      failed = counts.failed;
-      reportTests(folder, counts);
-    };
-    show(stdout, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines) }, output);
-    stdin.write(`${files.length}\n`);
-    stdin.write(files);
-    // The tests there stop when this ends, which it also does if hive is killed. A second stop doesn't wait for them.
-    const tested = await end(ssh, () => (stdin.destroyed ? ssh.kill() : stdin.destroy()));
-    return tested.stopped || (ssh.exitCode !== null && ssh.exitCode !== NOT_RUN) ? { ...tested, on: machine, cpu, report, failed } : null;
-  });
 }
 
 /** How many tests have ended, and how many there are in all, or 0 when they don't say. */
@@ -735,24 +596,14 @@ function show(output: Readable, marks: Marks, to: Output): void {
   output.resume();
 }
 
-/** What to give ssh to run take-tests.sh on `machine`, which says what `what` has it do. */
-function takeTests(machine: string, what: "run" | "check", ...areas: string[]): string[] {
-  return onMachine(machine, takeTestsScript(), machine, what, ...areas);
-}
-
-/** The text of take-tests.sh, with the functions it uses. */
-export function takeTestsScript(): string {
-  return scriptText("overdue.sh") + scriptText("take-tests.sh");
-}
-
 /** The text of one of the shell scripts that are beside this file. */
-function scriptText(name: string): string {
+export function scriptText(name: string): string {
   return readFileSync(path.join(import.meta.dirname, name), "utf8");
 }
 
-/** What to give ssh to run `script` with bash on `machine`, with `args` as its $1 and on. The script goes whole, so nothing of hive has to be there. */
-export function onMachine(machine: string, script: string, ...args: string[]): string[] {
-  return [...SSH, "--", machine, `exec bash -c ${[script, "hive", ...args].map(quoted).join(" ")}`];
+/** What to give ssh to run `script` with bash on `machine`, for the Herdr panel to read how busy that is. The script goes whole, so nothing of hive has to be there. */
+export function onMachine(machine: string, script: string): string[] {
+  return [...SSH, "--", machine, `exec bash -c ${[script, "hive"].map(quoted).join(" ")}`];
 }
 
 /** Quotes it for any shell that the other machine may have. */

@@ -104,13 +104,13 @@ test("the heading says how many machines can't be reached, and nothing when all 
 const TIPS: [what: string, machine: object, agents: number, tip: string, light: string][] = [
   ["runs the tests of a card from an issue", row("this Mac", "busy", { id: "LAB-718", text: "add-a-json-flag · build", since: NOW - 4 * MINUTE }), 0, "LAB-718 · 4m", "busy"],
   ["runs the tests of a card with no ID, which the Tests section names", row("this Mac", "busy", { text: "add-a-json-flag · build", since: NOW - 4 * MINUTE }), 0, "add-a-json-flag · build · 4m", "busy"],
-  ["runs a run from another computer", row("this Mac", "busy", { text: "running tests", since: NOW - 30_000 }), 0, "running tests · 30s", "busy"],
+  ["runs tests of a checkout that isn't known", row("this Mac", "busy", { text: "running tests", since: NOW - 30_000 }), 0, "running tests · 30s", "busy"],
   ["runs tests, and agents work on it too", row("this Mac", "busy", { id: "LAB-718", since: NOW - 4 * MINUTE }), 3, "LAB-718 · 4m", "busy"],
   ["is idle since a while", row("this Mac", "idle", { since: NOW - 9 * MINUTE }), 0, "idle · 9m", "idle"],
   ["is idle and no one knows since when", row("this Mac", "idle"), 0, "idle", "idle"],
   ["is idle while 3 agents work on it", row("this Mac", "idle", { since: NOW - 9 * MINUTE }), 3, "3 agents", "busy"],
   ["is idle while 1 agent works on it", row("this Mac", "idle"), 1, "1 agent", "busy"],
-  ["can't run tests, as its dispatcher has it", row("this Mac", "unreachable", { worker: true, more: "can't run the tests: just isn't installed", since: NOW - 4 * MINUTE }), 3, "unreachable · 4m. can't run the tests: just isn't installed", "unreachable"],
+  ["can't run tests, as its dispatcher has it", row("this Mac", "unreachable", { more: "can't run the tests: just isn't installed", since: NOW - 4 * MINUTE }), 3, "unreachable · 4m. can't run the tests: just isn't installed", "unreachable"],
 ];
 
 for (const [what, machine, agents, tip, light] of TIPS) {
@@ -120,9 +120,9 @@ for (const [what, machine, agents, tip, light] of TIPS) {
   });
 }
 
-test("a machine other than this Mac has no agents, however many work here, and one that can't be reached says what it last gave", () => {
-  const cells = cellsOf([row("this Mac", "idle"), row("mini-1", "idle", { since: NOW - 2 * MINUTE }), row("mini-2", "unreachable"), row("mini-3", "unreachable")], { "mini-2": gauge([reading(5)], null) }, 3, null, NOW);
-  assert.deepEqual(cells.map(({ tip, light }) => [tip, light]), [["3 agents", "busy"], ["idle · 2m", "idle"], ["unreachable, with the last readings it gave", "unreachable"], ["unreachable", "unreachable"]]);
+test("a machine other than this Mac has no agents, however many work here, and one that can't be reached says why", () => {
+  const cells = cellsOf([row("this Mac", "idle"), row("mini-1", "idle", { since: NOW - 2 * MINUTE }), row("mini-2", "unreachable", { more: "can't run the tests: it has gone" })], {}, 3, null, NOW);
+  assert.deepEqual(cells.map(({ tip, light }) => [tip, light]), [["3 agents", "busy"], ["idle · 2m", "idle"], ["unreachable. can't run the tests: it has gone", "unreachable"]]);
 });
 
 test("why this Mac couldn't be read is in what hovering its cell says", () => {

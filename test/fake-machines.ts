@@ -1,60 +1,26 @@
-// Stands in for the other machines that hive test can send a run to, and for a
-// clock that is ahead. The tests that are too slow to share a file are here too,
-// so that each file can run them for one of the places where tests run.
+// The places where tests run, which are here and a worker of the dispatcher's, and
+// a clock that is ahead. The tests that are too slow to share a file are here too,
+// so that each file can run them for one of the places.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { macs } from "../herdr/mods/hive/macs.ts";
-import { lineOf } from "../herdr/mods/hive/tests.ts";
-import { takeMachine } from "../src/line.ts";
+import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { lockRun, readTests, save, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "./dispatching.ts";
-import { TAKES_AREAS, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
+import { TAKES_AREAS, commands, fakeGh, newRun, until } from "./fake-claude.ts";
 
-/** Ends the run that otherMachines has going on this machine. */
-export const freeHere = () => rmSync(path.join(process.env.HOME!, ".hive/tests/machines/this one"));
-
-/** For the ssh of otherMachines: what it does when it is given a run, and not only asked how the machine stands. */
-export const onRun = (script: string) => `case "$3" in *"'check'") ;; *) ${script};; esac`;
-
-/**
- * Puts an ssh on the PATH that runs what it is given here, as if on one of `names`, and hive test sends runs to them all,
- * since this machine has a run going. Each has a home folder of its own, and `ssh` can do otherwise for "$machine". just
- * says which machine it runs on, then runs `just` there, and exits with 4 when it runs here. Gives back the home folder
- * of each of the others.
- */
-export function otherMachines(t: TestContext, names: string[], just: string, ssh = ""): Record<string, string> {
-  const homes = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-homes-")));
-  t.after(() => rmSync(homes, { recursive: true }));
-  for (const name of names) mkdirSync(path.join(homes, name));
-  setEnv(t, "HOME", path.join(homes, "here"));
-  takeMachine(null, homes);
-  commands(t, {
-    ssh: `while [ "$1" != -- ]; do shift; done; export machine="$2" HOME="${homes}/$2" SHELL="$(dirname "$0")/shell"; unset HIVE_FOR_AGENT; ${ssh}\nexec sh -c "$3"`, // A real ssh gives the other machine none of hive's environment.
-    shell: 'exec sh -c "$2"', // A real login shell would set the PATH again.
-    just: `${TAKES_AREAS}echo "$@ on \${machine:-here}"; [ -n "$machine" ] || exit 4; ${just}`,
-    uptime: 'echo "up 1 day, 2 users, load average: $(cat "$HOME/load" 2>/dev/null || echo 1.00), 9.00, 9.00"',
-  });
-  setEnv(t, "HIVE_TESTS_ON", names.join(" "));
-  return Object.fromEntries(names.map((name) => [name, path.join(homes, name)]));
-}
-
-export const otherMachine = (t: TestContext, just: string, ssh?: string) => otherMachines(t, ["mini"], just, ssh).mini!;
-
-/** Where the tests run, and what puts them there. It gives back the PATH's folder or the machine's home, where `just` reads a file "totals" and waits for a file "go". */
+/** Where the tests run, and what puts them there. It gives back the PATH's folder or the worker's home, where `just` reads a file "totals" and waits for a file "go". */
 export type Where = [where: string, set: (t: TestContext, just: string) => string | Promise<string>];
 
 export const HERE: Where = ["here", (t, just) => commands(t, { just: `${TAKES_AREAS}HOME=$(dirname "$0"); ${just}` })];
-export const ON_ANOTHER: Where = ["on another machine", otherMachine];
 export const DISPATCHED: Where = ["through a dispatcher", async (t, just) => (await startDispatcher(t, just)).home];
 
 /** Tests what the watch says of how many tests have ended in that place. */
@@ -173,10 +139,9 @@ export function overdue([where, set]: Where): void {
 
     assert.equal(readTests(card.folder), null);
     assert.match((await pass(newWatch(checkout)))[0]!.text, /^plan is running, since \d\d:\d\d$/);
-    const { rows } = lineOf((await macs()).map((mac) => ({ ...mac, since: 0 })));
-    assert.notEqual(rows.find(({ name }) => name === "mini")?.state, "busy");
+    assert.deepEqual((await lineNow()).rows.map(({ state }) => state), ["idle"]);
     if (where !== "here") assert.deepEqual(readdirSync(path.join(home, "hive-tests")), []);
     writeFileSync(path.join(home, "again"), "");
-    assert.equal(hiveTest(card.folder).status, 0, "the next run goes there, and ends as its tests do"); // It would be 4 here, with another machine.
+    assert.equal(hiveTest(card.folder).status, 0, "the next run goes there, and ends as its tests do");
   });
 }

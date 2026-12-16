@@ -4,9 +4,9 @@
 # still reporting goes on, and so does one that reports nothing at all. Only the
 # dispatcher has another limit: it ends each of its runs after 1 hour.
 #
-# These are only functions. tests.ts runs watch_run beside a run on this machine,
-# and puts this file before take-tests.sh, which goes by the rest, for one on
-# another. So it has to work in any sh, and in the old bash of a Mac.
+# These are only functions. tests.ts runs watch_run beside a run in the checkout,
+# and worker.ts puts this file before worker.sh, which goes by the rest, for one
+# through the dispatcher. So it has to work in any sh, and in the old bash of a Mac.
 #
 # It says on 5 which processes it stops, and after 10 minutes without a report
 # also which test files were still running, when the tests report those.
@@ -90,7 +90,7 @@ is_overdue() {
   [ "$1" = "$counted" ] || since=$now
   counted=$1
   set -- $1
-  look # Also when nothing is reported, since take-tests.sh stops what this finds when hive ends the run.
+  look # Also when nothing is reported, since worker.sh stops what this finds when hive ends the run.
   [ $((${1:-0} + ${2:-0} + ${3:-0})) -gt 0 ] || return 1
   hung=
   if [ $(($1 + $2)) -eq "$3" ]; then
