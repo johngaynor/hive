@@ -424,6 +424,8 @@ The small number under the word is the version of the hive that the panel is lin
 
   A run from before hive kept all this has its repo, and a dash for its wait, its tests and its result. It doesn't count as one that waited.
 
+Once you [name your own computer](#running-the-tests-on-other-machines) in `~/.hive/name`, the tab has that name in place of `This Mac`, for all its runs, also those from before.
+
 It goes by the file that `hive compute` does. Before the first run is counted it says that there is none, and when the file can't be read it says why. Going to another of Herdr's tabs shows your terminals again.
 
 **Machines**, the fifth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of the other machines that run your tests: the workers of [the dispatcher](#running-the-tests-on-other-machines), by name. With no dispatcher, there is only this Mac's. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
@@ -639,7 +641,7 @@ hive worker mac.local
 Add the port when it isn't 4483, as in `mac.local:5000`. Nothing has to be set on the dispatcher's computer. Each machine runs one run at a time, and none of them goes first, not even that computer.
 
 - **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker mac.local you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since the Herdr panel reads by that name how busy the machine is. For that, `ssh` has to get in without asking for anything, so use a key, and connect once by hand first so that it knows the machine. One that `ssh` can't read still shows its run there. Two workers can't have the same name.
-- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](#routines), [the log](#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](#your-cards-in-herdr) name every machine in one way, but for the panel's Tests tab, which still says `This Mac`. Put the name in the file `~/.hive/name` on that computer:
+- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](#routines), [the log](#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](#your-cards-in-herdr), with its Tests tab, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
 
   ```sh
   echo john-ms-m5m > ~/.hive/name

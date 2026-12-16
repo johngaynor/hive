@@ -80,7 +80,7 @@ const LAST = [
 ].map(([on, more], i) => ({ time: new Date(NOW - i * 60_000).toISOString(), repo: "hive", on, waitedLong: false, seconds: 70 + i, cpu: 126 + 4000 * i, ...more }));
 // Herdr's check gives all the samples together little time, so two have all the states with runs: BUSY has full charts and many machines, and FEW has the note of since when runs are counted and more than one run in its list.
 const BUSY = {
-  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, waited: 460, rent: 8.2148, last: LAST.slice(1, 2),
+  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, waited: 460, rent: 8.2148, name: "john-ms-m5m", last: LAST.slice(1, 2),
   machines: [
     machine(null, 94.17, 19.21, 2374, 143), machine("m6b", 31.36, 6.53, 962, 117), machine("you@older-mini", 49.41, 10.66, 847, 210), machine("m6a", 30.43, 6.78, 939, 117),
     ...LONG.map((on, i) => machine(on, i + 1, 0, i + 1, 3600)),
@@ -91,13 +91,13 @@ const BUSY = {
   ].flat(),
 };
 const FEW = {
-  ...BUSY, since: "2026-12-14T12:00:00.000Z", last: LAST, machines: BUSY.machines.slice(1, 5),
+  ...BUSY, since: "2026-12-14T12:00:00.000Z", name: null, last: LAST, machines: BUSY.machines.slice(1, 5),
   ran: [run(null, 847, 2), run("m6b", 500, 0.2), ...ALL.flatMap((on, i) => [run(on, 80, 40 - 8 * i), run(on, 3 * i, 20 - 4 * i)])],
 };
 // Each is what was read, and how wide the tab is.
 const SAMPLES = [
   [null, 890],
-  [{ since: null, hours: 0, runs: 0, waited: 0, rent: 0, machines: [], last: [], ran: [] }, 890],
+  [{ since: null, hours: 0, runs: 0, waited: 0, rent: 0, name: null, machines: [], last: [], ran: [] }, 890],
   [{ problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }, 890],
   [BUSY, 890],
   [FEW, 300],
@@ -167,7 +167,7 @@ function page(t, id, data, others, now, width) {
   // With no answer there are no charts, since empty ones would pass for machines that stood idle.
   const read = data !== null && data.problem === undefined;
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(PAD).gap(BETWEEN)
-    .when(read, (el) => el.children(charts(t, id, data, machinesOf(others, data.machines.map(({ on }) => on)), now, width - 2 * PAD)))
+    .when(read, (el) => el.children(charts(t, id, data, machinesOf(others, data.machines.map(({ on }) => on), data.name), now, width - 2 * PAD)))
     .child(card(t, "vCPU-hours used", used === null ? "by the tests" : `by the tests, ${used.since}`)
       .when(used === null, (el) => el.child(note(t, data)))
       .when(used !== null, (el) => el
