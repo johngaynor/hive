@@ -1,0 +1,42 @@
+# Working on hive
+
+`README.md` says what hive does and how its parts fit together.
+
+## Which test areas a change needs
+
+`hive test tests step` runs only those two areas, and `hive test` runs them all. An area is a file in `test/`, so `tests` is `test/tests.test.ts`. Give each name in full, since hive refuses a `*`.
+
+Run the areas of what you changed while you work, and all the tests as your last run before a commit, whatever you changed.
+
+A test file that you add or change is an area of its own. For any other file, find it here. Many tests run `src/cli.ts` as a process of its own, so what a test imports doesn't say all that it needs. When a change is to several files, run the areas of each. The area `worker` is slow, so leave it until the others pass.
+
+| What changed | Its areas |
+|---|---|
+| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `line` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `worker` |
+| In `src/`: `tests.ts`, `line.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `take-tests.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-line` `tests-machines` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-place` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `tests-wont-end-machine` `line` `routine`, and for `tests.ts`, `take-tests.sh` and `overdue.sh` also `dispatcher` `worker` |
+| In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests` |
+| In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch-main` `watch-automerge` `watch-automerge-off` `watch-protected` |
+| `src/factory.ts`, and all in `factories/`, `routines/` and `schemas/` | `factory` `step` `run` `routine` `cli` |
+| In `src/`: `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts` | `run` `cli` `cli-breakdown` `cli-chat` `cli-cut-short` `cli-goes-round` `cli-killed` `cli-locks` `cli-picks-up` `cli-restart` `cli-starts` `cli-stop` `cli-stop-holds` `cli-terminal` `cli-watch`, and for `hold.ts` also `watch-automerge` `watch-automerge-off` `watch-protected` |
+| In `src/`: `watch.ts`, `breakdown.ts`, `github.ts` | `watch` `watch-automerge` `watch-automerge-off` `watch-breakdown` `watch-breakdown-restart` `watch-carries-on` `watch-fixes` `watch-leaves` `watch-limit` `watch-main` `watch-merged` `watch-parent-frees` `watch-parents` `watch-protected` `watch-restart` `watch-rounds` `watch-starts` `watch-stops` `watch-trouble` `watch-updates` `watch-upwards` `cli-breakdown` `cli-watch` `github` `stands` `tests-panel` |
+| `src/card.ts`, and all in `src/trackers/` | `card` `cli` `cli-starts` `cli-breakdown` `watch-breakdown` `watch-parents` `watch-starts` `routine` `herdr` |
+| `src/compute.ts` | `compute` `tests-saved` |
+| `src/plain.ts` | `plain` `cli-terminal` `tests` `routine` |
+| In `herdr/mods/hive/`: `cards.ts` | `herdr` `tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `worker` |
+| In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `line` `stands` `tests-line` `tests-panel` `worker` |
+| In `herdr/mods/hive/`: `machine.ts`, `read-machine.sh` | `machine` |
+| In `herdr/mods/hive/`: `issues.ts` | `herdr` |
+| In `herdr/mods/hive/`: `limits.ts` | `limits` |
+| In `herdr/mods/hive/`: `idle.ts` | `closing` |
+| In `herdr/mods/hive/`: `stop.ts` | `cli-stop` `cli-stop-holds` |
+| In `herdr/mods/hive/`: `runs.ts` | `compute` |
+| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `settings` `switches` `teams` `tests-section` `used` `watching` `wordmark` |
+| `hive.yaml` | `commands` |
+| `README.md`, this file | None |
+
+These need all the tests, so run `hive test` with no areas:
+
+- `test/run.sh`, `test/count.ts`, `test/report.ts` and every other helper in `test/` whose name doesn't end in `.test.ts`.
+- `package.json`, `package-lock.json` and `justfile`.
+- `src/store.ts`, `src/error.ts`, `src/log.ts` and `src/worktree.ts`, which nearly all of hive uses.
+- Any file whose areas you can't tell, such as one that isn't here.
