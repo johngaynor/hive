@@ -359,7 +359,7 @@ async function dispatcher(): Promise<void> {
     dispatch(
       port,
       {
-        listening: (own) => say(`Running what hive test hands in, one run at a time here, and as many on each computer that runs hive worker with this one's address and port ${own}. Stop it with Ctrl-C, which stops its tests too.`),
+        listening: (own) => say(`Running what hive test hands in, one run at a time here, and as many on each computer that runs hive worker with this one's address and port ${own}. Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`),
         says: complain,
       },
       stop,
