@@ -165,6 +165,7 @@ function sessionEnv({ may }: SessionSpec): NodeJS.ProcessEnv {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. UNLIMITED gives it to the tests.
+    HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
   };
   for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
   if (may === "test") delete env.HIVE_TESTS_ON; // A routine's agent runs the tests on this machine, as hive test does in its checkout anyway.

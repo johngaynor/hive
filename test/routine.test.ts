@@ -5,12 +5,14 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import type { Use } from "../src/compute.ts";
 import { readLines, readLog } from "../src/log.ts";
 import { plain } from "../src/plain.ts";
 import { runRoutine } from "../src/routine.ts";
 import { git } from "../src/store.ts";
-import { answered, clonedRepo, commands, setEnv, swap, until } from "./fake-claude.ts";
+import { KEY, answered, clonedRepo, commands, linearIssue, setEnv, swap, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
@@ -148,16 +150,111 @@ test("only the agent of a routine with x-card is asked for a card, and told of i
   assert.ok(labelled.message.startsWith(without.message) && /card/.test(labelled.message.slice(without.message.length)), labelled.message);
 });
 
-test("when the agent finds nothing to do, hive do says in one line that there is no card to make", (t) => {
-  commands(t, { just: "exit 1", claude: `${testing(2)}; printf '%s' '${answered("s1", { report: "One test fails in every run.", card: null })}'` });
-  const { status, stdout, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+const FIX = { title: "Fix the timer's test", text: "It failed in 1 of 2 runs." };
+const LABEL = { id: "label", name: "research", parent: { name: "Flow" }, team: null };
+const NO_LABEL = "It has no label, since there is no label Flow/research there, and hive makes none.\n";
+
+/** The line of an issue that hive made of what flaky-tests found in the repo of these tests. */
+const FROM = "Made by hive's routine flaky-tests, in the repo repo.";
+/** Linear with an open issue that an earlier run of the routine made. */
+const OPEN = { "issues(": { data: { issues: { nodes: [{ ...linearIssue({ number: 7, title: "Fix the flaky tests", text: `One is flaky.\n\n${FROM}` }), createdAt: "2026-01-01T10:00:00.000Z" }] } } } };
+
+/**
+ * Does flaky-tests in a repo whose hive.yaml has `issues: LAB`, with an agent
+ * that gives `card`. What stands in for Linear in hive's own process, where the
+ * test can't, has the team and the label, and no open issue of the routine,
+ * unless `has` says otherwise.
+ */
+function makesIssue(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX) {
+  // With no key in the environment, hive asks the keychain, which isn't to be the real one.
+  commands(t, { just: "exit 0", security: "exit 1", claude: `${testing(2)}; cat << 'EOF'\n${answered("s1", { report: "One is flaky.", card })}\nEOF` });
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml", "issues: LAB\n");
+  const [linear, log] = ["linear.mjs", "asked.jsonl"].map((name) => path.join(path.dirname(checkout), name)) as [string, string];
+  const answers = {
+    "issues(": { data: { issues: { nodes: [] } } },
+    "commentCreate(": { data: { commentCreate: { success: true } } },
+    "teams(": { data: { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } } },
+    "issueLabels(": { data: { issueLabels: { nodes: [LABEL] } } },
+    "issueCreate(": { data: { issueCreate: { issue: linearIssue({ number: 12, title: FIX.title }) } } },
+    ...has,
+  };
+  writeFileSync(linear, `import { appendFileSync } from "node:fs";
+const answers = Object.entries(${JSON.stringify(answers)});
+globalThis.fetch = async (_, { body }) => {
+  appendFileSync(${JSON.stringify(log)}, body + "\\n");
+  return new Response(JSON.stringify(answers.find(([query]) => body.includes(query))[1]));
+};
+`);
+  setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(linear)}`);
+  setEnv(t, "LINEAR_API_KEY", key);
+  const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+  const file = /^The report is kept in (.*)$/m.exec(stdout)?.[1];
+  assert.ok(file !== undefined && readFileSync(file, "utf8").endsWith("\n\nOne is flaky.\n"), `the report is kept: ${stdout}${stderr}`);
+  const [, after] = stdout.split("\nThe output of each run is beside it.\n");
+  const kept = `\`hive-reports/${path.basename(path.dirname(file))}\``;
+  return { status, stderr, after, kept, asked: () => readLines<{ query: string; variables: Record<string, unknown> }>(log) };
+}
+
+for (const [what, has, says] of [["the label", {}, ""], ["no such label", { "issueLabels(": { data: { issueLabels: { nodes: [] } } } }, NO_LABEL]] as const) {
+  test(`with a team in hive.yaml that has ${what}, hive do makes the card an issue there, and prints its link and how to start it`, (t) => {
+    const { status, stderr, after, kept, asked } = makesIssue(t, has);
+    assert.deepEqual([status, stderr], [0, ""]);
+    const link = "https://linear.app/acme/issue/LAB-12";
+    const factory = path.join(import.meta.dirname, "../factories/default");
+    assert.equal(after, `\nhive made the card an issue: LAB-12 ${FIX.title}, ${link}\n${says}To start it:\n  node ${CLI} run "${factory}" ${link}\n`);
+    const text = String(asked().at(-1)!.variables.text);
+    assert.ok(text.startsWith(`${FIX.text}\n\n`) && text.includes(kept), text);
+    assert.ok(text.endsWith(`\n\n${FROM}`), text);
+  });
+}
+
+/** What hive asked Linear to make, such as `issueCreate`. */
+const madeOf = (asked: { query: string }[]) => asked.flatMap(({ query }) => /\w+Create/.exec(query)?.[0] ?? []);
+
+test("when the routine's issue is still open, hive do adds the card to it as a comment, prints its link, and makes no issue", (t) => {
+  const { status, stderr, after, kept, asked } = makesIssue(t, OPEN);
   assert.deepEqual([status, stderr], [0, ""]);
-  assert.ok(stdout.endsWith("\nThe output of each run is beside it.\n\nThere is no card to make.\n"), stdout);
+  assert.equal(after, "\nhive added what it found to the routine's open issue, as a comment: LAB-7 Fix the flaky tests, https://linear.app/acme/issue/LAB-7\n");
+  assert.deepEqual(madeOf(asked()), ["commentCreate"]);
+  const { issue, text } = asked().at(-1)!.variables;
+  assert.equal(issue, "id-7");
+  assert.ok(String(text).startsWith(`${FIX.text}\n\n`) && String(text).includes(kept), String(text));
+});
+
+const DOWN = { errors: [{ message: "It is down." }] };
+/** Each row is why the card can't be put in an issue: what Linear says, the key, what hive says, and what it had asked Linear to make. */
+const NOT_PUT: [what: string, has: Record<string, object>, key: string | undefined, why: RegExp, made: string[]][] = [
+  ["there is no key", {}, "", /LINEAR_API_KEY isn't set/, []],
+  ["Linear can't be asked for the open issue", { "issues(": DOWN }, KEY, /It is down\./, []],
+  ["Linear gives an error for the comment", { ...OPEN, "commentCreate(": DOWN }, KEY, /LAB-7 Fix the flaky tests, https:\/\/linear\.app\/acme\/issue\/LAB-7: It is down\./, ["commentCreate"]],
+  ["Linear doesn't add the comment", { ...OPEN, "commentCreate(": { data: { commentCreate: { success: false } } } }, KEY, /LAB-7 Fix the flaky tests, https:\/\/linear\.app\/acme\/issue\/LAB-7: it gave no reason/, ["commentCreate"]],
+  ["Linear has no such team", { "teams(": { data: { teams: { nodes: [] } } } }, KEY, /no team with the key LAB/, []],
+  ["Linear doesn't make the issue", { "issueCreate(": DOWN }, KEY, /It is down\./, ["issueCreate"]],
+];
+
+for (const [what, has, key, why, made] of NOT_PUT) {
+  test(`when ${what}, hive do says why the card is in no issue, prints it, keeps the report and fails`, (t) => {
+    const { status, stderr, after, kept, asked } = makesIssue(t, has, key);
+    assert.equal(status, 1);
+    assert.match(stderr, /^hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one\. /);
+    assert.match(stderr, why);
+    assert.ok(after!.startsWith(`\nThe card to make, with the label Flow/research:\n\n${FIX.title}\n\n${FIX.text}\n\n`) && after!.includes(kept), after);
+    assert.deepEqual(madeOf(asked()), made);
+  });
+}
+
+test("when the agent finds nothing to do, hive do says in one line that there is no card to make, and asks Linear nothing", (t) => {
+  const { status, stderr, after, asked } = makesIssue(t, OPEN, KEY, null);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(after, "\nThere is no card to make.\n");
+  assert.deepEqual(asked(), []);
 });
 
 test("when the agent gives no answer, hive do says why and fails, and the counts and the output of the runs are kept", (t) => {
   const failure = JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" });
-  commands(t, { just: numbered('echo "test $n"; [ "$n" != 2 ]'), claude: `${testing(3)}; printf '%s' '${failure}'; exit 1` });
+  const fails = 'printf "failed two\\n  test/two.test.ts:3\\n  no\\n" >> "$HIVE_TESTS_REPORT"; exit 1';
+  commands(t, { just: numbered(`echo "test $n"; [ "$n" != 2 ] || { ${fails}; }`), claude: `${testing(3)}; printf '%s' '${failure}'; exit 1` });
   const { checkout } = clonedRepo(t);
   const before = stateOf(checkout);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
@@ -168,7 +265,8 @@ test("when the agent gives no answer, hive do says why and fails, and the counts
   assert.doesNotMatch(stdout, /card/, "no one knows whether there is one to make");
   assert.match(report, /: 2 passed, 1 failed\.\n/);
   assert.ok(report.endsWith(`: run-3.txt\n\n${why}`), report);
-  for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n`);
+  const part = "\nThe tests that failed:\n  two\n    test/two.test.ts:3\n    no\n";
+  for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n${n === 2 ? part : ""}`);
   assert.deepEqual(stateOf(checkout), before);
 });
 

@@ -15,6 +15,7 @@ import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 
 delete process.env.HIVE_TESTS_ON; // Whoever runs the tests may have it set, and no test should reach a real machine.
+delete process.env.HIVE_FOR_AGENT; // An agent may run them, and a hive test that a test starts is as one by hand.
 delete process.env.HIVE_CHAT; // They may be run from a chat, and a hive that a test starts is to stay with the test.
 
 // hive counts every run of the tests in the home folder, and those that a test makes aren't real ones.

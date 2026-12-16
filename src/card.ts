@@ -2,9 +2,11 @@
 // link or the name of the issue that holds it. Breaks that issue down into the
 // slices that a step gave, moves it to In Progress as the card starts, closes
 // it once the card has merged, and each issue above it once the one below was
-// its last open part, and says what they blocked.
+// its last open part, and says what they blocked. Also puts the card that a
+// routine ends in in an issue: the open one of an earlier run, or a new one.
 
 import { HiveError } from "./error.ts";
+import type { ReportCard } from "./routine.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { Issue, IssueName, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";
@@ -126,6 +128,27 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
     save();
   }
   return issue;
+}
+
+/** The issue that a routine's card went to: a new one, and whether that got its label, or the open one that an earlier run made. */
+export type Put = { issue: IssueName; isNew: true; labelled: boolean } | { issue: IssueName; isNew: false };
+
+/**
+ * Puts a routine's card in an issue in `place`, as the repo's hive.yaml has it.
+ * That is a comment on the open issue with the line `from`, which says where a
+ * card came from. With no such issue, it is a new one, with that line as its
+ * last. `labelled` is false when the label isn't there, since hive makes none.
+ * Throws a HiveError that says why when it can't, and never makes an issue then,
+ * since that could be a second one.
+ */
+export async function putInIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">): Promise<Put> {
+  const tracker = TRACKERS.find((tracker) => tracker.isPlace?.(place))!; // hive.yaml is refused when there is none.
+  const open = await tracker.findOpen!(place, from);
+  if (open !== null) {
+    await tracker.addComment!(open, text);
+    return { issue: open, isNew: false };
+  }
+  return { ...(await tracker.addIssue!(place, title, `${text}\n\n${from}`, label)), isNew: true };
 }
 
 /** The name of the issue that a card came from, or null when it came from none, and its title. The text of one that came from an issue starts with both, and then its link, as cardOf writes it. */
