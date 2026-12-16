@@ -8,7 +8,8 @@
 # and puts this file before take-tests.sh, which goes by the rest, for one on
 # another. So it has to work in any sh, and in the old bash of a Mac.
 #
-# It says which processes it stops on 5.
+# It says on 5 which processes it stops, and after 10 minutes without a report
+# also which test files were still running, when the tests report those.
 
 # The process of the shell that runs just test, and its process group.
 shell=
@@ -20,14 +21,24 @@ ours=
 # What the tests had reported at the last look, and since when, in seconds.
 counted=
 since=
-# Why the run is overdue, as stop_run says it.
+# Why the run is overdue, as stop_run says it, and yes when that is that no test
+# has reported for 10 minutes.
 why=
+hung=
 
 # How many tests have passed and failed by the report $1, and how many there are
 # in all, or 0 when they don't say.
 counts() {
   LC_ALL=C awk '/^passed/ { passed++ } /^failed/ { failed++ } /^total [0-9]+$/ { all += $2 }
     END { printf "%d %d %d", passed, failed, all }' "$1"
+}
+
+# The test files that have started and not ended by the report $1, each in a line,
+# in the order they started. There are none when the tests don't report them.
+unended() {
+  LC_ALL=C awk '/^started ./ { file = substr($0, 9); if (!(file in open)) order[++files] = file; open[file]++ }
+    /^ended ./ { open[substr($0, 7)]-- }
+    END { for (i = 1; i <= files; i++) if (open[order[i]] > 0) print "  " order[i] }' "$1"
 }
 
 # Every process there is, as its id, its parent, its group, its state and when it started.
@@ -71,8 +82,9 @@ look() {
 
 # Looks at the run once, whose tests have reported $1, as counts says it. It
 # succeeds when nothing has changed for a minute and they have all ended, or for
-# 10 minutes and they haven't, and sets why. More that have ended than there are
-# means that the total is wrong, so that is no sign that they have all ended.
+# 10 minutes and they haven't, and sets why and hung. More that have ended than
+# there are means that the total is wrong, so that is no sign that they have all
+# ended.
 is_overdue() {
   now=$(date +%s) && [ -n "$now" ] || return 1
   [ "$1" = "$counted" ] || since=$now
@@ -80,21 +92,26 @@ is_overdue() {
   set -- $1
   [ $((${1:-0} + ${2:-0} + ${3:-0})) -gt 0 ] || return 1
   look
+  hung=
   if [ $(($1 + $2)) -eq "$3" ]; then
     why="Every test has reported, but a minute later the run still hadn't ended. So hive ends it as failed, and stops these processes:"
     [ $((now - since)) -ge 60 ]
   else
+    hung=yes
     why="No test has reported for 10 minutes. So hive ends the run as failed, and stops these processes:"
     [ $((now - since)) -ge 600 ]
   fi
 }
 
-# Stops all that is the run's, and says why and what that is. The shell that runs
-# just test ends by itself after that. It fails when the run has just ended.
+# Stops all that is the run's, which reports in $1, and says why and what that is,
+# and when a test hung, in which files that may be. The shell that runs just test
+# ends by itself after that. It fails when the run has just ended.
 stop_run() {
   trap "" TERM # Whoever runs this stops it once the run has ended, which is now partway.
   look
   kill -0 "$shell" && [ -n "$ours" ] || return 1
+  files=
+  [ -z "$hung" ] || files=$(unended "$1") # Before it stops any, since a file that is stopped may be reported as ended.
   echo "$why" >&5
   told=none
   tries=0
@@ -110,6 +127,7 @@ stop_run() {
     tries=$((tries + 1))
     look
   done
+  [ -z "$files" ] || printf 'These test files were still running:\n%s\n' "$files" >&5
   return 0
 }
 
@@ -129,7 +147,7 @@ watch_run() {
   read -r shell || exit 0
   while sleep 1 && kill -0 "$PPID"; do
     if is_overdue "$(counts "$1")"; then
-      stop_run || exit 0
+      stop_run "$1" || exit 0
       exit 1
     fi
   done

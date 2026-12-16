@@ -2,7 +2,7 @@
 // real session, read no real key, and ask GitHub, Linear and other machines nothing.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -29,11 +29,31 @@ mkdirSync(bin);
 writeFileSync(path.join(bin, "security"), "#!/bin/sh\necho 'security: The specified item could not be found in the keychain.' >&2\nexit 44\n", { mode: 0o755 });
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
-export async function until(what: string, isSo: () => boolean | Promise<boolean>): Promise<void> {
+export async function until(what: string, isSo: () => boolean | Promise<boolean>, seconds = 10): Promise<void> {
   for (let tries = 0; !(await isSo()); tries++) {
-    if (tries === 200) assert.fail(`waited too long until ${what}`);
+    if (tries === seconds * 20) assert.fail(`waited too long until ${what}`);
     await setTimeout(50);
   }
+}
+
+/** What tells a chat from a terminal in its environment. */
+export const IN_CHAT = { HIVE_CHAT: "1" };
+
+/** Has a stand-in for a terminal, or for a chat with the `marks` of one, run hive in `cwd`, and waits until that command has ended. The shell itself goes on. `printed` is what the command printed, and then its exit code. */
+export async function fromShell(marks: Record<string, string>, cwd: string, ...args: string[]) {
+  const cli = path.join(import.meta.dirname, "../src/cli.ts");
+  const command = ["-c", '"$@" 2>&1; echo "ended with $?"; exec sleep 1000', "sh", process.execPath, cli, ...args];
+  const shell = spawn("sh", command, { cwd, env: { ...process.env, ...marks }, stdio: ["ignore", "pipe", "ignore"], detached: true });
+  let printed = "";
+  shell.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until(`hive ${args[0]} ends in the shell`, () => /ended with \d+\n$/.test(printed), 60); // A routine runs the tests first.
+  return { shell, printed };
+}
+
+/** The same from a chat. */
+export async function fromChat(cwd: string, ...args: string[]) {
+  const { shell: chat, printed } = await fromShell(IN_CHAT, cwd, ...args);
+  return { chat, printed };
 }
 
 /** What the watches of the repo did, as the Dashboard is told of it, in the order they did it. */

@@ -1,11 +1,13 @@
-// Has a card outlive the hive that starts it, in two cases. All that a chat in
+// Has a card outlive the hive that starts it, in three cases. All that a chat in
 // Herdr started is killed when the chat is closed, so there hive starts itself
 // again, and that second hive does all of the work, from reading the card on, so
-// that the card has one hive throughout. And once a card is broken down, each
+// that the card has one hive throughout. Once a card is broken down, each
 // sub-issue that nothing blocks gets a hive of its own, which runs on when the
-// one that broke the card down has ended, and when its terminal is closed.
+// one that broke the card down has ended, and when its terminal is closed. So
+// does a card that hive do starts, wherever it was run. There, the second hive
+// takes up a run that the first one has made.
 //
-// Either way, the new hive has a session and a process group of its own. The one
+// Each time, the new hive has a session and a process group of its own. The one
 // that started it only waits until the card is under way, and says what the new
 // one said.
 

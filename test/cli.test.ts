@@ -16,7 +16,7 @@ import { agentIn, agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, output
 import type { Run } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyOfDefault, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghLink, ghPull, linearInTurn, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
+import { IN_CHAT, KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyOfDefault, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, fromChat, fromShell, ghIssue, ghLink, ghPull, linearInTurn, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -291,7 +291,7 @@ ${name(13)} has started, since ${name(12)} was broken down and nothing blocks it
 The card runs in ${own}, on the branch card/${path.basename(own)}.
 ${moved}Running plan, with foreman. This can take a few minutes.
 
-The card runs on by itself from here, also once this terminal or chat is closed. What it prints is kept in ${outputOf(own)}
+The card runs on by itself from here, also once this chat or terminal is closed. What it prints is kept in ${outputOf(own)}
 `;
     assert.ok(stdout.includes(started), stdout);
     assert.ok(stdout.endsWith(`Closed so far: 0 of 2.\n\nNothing blocks:\n${first}\n  It has started.\n\nBlocked:\n${second}\n  It waits for ${name(13)} Download a CSV.\n\n${gone}\n`), stdout);
@@ -884,18 +884,6 @@ test("a watch that is killed says so for each step it was running, and the next 
   for (const folder of folders) assert.equal(readRun(folder)!.handoffs.at(-1)!.text, "Text or a number?");
 });
 
-/** Has a stand-in for a terminal, or for a chat with `marks` in its environment, run hive in `cwd`, and waits until that command has ended. The shell itself goes on. `printed` is what the command printed, and then its exit code. */
-async function fromShell(marks: Record<string, string>, cwd: string, ...args: string[]) {
-  const command = ["-c", '"$@" 2>&1; echo "ended with $?"; exec sleep 1000', "sh", process.execPath, CLI, ...args];
-  const shell = spawn("sh", command, { cwd, env: { ...process.env, ...marks }, stdio: ["ignore", "pipe", "ignore"], detached: true });
-  let printed = "";
-  shell.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
-  await until(`hive ${args[0]} ends in the shell`, () => /ended with \d+\n$/.test(printed));
-  return { shell, printed };
-}
-
-const IN_CHAT = { HIVE_CHAT: "1" };
-
 /** Each row is a command that goes on with a card, and the hand-offs that the card has by then. With null, the command starts the card. */
 const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null][] = [
   [["run", FACTORY, "A card"], null],
@@ -912,7 +900,7 @@ for (const [args, handoffs] of FROM_CHAT) {
       saveRun({ ...newRun("A card", folder), handoffs });
     }
 
-    const { shell: chat, printed } = await fromShell(IN_CHAT, handoffs === null ? checkout : folder, ...args);
+    const { chat, printed } = await fromChat(handoffs === null ? checkout : folder, ...args);
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
     const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/a-card.\n` : ""}Running plan, with foreman.`;
     assert.ok(printed.startsWith(says), printed);
@@ -1035,7 +1023,7 @@ for (const [how, stop] of CHAT_STOPS) {
     const { started, ended } = workingClaude(t);
     const { checkout } = clonedRepo(t);
     const folder = path.join(`${checkout}-worktrees`, "a-card");
-    const { printed } = await fromShell(IN_CHAT, checkout, "run", FACTORY, "A card");
+    const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
     await until("the agent is at work", () => existsSync(started));
 
