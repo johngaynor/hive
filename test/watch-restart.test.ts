@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { Handoff } from "../src/step.ts";
 import { git, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { copyOfDefault, didOf, ghPull, linearWith } from "./fake-claude.ts";
-import { AFTER, BRANCH, CLOSES_PARENT, CONFLICT, FAILED, FIRST, LAB, LOGIN, MERGED, NEXT, ON, TURN_OFF, URL, asks, chain, family, folderOf, handoff, idle, opened, readsBlocked, sentBack, startsIn, watched } from "./fake-watch.ts";
+import { AFTER, BRANCH, CLOSES_PARENT, CONFLICT, FIRST, LOGIN, NEXT, asks, chain, family, folderOf, handoff, idle, opened, readsBlocked, sentBack, startsIn, watched } from "./fake-watch.ts";
 
 test("a watch that is stopped between closing a parent and starting what that blocked leaves it to the next one", async (t) => {
   const { checkout, folder, watch, said, lines, calls, go } = family(t, { more: [AFTER] });
@@ -25,36 +25,6 @@ test("a watch that is stopped between closing a parent and starting what that bl
   await idle(next);
   await pass(next);
   assert.deepEqual([said.length, calls().length, lines, existsSync(folder)], [2, 1, [CLOSES_PARENT], false], said.join("\n"));
-});
-
-test("what a parent blocked is started by the next watch, also when the merge could be saved for that only after the parent was closed", async (t) => {
-  const { checkout, folder, watch, lines, calls, go } = family(t, { more: [AFTER] });
-  await go();
-  watch.restarting = true;
-  const inTheWay = path.join(checkout, ".git/hive-merged-a-card.json.new");
-  mkdirSync(inTheWay);
-  assert.match((await pass(watch))[0]!.text, /can't be saved/);
-  assert.deepEqual([lines, existsSync(folder)], [[CLOSES_PARENT], true]);
-  rmSync(inTheWay, { recursive: true });
-  assert.deepEqual([await pass(watch), existsSync(folder)], [[], false]);
-  const next = newWatch(checkout, { ...watch.on });
-  assert.deepEqual((await pass(next)).map(({ card }) => card), ["lab-13-next-card"]);
-  await idle(next);
-  assert.deepEqual([calls().length, lines], [1, [CLOSES_PARENT]]);
-});
-
-test("what a parent blocked is started also when the watch that closed it saved only that one, as hive did before it closed any above it", async (t) => {
-  const { checkout, watch, said, go } = family(t, { more: [AFTER] });
-  await go();
-  watch.restarting = true;
-  await pass(watch);
-  const file = path.join(checkout, ".git/hive-merged-a-card.json");
-  const { factory, card } = JSON.parse(readFileSync(file, "utf8"));
-  writeFileSync(file, JSON.stringify({ factory, card, parent: { name: "LAB-10", link: "https://linear.app/acme/issue/LAB-10" } }));
-  const next = newWatch(checkout, { ...watch.on });
-  await pass(next);
-  await idle(next);
-  assert.deepEqual(startsIn(said), ["LAB-13 has started, since LAB-10 is closed"]);
 });
 
 test("a merge whose worktree is kept starts what it blocked only once", async (t) => {
@@ -86,21 +56,47 @@ test("a watch that is stopped as it looks starts nothing, and the next one does"
   assert.equal(existsSync(folder), false);
 });
 
-test("a card that merges while the watch waits to start again is cleared away, and the next watch starts what it blocked", async (t) => {
-  const { checkout, folder, factory, watch, told, said, calls, changes, go } = chain(t, [NEXT, { ...NEXT, number: 14, blockers: [FIRST, LOGIN] }]);
+/** How the merged card is left by a watch of an older hive, which cleared it away while it waited to start again. `above` is what that saved of the issues above its own, and LAB-12 is closed by then. */
+function clearedByOlder({ checkout, folder, factory }: { checkout: string; folder: string; factory: string }, above: object = { parents: [] }): string {
+  const { card } = readRun(folder)!;
+  git(checkout, "worktree", "remove", "--force", folder);
+  git(checkout, "branch", "-D", BRANCH);
+  const file = path.join(checkout, ".git/hive-merged-a-card.json");
+  writeFileSync(file, JSON.stringify({ factory, card, ...above }));
+  return file;
+}
+const CLOSED = { first: { ...FIRST, closed: true } };
+
+const PARENT = { name: "LAB-10", link: "https://linear.app/acme/issue/LAB-10" };
+/** Each row is how a watch of an older hive saved the parent that it closed. */
+const SAVED_PARENT: [how: string, above: object][] = [
+  ["with each one above it", { parents: [PARENT] }],
+  ["as the only one above, as hive did before it closed any above that", { parent: PARENT }],
+];
+
+for (const [how, above] of SAVED_PARENT) {
+  test(`what a parent blocked is started when the watch of an older hive that closed it saved it ${how}`, async (t) => {
+    const card = family(t, { first: { closed: true }, parent: { closed: true }, more: [AFTER] });
+    const { watch, said, lines, calls, go } = card;
+    await go();
+    const file = clearedByOlder(card, above);
+    assert.deepEqual((await pass(watch)).map(({ card }) => card), ["lab-13-next-card"]);
+    await idle(watch);
+    await pass(watch);
+    assert.deepEqual([startsIn(said), calls().length, lines, existsSync(file)], [["LAB-13 has started, since LAB-10 is closed"], 1, [], false]);
+  });
+}
+
+test("what a card blocked that the watch of an older hive cleared away is started once", async (t) => {
+  const card = chain(t, [NEXT, { ...NEXT, number: 14, blockers: [FIRST, LOGIN] }], CLOSED);
+  const { checkout, factory, watch, said, calls, go } = card;
   await go();
-  watch.restarting = true;
-  assert.deepEqual([await pass(watch), await pass(watch)], [[], []]);
+  clearedByOlder(card);
+  await pass(watch, AbortSignal.abort());
   await idle(watch);
-  assert.deepEqual([existsSync(folder), git(checkout, "branch", "--list", BRANCH)], [false, ""]);
-  assert.deepEqual([told, changes(), didOf(checkout)], [[{ ...LAB, closed: "now" }], [{ issue: "id-12", state: "done" }], [MERGED]]);
-  assert.deepEqual([said, calls()], [[], []]);
+  assert.deepEqual([said, calls(), didOf(checkout)], [[], [], []], "one that is stopped as it looks leaves them to the one after it");
 
-  const next = newWatch(checkout, { chained: (text) => said.push(text) });
-  await pass(next, AbortSignal.abort());
-  await idle(next);
-  assert.deepEqual([said, calls(), didOf(checkout)], [[], [], [MERGED]], "one that is stopped as it looks leaves them to the one after it");
-
+  const next = newWatch(checkout, { ...watch.on });
   assert.deepEqual((await pass(next)).map(({ card }) => card), ["lab-13-next-card"]);
   await idle(next);
   const own = folderOf(checkout, "lab-13-next-card");
@@ -116,46 +112,25 @@ test("a card that merges while the watch waits to start again is cleared away, a
   assert.deepEqual([said.length, calls().length], [lines.length, 1], "only once");
 });
 
-/** Each row is how Linear is once the new watch runs, after a card merged while the one before waited to start again, and what is said of what the card blocked. */
+/** Each row is how Linear is by the time that a watch looks, after that of an older hive cleared a merged card away, and what is said of what the card blocked. */
 const SINCE: [what: string, fails: RegExp | undefined, said: RegExp][] = [
   ["the merged card's issue was reopened", undefined, /^hive didn't start LAB-13 after LAB-12 merged, since it waits for LAB-12: \S+LAB-13$/],
   ["Linear is down", /./, /^hive couldn't read what LAB-12 blocks, so it started none of that\. [^\n]*LAB-12\nLinear couldn't give LAB-12: It is down\./],
 ];
 
 for (const [what, fails, line] of SINCE) {
-  test(`when ${what} since, the new watch says once why it starts nothing, and changes nothing`, async (t) => {
-    const { checkout, watch, said, calls, go } = chain(t, [NEXT]);
+  test(`when ${what} since the watch of an older hive cleared its card away, the new watch says once why it starts nothing, and changes nothing`, async (t) => {
+    const card = chain(t, [NEXT], CLOSED);
+    const { watch, said, calls, go } = card;
     await go();
-    watch.restarting = true;
-    await pass(watch);
+    clearedByOlder(card);
     const { changes } = linearWith(t, [FIRST, NEXT], fails);
-    const next = newWatch(checkout, { chained: (text) => said.push(text) });
-    assert.deepEqual([await pass(next), await pass(next)], [[], []]);
+    assert.deepEqual([await pass(watch), await pass(watch)], [[], []]);
     assert.equal(said.length, 1, said.join("\n"));
     assert.match(said[0]!, line);
     assert.deepEqual([calls(), changes()], [[], []]);
   });
 }
-
-test("a merged card is kept while what it blocked can't be saved for the new watch", async (t) => {
-  const { checkout, folder, watch, calls, go } = chain(t, [NEXT]);
-  await go();
-  watch.restarting = true;
-  const inTheWay = path.join(checkout, ".git/hive-merged-a-card.json.new");
-  mkdirSync(inTheWay);
-  const [status] = await pass(watch);
-  assert.match(status!.text, /^merged, but its worktree is still there, since what LAB-12 blocks can't be saved for the watch to start once it has started again: .*EISDIR/);
-  assert.equal(status!.needsYou, true);
-  assert.ok(existsSync(folder) && git(checkout, "branch", "--list", BRANCH) !== "");
-
-  rmSync(inTheWay, { recursive: true });
-  assert.deepEqual(await pass(watch), []);
-  assert.deepEqual([existsSync(folder), calls()], [false, []]);
-  const next = newWatch(checkout);
-  assert.deepEqual((await pass(next)).map(({ card }) => card), ["lab-13-next-card"]);
-  await idle(next);
-  assert.equal(calls().length, 1);
-});
 
 test("a saved merge that can't be read needs you, and doesn't keep the watch from the others", async (t) => {
   const { checkout, watch } = watched(t, [handoff("plan", null, { needsHuman: true })]);
@@ -166,46 +141,32 @@ test("a saved merge that can't be read needs you, and doesn't keep the watch fro
   assert.ok(saved!.text.includes(file), saved!.text);
 });
 
-/** Each row is a card that needs a session while the watch waits to start again: where it has got to, what GitHub says of its pull request, whether a watch started it, how it stands, and whether auto-merge is turned off. */
-const NEEDS_SESSION: [what: string, handoffs: Handoff[], pull: object, byWatch: boolean, text: string, turnsOff: boolean][] = [
-  ["whose pull request conflicts", [opened], { ...CONFLICT, ...ON }, false, `its pull request conflicts with main, ${URL}, and the card waits for the watch to start again, which sends it back`, true],
-  ["whose pull request has a failed check", [opened], { ...FAILED, ...ON }, false, `its pull request has a failed check, ${URL}, and the card waits for the watch to start again, which sends it back`, true],
-  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], CONFLICT, false, "waits for the watch to start again, which goes on with review", false],
-  ["that a watch started and left partway", [handoff("plan", "build")], {}, true, "waits for the watch to start again, which goes on with build", false],
+/** Each row is a card that an earlier watch left partway: where it has got to, and whether a watch started it. */
+const LEFT_PARTWAY: [what: string, handoffs: Handoff[], byWatch: boolean][] = [
+  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], false],
+  ["that a watch started and left partway", [handoff("plan", "build")], true],
 ];
 
-for (const [what, handoffs, pull, byWatch, text, turnsOff] of NEEDS_SESSION) {
-  test(`a card ${what} is left to the new watch while the watch waits to start again`, async (t) => {
-    const { checkout, folder, gh, calls, watch } = watched(t, handoffs, [asks]);
+for (const [what, handoffs, byWatch] of LEFT_PARTWAY) {
+  test(`a card ${what} is carried on by the next watch`, async (t) => {
+    const { folder, gh, calls, watch } = watched(t, handoffs, [asks]);
     if (byWatch) saveRun({ ...readRun(folder)!, byWatch });
-    gh.set({ [BRANCH]: ghPull(pull) });
-    const before = readRun(folder);
-    watch.restarting = true;
+    gh.set({ [BRANCH]: ghPull(CONFLICT) });
     const [status] = await pass(watch);
     await idle(watch);
-    assert.deepEqual([status!.text, status!.needsYou], [text, false]);
-    assert.equal(calls().length, 0);
-    assert.deepEqual(readRun(folder), before, "the new watch finds it as it was");
-    assert.deepEqual(gh.merges().map(({ asked }) => asked), turnsOff ? [TURN_OFF] : []);
-
-    const next = newWatch(checkout);
-    await pass(next);
-    await idle(next);
+    assert.match(status!.text, byWatch ? /^build is running/ : /^review is running/);
     assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
   });
 }
 
-test("a card whose factory can't be read needs you, but not while the watch waits to start again with code that may read it", async (t) => {
+test("a card whose factory can't be read needs you",async (t) => {
   const { folder, gh, watch } = watched(t, [opened]);
   const factory = copyOfDefault(t);
   const spec = path.join(factory, "factory.yaml");
   writeFileSync(spec, `color: blue\n${readFileSync(spec, "utf8")}`);
   saveRun({ ...readRun(folder)!, factory });
   gh.set({ [BRANCH]: ghPull() });
-  const [before] = await pass(watch);
-  assert.match(before!.text, /can't be used:\n.*color/);
-  assert.equal(before!.needsYou, true);
-  watch.restarting = true;
   const [status] = await pass(watch);
-  assert.deepEqual([status!.text, status!.needsYou], ["waits for the watch to start again, since only the new code may be able to read its factory", false]);
+  assert.match(status!.text, /can't be used:\n.*color/);
+  assert.equal(status!.needsYou, true);
 });

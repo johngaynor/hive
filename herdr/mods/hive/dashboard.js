@@ -143,7 +143,6 @@ const SAMPLES = [
   [watched({ needs: NEEDS }, { cards: ALSO.cards }), {}],
   [watched({}), {}],
   [watched({ looked: null }), {}],
-  [watched({ waitsFor: ["LAB-796", "LAB-807"] }), {}],
   [watched({}), stopped(1)],
   [watched({}), stopped(30)],
   [watched({}), stopped(1, "Couldn't stop it: kill EPERM")],

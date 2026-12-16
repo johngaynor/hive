@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import type { Slice } from "../src/card.ts";
 import { readDid } from "../src/log.ts";
 import { git } from "../src/store.ts";
@@ -36,14 +37,23 @@ export async function until(what: string, isSo: () => boolean | Promise<boolean>
   }
 }
 
-/** Has a stand-in for a chat run hive in `cwd`, and waits until that command has ended. The chat itself goes on. `printed` is what the command printed, and then its exit code. */
-export async function fromChat(cwd: string, ...args: string[]) {
+/** What tells a chat from a terminal in its environment. */
+export const IN_CHAT = { HIVE_CHAT: "1" };
+
+/** Has a stand-in for a terminal, or for a chat with the `marks` of one, run hive in `cwd`, and waits until that command has ended. The shell itself goes on. `printed` is what the command printed, and then its exit code. */
+export async function fromShell(marks: Record<string, string>, cwd: string, ...args: string[]) {
   const cli = path.join(import.meta.dirname, "../src/cli.ts");
   const command = ["-c", '"$@" 2>&1; echo "ended with $?"; exec sleep 1000', "sh", process.execPath, cli, ...args];
-  const chat = spawn("sh", command, { cwd, env: { ...process.env, HIVE_CHAT: "1" }, stdio: ["ignore", "pipe", "ignore"], detached: true });
+  const shell = spawn("sh", command, { cwd, env: { ...process.env, ...marks }, stdio: ["ignore", "pipe", "ignore"], detached: true });
   let printed = "";
-  chat.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
-  await until(`hive ${args[0]} ends in the chat`, () => /ended with \d+\n$/.test(printed), 60); // A routine runs the tests first.
+  shell.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until(`hive ${args[0]} ends in the shell`, () => /ended with \d+\n$/.test(printed), 60); // A routine runs the tests first.
+  return { shell, printed };
+}
+
+/** The same from a chat. */
+export async function fromChat(cwd: string, ...args: string[]) {
+  const { shell: chat, printed } = await fromShell(IN_CHAT, cwd, ...args);
   return { chat, printed };
 }
 
@@ -167,6 +177,28 @@ export function fakeLinear(t: TestContext, body: unknown, status = 200, key: str
     return new Response(typeof answer === "string" ? answer : JSON.stringify(answer), { status });
   });
   return requests;
+}
+
+/** Stands in for Linear in each hive that the test starts, where fakeLinear can't. It answers each request with the next of `answers` as its data, whichever hive it comes from. Gives back what they asked. */
+export function linearInTurn(t: TestContext, answers: object[]): () => { query: string; variables: object }[] {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const log = path.join(folder, "asked.jsonl");
+  const module = path.join(folder, "linear.mjs");
+  writeFileSync(
+    module,
+    `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+const [log, answers] = ${JSON.stringify([log, answers])};
+globalThis.fetch = async (_, { body }) => {
+  const before = existsSync(log) ? readFileSync(log, "utf8").trim().split("\\n").length : 0;
+  appendFileSync(log, body.replaceAll("\\n", " ") + "\\n");
+  return new Response(JSON.stringify(before < answers.length ? { data: answers[before] } : { errors: [{ message: "It wasn't to be asked again." }] }));
+};
+`,
+  );
+  setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(module)}`);
+  setEnv(t, "LINEAR_API_KEY", KEY);
+  return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
 }
 
 /** The states that a team has of each type, each type with two, given out of order. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { breakDown, brokenDown, closeIssue, putInIssue, readCard } from "../src/card.ts";
+import { afterStarts, breakDown, closeIssue, putInIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
@@ -178,10 +178,13 @@ function inputOf(query: string, variables: Record<string, string>): object {
   return Object.fromEntries(fields.map(([name, value]) => [name, value.startsWith("$") ? variables[value.slice(1)] : value]));
 }
 
-/** The query and its variables, by name, in the arguments that gh was given. */
-function givenIn(args: string[]): Record<string, string> {
-  return Object.fromEntries(args.filter((_, i) => args[i - 1] === "-f").map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+/** The query and its variables, by name, in the arguments that gh was given. With `-F` as the flag, it is those that gh fills in. */
+function givenIn(args: string[], flag = "-f"): Record<string, string> {
+  return Object.fromEntries(args.filter((_, i) => args[i - 1] === flag).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
 }
+
+/** What a tracker says of the page `page` of `pages`. */
+const pageInfo = (pages: unknown[], page: number) => ({ hasNextPage: page < pages.length - 1, endCursor: `cursor-${page + 1}` });
 
 /** A tracker, as hive breaks an issue of it down. */
 interface Maker {
@@ -300,7 +303,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
       const before = slices(1).slice(0, 1);
       const issue = await breakDown(link(10), slices().slice(0, 2), before, () => {});
       assert.deepEqual(asked(), [make("Download a CSV", "A button."), make("Keep the filters", "The ones on screen."), block("id-12", "id-14")]);
-      const [now, left] = brokenDown(issue, before).split("Left from before");
+      const [now, left] = afterStarts(issue, before, []).stands.split("Left from before");
       assert.match(now!, /Closed so far: 0 of 2\./);
       assert.deepEqual([now!.includes(link(14)), now!.includes(link(12)), now!.includes(link(11))], [true, true, false]);
       assert.equal(left?.includes(link(11)) ?? false, !closed, "only one that is still open is named");
@@ -346,14 +349,104 @@ test("a breakdown goes on where it stopped when Linear gives the issue's sub-iss
 const labelled = (id: string, group: string | null, team: string | null, name = "research") => ({ id, name, parent: group && { name: group }, team: team && { id: team } });
 const ELSEWHERE = labelled("other-team", "Flow", "web");
 
-/** Each row is the labels that Linear has of the name that a routine's card asks for, and the ids of those that its issue gets. */
-const PICKED: [what: string, label: string, has: object[], gets: string[]][] = [
+/** An issue that a routine's card may have been put in. `other` is whether another account than hive's wrote it. */
+interface Kept {
+  number: number;
+  text: string;
+  closed?: boolean;
+  other?: boolean;
+}
+
+/** A tracker, as hive puts a routine's card in an issue in the place that hive.yaml calls by its name here. The issue that it makes has the number 12. */
+interface Keeper {
+  tracker: string;
+  made: { name: string; link: string };
+  readsLabels: boolean;
+  /** Has it give `pages` as the open issues there, and `labels` as its labels. Gives back each query that it got, with its variables. */
+  tell: (t: TestContext, pages: Kept[][], labels: object[]) => () => { query: string; variables: Record<string, string> }[];
+  /** The variables of what it is asked before it makes an issue, and what the last of those asks of the label. */
+  reads: (line: string, label: string) => object[];
+  label: RegExp;
+  /** What it is asked to make, for an issue and for a comment on one, each with the name of the mutation. */
+  issue: [name: string, make: (title: string, text: string, labels: string[]) => object];
+  comment: [name: string, make: (issue: string, text: string) => object];
+  /** The variables of the query for the open issues, and what it has in it. */
+  finds: [variables: (line: string) => object, has: RegExp[]];
+}
+
+const HERE = { owner: "{owner}", repo: "{repo}" };
+
+const KEEPERS: Record<"LAB" | "github", Keeper> = {
+  LAB: {
+    tracker: "Linear",
+    made: { name: "LAB-12", link: "https://linear.app/acme/issue/LAB-12" },
+    readsLabels: true,
+    tell: (t, [open], labels) => {
+      const nodes = open!.map(({ number, text, closed }) => ({ ...linearIssue({ number, title: "Fix the timer", closed }), description: text || null, createdAt: `2026-0${number}-01T10:00:00.000Z` }));
+      const requests = fakeLinear(t, forRoutine(nodes, labels));
+      return () => requests.map(({ init }) => JSON.parse(init.body as string));
+    },
+    reads: (line, label) => [{ team: "LAB", line }, { key: "LAB" }, { name: label.split("/").at(-1) }],
+    label: /nodes \{ id name parent \{ name \} team \{ id \} \}/,
+    issue: ["issueCreate", (title, description, labelIds) => ({ teamId: "home", title, description, labelIds })],
+    comment: ["commentCreate", (issueId, body) => ({ issueId, body })],
+    finds: [
+      (line) => ({ team: "LAB", line }),
+      [
+        /team: \{ key: \{ eq: \$team \} \}/,
+        /type: \{ in: \["triage", "backlog", "unstarted", "started"\] \}/,
+        /description: \{ contains: \$line \}/,
+        /nodes \{ id identifier title url trashed state \{ type \} description createdAt \}/,
+      ],
+    ],
+  },
+  github: {
+    tracker: "GitHub",
+    made: { name: "#12", link: ghLink(12) },
+    readsLabels: false,
+    tell: (t, pages, labels) => {
+      const gh = fakeGhIssues(t, [...pages.map((_, i) => ghOpen(pages, i)), ghHome(labels), GH_MADE]);
+      return () => gh.calls().map(({ args }) => {
+        const { query, ...variables } = { ...givenIn(args), ...givenIn(args, "-F") };
+        return { query: query!, variables };
+      });
+    },
+    reads: (_, label) => [HERE, { ...HERE, label }],
+    label: /label\(name: \$label\) \{ id name \}/,
+    // GitHub takes the one id as a list of one.
+    issue: ["createIssue", (title, body, [labelIds]) => ({ repositoryId: "home", title, body, labelIds })],
+    comment: ["addComment", (subjectId, body) => ({ subjectId, body })],
+    finds: [
+      () => HERE,
+      [/issues\(states: OPEN, first: 50, after: \$after, orderBy: \{ field: CREATED_AT, direction: DESC \}\)/, /nodes \{ \.\.\.name body viewerDidAuthor \}/, /\bviewerPermission\b/],
+    ],
+  },
+};
+
+/** What gh prints when hive asks it for the page `i` of a repo's open issues, the newest first, as an account that has `permission` there. */
+const ghOpen = (pages: Kept[][], i = 0, permission: string | null = "WRITE") => {
+  const nodes = pages[i]!.toSorted((a, b) => b.number - a.number).map(({ number, text, other = false }) => ({ id: `id-${number}`, number, title: "Fix the timer", url: ghLink(number), state: "OPEN", body: text, viewerDidAuthor: !other }));
+  return JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", viewerPermission: permission, issues: { nodes, pageInfo: pageInfo(pages, i) } } } });
+};
+/** What it prints for the repo and its label, when there is one. */
+const ghHome = (labels: object[]) => JSON.stringify({ data: { repository: { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE", label: labels[0] ?? null } } });
+/** What it prints once it has made the issue. */
+const GH_MADE = JSON.stringify({ data: { createIssue: { issue: { id: "id-12", number: 12, title: "Fix the timer", url: ghLink(12), state: "OPEN" } } } });
+
+/** The name of the mutation in each query that is one. */
+const changesOf = (asked: { query: string }[]) => asked.filter(({ query }) => query.startsWith("mutation")).map(({ query }) => [...query.matchAll(/(\w+)\(input/g)].map(([, name]) => name).join());
+
+/** Each row is the labels that a tracker has of the name that a routine's card asks for, and the ids of those that its issue gets. It is Linear, unless `place` says otherwise. */
+const PICKED: [what: string, label: string, has: object[], gets: string[], place?: "github"][] = [
   ["has the label in the team", "Flow/research", [ELSEWHERE, labelled("own", "Flow", "home")], ["own"]],
   ["has the label in the whole workspace", "Flow/research", [ELSEWHERE, labelled("all", "Flow", null)], ["all"]],
   ["has no such label", "Flow/research", [], []],
   ["has the label only in another team", "Flow/research", [ELSEWHERE], []],
   ["has one of that name in another group, and one in none", "Flow/research", [labelled("type", "Type", "home"), labelled("alone", null, "home")], []],
   ["has the label, which is in no group", "research", [labelled("flow", "Flow", "home"), labelled("alone", null, "home")], ["alone"]],
+  ["has the label", "Flow/research", [{ id: "own", name: "Flow/research" }], ["own"], "github"],
+  ["has no such label", "Flow/research", [], [], "github"],
+  ["has the label only in other capitals", "Flow/research", [{ id: "small", name: "flow/research" }], [], "github"],
 ];
 
 /** What Linear answers as a routine's card is put in an issue, with `open` as what it finds of the issues there, and `labels` as its labels. An issue that it makes is LAB-12. */
@@ -365,57 +458,89 @@ const forRoutine = (open: object[], labels: object[]) => (query: string) => ({
     : { issueCreate: { issue: linearIssue({ number: 12, title: "Fix the timer" }) } },
 });
 
-for (const [what, label, has, gets] of PICKED) {
-  test(`a routine's card becomes a Linear issue that is part of no other, ${gets.length > 0 ? "with" : "without"} its label, when Linear ${what}`, async (t) => {
-    const requests = fakeLinear(t, forRoutine([], has));
-    const made = await putInIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label, from: "Made by a routine." });
-    assert.deepEqual(made, { issue: { id: "id-12", name: "LAB-12", title: "Fix the timer", link: "https://linear.app/acme/issue/LAB-12" }, isNew: true, labelled: gets.length > 0 });
+for (const [what, label, has, gets, place = "LAB"] of PICKED) {
+  const { tracker, made, readsLabels, tell, reads, label: asksLabel, issue: [mutation, make] } = KEEPERS[place];
+  test(`a routine's card becomes a ${tracker} issue that is part of no other, ${gets.length > 0 ? "with" : "without"} its label, when ${tracker} ${what}`, async (t) => {
+    const told = tell(t, [[]], has);
+    const put = await putInIssue(place, { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label, from: "Made by a routine." });
+    assert.deepEqual(put, { issue: { id: "id-12", title: "Fix the timer", ...made }, isNew: true, labelled: gets.length > 0, readsLabels });
 
-    const asked = requests.map(({ init }) => JSON.parse(init.body as string));
-    assert.deepEqual(asked.slice(0, -1).map(({ variables }) => variables), [{ team: "LAB", line: "Made by a routine." }, { key: "LAB" }, { name: "research" }]);
-    assert.match(asked[2].query, /nodes \{ id name parent \{ name \} team \{ id \} \}/, "it is asked for them, which the stand-in gives unasked");
+    const asked = told();
+    assert.deepEqual(asked.slice(0, -1).map(({ variables }) => variables), reads("Made by a routine.", label));
+    assert.match(asked.at(-2)!.query, asksLabel, "it is asked for them, which the stand-in gives unasked");
     // All that it changes is the new issue, so it makes no label.
-    const changes = asked.filter(({ query }) => query.startsWith("mutation")).map(({ query, variables }) => inputOf(query, variables));
-    assert.deepEqual(changes, [{ teamId: "home", title: "Fix the timer", description: "It failed in 3 of 10 runs.\n\nMade by a routine.", labelIds: gets }]);
-    assert.equal(asked.at(-1).query.match(/\w+Create/g)?.join(), "issueCreate");
+    assert.deepEqual(changesOf(asked), [mutation]);
+    const { query, variables } = asked.at(-1)!;
+    assert.deepEqual(inputOf(query, variables), make("Fix the timer", "It failed in 3 of 10 runs.\n\nMade by a routine.", gets));
   });
 }
 
 const FROM = "Made by hive's routine flaky-tests, in the repo api.";
-/** An issue as Linear finds it by the line FROM, made in the month `number`. */
-const routines = (number: number, text = `It failed in 1 of 10 runs.\n\n${FROM}`, closed = false) =>
-  ({ ...linearIssue({ number, title: "Fix the timer", text, closed }), createdAt: `2026-0${number}-01T10:00:00.000Z` });
+/** An issue with the line FROM. The higher its number, the newer it is. */
+const routines = (number: number, text = `It failed in 1 of 10 runs.\n\n${FROM}`, closed = false): Kept => ({ number, text, closed });
 
-/** Each row is the issues that Linear gives for a routine's line, and the id of the one that gets the new findings as a comment, or null when they go to a new issue. */
-const FOUND: [what: string, has: object[], gets: string | null][] = [
+/** Each row is the issues that a tracker gives for a routine's line, and the id of the one that gets the new findings as a comment, or null when they go to a new issue. It is for each place, unless `only` names one. `then` is the next page of issues. */
+const FOUND: [what: string, has: Kept[], gets: string | null, only?: "LAB" | "github", then?: Kept[]][] = [
   ["an open issue has its line", [routines(3)], "id-3"],
   ["an open issue has its line above what a human added", [routines(3, `It failed.\n\n${FROM}  \n\nSeen on CI too.`)], "id-3"],
   ["two open issues have its line, the newest last", [routines(3), routines(5)], "id-5"],
-  ["the newest issue with its line is closed, and an older one is open", [routines(5, undefined, true), routines(3)], "id-3"],
-  ["the issue with its line is closed", [routines(3, undefined, true)], null],
+  ["the newest issue with its line is closed, and an older one is open", [routines(5, undefined, true), routines(3)], "id-3", "LAB"], // GitHub is asked only for those that are open.
+  ["the issue with its line is closed", [routines(3, undefined, true)], null, "LAB"],
   ["the open issue is another routine's", [routines(3, "Made by hive's routine slow-tests, in the repo api.")], null],
   ["the open issue is another repo's", [routines(3, "Made by hive's routine flaky-tests, in the repo web.")], null],
   ["an open issue has its line only inside another", [routines(3, `It is like the one that says: ${FROM}`)], null],
-  ["an open issue has no text", [{ ...routines(3), description: null }], null],
+  ["an open issue has no text", [routines(3, "")], null],
+  ["an open issue has its line among others that were edited on the web", [routines(3, `It failed.\r\n\r\n${FROM}\r\n\r\nSeen on CI too.`)], "id-3", "github"],
+  ["another account wrote the newest issue with its line", [{ ...routines(5), other: true }, routines(3)], "id-3", "github"],
+  ["another account wrote the open issue with its line", [{ ...routines(3), other: true }], null, "github"],
+  ["the open issue with its line is on the second page", [routines(5, "Another.")], "id-3", "github", [routines(3)]],
+  ["a newer issue has more text than a child process gives by default", [routines(5, "x".repeat(2_000_000)), routines(3)], "id-3", "github"],
 ];
 
-for (const [what, has, gets] of FOUND) {
-  test(`when ${what}, a routine's card becomes ${gets === null ? "a new issue" : "a comment on that, and no issue"}`, async (t) => {
-    const requests = fakeLinear(t, forRoutine(has, []));
-    const put = await putInIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: FROM });
-    assert.deepEqual([put.isNew, put.issue.id], [gets === null, gets ?? "id-12"]);
+for (const place of ["LAB", "github"] as const) {
+  const { tracker, tell, issue: [makes], comment: [adds, comment], finds: [variables, has] } = KEEPERS[place];
+  for (const [what, open, gets, only = place, then] of FOUND) {
+    if (only !== place) continue;
+    test(`when ${what}, a routine's card becomes ${gets === null ? "a new issue" : "a comment on that, and no issue"} in ${tracker}`, async (t) => {
+      const told = tell(t, then === undefined ? [open] : [open, then], []);
+      const put = await putInIssue(place, { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: FROM });
+      assert.deepEqual([put.isNew, put.issue.id], [gets === null, gets ?? "id-12"]);
 
-    const asked = requests.map(({ init }) => JSON.parse(init.body as string));
-    const changes = asked.filter(({ query }) => query.startsWith("mutation"));
-    assert.deepEqual(changes.map(({ query }) => /\w+Create/.exec(query)?.[0]), [gets === null ? "issueCreate" : "commentCreate"]);
-    if (gets !== null) assert.deepEqual(inputOf(changes[0].query, changes[0].variables), { issueId: gets, body: "It failed in 3 of 10 runs." });
+      const asked = told();
+      assert.deepEqual(changesOf(asked), [gets === null ? makes : adds]);
+      const last = asked.at(-1)!;
+      if (gets !== null) assert.deepEqual(inputOf(last.query, last.variables), comment(gets, "It failed in 3 of 10 runs."));
 
-    const { query, variables } = asked[0];
-    assert.deepEqual(variables, { team: "LAB", line: FROM });
-    assert.match(query, /team: \{ key: \{ eq: \$team \} \}/);
-    assert.match(query, /type: \{ in: \["triage", "backlog", "unstarted", "started"\] \}/);
-    assert.match(query, /description: \{ contains: \$line \}/);
-    assert.match(query, /nodes \{ id identifier title url trashed state \{ type \} description createdAt \}/, "it is asked for all that hive goes by, which the stand-in gives unasked");
+      assert.deepEqual(asked[0]!.variables, variables(FROM));
+      for (const part of has) assert.match(asked[0]!.query, part, "it is asked for all that hive goes by, which the stand-in gives unasked");
+      if (then !== undefined) assert.deepEqual(asked[1], { query: asked[0]!.query, variables: { ...variables(FROM), after: "cursor-1" } });
+    });
+  }
+}
+
+const REFUSES = /can't manage the issues of acme\/api, .*Triage/;
+const DOWN = new Error("It is down.");
+/** Each row is why a routine's card can't be put in an issue on GitHub: what gh answers in turn, what hive says, and what it had asked GitHub to change. */
+const NOT_KEPT: [what: string, answers: (string | Error)[], why: RegExp, changes: string[]][] = [
+  ["the account may only read the repo", [ghOpen([[]], 0, "READ")], REFUSES, []],
+  ["the account has no role in the repo", [ghOpen([[]], 0, null)], REFUSES, []],
+  ["the account may only read the repo, where it wrote the routine's open issue", [ghOpen([[routines(3)]], 0, "READ")], REFUSES, []],
+  ["gh can't give the open issues", [DOWN], /couldn't look for the open issue .*: It is down\./, []],
+  ["gh can't give the second page of them", [ghOpen([[], []]), DOWN], /couldn't look for the open issue .*: It is down\./, []],
+  ["gh can't give the label", [ghOpen([[]]), DOWN], /: It is down\./, []],
+  ["gh doesn't add the comment", [ghOpen([[routines(3)]]), DOWN], /couldn't add a comment to #3 Fix the timer, https:\/\/github\.com\/acme\/api\/issues\/3: It is down\./, ["addComment"]],
+  ["gh doesn't make the issue", [ghOpen([[]]), ghHome([]), DOWN], /couldn't make the issue Fix the timer: It is down\./, ["createIssue"]],
+];
+
+for (const [what, answers, why, changes] of NOT_KEPT) {
+  test(`when ${what}, a routine's card is put in no issue, and hive says why`, async (t) => {
+    const gh = fakeGhIssues(t, answers);
+    await assert.rejects(putInIssue("github", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: FROM }), (error) => {
+      assert.ok(error instanceof HiveError, String(error));
+      assert.match(error.message, why);
+      return true;
+    });
+    assert.deepEqual(changesOf(gh.calls().map(({ args }) => ({ query: givenIn(args).query! }))), changes);
   });
 }
 
@@ -501,8 +626,6 @@ const PAGED: [tracker: string, name: (number: number) => string, link: (number: 
     [/\brelations\(first: 50, after: \$after, includeArchived: true\)/, /relatedIssue \{ \.\.\.name team \{ id \} \}/],
   ],
 ];
-
-const pageInfo = (pages: unknown[], page: number) => ({ hasNextPage: page < pages.length - 1, endCursor: `cursor-${page + 1}` });
 
 for (const [tracker, name, link, place, tell, has] of PAGED) {
   test(`what a ${tracker} issue blocks is read from every page, also the closed, and with which is in another ${place}`, async (t) => {
