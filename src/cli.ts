@@ -2,14 +2,17 @@
 // The command line: reads the command, calls the engine and prints what it
 // gives back. It decides nothing itself.
 
+import { homedir } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { listSlices, madeSoFar } from "./breakdown.ts";
 import { linked, putInIssue, readCard } from "./card.ts";
+import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { CARRY_ON, isInChat, startApart, takeHanded, underWay } from "./detach.ts";
+import { dispatch, portIn } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
@@ -46,9 +49,13 @@ const USAGE = `Usage:
                               No watch runs it again until resume or answer goes on with it.
                               One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
-                              When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+                              They run through hive dispatcher while that runs. Otherwise they run here, or,
+                              when HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+  hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
+                              Each card has a queue, and each checkout where you run hive test, and the queues take turns
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
-                              It can make an issue too, in the team that the repo's hive.yaml names, or add to the open one it made before.
+                              It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
+                              or add to the open one it made before.
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
@@ -70,6 +77,7 @@ try {
   else if (command === "resume" && args.length === 0) await outliving(resume);
   else if (command === "stop" && args.length === 0) await stop();
   else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
+  else if (command === "dispatcher" && args.length === 0) await dispatcher();
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
@@ -125,12 +133,16 @@ async function outliving(work: () => Promise<void>): Promise<void> {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
-  const card = await readCard(text);
-  const { run, branch, free } = startCard(from, folder, card);
+  await begin(from, folder, await readCard(text), (run) => goOn(factory, run));
+}
+
+/** Starts the card in the repo that `from` is of, says where it runs, moves its issue, and does `work` on its run while that is kept to this hive. */
+async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>): Promise<void> {
+  const { run, branch, free } = startCard(from, factory, card);
   try {
     say(`The card runs in ${run.folder}, on the branch ${branch}.`);
     if (card.begin !== undefined) say(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
-    await goOn(factory, run);
+    await work(run);
   } finally {
     free();
   }
@@ -214,20 +226,47 @@ async function doRoutine(name?: string): Promise<void> {
   }
 }
 
-/** Makes a routine's card an issue where the repo says to, and says how to start it, or adds it to the routine's open one. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. */
+/** Puts a routine's card in an issue where the repo says to: a new one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. */
 async function giveCard({ place, ...card }: ReportCard): Promise<void> {
   const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
   if (place === null) return say(printed);
+  let put: Awaited<ReturnType<typeof putInIssue>>;
   try {
-    const put = await putInIssue(place, card);
-    const { issue } = put;
-    if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
-    const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
-    say(`\nhive made the card an issue: ${linked(issue)}${missing}\nTo start it:\n${commands(checkout(), `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+    put = await putInIssue(place, card);
   } catch (error) {
     say(printed);
-    fail(`hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one. ${wrongWith(error)}`);
+    return fail(`hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one. ${wrongWith(error)}`);
   }
+  const { issue } = put;
+  if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
+  const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
+  say(`\nhive made the card an issue: ${linked(issue)}${missing}`);
+  await startMade(put, card.label);
+}
+
+/** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When that can't be, it says how to start it. */
+async function startMade({ issue, labelled, readsLabels }: NewIssue, label: string): Promise<void> {
+  const from = checkout();
+  let folder = "";
+  try {
+    const card = await readCard(issue.link);
+    await begin(from, DEFAULT_FACTORY, { ...card, labels: [...card.labels, label] }, async (run) => {
+      folder = run.folder;
+    });
+  } catch (error) {
+    const how =
+      !readsLabels ? `, at the factory's first step and not at the one that the label ${label} leads to, since hive run reads no labels of this issue`
+      : labelled ? ""
+      : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
+    return fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${how}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+  }
+  let why = "";
+  try {
+    if ((await startApart(folder, ["resume"], folder)) === 0) return; // Otherwise, it has printed why.
+  } catch (error) {
+    why = ` ${wrongWith(error)}`;
+  }
+  fail(`The card has its worktree, but hive couldn't run it there.${why} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
@@ -275,6 +314,28 @@ async function watch(): Promise<void> {
   }
   // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
   if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
+  process.exit(130);
+}
+
+/** Runs the dispatcher until it is stopped, and then until its tests have stopped. A second stop doesn't wait for them. */
+async function dispatcher(): Promise<void> {
+  const port = portIn(process.env);
+  const stop = new AbortController();
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      if (stop.signal.aborted) process.exit(130);
+      stop.abort();
+    });
+  }
+  process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
+  await dispatch(
+    port,
+    {
+      listening: (own) => say(`Running what hive test hands in, one run at a time, on port ${own} of this computer. Stop it with Ctrl-C, which stops its tests too.`),
+      lost: (why) => complain(`${why} Another one starts.`),
+    },
+    stop.signal,
+  );
   process.exit(130);
 }
 

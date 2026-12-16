@@ -1,7 +1,8 @@
 # Takes a run of the tests that hive sends to this machine, which hive calls $1.
 # hive gives ssh the whole of this script as its command, after overdue.sh, whose
 # functions it uses (see takeTests in tests.ts), so nothing of hive is installed
-# here. It needs bash, git, tar and just.
+# here. It needs bash, git, tar and just. The worker of hive's dispatcher runs it
+# too, on its own computer and with no ssh (see worker.ts).
 #
 # hive sends the checkout on stdin, as a line with the size of the archive and
 # then the archive. It sends one run at a time, but other computers may send
@@ -12,7 +13,9 @@
 # file that HIVE_TESTS_REPORT names.
 # Once they have ended, it puts there how much processor time they took.
 # When all have reported and the run still goes on a minute later, or when none
-# has reported for 10 minutes, it ends the run, which has then failed.
+# has reported for 10 minutes, it ends the run, which has then failed. In the
+# second case it also says which test files were still running, when the tests
+# report those.
 #
 # stdin stays open for as long as hive wants the run, so the run stops when
 # stdin ends. sshd tells a command in no other way that its caller has gone.
@@ -145,7 +148,7 @@ keep_counting() {
     shell=$(cat "$own/shell") && [ -n "$shell" ] || continue
     group=$shell # It has one of its own, with nothing in it from before.
     if is_overdue "$count"; then
-      ! stop_run || : > "$own/overdue"
+      ! stop_run "$report" || : > "$own/overdue"
       return
     fi
   done

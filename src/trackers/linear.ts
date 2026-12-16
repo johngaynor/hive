@@ -6,6 +6,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
+import { hasLine } from "./tracker.ts";
 import type { Issue, IssueName, Tracker } from "./tracker.ts";
 
 const API = "https://api.linear.app/graphql";
@@ -91,6 +92,7 @@ export const linear: Tracker = {
   example: "https://linear.app/acme/issue/LAB-123/export-orders",
   keys: [KEY],
   place: "team",
+  readsLabels: true,
   read({ hostname, pathname }) {
     const [, workspace, id] = /^\/([^/]+)\/issue\/(\w+-\d+)(?:\/[^/]*)?\/?$/.exec(pathname) ?? [];
     if (hostname !== "linear.app" || workspace === undefined || id === undefined) return null;
@@ -120,7 +122,7 @@ export const linear: Tracker = {
   },
   async findOpen(place, line) {
     const { issues } = await ask<{ issues: { nodes: Found[] } }>(`look for the open issue that says "${line}"`, canSeeTeam, WITH_LINE, { team: place, line });
-    const found = issues.nodes.filter((issue) => !isClosed(issue) && (issue.description ?? "").split("\n").some((one) => one.trim() === line));
+    const found = issues.nodes.filter((issue) => !isClosed(issue) && hasLine(issue.description ?? "", line));
     const [newest] = found.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     return newest === undefined ? null : nameOf(newest);
   },

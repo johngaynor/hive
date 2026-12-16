@@ -15,7 +15,7 @@ import { agentIn, agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, output
 import type { Run } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyOfDefault, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
+import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyOfDefault, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, fromChat, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -743,16 +743,6 @@ test("the steps that a watch was running go on when it is killed, and the next o
   for (const folder of folders) assert.equal(readRun(folder)!.handoffs.at(-1)!.text, "Text or a number?");
   for (const name of ["one", "two"]) assert.deepEqual(logOf(checkout, name).map(({ step, event }) => [step, event]), [["pr", "started"], ["pr", "needs-human"]]);
 });
-
-/** Has a stand-in for a chat run hive in `cwd`, and waits until that command has ended. The chat itself goes on. `printed` is what the command printed, and then its exit code. */
-async function fromChat(cwd: string, ...args: string[]) {
-  const command = ["-c", '"$@" 2>&1; echo "ended with $?"; exec sleep 1000', "sh", process.execPath, CLI, ...args];
-  const chat = spawn("sh", command, { cwd, env: { ...process.env, HIVE_CHAT: "1" }, stdio: ["ignore", "pipe", "ignore"], detached: true });
-  let printed = "";
-  chat.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
-  await until(`hive ${args[0]} ends in the chat`, () => /ended with \d+\n$/.test(printed));
-  return { chat, printed };
-}
 
 /** Each row is a command that goes on with a card, and the hand-offs that the card has by then. With null, the command starts the card. */
 const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null][] = [

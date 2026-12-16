@@ -1,6 +1,8 @@
 // Has hive's own tests report each one as it ends, for hive to count when it
-// runs them, and to say which failed and why. Node's test runner takes this as
-// a reporter, though it prints nothing itself.
+// runs them, and to say which failed and why. It reports each test file as it
+// starts and ends too, for hive to name those that were still running when a
+// test hung. Node's test runner takes this as a reporter, though it prints
+// nothing itself.
 
 import { appendFileSync } from "node:fs";
 import path from "node:path";
@@ -16,11 +18,17 @@ export default async function* report(events: AsyncIterable<TestEvent>): AsyncGe
       const from = path.resolve(data.file);
       said.set(from, ((said.get(from) ?? "") + data.message).slice(-10_000));
     }
-    if (file === undefined || (type !== "test:complete" && type !== "test:fail")) continue;
+    if (file === undefined || (type !== "test:dequeue" && type !== "test:complete" && type !== "test:fail")) continue;
+    const isFile = data.name.endsWith(".test.ts"); // Node has each file as a test too, with its path as its name.
+    // Node holds test:start back to keep the files in order, so only test:dequeue comes as a file starts.
+    if (type === "test:dequeue") {
+      if (isFile) appendFileSync(file, `started ${data.name.replaceAll("\n", " ")}\n`);
+      continue;
+    }
+    if (type === "test:complete" && isFile) appendFileSync(file, `ended ${data.name.replaceAll("\n", " ")}\n`);
     const { error } = data.details;
     const passed = type === "test:complete" && data.details.passed;
-    // Node counts each file as a test too, with its path as its name. One counts here only when it crashed, since that says nothing of its tests.
-    const isFile = data.name.endsWith(".test.ts");
+    // A file counts as a test here only when it crashed, since that says nothing of its tests.
     if (isFile && (passed || (error as { failureType?: string } | undefined)?.failureType === "subtestsFailed")) continue;
     // A test is reported as it ends, and a file that crashed only once Node gets to it in the order of the files, since what it said on stderr comes no sooner.
     if (type !== (isFile ? "test:fail" : "test:complete")) continue;
