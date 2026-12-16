@@ -164,25 +164,25 @@ function sessionEnv({ may }: SessionSpec): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-    BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. UNLIMITED gives it to the tests.
+    BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
   };
   for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
-  if (may === "test") delete env.HIVE_TESTS_ON; // A routine's agent runs the tests on this machine, as hive test does in its checkout anyway.
+  if (may === "test") delete env.HIVE_TESTS_ON; // A routine's runs go through the dispatcher, or stay on this machine, as hive test has it in its checkout anyway.
   return env;
 }
 
-/** Claude Code gives a command 2 minutes, and stops it some time after that. This hook takes the limit off the tests, and leaves it on the rest, such as a git that waits for a lost connection. */
-const UNLIMITED = {
-  hooks: {
-    PreToolUse: [
-      {
-        matcher: "Bash",
-        hooks: [{ type: "command", if: "Bash(hive test)", command: `"${process.execPath}" "${path.join(import.meta.dirname, "no-limit.ts")}"` }],
-      },
-    ],
-  },
-};
+/**
+ * Claude Code gives a command 2 minutes, and stops it some time after that. This
+ * hook takes the limit off the tests, and leaves it on the rest, such as a git
+ * that waits for a lost connection. It also keeps them in the foreground, but
+ * not for a routine's agent, which can start several runs at once only in the
+ * background.
+ */
+function unlimited(may: SessionSpec["may"]): object {
+  const command = `"${process.execPath}" "${path.join(import.meta.dirname, "no-limit.ts")}"${may === "test" ? " background" : ""}`;
+  return { matcher: "Bash", hooks: [{ type: "command", if: "Bash(hive test)", command }] };
+}
 
 /** The one command that an agent that may run the tests can run, beside those that only read. */
 export const TESTS = "hive test";
@@ -204,7 +204,7 @@ export const ALLOWED = {
 };
 
 /**
- * The settings that a session gets: the repo's own, and UNLIMITED for an agent
+ * The settings that a session gets: the repo's own, and the hook of unlimited for an agent
  * that may run the tests. Of what the repo says on permissions, only what it
  * refuses or asks for is kept. The rest could allow more than hive does.
  */
@@ -215,7 +215,7 @@ function sessionSettings(repo: Settings, may: SessionSpec["may"]): Settings {
   if (may === "read") return settings;
   const hooks = Object(settings.hooks) as Settings;
   const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
-  return { ...settings, hooks: { ...hooks, PreToolUse: [...before, ...UNLIMITED.hooks.PreToolUse] } };
+  return { ...settings, hooks: { ...hooks, PreToolUse: [...before, unlimited(may)] } };
 }
 
 /** Claude Code's tools for the web. */

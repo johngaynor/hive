@@ -77,9 +77,11 @@ export interface Tested {
   /** Whether it was stopped before it ended, so that it says nothing about the tests. */
   stopped: boolean;
   /** The machine they ran on, when it wasn't this one. */
-  on?: string;
+  on?: string | undefined;
   /** How long they took, without their wait in line. */
   seconds: number;
+  /** How many tests ended, when they went through the dispatcher. Otherwise the report in their checkout says it, which is of one run at a time. */
+  tests?: number;
   /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. */
   waited?: number;
   /** The processor time they took, with all that they started, in seconds. It may not be known when they were stopped. */
@@ -90,8 +92,13 @@ export interface Tested {
 export async function logTests(checkout: string, run: Run | null, name: string, work: () => Promise<Tested>): Promise<Tested> {
   const { write, seconds } = begin(checkout, run, `${name}/tests`, codeIn(checkout));
   const tested = await work();
-  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on, tests: countTests(checkout).ended || undefined });
+  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on, tests: endedIn(checkout, tested) });
   return tested;
+}
+
+/** How many tests ended in a run in `checkout` that has just ended, or undefined when they didn't report it. */
+export function endedIn(checkout: string, { tests }: Tested): number | undefined {
+  return (tests ?? countTests(checkout).ended) || undefined;
 }
 
 /** Which code `checkout` has now: its commit, and whether there are changes that aren't committed. Files that git ignores don't count, and new ones do, whatever the user's own settings for git say. */
