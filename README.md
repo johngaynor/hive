@@ -462,6 +462,8 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 
+When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
+
 ### How far the tests are
 
 A repo's tests can report each one as it ends, and then the watch and the Herdr panel count them, wherever they run:
@@ -487,9 +489,29 @@ Several test runners can add to the same file, each with a total of its own, whi
 
 Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which the `test` script in [`package.json`](package.json) gives to Node's. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](test/count.ts) counts them first.
 
+### Taking turns with the tests
+
+Run a dispatcher in a terminal of its own, from any folder, and your computer runs one run of the tests at a time, whichever repo it is of:
+
+```sh
+hive dispatcher
+```
+
+Every `hive test` then hands its run to it, whether an agent or you started it. It prints the output as it comes, and ends as the tests did, as it does without a dispatcher.
+
+- **Each card has a queue of its own,** and so has each checkout where you run `hive test` yourself. The queues take turns, so no card's runs make the others wait for all of them. When a run ends, the next one starts at once.
+- **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
+- **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
+- **Stopping `hive test`,** or killing it, takes its run out of the queue, or stops its tests.
+- **Ctrl-C stops the dispatcher and its tests.** Each `hive test` that waits or runs then says that the dispatcher has ended, and fails. From then on, `hive test` runs the tests in the checkout again.
+- **`HIVE_TESTS_ON` is ignored** while a dispatcher runs. [A routine's runs](#routines) don't go through it.
+
+There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, for this computer only. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
+The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again.
+
 ### Running the tests on other machines
 
-Your own machine runs the tests. Set `HIVE_TESTS_ON` to other machines that can, with a space between them, and they take the runs that yours has no room for, whether an agent or you started them:
+Your own machine runs the tests. While [a dispatcher](#taking-turns-with-the-tests) runs, it does all of them, and nothing here applies. Otherwise, set `HIVE_TESTS_ON` to other machines that can, with a space between them, and they take the runs that yours has no room for, whether an agent or you started them:
 
 ```sh
 export HIVE_TESTS_ON="mini-1 mini-2"
@@ -540,7 +562,7 @@ Rent        $0.20     $1.22     $4.48
 - **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that hive ended [after its last test](#the-tests). A run that you or an agent stopped isn't counted, and neither is what the agents themselves use.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
 
-Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and is 0 with no other machine in `HIVE_TESTS_ON`. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. The file stays on the computer that started the run.
+Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher and no other machine in `HIVE_TESTS_ON`. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. The file stays on the computer that started the run.
 
 The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
 
@@ -566,7 +588,7 @@ The tests passed in some runs and failed in others, on the same commit.
 Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and the likely cause, such as a port, a timer or the order of the tests. Each finding ends with text for a card that would fix it, which you can give to `hive run` between double quotes. hive starts none itself. Tests that fail in every run are listed as failing, not as flaky.
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
-- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
+- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line or [the dispatcher's](#taking-turns-with-the-tests) queues, so they can run beside one of its runs. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. hive never removes a report, so delete the folders you no longer need.
 - **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why and fails. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in, also when every run passed, since a test may have passed only when it was tried again. Its own runs of the tests are on your machine, and are in `hive compute` and the log too, but not in the report's counts.

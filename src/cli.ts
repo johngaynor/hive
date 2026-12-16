@@ -2,6 +2,7 @@
 // The command line: reads the command, calls the engine and prints what it
 // gives back. It decides nothing itself.
 
+import { homedir } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { breakDown, brokenDown, linked, readCard } from "./card.ts";
@@ -9,6 +10,7 @@ import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { isInChat, startApart, underWay } from "./detach.ts";
+import { dispatch, portIn } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
@@ -41,7 +43,10 @@ const USAGE = `Usage:
                               No watch runs it again until resume or answer goes on with it.
                               One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
-                              When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+                              They run through hive dispatcher while that runs. Otherwise they run here, or,
+                              when HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+  hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
+                              Each card has a queue, and each checkout where you run hive test, and the queues take turns
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
@@ -63,7 +68,8 @@ try {
   else if (command === "test" && args.length === 0) {
     process.exitCode = await runTests(checkout());
     process.send?.("ran", () => {}); // Tells the routine that started this, if one did, that the exit code is the tests' own. It may have been killed meanwhile.
-  } else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
+  } else if (command === "dispatcher" && args.length === 0) await dispatcher();
+  else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
   else fail(USAGE, 2);
@@ -223,6 +229,28 @@ async function watch(): Promise<void> {
   }
   // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
   if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
+  process.exit(130);
+}
+
+/** Runs the dispatcher until it is stopped, and then until its tests have stopped. A second stop doesn't wait for them. */
+async function dispatcher(): Promise<void> {
+  const port = portIn(process.env);
+  const stop = new AbortController();
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      if (stop.signal.aborted) process.exit(130);
+      stop.abort();
+    });
+  }
+  process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
+  await dispatch(
+    port,
+    {
+      listening: (own) => say(`Running what hive test hands in, one run at a time, on port ${own} of this computer. Stop it with Ctrl-C, which stops its tests too.`),
+      lost: (why) => complain(`${why} Another one starts.`),
+    },
+    stop.signal,
+  );
   process.exit(130);
 }
 
