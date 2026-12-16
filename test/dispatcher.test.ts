@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { test as anyTest } from "node:test";
@@ -256,16 +256,16 @@ for (const [how, end, code] of ENDS) {
   });
 }
 
-/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. A worker that only says how it stands is heard. */
-async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse) => void): Promise<void> {
+/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. `headers` has what else is in the answer to a request. A worker that only says how it stands is heard. */
+async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse, request: IncomingMessage) => void, headers: (request: IncomingMessage) => Record<string, string> = () => ({})): Promise<void> {
   const home = ownHome(t, "exit 0");
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
   const server = createServer((request, answer) => {
     request.resume().on("end", () => {
-      if (request.method === "GET" && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
-      if (begins !== null) answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here" }).write(begins);
-      then(answer);
+      if (request.url!.startsWith("/work?") && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
+      if (begins !== null) answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here", ...headers(request) }).write(begins);
+      then(answer, request);
     });
   });
   t.after(() => {
@@ -292,6 +292,28 @@ for (const [when, begins, says, code] of RESETS) {
     reset!();
     assert.equal(await ended, code);
     assert.equal(said(), says);
+  });
+}
+
+const TOO_OLD = "The dispatcher runs an older hive, which can't run the tests by area. Start the dispatcher again, then run the tests again.\n";
+
+/** Each row is when the dispatcher is one that knows no areas, the requests whose answer says that it does, what hive test then says, and what it has asked for. */
+const OLDER: [when: string, knows: string[], says: string, asks: string[]][] = [
+  ["takes a run", [], TOO_OLD, ["POST /runs", "DELETE /runs/7"]],
+  ["is there after a newer one that took a run", ["POST"], `${WAITS}${LOST}${TOO_OLD}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
+];
+
+for (const [when, knows, says, asks] of OLDER) {
+  test(`hive test with areas cancels its run and says why when a dispatcher of an older hive ${when}`, async (t) => {
+    const asked: string[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      asked.push(`${method} ${url!.split("?")[0]}`);
+      answer.end();
+    };
+    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...(knows.includes(method!) ? { "x-areas": "yes" } : {}) }));
+    const { said, ended } = startTest(t, undefined, "tests", "step");
+    assert.equal(await ended, 1);
+    assert.deepEqual([said(), asked], [says, asks]);
   });
 }
 

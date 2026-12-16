@@ -10,7 +10,7 @@ import { runCard } from "../src/run.ts";
 import { git, lockRun, noteRoutine, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, startDispatcher, uses } from "./dispatching.ts";
+import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, uses } from "./dispatching.ts";
 import { answered, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -64,20 +64,18 @@ const NONE = "test:\n    touch ran\n";
 const notPlain = (area: string) => `${area} can't be the name of a test area. It can have only letters, digits, _, -, . and /, with no - at its start.\n`;
 
 /** Each row is why hive test doesn't take the areas, what they are, the justfile, what hive says, and what makes it so. */
-const REFUSED: [why: string, areas: string[], justfile: string, says: string | RegExp, set?: (t: TestContext, folder: string) => unknown][] = [
+const REFUSED: [why: string, areas: string[], justfile: string, says: string | RegExp, set?: (folder: string) => void][] = [
   ["just test takes none", ["tests"], NONE, "This repo's just test takes no areas. Run hive test with none, which runs all the tests.\n"],
   ["just can't read the justfile", ["tests"], "test *areas\n", /^just can't say whether this repo's just test takes areas: error: .*justfile/s],
   ...["-x", "a b", "a;b", "$(a)", "a=b"].map((area): [string, string[], string, string] => [`one is ${area}`, ["tests", area], SOME, notPlain(JSON.stringify(area))]),
-  ["the checkout is a routine's", ["tests"], SOME, "The tests of a routine can't be run by area. Run hive test with no areas.\n", (_, folder) => noteRoutine(folder, { name: "flaky-tests", kept: folder })],
-  ["a dispatcher runs", ["tests"], SOME, "The dispatcher can't run the tests by area yet. Run hive test with no areas, or stop the dispatcher first.\n", (t) => startDispatcher(t, "exit 0")],
-  ["another machine may run them", ["tests"], SOME, "Other machines can't run the tests by area yet. Run hive test with no areas, or without HIVE_TESTS_ON.\n", (t) => setEnv(t, "HIVE_TESTS_ON", "mini")],
+  ["the checkout is a routine's", ["tests"], SOME, "The tests of a routine can't be run by area. Run hive test with no areas.\n", (folder) => noteRoutine(folder, { name: "flaky-tests", kept: folder })],
 ];
 
 for (const [why, areas, justfile, says, set] of REFUSED) {
-  test(`hive test refuses areas and runs nothing when ${why}`, async (t) => {
+  test(`hive test refuses areas and runs nothing when ${why}`, (t) => {
     const { repo, folder } = cardAt(t, "a");
     writeFileSync(path.join(folder, "justfile"), justfile);
-    await set?.(t, folder);
+    set?.(folder);
     const before = uses().length;
     const { status, stdout, stderr } = hiveTest(folder, ...areas);
     assert.deepEqual([status, stdout], [1, ""]);

@@ -41,7 +41,7 @@ export function otherMachines(t: TestContext, names: string[], just: string, ssh
   commands(t, {
     ssh: `while [ "$1" != -- ]; do shift; done; export machine="$2" HOME="${homes}/$2" SHELL="$(dirname "$0")/shell"; ${ssh}\nexec sh -c "$3"`,
     shell: 'exec sh -c "$2"', // A real login shell would set the PATH again.
-    just: `echo "$@ on \${machine:-here}"; [ -n "$machine" ] || exit 4; ${just}`,
+    just: `${TAKES_AREAS}echo "$@ on \${machine:-here}"; [ -n "$machine" ] || exit 4; ${just}`,
     uptime: 'echo "up 1 day, 2 users, load average: $(cat "$HOME/load" 2>/dev/null || echo 1.00), 9.00, 9.00"',
   });
   setEnv(t, "HIVE_TESTS_ON", names.join(" "));
@@ -70,10 +70,10 @@ export function counts([where, set]: Where): void {
     const watch = newWatch(checkout);
     const stands = async () => (await pass(watch))[0]!.text.replace(/ on (mini|this Mac)|, since \d\d:\d\d/g, "");
 
-    /** A run of some areas, which only runs here can have. It says nothing of how many tests the others have, nor they of it. */
-    const ofAreas: [code: string, totals: string, says: string, ...areas: string[]][] = where === "here" ? [["0", "", "3 so far, 1 failed", "one", "two"]] : [];
+    /** A run of some areas. It says nothing of how many tests the others have, nor they of it. */
+    const ofAreas: [code: string, totals: string, says: string, ...areas: string[]] = ["0", "", "3 so far, 1 failed", "one", "two"];
     // The run that failed doesn't count, since it may have ended early.
-    const runs: typeof ofAreas = [...ofAreas, ["0", "", "3 so far, 1 failed"], ["1", "", "3 of about 4, 1 failed"], ...ofAreas, ["0", "", "3 of about 4, 1 failed"], ["0", "total 5\ntotal 2\n", "3 of 7, 1 failed"], ["0", "total 2\n", "3 so far, 1 failed"]];
+    const runs: (typeof ofAreas)[] = [ofAreas, ["0", "", "3 so far, 1 failed"], ["1", "", "3 of about 4, 1 failed"], ofAreas, ["0", "", "3 of about 4, 1 failed"], ["0", "total 5\ntotal 2\n", "3 of 7, 1 failed"], ["0", "total 2\n", "3 so far, 1 failed"]];
     for (const [code, totals, says, ...areas] of runs) {
       rmSync(path.join(home, "go"), { force: true });
       writeFileSync(path.join(home, "totals"), totals);

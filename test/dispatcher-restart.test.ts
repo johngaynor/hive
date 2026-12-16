@@ -36,15 +36,15 @@ interface Busy {
   worker: Working;
 }
 
-/** Has a run on the dispatcher's own computer, one on another computer and one that waits. `home` and `port` are the dispatcher's. */
+/** Has a run on the dispatcher's own computer, one on another computer and one that waits. The second is of all the tests, and the others of some areas. `home` and `port` are the dispatcher's. */
 async function keepAllBusy(t: TestContext, home: string, port: number): Promise<Busy> {
-  const a = startNamed(t, "a");
+  const a = startNamed(t, "a", "tests", "step");
   await until("a runs here", () => hasBegun(home, "a"));
   const mini = otherComputer(t, tokenOf(home));
   const worker = startWorker(mini, port, "mini");
   const b = startNamed(t, "b");
   await until("b runs on mini", () => hasBegun(mini.home, "b"));
-  const c = startNamed(t, "c");
+  const c = startNamed(t, "c", "queue");
   await until("c waits", () => c.said() === WAITS);
   return { a, b, c, mini, worker };
 }
@@ -55,9 +55,9 @@ async function finish({ name, ended, said }: Named, code: number, ...homes: stri
   assert.equal(await ended, code, said());
 }
 
-/** Tests that note each time that they begin, and then print a number after another, and note that too, until a file lets them end. They fail. */
+/** Tests that note each time that they begin, with what just was given, and then print a number after another, and note that too, until a file lets them end. They fail. */
 const COUNTS = `n=$(cat name)
-echo "$n" >> "$HOME/$n"
+echo "$*" >> "$HOME/$n"
 i=0
 until [ -e "$HOME/go-$n" ]; do i=$((i + 1)); echo "$n $i"; echo "$i" > "$HOME/at.new"; mv "$HOME/at.new" "$HOME/at-$n"; sleep 0.1; done
 echo "$n is done"
@@ -70,7 +70,7 @@ const ENDS: [how: string, end: (pid: number) => void][] = [
 ];
 
 for (const [how, end] of ENDS) {
-  test(`when the dispatcher ${how} and is started again, each hive test waits and gets all of its output once, and the run of another computer goes on there`, async (t) => {
+  test(`when the dispatcher ${how} and is started again, each hive test waits and gets all of its output once, of the areas it was given, and the run of another computer goes on there`, async (t) => {
     const { home, process: dispatcher } = await startDispatcher(t, COUNTS);
     const port = portOf(home);
     const { a, b, c, mini } = await keepAllBusy(t, home, port);
@@ -110,7 +110,10 @@ for (const [how, end] of ENDS) {
     assert.ok(c.said().startsWith(`${WAITS}${LOST}${AGAIN}`), c.said());
     for (const { said } of runs) assert.equal(said().split(LOST).length, 2, "it says so once");
 
-    assert.equal(readFileSync(path.join(mini.home, "b"), "utf8"), "b\n", "its tests began once");
+    const given = (name: string) => [home, mini.home].map((one) => path.join(one, name)).flatMap((file) => (existsSync(file) ? readFileSync(file, "utf8").trimEnd().split("\n") : []));
+    assert.deepEqual(given("a"), ["test tests step", "test tests step"], "it has its areas again");
+    assert.deepEqual(given("b"), ["test"], "its tests began once");
+    assert.deepEqual(given("c"), ["test queue"]);
     assert.ok(!existsSync(path.join(home, "b")));
     assert.deepEqual([statuses(home), uses().length], [["failed", "failed", "failed"], 3]);
     await until("nothing of the runs is kept", () => readdirSync(path.join(home, ".hive/dispatcher/runs")).length === 0);

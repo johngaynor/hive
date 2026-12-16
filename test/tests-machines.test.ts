@@ -11,7 +11,7 @@ import { commands, newRun, until } from "./fake-claude.ts";
 import { freeHere, onRun, otherMachine } from "./fake-machines.ts";
 import { remember } from "./leftovers.ts";
 
-test("with a run going here, the tests run on the machine in HIVE_TESTS_ON, on the checkout as it stands", (t) => {
+test("with a run going here, the tests run on the machine in HIVE_TESTS_ON, on the checkout as it stands, and only those of the areas it is given", (t) => {
   const home = otherMachine(t, "git status --porcelain; git log --format=%s; ls; cat kept 'a new file'; exit 3");
   const { checkout } = repoWithFile(t);
   writeFileSync(path.join(checkout, ".gitignore"), "ignored\n");
@@ -22,9 +22,9 @@ test("with a run going here, the tests run on the machine in HIVE_TESTS_ON, on t
   for (const name of ["kept", "a new file", "ignored"]) writeFileSync(path.join(checkout, name), `${name}, not committed\n`);
   const before = git(checkout, "status", "--porcelain");
 
-  const { status, stdout, stderr } = hiveTest(checkout);
+  const { status, stdout, stderr } = hiveTest(checkout, "check", "step"); // The first is also what take-tests.sh is given when it is to run none.
   assert.deepEqual([status, stderr], [3, `${NONE_RUNS}Running the tests on mini.\n`]);
-  assert.equal(stdout, "test on mini\nThe checkout as it stood\na new file\njustfile\nkept\nkept, not committed\na new file, not committed\n");
+  assert.equal(stdout, "test check step on mini\nThe checkout as it stood\na new file\njustfile\nkept\nkept, not committed\na new file, not committed\n");
   assert.equal(git(checkout, "status", "--porcelain"), before);
   assert.deepEqual(readdirSync(path.join(home, "hive-tests")), [], "it leaves nothing there");
 });

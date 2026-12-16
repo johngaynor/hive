@@ -24,7 +24,7 @@ import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
-import { NOT_RUN, OWN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
+import { AREAS, NOT_RUN, OWN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
@@ -87,14 +87,12 @@ exit $code`;
  * running there, the run is logged as that step's. Every run counts in hive
  * compute, with the card when it was a step's, but for one that someone stopped
  * or that the dispatcher ended. The checkout of a routine is for testForRoutine.
- * With `areas`, it runs only those, or throws why it can't, before it runs anything.
+ * With `areas`, it runs only those, wherever that is, or throws why it can't, before it runs anything.
  */
 export async function runTests(checkout: string, areas: string[] = []): Promise<number> {
   const routine = routineIn(checkout);
-  const machines = otherMachines();
-  const dispatcher = dispatcherHere(); // Asked only once, so that areas never go to one that starts just now.
   if (areas.length > 0) {
-    const why = whyNoAreas(checkout, areas, { routine, dispatcher, machines });
+    const why = whyNoAreas(checkout, areas, routine);
     if (why !== null) throw new HiveError(why);
   }
   if (routine !== null) return testForRoutine(checkout, routine);
@@ -105,12 +103,14 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
+    const machines = otherMachines();
+    const dispatcher = dispatcherHere();
     const sayNone = () => console.error(`No dispatcher is running${machines.length > 0 ? "" : ", so the tests run here"}.`);
     if (dispatcher === null) sayNone();
     const test = async () => {
-      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`);
+      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`, { areas });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
-      const tested = through ?? (await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout, { areas })));
+      const tested = through ?? (await (machines.length > 0 ? testInTurn(checkout, machines, areas) : testNoted(checkout, { areas })));
       return counted(checkout, tested, { card, areas: some });
     };
     const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test, some) : test());
@@ -124,12 +124,10 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
 const AREA = /^[\w./][\w./-]*$/;
 
 /** Why the tests of `checkout` can't be run by area, or null when they can. just is asked last, so that it runs only when nothing else is in the way. */
-function whyNoAreas(checkout: string, areas: string[], { routine, dispatcher, machines }: { routine: RoutineNote | null; dispatcher: Dispatcher | null; machines: string[] }): string | null {
+function whyNoAreas(checkout: string, areas: string[], routine: RoutineNote | null): string | null {
   const odd = areas.find((area) => !AREA.test(area));
   if (odd !== undefined) return `${JSON.stringify(odd)} can't be the name of a test area. It can have only letters, digits, _, -, . and /, with no - at its start.`;
   if (routine !== null) return "The tests of a routine can't be run by area. Run hive test with no areas.";
-  if (dispatcher !== null) return "The dispatcher can't run the tests by area yet. Run hive test with no areas, or stop the dispatcher first.";
-  if (machines.length > 0) return "Other machines can't run the tests by area yet. Run hive test with no areas, or without HIVE_TESTS_ON.";
   if (!takesAreas(checkout)) return "This repo's just test takes no areas. Run hive test with none, which runs all the tests.";
   return null;
 }
@@ -165,7 +163,7 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
     try {
       const { tested, run } = await keepRun(checkout, kept, (out) =>
         logTests(checkout, null, name, async () => {
-          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, out);
+          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
@@ -234,9 +232,10 @@ export function whyNot(error: unknown, machine: string): string {
  * With `out`, all of that goes to this open file,
  * and other runs of the same checkout may go on meanwhile. So this one then notes
  * what it does and how far it is only while it is the one on this computer, for
- * the Herdr panel.
+ * the Herdr panel. A dispatcher of an older hive would run all the tests in place
+ * of `areas`, so this cancels the run then, and throws why.
  */
-async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, out?: number): Promise<Tested | null> {
+async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [] }: Own): Promise<Tested | null> {
   const since = Date.now();
   if (out === undefined) noteTests(folder, TO_RUN);
   let files: Buffer;
@@ -287,7 +286,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
       began = Date.now();
       on = line.on;
       doing = `running the tests on ${on ?? OWN}`;
-      if (out === undefined) noteTests(folder, doing);
+      if (out === undefined) noteTests(folder, doing, areas);
       else if (on === undefined) noteIfPossible(folder, doing);
       say(`Running the tests ${on === undefined ? "here" : `on ${on}`}.`);
     } else if ("back" in line) {
@@ -316,11 +315,18 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
       heard += size;
     }
   };
+  /** Cancels the run when the dispatcher that gave this answer would run all the tests in place of the areas. */
+  const checkAreas = async (answer: IncomingMessage) => {
+    if (areas.length === 0 || answer.headers[AREAS] !== undefined) return;
+    answer.on("error", () => {}).destroy();
+    if (run !== undefined) await cancelRun(run);
+    throw new HiveError("The dispatcher runs an older hive, which can't run the tests by area. Start the dispatcher again, then run the tests again.");
+  };
 
   try {
     let answer: IncomingMessage;
     try {
-      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder }, signal);
+      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}) }, signal);
       request.end(files);
       [answer] = (await once(request, "response")) as [IncomingMessage];
     } catch {
@@ -328,6 +334,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
     }
     if (answer.statusCode !== 200) throw new HiveError(`The dispatcher didn't take the tests. ${await whyRefused(answer)}`);
     run = answer.headers["x-run"] as string | undefined;
+    await checkAreas(answer);
     await hear(answer).catch(orBroken(signal));
     if (code === null && run === undefined) throw new HiveError("The dispatcher has ended, and so the tests were stopped. Run them again."); // It is of an older hive, which keeps no runs.
 
@@ -337,8 +344,9 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
       const again = await comesBack(`/runs/${run}`, () => ({ from: String(heard) }), signal);
       if (again.statusCode === 404) throw new HiveError("The dispatcher runs again, but doesn't have this run any more. Run the tests again.");
       if (again.statusCode !== 200) throw new HiveError(`The dispatcher runs again, but can't go on with this run. ${await whyRefused(again)}`);
+      await checkAreas(again);
       if (out === undefined) {
-        noteTests(folder, doing);
+        noteTests(folder, doing, areas);
         reportTests(folder, counts); // The tests may not say it again for long, and noting what it does has emptied the count.
       }
       say("The dispatcher runs again.");
@@ -413,15 +421,15 @@ function noteIfPossible(folder: string, doing: string): void {
   }
 }
 
-/** What a run here can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
-interface Here {
+/** What a run can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
+interface Own {
   out?: number | undefined;
   areas?: string[];
 }
 
 /** Runs them here, with no other machine named, and so at once and with no line to wait in. */
-async function testNoted(folder: string, here: Here): Promise<Tested> {
-  return { ...(await noting(folder, () => testHere(folder, here))), waited: 0 };
+async function testNoted(folder: string, own: Own): Promise<Tested> {
+  return { ...(await noting(folder, () => testHere(folder, own))), waited: 0 };
 }
 
 /**
@@ -462,7 +470,7 @@ export async function noting<T>(folder: string, work: () => Promise<T>): Promise
  * only some of a long run that failed. So the output is then kept until the run
  * ends, and the middle of it left out when it is too long.
  */
-async function testHere(folder: string, { out, areas = [] }: Here = {}): Promise<Tested> {
+async function testHere(folder: string, { out, areas = [] }: Own): Promise<Tested> {
   if (out !== undefined || process.env.HIVE_FOR_AGENT !== "yes") {
     const tested = await testInto(folder, out ?? "inherit", areas);
     const part = tested.code === 0 ? "" : failedPart(folder);
@@ -538,14 +546,14 @@ function cpuIn(times: string): number | undefined {
 }
 
 /** Runs them on the first machine to be free, this one or one of `machines`, once no run is ahead. When another one can't run them to their end, they wait at the front for the rest. */
-async function testInTurn(folder: string, machines: string[]): Promise<Tested> {
+async function testInTurn(folder: string, machines: string[], areas: string[]): Promise<Tested> {
   const since = Date.now();
   for (let left = machines; ; ) {
     const { machine, free } = await waitForMachine(folder, since, left);
     const waited = Math.floor((Date.now() - since) / 1000); // With the time on a machine that didn't run them to their end.
     try {
       console.error(`Running the tests ${machine === null ? "here" : `on ${machine}`}.`);
-      const tested = await (machine === null ? testHere(folder) : testOn(machine, folder));
+      const tested = await (machine === null ? testHere(folder, { areas }) : testOn(machine, folder, areas));
       if (tested !== null) return { ...tested, waited };
       console.error(`The tests didn't run to their end on ${machine}.`);
     } finally {
@@ -613,8 +621,8 @@ function nth(n: number): string {
 }
 
 /** Runs them on another machine. Gives back null when it can't run them to their end. */
-async function testOn(machine: string, folder: string): Promise<Tested | null> {
-  noteTests(folder, `running the tests on ${machine}`);
+async function testOn(machine: string, folder: string, areas: string[]): Promise<Tested | null> {
+  noteTests(folder, `running the tests on ${machine}`, areas);
   let files: Buffer;
   try {
     files = pack(folder);
@@ -623,7 +631,7 @@ async function testOn(machine: string, folder: string): Promise<Tested | null> {
     return null;
   }
   // Detached, so that Ctrl-C doesn't reach ssh, which would end before the tests there have stopped.
-  const ssh = spawn("ssh", takeTests(machine), { stdio: ["pipe", "pipe", "inherit"], detached: true });
+  const ssh = spawn("ssh", takeTests(machine, "run", ...areas), { stdio: ["pipe", "pipe", "inherit"], detached: true });
   ssh.stdin.on("error", () => {}); // ssh may end without reading it all. How it ended says why.
   let cpu: number | undefined;
   show(ssh.stdout, (times) => (cpu = cpuIn(times)), (counts) => reportTests(folder, counts));
@@ -668,9 +676,9 @@ function show(output: Readable, took: (times: string) => void, count: (counts: C
   output.resume();
 }
 
-/** What to give ssh to run take-tests.sh on `machine`. */
-function takeTests(machine: string, ...more: string[]): string[] {
-  return onMachine(machine, takeTestsScript(), machine, ...more);
+/** What to give ssh to run take-tests.sh on `machine`, which says what `what` has it do. */
+function takeTests(machine: string, what: "run" | "check", ...areas: string[]): string[] {
+  return onMachine(machine, takeTestsScript(), machine, what, ...areas);
 }
 
 /** The text of take-tests.sh, with the functions it uses. */

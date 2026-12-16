@@ -18,10 +18,10 @@ function runFromElsewhere(home: string): () => void {
   return () => rmSync(ahead, { recursive: true });
 }
 
-test("a machine with no run going runs its own tests, and asks no other", (t) => {
+test("a machine with no run going runs its own tests, of the areas it is given, and asks no other", (t) => {
   const home = otherMachine(t, "exit 0", 'touch "$HOME/asked"');
   freeHere();
-  assert.deepEqual(hiveTest(repoWithFile(t).checkout), { status: 4, stdout: "test on here\n", stderr: `${NONE_RUNS}Running the tests here.\n` });
+  assert.deepEqual(hiveTest(repoWithFile(t).checkout, "tests", "step"), { status: 4, stdout: "test tests step on here\n", stderr: `${NONE_RUNS}Running the tests here.\n` });
   assert.deepEqual(readdirSync(home), []);
 });
 
@@ -70,15 +70,15 @@ test("with several other machines free, the tests run on the least busy for the 
   assert.deepEqual(Object.values(homes).map((home) => existsSync(path.join(home, "hive-tests"))), [false, true, false]);
 });
 
-test("when a machine can't run the tests, or loses the connection partway, another one does", async (t) => {
+test("when a machine can't run the tests, or loses the connection partway, another one does, with the same areas", async (t) => {
   const lost = `case "$machine" in off) exit 255;; lost) ${onRun('read -r size; echo "half the tests"; sleep 1; exit 255')};; esac`;
   const homes = otherMachines(t, ["off", "lost", "mini"], "exit 0", lost);
   writeFileSync(path.join(homes.lost!, "load"), "0.10");
-  const { said, ended } = startTest(t);
+  const { said, ended } = startTest(t, undefined, "tests", "step");
   assert.equal(await ended, 0);
   assert.match(said(), /half the tests\n/);
   assert.match(said(), /The tests didn't run to their end on lost\.\n/);
-  assert.match(said(), /test on mini\n$/);
+  assert.match(said(), /^test tests step on mini\n$/m);
   assert.doesNotMatch(said(), /on here/);
   const [use, ...more] = uses();
   assert.deepEqual([use!.on, more], ["mini", []]);
