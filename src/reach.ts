@@ -106,6 +106,49 @@ export function isName(text: string): boolean {
   return /^(?!-)[^\s\p{C}]{1,255}$/u.test(text);
 }
 
+/** The file in which the user can name this computer. */
+function nameFile(): string {
+  return path.join(homedir(), ".hive", "name");
+}
+
+/** The name that the user gave this computer, as its file has it now, or null when it has none that can be one. */
+export function ownName(): string | null {
+  try {
+    const name = readFileSync(nameFile(), "utf8").trim();
+    return isName(name) ? name : null;
+  } catch {
+    return null; // There is none, or it can't be read, which checkOwnName tells of.
+  }
+}
+
+/** What this computer is called where a machine is named. */
+export function ownNameOrOwn(): string {
+  return ownName() ?? OWN;
+}
+
+/** Whether `name` is the one that the user gave this computer, which no worker can have. */
+export function isOwnName(name: string, own = ownName()): boolean {
+  return own !== null && bare(name) === bare(own);
+}
+
+/** Throws a HiveError when the file with this computer's name has one that it can't have, or can't be read. */
+export function checkOwnName(): void {
+  const file = nameFile();
+  let name: string;
+  try {
+    name = readFileSync(file, "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw new HiveError(`This computer's name can't be read from ${file}: ${(error as Error).message}`);
+  }
+  if (name !== "" && !isName(name)) throw new HiveError(`This computer can't be called ${name}, which is the name in ${file}. Put one with no spaces there, such as john-ms-m5m, or remove the file.`);
+}
+
+/** A computer's name in lower case, without the user in front and the .local after it, which a Mac's hostname may have or not. */
+export function bare(name: string): string {
+  return name.split("@").at(-1)!.toLowerCase().replace(/\.local$/, "");
+}
+
 /**
  * Begins a request to the dispatcher. It isn't a fetch, which gives up on an answer that is silent for 5 minutes, as slow tests can be.
  * When the connection breaks or `signal` stops it, whoever waits for the answer or reads it gets the error.

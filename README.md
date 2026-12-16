@@ -639,6 +639,13 @@ hive worker mac.local
 Add the port when it isn't 4483, as in `mac.local:5000`. Nothing has to be set on the dispatcher's computer. Each machine runs one run at a time, and none of them goes first, not even that computer.
 
 - **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker mac.local you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since the Herdr panel reads by that name how busy the machine is. For that, `ssh` has to get in without asking for anything, so use a key, and connect once by hand first so that it knows the machine. One that `ssh` can't read still shows its run there. Two workers can't have the same name.
+- **You can name the dispatcher's computer too,** so that [`hive compute`](#what-the-tests-use) names every machine in one way. Put the name in the file `~/.hive/name` on that computer:
+
+  ```sh
+  echo john-ms-m5m > ~/.hive/name
+  ```
+
+  It counts at once, also while the dispatcher runs. No worker can have the same name, nor that name with a user in front, with `.local` after it or in other capitals. One that does gets no runs and says so. That goes for a worker that had the name before too, once it has ended the run it has. `hive dispatcher` doesn't start with a name that a worker couldn't have either, such as one with a space. Remove the file to have no name again.
 - **`hive test` says where its tests run,** such as `Running the tests on mini-1.`, or `here` for the dispatcher's computer. The log has the machine as `on` in the line for how they ended, and [`hive compute`](#what-the-tests-use) counts them under it.
 - **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off goes on with its tests, since to it that looks the same as [a dispatcher that starts again](#when-the-dispatcher-stops). Once it is back, it stops those of a run that it has lost, and how they ended doesn't count. It also stops them by itself after 1 hour.
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
@@ -684,6 +691,7 @@ Runs           31       212       840
 Rent        $0.20     $1.22     $4.48
 ```
 
+- **`here` is your own computer.** Once you [name it](#running-the-tests-on-other-machines) in `~/.hive/name`, its row has that name, with all its runs, also those from before. Nothing in the file of the runs changes for that.
 - **A vCPU-hour is one processor kept busy for an hour.** A run that keeps four busy for 15 minutes is one too. It is what the system measured for `just test` and all that it started, and not how long the run took.
 - **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that [hive ended](#the-tests) since its tests had stopped reporting, or since it went on after the last one. A run that the dispatcher ended after 1 hour isn't counted, nor is one that you or an agent stopped, and neither is what the agents themselves use.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.

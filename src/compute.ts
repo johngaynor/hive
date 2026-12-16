@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { appendLine, linesIn, readLines } from "./log.ts";
+import { isOwnName, ownName } from "./reach.ts";
 import { worktreesOf } from "./worktree.ts";
 
 /** One run of the tests that ended by itself. */
@@ -61,6 +62,7 @@ export function compute(now = new Date()): string {
     return uses.filter(({ time }) => new Date(time) >= since);
   });
   const longest = periods.at(-1)!;
+  const own = ownName();
 
   const row = (name: string, cell: (period: Use[]) => string) => [name, ...periods.map(cell)];
   const hoursOf = (name: string, isIts: (use: Use) => boolean) => row(name, (period) => hours(period.filter(isIts)).toFixed(2));
@@ -72,7 +74,7 @@ export function compute(now = new Date()): string {
   };
   const rows = [
     ["", ...PERIODS.map(([name]) => name)],
-    ...by(({ on }) => on ?? "here"),
+    ...by(({ on }) => (on === undefined || isOwnName(on, own) ? own ?? "here" : on)),
     [],
     ...by(({ repo }) => repo),
     [],

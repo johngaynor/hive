@@ -54,6 +54,27 @@ could be, since you also pay for a VM while it starts and while its tests wait.`
   );
 });
 
+/** Each row is what the file with this computer's name has, and the rows of hive compute by machine, with their hours. */
+const NAMES: [what: string, text: string, rows: string[][]][] = [
+  ["a name", "john-ms-m5m\n", [["john-ms-m5m", "7.00"], ["mini-1", "5.00"]]],
+  ["nothing", "\n", [["mini-1", "5.00"], ["here", "4.00"], ["john-ms-m5m", "2.00"], ["you@John-MS-M5M.local", "1.00"]]],
+  ["a name with a space", "john ms\n", [["mini-1", "5.00"], ["here", "4.00"], ["john-ms-m5m", "2.00"], ["you@John-MS-M5M.local", "1.00"]]],
+];
+
+for (const [what, text, rows] of NAMES) {
+  test(`hive compute has the runs of this computer, also those from before, in one row when ~/.hive/name has ${what}`, (t) => {
+    const now = new Date(2026, 11, 14, 9, 0);
+    const name = path.join(homedir(), ".hive/name");
+    mkdirSync(path.dirname(FILE), { recursive: true });
+    t.after(() => rmSync(name));
+    writeFileSync(name, text);
+    const runs: [cpu: number, on?: string][] = [[4], [2, "john-ms-m5m"], [1, "you@John-MS-M5M.local"], [5, "mini-1"]];
+    writeFileSync(FILE, runs.map(([cpu, on]) => `${JSON.stringify({ time: now.toISOString(), repo: "api", on, seconds: 60, cpu: cpu * HOUR })}\n`).join(""));
+    const byMachine = compute(now).split("\n\n")[1]!.split("\n").slice(1);
+    assert.deepEqual(byMachine.map((line) => line.split(/ +/).slice(0, 2)), rows);
+  });
+}
+
 test("the Tests tab has every run since the first, by machine, with the last 24 hours and the CPU seconds a run, and the runs of the last 5 days, and leaves out damaged lines", () => {
   const now = new Date(2026, 11, 14, 9, 0);
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * HOUR * 1000).toISOString();

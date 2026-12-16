@@ -522,20 +522,30 @@ test("a request without the dispatcher's token does nothing", async (t) => {
   }
 });
 
-/** Each row is a HIVE_DISPATCHER_PORT that can't be used, and what hive dispatcher says. */
-const PORTS: [what: string, port: (taken: number) => string, says: RegExp][] = [
-  ["is no port", () => "70000", /^HIVE_DISPATCHER_PORT is to be a port, from 0 to 65535, and not 70000\.\n$/],
-  ["something else listens on", String, /^The dispatcher can't listen on port \d+, since something else does\. Set HIVE_DISPATCHER_PORT to another port\.\n$/],
+/** Puts `text` in the file with the name of the computer that has that home folder. */
+function nameIt(home: string, text: string): void {
+  mkdirSync(path.join(home, ".hive"));
+  writeFileSync(path.join(home, ".hive/name"), text);
+}
+
+/** Each row is why hive dispatcher can't start, what makes it so, where `taken` is a port that is in use, and what it says. */
+const NO_START: [why: string, set: (t: TestContext, home: string, taken: number) => void, says: (home: string) => string | RegExp][] = [
+  ["its port is no port", (t) => setEnv(t, "HIVE_DISPATCHER_PORT", "70000"), () => "HIVE_DISPATCHER_PORT is to be a port, from 0 to 65535, and not 70000.\n"],
+  ["something else listens on its port", (t, _, taken) => setEnv(t, "HIVE_DISPATCHER_PORT", String(taken)), () => /^The dispatcher can't listen on port \d+, since something else does\. Set HIVE_DISPATCHER_PORT to another port\.\n$/],
+  ["its computer's name has a space", (_, home) => nameIt(home, "john ms\n"), (home) => `This computer can't be called john ms, which is the name in ${home}/.hive/name. Put one with no spaces there, such as john-ms-m5m, or remove the file.\n`],
+  ["the file with its computer's name can't be read", (_, home) => mkdirSync(path.join(home, ".hive/name"), { recursive: true }), (home) => `This computer's name can't be read from ${home}/.hive/name: EISDIR: illegal operation on a directory, read\n`],
 ];
 
-for (const [what, port, says] of PORTS) {
-  test(`hive dispatcher says so and ends when its port ${what}`, async (t) => {
+for (const [why, set, says] of NO_START) {
+  test(`hive dispatcher says so and ends when ${why}`, async (t) => {
     const { home } = await startDispatcher(t, "exit 0");
     const taken = portOf(home);
-    setEnv(t, "HOME", ownHome(t, "exit 0"));
-    setEnv(t, "HIVE_DISPATCHER_PORT", port(taken));
+    const own = ownHome(t, "exit 0");
+    set(t, own, taken);
     const { status, stderr } = spawnSync(process.execPath, [CLI, "dispatcher"], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
     assert.equal(status, 1);
-    assert.match(stderr, says);
+    const said = says(own);
+    if (typeof said === "string") assert.equal(stderr, said);
+    else assert.match(stderr, said);
   });
 }
