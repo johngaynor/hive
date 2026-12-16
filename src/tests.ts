@@ -80,11 +80,13 @@ exit $code`;
  * However long a run takes, it goes on while its tests report, since a busy
  * machine can make any run a long one. It is ended, as failed, when no test has
  * reported for 10 minutes, or when it hasn't ended a minute after its last test
- * did. One that reports nothing has no limit. While a step of a card is running
- * there, the run is logged as that step's. In the checkout of a routine it is
- * logged as the routine's, always runs here, and has its output kept, with one
- * line printed that says where. Every run that no one stops counts in hive
- * compute, with the card when it was a step's.
+ * did. The dispatcher also ends one, as failed, once its worker has had it for 1
+ * hour. With no dispatcher, one that reports nothing goes on until someone stops
+ * it. While a step of a card is running there, the run is logged as that step's.
+ * In the checkout of a routine it is logged as the routine's, always runs here,
+ * and has its output kept, with one line printed that says where. Every run
+ * counts in hive compute, with the card when it was a step's, but for one that
+ * someone stopped or that the dispatcher ended.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);
