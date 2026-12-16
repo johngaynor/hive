@@ -2,7 +2,7 @@
 // real session, read no real key, and ask GitHub, Linear and other machines nothing.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,11 +27,22 @@ mkdirSync(bin);
 writeFileSync(path.join(bin, "security"), "#!/bin/sh\necho 'security: The specified item could not be found in the keychain.' >&2\nexit 44\n", { mode: 0o755 });
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
-export async function until(what: string, isSo: () => boolean | Promise<boolean>): Promise<void> {
+export async function until(what: string, isSo: () => boolean | Promise<boolean>, seconds = 10): Promise<void> {
   for (let tries = 0; !(await isSo()); tries++) {
-    if (tries === 200) assert.fail(`waited too long until ${what}`);
+    if (tries === seconds * 20) assert.fail(`waited too long until ${what}`);
     await setTimeout(50);
   }
+}
+
+/** Has a stand-in for a chat run hive in `cwd`, and waits until that command has ended. The chat itself goes on. `printed` is what the command printed, and then its exit code. */
+export async function fromChat(cwd: string, ...args: string[]) {
+  const cli = path.join(import.meta.dirname, "../src/cli.ts");
+  const command = ["-c", '"$@" 2>&1; echo "ended with $?"; exec sleep 1000', "sh", process.execPath, cli, ...args];
+  const chat = spawn("sh", command, { cwd, env: { ...process.env, HIVE_CHAT: "1" }, stdio: ["ignore", "pipe", "ignore"], detached: true });
+  let printed = "";
+  chat.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until(`hive ${args[0]} ends in the chat`, () => /ended with \d+\n$/.test(printed), 60); // A routine runs the tests first.
+  return { chat, printed };
 }
 
 /** What the watches of the repo did, as the Dashboard is told of it, in the order they did it. */
