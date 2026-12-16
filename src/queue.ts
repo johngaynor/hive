@@ -11,13 +11,19 @@ export type End = "passed" | "failed" | "cancelled";
 export interface Queue {
   /** Puts a run at the end of the agent's queue, and gives back its id. */
   add: (agent: string) => number;
-  /** Gives `worker` the oldest run of the queue whose turn it is, by its id, or null when none waits. It is running from then on. */
-  next: (worker: string) => number | null;
+  /** Gives `worker` the oldest run of the queue whose turn it is, by its id, or null when none waits but for those in `except`. It is running from then on. */
+  next: (worker: string, except?: number[]) => number | null;
+  /** Has the run stay with its worker until `until`, in milliseconds since 1970. */
+  renew: (id: number, until: number) => void;
+  /** The runs whose worker had them until before `now`. */
+  lapsed: (now: number) => number[];
+  /** Has the run wait again, as the oldest of its queue, which gets back the turn that it had. */
+  putBack: (id: number) => void;
   end: (id: number, how: End) => void;
   close: () => void;
 }
 
-// No run is timed out yet, and no lease is kept, since the one worker is a process that the dispatcher started itself.
+// No run is timed out yet.
 const TABLE = `
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -33,7 +39,7 @@ CREATE INDEX IF NOT EXISTS runs_by_status ON runs (status);`;
 
 /** The run of the queue that was served longest ago. One that never was goes first, since SQLite sorts null so, and then the oldest run does. */
 const NEXT = `
-SELECT id FROM runs AS run WHERE status = 'waiting'
+SELECT id FROM runs AS run WHERE status = 'waiting' AND id NOT IN (SELECT value FROM json_each(?))
 ORDER BY (SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id), id LIMIT 1`;
 
 /** A time of its own for each start, also within a millisecond or when the clock was set back, since the turns go by it. */
@@ -46,20 +52,26 @@ export function openQueue(file: string): Queue {
   const table = new DatabaseSync(file, { timeout: 5000 }); // Someone may be reading it just then, as with sqlite3.
   table.exec(TABLE);
   table.exec("UPDATE runs SET status = 'cancelled' WHERE status IN ('waiting', 'running')");
-  const [insert, find, start, finish] = [
+  const [insert, find, start, renew, lapsed, putBack, finish] = [
     "INSERT INTO runs (agent_id, status, created_at) VALUES (?, 'waiting', ?)",
     NEXT,
     START,
+    "UPDATE runs SET lease_expires_at = ? WHERE id = ?",
+    "SELECT id FROM runs WHERE status = 'running' AND lease_expires_at < ?",
+    "UPDATE runs SET status = 'waiting', worker_id = NULL, lease_expires_at = NULL, started_at = NULL WHERE id = ?",
     "UPDATE runs SET status = ? WHERE id = ?",
-  ].map((text) => table.prepare(text)) as [Statement, Statement, Statement, Statement];
+  ].map((text) => table.prepare(text)) as [Statement, Statement, Statement, Statement, Statement, Statement, Statement];
   return {
     add: (agent) => Number(insert.run(agent, Date.now()).lastInsertRowid),
-    next: (worker) => {
-      const found = find.get() as { id: number } | undefined;
+    next: (worker, except = []) => {
+      const found = find.get(JSON.stringify(except)) as { id: number } | undefined;
       if (found === undefined) return null;
       start.run(worker, Date.now(), found.id);
       return found.id;
     },
+    renew: (id, until) => void renew.run(until, id),
+    lapsed: (now) => (lapsed.all(now) as { id: number }[]).map(({ id }) => id),
+    putBack: (id) => void putBack.run(id),
     end: (id, how) => void finish.run(how, id),
     close: () => table.close(),
   };
