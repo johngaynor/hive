@@ -12,7 +12,7 @@ import { setTimeout } from "node:timers/promises";
 import { keep, keptOf } from "../src/kept.ts";
 import { HOST, PROTOCOL, ask, dispatcherFile } from "../src/reach.ts";
 import type { Line } from "../src/reach.ts";
-import { AGAIN, HERE, LIMIT, LOST, NAMED, RESTARTED, WAITS, dispatchHere, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, ownHome, portOf, rowsIn, runsOn, startDispatcher, startNamed, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { AGAIN, HERE, LIMIT, LOST, NAMED, RESTARTED, WAITS, dispatchHere, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, ownHome, portOf, rowsIn, runsOn, startDispatcher, startNamed, startWorker, startedBy, tableIn, tokenOf, uses } from "./dispatching.ts";
 import type { Computer, Named, Working } from "./dispatching.ts";
 import { until as untilIn } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
@@ -184,8 +184,7 @@ const GOES_BACK: [why: string, meanwhile: (home: string, worker: Working) => voi
 
 /** Has the runs of that home folder be those of a dispatcher with another PROTOCOL. */
 function usedBy(home: string, protocol: number): void {
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-  const table = new DatabaseSync(path.join(home, ".hive/dispatcher/runs.db"));
+  const table = tableIn(home, false);
   table.exec(`PRAGMA user_version = ${protocol}`);
   table.close();
 }
