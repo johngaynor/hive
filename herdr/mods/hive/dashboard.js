@@ -36,9 +36,10 @@ import { COLORS, unreadNote } from "./agents.js";
 import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
 import { lineOf } from "./find.js";
 import { presses, seen, sent, tellSent } from "./seen.js";
+import { small } from "./switch.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
-import { small, startWatch, stopWatch } from "./watch.js";
+import { startWatch, stopWatch } from "./watch.js";
 import { STARTS_MS, STOPS_MS, keyOf, watchLine, whenOf } from "./watching.js";
 
 /** How long hive has to take an answer, before the card can be answered again. */

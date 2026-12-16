@@ -266,9 +266,13 @@ function startLock(checkout: string, name: string): string {
 
 /** The process that watches the repo that `checkout` is of, and since when, or null when none does. */
 export function watchOf(checkout: string): { pid: number; since: Date } | null {
-  const file = watchLock(checkout);
+  return heldSince(watchLock(checkout), WATCHING);
+}
+
+/** The process that holds the lock, and since when, or null when none does. Throws as isHeld does. */
+export function heldSince(file: string, what: string): { pid: number; since: Date } | null {
   const [since, pid] = [statSync(file, { throwIfNoEntry: false })?.mtime, parseInt(read(file) ?? "")];
-  return since !== undefined && isHeld(file, WATCHING) ? { pid, since } : null;
+  return since !== undefined && isHeld(file, what) ? { pid, since } : null;
 }
 
 function watchLock(checkout: string): string {
