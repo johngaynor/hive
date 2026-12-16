@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
+
+const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
+const RUNNING = { pid: 7, since: SINCE };
+const START = ["node", "cli.ts", "dispatcher"];
+const dispatcher = (running: object | null) => ({ running, start: START, folder: "/home" });
+const HERE = { id: "s1", name: "api", active: true, tabs: [] };
+const AWAY = { id: "s2", name: "mini", active: true, machine: "mini", tabs: [] };
+
+/** A section of the sidebar that starts and stops something, with `seen` as what the panel last read, and what a person does to it. */
+async function section(file: "dispatcher" | "watch", seen: object, more: object = {}) {
+  newWorld({ ...more, kept: { "hive-seen": seen } });
+  fakeHerdr();
+  const made = file === "dispatcher" ? new (await import("../herdr/mods/hive/dispatcher.js")).DispatcherSection() : new (await import("../herdr/mods/hive/watch.js")).WatchSection();
+  const draw = () => read((made as any).draw(THEME, false));
+  return {
+    draw,
+    see: (seen: object) => void (world.kept["hive-seen"] = seen),
+    /** The word of the status, and each button, with whether it can be pressed. */
+    shows: () => {
+      const { texts, ids } = draw();
+      const buttons = ["show", "stop", "start"].flatMap((name) => {
+        const button = ids.get(`${file}-${name}`);
+        return button === undefined ? [] : [[name, "click" in button]];
+      });
+      return [texts[1]!.text, Object.fromEntries(buttons)];
+    },
+    /** A click on a button as it was `drawn`. */
+    click: (name: string, drawn = draw()) => {
+      const cx = context();
+      drawn.ids.get(`${file}-${name}`).click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+    /** What Herdr was asked to do by this name. */
+    asked: (name: string) => world.runs.filter(([asked]: string[]) => asked === name).map(([, args]: object[]) => args),
+  };
+}
+
+/** Each row is the spaces there are, and the one that a tab with the dispatcher opens in. */
+const STARTS: [where: string, spaces: object[], opensIn: string | undefined][] = [
+  ["in a space of this computer", [{ ...HERE, active: false, id: "s0" }, HERE], "s1"],
+  ["in a space on another computer, in one of this computer", [AWAY, { ...HERE, active: false }], "s1"],
+  ["with no space open", [], undefined],
+];
+for (const [where, spaces, opensIn] of STARTS) {
+  test(`Start runs the dispatcher in one new tab ${where}, and the section goes to Running once it runs`, async () => {
+    const { draw, see, shows, click, asked } = await section("dispatcher", { repo: null, dispatcher: dispatcher(null) }, { spaces });
+    assert.deepEqual(shows(), ["Off", { start: true }]);
+    const before = draw();
+    const { timers } = click("start", before);
+    click("start", before); // It can come before the button is drawn as dimmed.
+    assert.deepEqual(asked("tab.new"), [{ name: "hive dispatcher", space: opensIn, folder: "/home", argv: START, focus: false }]);
+    assert.deepEqual(shows(), ["Starting…", { start: false }]);
+    see({ repo: null, dispatcher: dispatcher(RUNNING) });
+    assert.deepEqual(shows(), ["Running", { stop: true }]);
+
+    see({ repo: null, dispatcher: dispatcher(null) });
+    assert.equal(timers.length, 1);
+    timers[0].tick(context());
+    assert.deepEqual(shows(), ["Off", { start: true }], "one that didn't come to run can be started again");
+  });
+}
+
+test("the dispatcher can't be started when every space is on another computer, and Start says why", async () => {
+  const { draw, shows } = await section("dispatcher", { repo: null, dispatcher: dispatcher(null) }, { spaces: [AWAY] });
+  assert.deepEqual(shows(), ["Off", { start: false }]);
+  assert.equal(draw().ids.get("dispatcher-start").tip, "Open a space on this computer to start it in.");
+});
+
+const IN_TAB = { panes: [{ tab: "t1", terminal: "a1" }], terminals: [{ address: "a1", foreground: { pid: 7 } }] };
+/** The same process id in a terminal of another computer, which is another process there. */
+const ELSEWHERE = { panes: [{ tab: "t1", terminal: "mini/a1" }], terminals: [{ address: "mini/a1", foreground: { pid: 7 } }] };
+/** Each row is a section, what it reads, where that runs, and the buttons it has then. */
+const STOPS: [file: "dispatcher" | "watch", where: string, seen: object, more: object, buttons: object][] = [
+  ["dispatcher", "in a tab", { repo: null, dispatcher: dispatcher(RUNNING) }, IN_TAB, { show: true, stop: true }],
+  ["dispatcher", "outside Herdr", { repo: null, dispatcher: dispatcher(RUNNING) }, ELSEWHERE, { stop: true }],
+  ["dispatcher", "in a tab, while the cards can't be read", { repo: null, problem: "this space is on another computer", dispatcher: dispatcher(RUNNING) }, IN_TAB, { show: true, stop: true }],
+  ["watch", "in a tab", { repo: "/code/api", watch: { running: RUNNING } }, IN_TAB, { show: true, stop: true }],
+];
+for (const [file, where, seen, more, buttons] of STOPS) {
+  test(`one click on Stop interrupts a ${file} that runs ${where}, and Show is there only for a tab`, async () => {
+    const { draw, shows, click, asked } = await section(file, seen, more);
+    assert.deepEqual(shows(), ["Running", buttons]);
+    if ("show" in buttons) {
+      click("show");
+      assert.deepEqual(asked("tab.select"), [{ id: "t1" }]);
+    }
+
+    const before = draw();
+    const { spawned } = click("stop", before);
+    click("stop", before); // It can come before the button is drawn as dimmed.
+    assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/stop.ts", "7"]]]);
+    assert.deepEqual(shows(), ["Running", { ...buttons, stop: false }]);
+    world.reads.shift()({ code: 1, stdout: "", stderr: "Couldn't stop it: no" });
+    await Promise.all(spawned);
+    assert.deepEqual(shows(), ["Running", buttons], "one that couldn't be interrupted can be tried again");
+  });
+}
+
+const FAILS = { code: 1, stdout: "", stderr: "Error: broken\n" };
+const FOUND = { code: 0, stdout: JSON.stringify({ repo: null, cards: [], watch: null, dispatcher: dispatcher(RUNNING), version: "1.2.3" }), stderr: "" };
+/** Each row is the space you are in, how each read of it ends, the folders that each is given, what the panel then says of the cards, and the dispatcher. */
+const READS: [what: string, space: object, ends: object[], folders: string[][], problem: string | undefined, found: object][] = [
+  ["in a space with no repo", { ...HERE, folder: "/home" }, [FOUND], [["/home"]], undefined, dispatcher(RUNNING)],
+  ["in a space on another computer", { ...AWAY, folder: "/home" }, [FOUND], [[]], "this space is on another computer", dispatcher(RUNNING)],
+  ["in a repo whose cards can't be read", { ...HERE, folder: "/code/api" }, [FAILS, FOUND], [["/code/api"], []], "Error: broken", dispatcher(RUNNING)],
+  ["where nothing can be read", { ...AWAY, folder: "/home" }, [FAILS], [[]], "this space is on another computer", { problem: "Error: broken" }],
+];
+for (const [what, space, ends, folders, problem, found] of READS) {
+  test(`the panel reads the dispatcher ${what}`, async () => {
+    newWorld({ spaces: [space] });
+    fakeHerdr();
+    const Hive = (await import("../herdr/mods/hive/main.js")).default;
+    const cx = context();
+    (new Hive() as any).init({}, cx);
+    cx.open = false;
+    for (const end of ends) {
+      await setImmediate();
+      world.reads.shift()?.(end);
+    }
+    await Promise.all(cx.spawned);
+    assert.deepEqual(world.asked.map(([, [, ...given]]: any[]) => given), folders);
+    const seen = world.kept["hive-seen"];
+    assert.equal(seen.problem, problem);
+    assert.deepEqual(seen.dispatcher, found);
+  });
+}

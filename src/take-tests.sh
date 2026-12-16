@@ -1,8 +1,8 @@
 # Takes a run of the tests that hive sends to this machine, which hive calls $1.
 # hive gives ssh the whole of this script as its command, after overdue.sh, whose
 # functions it uses (see takeTests in tests.ts), so nothing of hive is installed
-# here. It needs bash, git, tar and just. The worker of hive's dispatcher runs it
-# too, on its own computer and with no ssh (see worker.ts).
+# here. It needs bash, git, tar and just. Each worker of hive's dispatcher runs it
+# too, on the worker's own computer and with no ssh (see worker.ts).
 #
 # hive sends the checkout on stdin, as a line with the size of the archive and
 # then the archive. It sends one run at a time, but other computers may send
@@ -37,6 +37,7 @@ name=$1
 watcher=
 counter=
 testing=
+stopped=
 
 say() {
   echo "$name: $1" >&2
@@ -63,6 +64,17 @@ run() {
   wait $!
 }
 
+# The ids of those in ours that aren't in the tests' own group, which gets its
+# signal as a whole. Two would be one too many for tests that take the second to
+# mean that they are to end at once.
+elsewhere() {
+  [ -n "$ours" ] || return 0
+  { echo "$ours"; echo =; processes; } | LC_ALL=C awk -v own="$group" '
+    $1 == "=" { all = 1; next }
+    !all { ours[$1]; next }
+    $1 in ours && $3 != own { print $1 }'
+}
+
 finish() {
   trap "" TERM INT HUP
   set +u # Before the first job, there is no $!.
@@ -70,15 +82,24 @@ finish() {
   exec > /dev/null 2>&1 # There may be no one left to write to.
   [ -z "$watcher" ] || kill -KILL -- "-$watcher"
   [ -z "$counter" ] || kill -KILL -- "-$counter"
+  ours=
   if [ -n "$testing" ]; then
+    # When hive ends the run, what has left for a group of its own goes too. The counter has seen it, or its parent is still there.
+    if [ -n "$stopped" ]; then
+      shell=$job
+      group=$job
+      ours=$(cat "$own/ours")
+      look
+    fi
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
-    kill -TERM -- "-$job"
+    kill -TERM -- "-$job" $(elsewhere)
     for _ in {1..100}; do
-      kill -0 -- "-$job" || break
+      [ -z "$stopped" ] || look
+      kill -0 -- "-$job" || [ -n "$ours" ] || break
       sleep 0.1
     done
   fi
-  [ -z "$job" ] || kill -KILL -- "-$job"
+  [ -z "$job" ] || kill -KILL -- "-$job" $(elsewhere)
   rm -rf "$own"
 }
 
@@ -151,6 +172,7 @@ keep_counting() {
       ! stop_run "$report" || : > "$own/overdue"
       return
     fi
+    echo "$ours" > "$own/ours.new" && mv "$own/ours.new" "$own/ours" # For finish, which may kill this partway.
   done
 }
 
@@ -173,7 +195,7 @@ if [ "${2-}" = check ]; then
 fi
 
 trap finish EXIT
-trap "exit 143" TERM INT HUP
+trap "stopped=yes; exit 143" TERM INT HUP
 mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && cd "$own/repo" || fail "couldn't make a folder in $runs"
 
 # Passes stdin on, so that its end is seen while nothing reads it. The pipe is

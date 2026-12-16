@@ -11,50 +11,14 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../src/dispatcher.ts";
 import { DISPATCHING, HOST, asText, dispatcherFile } from "../src/reach.ts";
-import { lock, lockRun, noteRoutine, saveRun } from "../src/store.ts";
-import { makeWorktree } from "../src/worktree.ts";
-import { CLI, LIMIT, RUNS_HERE, WAITS, hiveTest, logOf, ownHome, repoWithFile, rowsIn, startDispatcher, startTest, uses, workerOn } from "./dispatching.ts";
-import type { Started } from "./dispatching.ts";
-import { KEY, commitAll, newRun, setEnv, until } from "./fake-claude.ts";
+import { lock, noteRoutine } from "../src/store.ts";
+import { CLI, HERE, LIMIT, NAMED, RUNS_HERE, WAITS, cardAt, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import type { Named } from "./dispatching.ts";
+import { KEY, commitAll, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 /** A test that fails when it isn't done in time. Each one here waits for other processes, and one that never did what it waits for would hold up the whole run. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
-
-/**
- * Tests that say in the home folder that they began, with a process that they
- * started, and go on until a file there lets them end. Each checkout has its name
- * in a file. That process has none of their output, which would stay open for as
- * long as it goes on, and they stop it when they end by themselves.
- */
-const NAMED = `n=$(cat name)
-sleep 60 < /dev/null > /dev/null 2>&1 & started=$!
-echo $started > "$HOME/$n.new"
-mv "$HOME/$n.new" "$HOME/$n"
-until [ -e "$HOME/go-$n" ]; do sleep 0.05; done
-kill $started
-echo "$n is done"`;
-
-/** A card's worktree where a step is running, with a file that has `name`, which isn't committed. */
-function cardAt(t: TestContext, name: string): { repo: string; folder: string } {
-  const { checkout: repo } = repoWithFile(t);
-  const { folder } = makeWorktree(repo, "A card");
-  saveRun(newRun("A card", folder));
-  t.after(lockRun(folder)!);
-  writeFileSync(path.join(folder, "name"), name);
-  return { repo, folder };
-}
-
-/** A step's run of hive test, whose tests are NAMED. */
-interface Named extends Started {
-  name: string;
-  repo: string;
-}
-
-function startNamed(t: TestContext, name: string): Named {
-  const { repo, folder } = cardAt(t, name);
-  return { name, repo, ...startTest(t, folder) };
-}
 
 /** Starts a run for each name, one after another. The first has begun by then, and the others wait. */
 async function startAll(t: TestContext, home: string, names: string[]): Promise<Named[]> {
@@ -67,19 +31,8 @@ async function startAll(t: TestContext, home: string, names: string[]): Promise<
   return runs;
 }
 
-const isGoing = (pid: string | number) => spawnSync("kill", ["-0", String(pid)]).status === 0;
-
-/** The process that the tests called `name` have started. */
-const startedBy = (home: string, name: string) => readFileSync(path.join(home, name), "utf8").trim();
-
-const letEnd = (home: string, name: string) => writeFileSync(path.join(home, `go-${name}`), "");
-
-/** Notes that `checkout` is of the routine flaky-tests, as hive do does, whose report is in `home`. */
-function ofRoutine(home: string, checkout: string): void {
-  const kept = path.join(home, "kept");
-  mkdirSync(kept);
-  noteRoutine(checkout, { name: "flaky-tests", kept });
-}
+/** What it said without the lines on its turn. It may have had to wait, when the worker hadn't asked for a run yet. */
+const butTurns = (said: string) => said.replace(WAITS, "").replace(HERE, "");
 
 test("with a dispatcher running, hive test has its worker run the tests in a fresh folder, on the checkout as it stands, and shows, counts and logs them as ever", async (t) => {
   setEnv(t, "LINEAR_API_KEY", KEY);
@@ -102,7 +55,7 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   writeFileSync(path.join(home, "go"), "");
   assert.deepEqual(await ended, [3, null]);
   assert.equal(stdout, "The checkout as it stood\na new file\njustfile\nkept\nname\nkept, not committed\na new file, not committed\n\xff\n");
-  assert.equal(stderr.replace(WAITS, ""), "a warning\n"); // The worker may not have asked for a run yet.
+  assert.equal(stderr.replace(WAITS, ""), `${HERE}a warning\n`); // The worker may not have asked for a run yet.
   assert.deepEqual(readdirSync(path.join(home, "hive-tests")), [], "it leaves nothing there");
   assert.deepEqual(logOf(repo).map(({ step, event, on, tests: count, uncommitted }) => [step, event, on, count, uncommitted]), [["plan/tests", "started", undefined, undefined, true], ["plan/tests", "failed", undefined, 1, true]]);
   const [use, ...more] = uses();
@@ -136,33 +89,33 @@ test("each card has a queue, and each checkout where the human runs the tests", 
 });
 
 test("runs that a routine starts at once from its one checkout go side by side on the free workers, and a card's run that comes meanwhile goes before those that still wait", async (t) => {
-  const { home } = await startDispatcher(t, NAMED);
-  const take = workerOn(t, "mini");
+  const { home, said } = await startDispatcher(t, NAMED);
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, portOf(home), "mini");
+  await until("it takes runs", () => said().includes("mini: takes runs.\n"));
   const { checkout } = repoWithFile(t);
   writeFileSync(path.join(checkout, "name"), "r");
-  ofRoutine(home, checkout);
-  const first = take();
+  const kept = path.join(home, "kept");
+  mkdirSync(kept);
+  noteRoutine(checkout, { name: "flaky-tests", kept });
   const runs = [1, 2, 3].map(() => startTest(t, checkout));
-  const onMini = await first;
-  assert.equal(onMini.checkout, checkout);
-  await until("the worker on this computer has one too, and the third waits", () => existsSync(path.join(home, "r")) && rowsIn(home).length === 3);
+  await until("both workers have a run", () => hasBegun(home, "r") && hasBegun(mini.home, "r"));
   const own = "routine flaky-tests";
-  assert.deepEqual(rowsIn(home).sort(), [[own, "running"], [own, "running"], [own, "waiting"]]);
+  assert.deepEqual(rowsIn(home), [[own, "running"], [own, "running"], [own, "waiting"]]);
 
   const card = startNamed(t, "c");
   await until("the card's run waits", () => card.said() === WAITS);
-  await onMini.pass("on mini\n", 1);
-  const next = await take();
-  assert.equal(next.checkout, card.checkout, "the card's run goes next");
-  assert.equal(rowsIn(home).filter(([, status]) => status === "waiting").length, 1);
-  await next.pass("the card's\n", 1);
-  assert.equal(await card.ended, 0);
-  assert.equal(card.said(), `${WAITS}the card's\n`);
-  assert.deepEqual(logOf(card.repo).map(({ event, on }) => [event, on]), [["started", undefined], ["passed", "mini"]]);
-
-  await (await take()).pass("on mini\n", 1);
+  letEnd(mini.home, "r"); // Which frees the worker on mini, and the card's run is next.
+  await until("the card's run is on mini, before the third of the routine's", () => hasBegun(mini.home, "c"));
+  assert.deepEqual(rowsIn(home).map(([, status]) => status).sort(), ["passed", "running", "running", "waiting"]);
+  assert.deepEqual(logOf(card.repo).map(({ event, on }) => [event, on]), [["started", undefined]]);
+  letEnd(mini.home, "c");
   letEnd(home, "r");
-  assert.deepEqual(await Promise.all(runs.map(({ ended }) => ended)), [0, 0, 0]);
+  assert.equal(await card.ended, 0, card.said());
+  assert.deepEqual(logOf(card.repo).map(({ event, on }) => [event, on]), [["started", undefined], ["passed", "mini"]]);
+  await until("the third has its turn", () => rowsIn(home).every(([, status]) => status !== "waiting"));
+  letEnd(mini.home, "r");
+  for (const { ended, said } of runs) assert.equal(await ended, 0, said());
   for (const { said } of runs) assert.match(said(), /^Run [123] passed, in \d+ seconds?, on (mini|this Mac)\. All that it printed is in \.hive-runs\/run-[123]\.txt\.\n$/);
 });
 
@@ -171,7 +124,7 @@ test("a worker that was told that nothing waits yet asks again, and gets a run a
   const stop = new AbortController();
   let port = 0;
   t.after(() => stop.abort()); // Or it would keep this file's process going when the test fails.
-  const running = dispatch(0, { listening: (own) => (port = own) }, stop.signal, 50);
+  const running = dispatch(0, { listening: (own) => (port = own) }, stop.signal, { hold: 50 });
   await until("it can take runs", () => port > 0);
   await setTimeout(1500); // It has asked many times.
   const { said, ended } = startTest(t);
@@ -180,6 +133,54 @@ test("a worker that was told that nothing waits yet asks again, and gets a run a
   stop.abort();
   await running;
   assert.deepEqual([rows.map(([, status]) => status), waited], [["passed"], 0]);
+});
+
+/**
+ * NAMED, where the tests called a also start a process that leaves another one,
+ * in a group of its own, and ends. They note that one too before they say that
+ * they began. They report nothing, so no other rule ends them.
+ */
+const LEAVES = `if [ "$(cat name)" = a ]; then
+  "${process.execPath}" -e 'const left = require("node:child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" }); left.unref(); console.log(left.pid); setTimeout(() => {}, 3000)' > "$HOME/left.new"
+  mv "$HOME/left.new" "$HOME/left"
+fi
+${NAMED}`;
+
+const MINUTE = 60_000;
+
+test("a run that a worker has had for 1 hour is ended as timed out, with all that it started, and the next one has an hour from when it starts", async (t) => {
+  const home = ownHome(t, LEAVES);
+  const began = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: began }); // The dispatcher is in this process, and all else goes by the real time.
+  const stop = new AbortController();
+  let port = 0;
+  t.after(() => stop.abort());
+  const running = dispatch(0, { listening: (own) => (port = own) }, stop.signal);
+  await until("it can take runs", () => port > 0);
+  const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
+  const left = [startedBy(home, "a"), startedBy(home, "left")];
+  remember(...left.map(Number));
+
+  t.mock.timers.setTime(began + 59 * MINUTE);
+  await setTimeout(2500); // The dispatcher has looked again.
+  assert.deepEqual([a.process.exitCode, ...left.map(isGoing)], [null, true, true]);
+
+  t.mock.timers.setTime(began + 60 * MINUTE);
+  await until("the run ends", () => a.process.exitCode !== null);
+  assert.equal(await a.ended, 1);
+  assert.equal(butTurns(a.said()), "The run went on for 1 hour. So hive ended it as failed, with all that it started.\n");
+  await until("the next one runs", () => existsSync(path.join(home, "b")));
+  assert.deepEqual(left.map(isGoing), [false, false]);
+  assert.deepEqual(logOf(a.repo).map(({ event }) => event), ["started", "failed"]);
+  assert.equal(uses().length, 0, "it isn't counted");
+
+  await setTimeout(2500);
+  assert.equal(b.process.exitCode, null, "its hour in the queue doesn't count");
+  letEnd(home, "b");
+  assert.equal(await b.ended, 0, b.said());
+  assert.deepEqual(rowsIn(home).map(([, status]) => status), ["timed out", "passed"]);
+  stop.abort();
+  await running;
 });
 
 /** Each row is how hive test ends early, and where its run is then. */
@@ -198,7 +199,7 @@ for (const [signal, which] of CUT_SHORT) {
     remember();
     own.process.kill(signal);
     assert.equal(await own.ended, signal === "SIGTERM" ? 1 : null);
-    assert.equal(own.said().replace(WAITS, ""), "", "it ends with no error of its own");
+    assert.equal(butTurns(own.said()), "", "it ends with no error of its own");
     if (signal === "SIGTERM") assert.ok(!existsSync(path.join(own.repo, ".git/worktrees/a-card/hive-tests.lock")), "it has cleared up after itself");
     if (which === "runs") await until("its tests have stopped", () => !isGoing(startedBy(home, "a")));
     for (const { name, ended, said } of others) {
@@ -244,14 +245,15 @@ for (const [how, end, code] of ENDS) {
   });
 }
 
-/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer and then does `then`. */
+/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer and then does `then`. A worker that only says how it stands is heard. */
 async function standIn(t: TestContext, begins: string, then: (answer: ServerResponse) => void): Promise<void> {
   const home = ownHome(t, "exit 0");
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
   const server = createServer((request, answer) => {
     request.resume().on("end", () => {
-      answer.writeHead(200, { "x-run": "1", "x-checkout": "here" });
+      if (request.method === "GET" && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
+      answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here" });
       answer.write(begins);
       then(answer);
     });
@@ -278,7 +280,7 @@ test("a connection to the dispatcher that is reset partway counts as its end", a
 test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {
   let sending = false;
   await standIn(t, "half of the files", () => (sending = true));
-  const worker = spawn(process.execPath, [path.join(import.meta.dirname, "../src/worker.ts")], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  const worker = spawn(process.execPath, [path.join(import.meta.dirname, "../src/own-worker.ts")], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
   let said = "";
   for (const output of [worker.stdout!, worker.stderr!]) output.on("data", (chunk: Buffer) => (said += chunk));
   // Not its own "close", which node never gives when it is this side that disconnects.
@@ -290,22 +292,24 @@ test("a worker that is stopped while it is still being sent a run ends with no e
   assert.deepEqual([how, said], [[0, null], ""]);
 });
 
-test("when the worker dies, its run fails with why, and another worker goes on to the next", async (t) => {
+test("when the dispatcher's own worker dies, its run goes back with why, and starts again with another worker before the next one", async (t) => {
   const { home, said, worker } = await startDispatcher(t, NAMED);
   const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
-  const first = worker();
+  const [first, began] = [worker(), startedBy(home, "a")];
   remember();
   process.kill(first, "SIGKILL");
-  assert.equal(await a.ended, 1);
-  const why = "The worker that ran the tests has died: SIGKILL ended it.";
-  assert.ok(a.said().endsWith(`${why}\n`), a.said());
-  assert.ok(said().includes(why), said());
-  await until("the next one runs", () => existsSync(path.join(home, "b")));
-  assert.ok(!isGoing(startedBy(home, "a")), "one run at a time, also then");
-  letEnd(home, "b");
-  assert.equal(await b.ended, 0);
+  const why = "The worker on this Mac has died: SIGKILL ended it";
+  await until("a runs again", () => startedBy(home, "a") !== began, 30);
+  assert.ok(a.said().endsWith(`${HERE}${why}, so the run goes back in the queue.\n${HERE}`), a.said());
+  assert.ok(said().includes(`${why}.\n`), said());
+  assert.ok(!isGoing(began), "one run at a time, also then");
+  assert.equal(b.said(), WAITS);
+  for (const { name, ended } of [a, b]) {
+    letEnd(home, name);
+    assert.equal(await ended, 0);
+  }
   assert.notEqual(worker(), first);
-  assert.deepEqual(rowsIn(home).map(([, status]) => status), ["failed", "passed"]);
+  assert.deepEqual(rowsIn(home).map(([, status]) => status), ["passed", "passed"]);
 });
 
 test("a process that the tests leave with their output open keeps no other run waiting", async (t) => {
@@ -321,39 +325,31 @@ test("a process that the tests leave with their output open keeps no other run w
   assert.deepEqual(rowsIn(home).map(([, status]) => status), ["passed"]);
 });
 
-const NO_JUST = "this Mac: just isn't installed, or isn't on the PATH of a login shell\n";
-
-/** Each row is whose run the worker can't do, what its checkout is made, and what hive test says. */
-const NOT_RUN: [whose: string, make: typeof ofRoutine, says: string][] = [
-  ["a human", () => {}, `${NO_JUST}The tests couldn't be run.\n`],
-  ["a routine", ofRoutine, NO_JUST],
-];
-
-for (const [whose, make, says] of NOT_RUN) {
-  test(`when the worker can't run the tests for ${whose}, hive test says why and fails, with no count`, async (t) => {
-    const { home } = await startDispatcher(t, "exit 0");
-    writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n");
-    const { checkout } = repoWithFile(t);
-    make(home, checkout);
-    const { status, stderr } = hiveTest(checkout);
-    assert.equal(status, 1);
-    assert.equal(stderr.replace(WAITS, ""), says);
-    assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed"]]);
-  });
-}
+test("when no worker can run the tests, hive test says why and fails, with no count, whether that is known already or only found with its run", async (t) => {
+  const { home, said } = await startDispatcher(t, "exit 0");
+  await until("the worker has looked", () => said().includes("this Mac: takes runs.\n"));
+  writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n");
+  const { checkout } = repoWithFile(t);
+  const why = "just isn't installed, or isn't on the PATH of a login shell\n";
+  const found = hiveTest(checkout);
+  assert.deepEqual([found.status, found.stderr.replace(WAITS, "")], [1, `${HERE}this Mac: ${why}The tests couldn't be run.\n`]);
+  await until("the worker has looked again", () => said().includes(`this Mac: can't run the tests: ${why}`));
+  assert.deepEqual(hiveTest(checkout), { status: 1, stdout: "", stderr: `The tests couldn't be run.\nthis Mac: ${why}` });
+  assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed", "failed"]]);
+});
 
 test("a request without the dispatcher's token does nothing", async (t) => {
-  const { home, worker } = await startDispatcher(t, NAMED);
+  const { home } = await startDispatcher(t, NAMED);
   const runs = await startAll(t, home, ["a", "b"]);
   const before = rowsIn(home);
-  const port = readFileSync(path.join(home, ".hive/dispatcher/port"), "utf8");
-  const token = readFileSync(path.join(home, ".hive/dispatcher/token"), "utf8");
+  const [port, token] = [portOf(home), tokenOf(home)];
   /** Each row is a route, with what would do something there. */
   const routes: [method: string, route: string, body?: string][] = [
     ["POST", "/runs?queue=mine&checkout=/tmp", "files"],
-    ["GET", "/work?worker=1"],
-    ["POST", `/runs/1/output?worker=${worker()}`, '{"out":"aGk="}\n{"code":0}\n'],
+    ["GET", "/work?worker=mini&id=1&version=1&ready=yes"],
+    ["POST", "/takes/1/output", '{"out":"aGk="}\n{"code":0}\n'],
     ["GET", "/nothing"],
+    ["GET", "//"], // Which is no URL.
   ];
   const wrong = [undefined, "Bearer ", `Bearer ${"0".repeat(token.length)}`, token];
   for (const [method, route, body] of routes) {
@@ -368,7 +364,7 @@ test("a request without the dispatcher's token does nothing", async (t) => {
   for (const { name, ended, said } of runs) {
     letEnd(home, name);
     assert.equal(await ended, 0);
-    assert.equal(said().replace(WAITS, ""), `${name} is done\n`);
+    assert.equal(butTurns(said()), `${name} is done\n`);
   }
 });
 
@@ -381,7 +377,7 @@ const PORTS: [what: string, port: (taken: number) => string, says: RegExp][] = [
 for (const [what, port, says] of PORTS) {
   test(`hive dispatcher says so and ends when its port ${what}`, async (t) => {
     const { home } = await startDispatcher(t, "exit 0");
-    const taken = Number(readFileSync(path.join(home, ".hive/dispatcher/port"), "utf8"));
+    const taken = portOf(home);
     setEnv(t, "HOME", ownHome(t, "exit 0"));
     setEnv(t, "HIVE_DISPATCHER_PORT", port(taken));
     const { status, stderr } = spawnSync(process.execPath, [CLI, "dispatcher"], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });

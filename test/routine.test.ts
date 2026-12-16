@@ -13,8 +13,8 @@ import { plain } from "../src/plain.ts";
 import { runRoutine } from "../src/routine.ts";
 import { git, isLocked, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName } from "../src/worktree.ts";
-import { KEY, answered, clonedRepo, commands, fromChat, linearIssue, setEnv, swap, until } from "./fake-claude.ts";
-import { LIMIT, WAITS, rowsIn, startDispatcher, workerOn } from "./dispatching.ts";
+import { LIMIT, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
+import { KEY, all, answered, clonedRepo, commands, fromChat, ghIssue, ghLink, linearIssue, setEnv, swap, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
@@ -111,20 +111,20 @@ const atOnce = (times: number) => `here=$(dirname "$0"); i=0; while [ $i -lt ${t
 until [ -e .hive-runs/run-${times}.txt ]; do sleep 0.05; done; wait; cp -R .hive-runs "$here/given"`;
 
 test("with a dispatcher running, the runs that a routine's agent starts at once go to the free workers, and each is kept, logged and counted as its own, with its machine", { timeout: LIMIT }, async (t) => {
-  const { home } = await startDispatcher(t, 'echo "run $$"; printf "passed\\npassed\\n" >> "$HIVE_TESTS_REPORT"');
+  const { home, said: dispatcherSaid } = await startDispatcher(t, 'sleep 1; echo "run $$"; printf "passed\\npassed\\n" >> "$HIVE_TESTS_REPORT"');
+  const computer = otherComputer(t, tokenOf(home));
+  startWorker(computer, portOf(home), "mini");
+  await until("mini takes runs", () => dispatcherSaid().includes("mini: takes runs.\n"));
   const folder = commands(t, { claude: `${atOnce(4)}; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
-  const mini = workerOn(t, "mini")();
-  const running = runRoutine(FLAKY, checkout);
-  await (await mini).pass("from mini\n", 3);
-  const report = (await running)!;
+  const report = (await runRoutine(FLAKY, checkout))!;
 
   assert.ok(report.text.startsWith("4 runs on "), report.text);
   const kept = path.dirname(report.file);
   const lines = report.text.split("\n").filter((line) => line.startsWith("- Run "));
   const machines = lines.map((line, i) => new RegExp(`^- Run ${i + 1} passed, in \\d+ seconds?, on (mini|this Mac): run-${i + 1}\\.txt$`).exec(line)?.[1]);
-  assert.deepEqual([...machines].sort(), ["mini", "this Mac", "this Mac", "this Mac"], report.text);
+  assert.ok(machines.includes("mini") && machines.includes("this Mac"), report.text);
   const given = path.join(folder, "given");
   assert.equal(readFileSync(path.join(given, "runs.txt"), "utf8"), lines.map((line) => `${line.slice("- ".length)}\n`).join(""));
   const said = readFileSync(path.join(folder, "said"), "utf8").trim().split("\n").sort();
@@ -132,17 +132,18 @@ test("with a dispatcher running, the runs that a routine's agent starts at once 
   const outputs = machines.map((machine, i) => {
     const output = readFileSync(path.join(kept, `run-${i + 1}.txt`), "utf8");
     assert.equal(readFileSync(path.join(given, `run-${i + 1}.txt`), "utf8"), output);
-    assert.match(output.replace(WAITS, ""), machine === "mini" ? /^from mini\n$/ : /^run \d+\n$/);
-    return output.replace(WAITS, "");
+    const own = output.replace(/^(Waiting|Running the tests).*\n/gm, "");
+    assert.match(own, /^run \d+\n$/, machine);
+    return own;
   });
   assert.equal(new Set(outputs).size, 4, "each output is of a run of its own");
 
-  const counts = [["mini", 3], [undefined, 2], [undefined, 2], [undefined, 2]];
-  const byMachine = (all: { on?: string | undefined; tests?: number | undefined }[]) => all.map(({ on, tests }) => [on, tests]).sort(([on]) => (on === undefined ? 1 : -1));
   const log = logOf(checkout);
   assert.deepEqual([log.length, new Set(log.map(({ step }) => step))], [8, new Set(["flaky-tests/tests"])]);
-  assert.deepEqual(byMachine(log.filter(({ event }) => event === "passed")), counts);
-  assert.deepEqual(byMachine(uses()), counts);
+  const passed = log.filter(({ event }) => event === "passed");
+  assert.deepEqual(passed.map(({ tests }) => tests), [2, 2, 2, 2]);
+  assert.deepEqual(passed.map(({ on }) => on === undefined ? "this Mac" : on).sort(), [...machines].sort());
+  assert.deepEqual(uses().map(({ tests }) => tests), [2, 2, 2, 2]);
   assert.deepEqual(rowsIn(home), Array.from({ length: 4 }, () => ["routine flaky-tests", "passed"]));
 });
 
@@ -220,18 +221,44 @@ const issueWith = (...labels: { name: string; group: string }[]) => linearIssue(
 /** What Linear says when it has no label for the issue. */
 const UNLABELLED = { "issueLabels(": { data: { issueLabels: { nodes: [] } } }, "issue(": { data: { issue: issueWith() } } };
 
+const ON_GITHUB = ghLink(12);
+/** What gh prints for the open issues of a repo with none of the routine's, as an account that has `permission` there. */
+const ghOpen = (permission: string) => ({ data: { repository: { nameWithOwner: "acme/api", viewerPermission: permission, issues: all([]) } } });
+
+type Place = "LAB" | "github";
+/** What stands in for each place that hive.yaml can name answers a query that has the key in it: it has the label, and no open issue of the routine. */
+const ANSWERS: Record<Place, Record<string, object>> = {
+  LAB: {
+    "issues(": { data: { issues: { nodes: [] } } },
+    "commentCreate(": { data: { commentCreate: { success: true } } },
+    "teams(": { data: { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } } },
+    "issueLabels(": { data: { issueLabels: { nodes: [LABEL] } } },
+    "issueCreate(": { data: { issueCreate: { issue: issueWith() } } },
+    "issue(": { data: { issue: issueWith({ name: "research", group: "Flow" }) } },
+    "team(": { data: { team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } } } },
+    "issueUpdate(": { data: { issueUpdate: { success: true } } },
+  },
+  github: {
+    "issues(": ghOpen("TRIAGE"),
+    "label(": { data: { repository: { id: "home", nameWithOwner: "acme/api", viewerPermission: "TRIAGE", label: { id: "label", name: "Flow/research" } } } },
+    "createIssue(": { data: { createIssue: { issue: { id: "id-12", number: 12, title: FIX.title, url: ON_GITHUB, state: "OPEN" } } } },
+    "issueOrPullRequest(": JSON.parse(ghIssue({ number: 12, title: FIX.title })),
+  },
+};
+
 /**
- * A repo whose hive.yaml has `issues: LAB`, with an agent for flaky-tests that
- * gives `card`. What stands in for Linear in hive's own process, where the test
- * can't, has the team and the label, and no open issue of the routine, unless
- * `has` says otherwise. The agent of the card, whose worktree is to be `folder`,
- * is at work until `finish`, and then asks.
+ * A repo whose hive.yaml has `place` for its issues, with an agent for
+ * flaky-tests that gives `card`. What stands in for Linear in hive's own
+ * process, where the test can't, and for GitHub as gh, answers as ANSWERS says,
+ * unless `has` says otherwise. The agent of the card, whose worktree is to be
+ * `folder`, is at work until `finish`, and then asks.
  */
-function withTeam(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX) {
+function withPlace(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX, place: Place = "LAB") {
   // With no key in the environment, hive asks the keychain, which isn't to be the real one.
   const bin = commands(t, {
     just: "exit 0",
     security: "exit 1",
+    gh: `exec "${process.execPath}" "$(dirname "$0")/gh.cjs" "$@"`,
     claude: `here=$(dirname "$0")
 if [ ! -e "$here/reported" ]; then
 touch "$here/reported"; ${testing(2)}; cat << 'EOF'
@@ -244,20 +271,22 @@ ${answered("main", { status: "needs-human", handoff: "Which are to be done?" })}
 EOF`,
   });
   const { checkout, commitToOrigin } = clonedRepo(t);
-  commitToOrigin("hive.yaml", "issues: LAB\n");
+  commitToOrigin("hive.yaml", `issues: ${place}\n`);
   const [linear, log] = ["linear.mjs", "asked.jsonl"].map((name) => path.join(path.dirname(checkout), name)) as [string, string];
-  const answers = {
-    "issues(": { data: { issues: { nodes: [] } } },
-    "commentCreate(": { data: { commentCreate: { success: true } } },
-    "teams(": { data: { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } } },
-    "issueLabels(": { data: { issueLabels: { nodes: [LABEL] } } },
-    "issueCreate(": { data: { issueCreate: { issue: issueWith() } } },
-    "issue(": { data: { issue: issueWith({ name: "research", group: "Flow" }) } },
-    "team(": { data: { team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } } } },
-    "issueUpdate(": { data: { issueUpdate: { success: true } } },
-    ...has,
-  };
-  writeFileSync(linear, `import { appendFileSync } from "node:fs";
+  const answers = { ...ANSWERS[place], ...has };
+  // As gh does, it prints an error apart, and fails.
+  writeFileSync(path.join(bin, "gh.cjs"), `const { appendFileSync } = require("node:fs");
+const given = process.argv.filter((_, i, all) => all[i - 1] === "-f").map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]);
+const { query, ...variables } = Object.fromEntries(given);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ query, variables }) + "\\n");
+const answer = Object.entries(${JSON.stringify(answers)}).find(([part]) => query.includes(part))[1];
+if (answer.errors === undefined) process.stdout.write(JSON.stringify(answer));
+else {
+  process.stderr.write(answer.errors[0].message);
+  process.exitCode = 1;
+}
+`);
+  writeFileSync(linear,`import { appendFileSync } from "node:fs";
 const answers = Object.entries(${JSON.stringify(answers)});
 globalThis.fetch = async (_, { body }) => {
   appendFileSync(${JSON.stringify(log)}, body + "\\n");
@@ -272,15 +301,15 @@ if (process.env.NO_RESUME && process.argv[2] === "resume") {
   setEnv(t, "LINEAR_API_KEY", key);
   return {
     checkout,
-    folder: path.join(`${checkout}-worktrees`, cardName(`LAB-12 ${FIX.title}`)),
+    folder: path.join(`${checkout}-worktrees`, cardName(`${place === "LAB" ? "LAB-12" : "#12"} ${FIX.title}`)),
     finish: () => writeFileSync(path.join(bin, "go"), ""),
     asked: () => readLines<{ query: string; variables: Record<string, unknown> }>(log),
   };
 }
 
-/** Does flaky-tests as withTeam has it, not in a chat, and gives back what it said and asked Linear. For a card that is put in an issue without a start, or none. */
-function makesIssue(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX) {
-  const { checkout, asked } = withTeam(t, has, key, card);
+/** Does flaky-tests as withPlace has it, not in a chat, and gives back what it said and asked the tracker. For a card that is put in an issue without a start, or none. */
+function makesIssue(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX, place: Place = "LAB") {
+  const { checkout, asked } = withPlace(t, has, key, card, place);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
   return { status, stderr, ...afterReport(stdout), asked };
 }
@@ -292,21 +321,30 @@ function afterReport(stdout: string): { after: string; kept: string } {
   return { after: stdout.split("\nThe output of each run is beside it.\n")[1]!, kept: `\`hive-reports/${path.basename(path.dirname(file))}\`` };
 }
 
-for (const [what, has, says] of [["the label", {}, ""], ["no such label", UNLABELLED, NO_LABEL]] as const) {
-  test(`with a team in hive.yaml that has ${what}, hive do makes the card an issue there and starts it at research, and its run goes on when the chat is killed`, async (t) => {
-    const { checkout, folder, finish, asked } = withTeam(t, has);
+const IN_LINEAR = { made: MADE, makes: "issueCreate(", moved: "LAB-12 is now In Progress.\n", moves: [{ issue: "id-12", state: "progress" }] };
+const IN_GITHUB = { made: `\nhive made the card an issue: #12 ${FIX.title}, ${ON_GITHUB}\n`, makes: "createIssue(", moved: "", moves: [] };
+/** Each row is the place in hive.yaml, the answers of its own that it gives, what hive says of the label, and how it goes there. */
+const STARTED: [what: string, place: Place, has: Record<string, object>, says: string, how: typeof IN_LINEAR | typeof IN_GITHUB][] = [
+  ["a team in hive.yaml that has the label", "LAB", {}, "", IN_LINEAR],
+  ["a team in hive.yaml that has no such label", "LAB", UNLABELLED, NO_LABEL, IN_LINEAR],
+  ["github in hive.yaml, whose issues hive reads no labels of", "github", {}, "", IN_GITHUB],
+];
+
+for (const [what, place, has, says, { made: printedOf, makes, moved, moves }] of STARTED) {
+  test(`with ${what}, hive do makes the card an issue there and starts it at research, and its run goes on when the chat is killed`, async (t) => {
+    const { checkout, folder, finish, asked } = withPlace(t, has, KEY, FIX, place);
     const { chat, printed } = await fromChat(checkout, "do", "flaky-tests");
     assert.ok(existsSync(folder), `no card is started: ${printed}`);
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
     const { after, kept } = afterReport(printed);
-    const starts = `${MADE}${says}The card runs in ${folder}, on the branch card/${path.basename(folder)}.\nLAB-12 is now In Progress.\nRunning research, with foreman.`;
+    const starts = `${printedOf}${says}The card runs in ${folder}, on the branch card/${path.basename(folder)}.\n${moved}Running research, with foreman.`;
     assert.ok(after.startsWith(starts), after);
     assert.ok(after.includes(outputOf(folder)) && after.endsWith("\nended with 0\n"), after);
-    const made = asked().find(({ query }) => query.includes("issueCreate("))!;
+    const made = asked().find(({ query }) => query.includes(makes))!;
     const text = String(made.variables.text);
     assert.ok(text.startsWith(`${FIX.text}\n\n`) && text.includes(kept), text);
     assert.ok(text.endsWith(`\n\n${FROM}`), text);
-    assert.deepEqual(asked().filter(({ query }) => query.includes("issueUpdate(")).map(({ variables }) => variables), [{ issue: "id-12", state: "progress" }]);
+    assert.deepEqual(asked().filter(({ query }) => query.includes("issueUpdate(")).map(({ variables }) => variables), moves);
     const { start, factory, handoffs } = readRun(folder)!;
     assert.deepEqual([start, factory, handoffs], ["research", DEFAULT, []]);
 
@@ -318,10 +356,11 @@ for (const [what, has, says] of [["the label", {}, ""], ["no such label", UNLABE
   });
 }
 
-const RUN_IT = `\n  node ${CLI} run "${DEFAULT}" ${LINK}\n`;
+const runIt = (link: string) => `\n  node ${CLI} run "${DEFAULT}" ${link}\n`;
+const RUN_IT = runIt(LINK);
 
-/** Each row is why the card of an issue that was made doesn't get going: what Linear says, what else is in the way, what hive says of it, how it says to start the card, and whether its run is there by then. */
-const NOT_STARTED: [what: string, has: Record<string, object>, spoil: (t: TestContext, checkout: string, name: string) => void, why: RegExp, how: (folder: string) => string, left: boolean][] = [
+/** Each row is why the card of an issue that was made doesn't get going: what the tracker says, what else is in the way, what hive says of it, how it says to start the card, and whether its run is there by then. It is in Linear, unless `place` says otherwise. */
+const NOT_STARTED: [what: string, has: Record<string, object>, spoil: (t: TestContext, checkout: string, name: string) => void, why: RegExp, how: (folder: string) => string, left: boolean, place?: "github"][] = [
   ["Linear can't give the issue", { "issue(": { errors: [{ message: "It is down." }] } }, () => {}, /It is down\./, () => `To start it:${RUN_IT}`, false],
   [
     "there is such a branch already, and the issue has no label",
@@ -332,15 +371,24 @@ const NOT_STARTED: [what: string, has: Record<string, object>, spoil: (t: TestCo
     false,
   ],
   ["the hive that is to run it fails", {}, (t) => setEnv(t, "NO_RESUME", "yes"), /^It can't go on\.\n/, (folder) => `${LINK}\nOnce that is put right, go on with it:\n  cd "${folder}"\n  node ${CLI} resume\n`, true],
+  [
+    "gh can't give the issue",
+    { "issueOrPullRequest(": { errors: [{ message: "It is down." }] } },
+    () => {},
+    /It is down\./,
+    () => `To start it, at the factory's first step and not at the one that the label Flow/research leads to, since hive run reads no labels of this issue:${runIt(ON_GITHUB)}`,
+    false,
+    "github",
+  ],
 ];
 
-for (const [what, has, spoil, why, how, left] of NOT_STARTED) {
+for (const [what, has, spoil, why, how, left, place] of NOT_STARTED) {
   test(`when ${what}, hive do says why the card isn't started and how to start it, keeps the report and fails`, (t) => {
-    const { checkout, folder } = withTeam(t, has);
+    const { checkout, folder } = withPlace(t, has, KEY, FIX, place);
     spoil(t, checkout, path.basename(folder));
     const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
     assert.equal(status, 1);
-    assert.ok(afterReport(stdout).after.startsWith(MADE), stdout);
+    assert.ok(afterReport(stdout).after.startsWith(place === "github" ? IN_GITHUB.made : MADE), stdout);
     assert.match(stderr, why);
     assert.ok(stderr.endsWith(how(folder)), stderr);
     assert.doesNotMatch(stderr, /make it yourself/);
@@ -350,8 +398,8 @@ for (const [what, has, spoil, why, how, left] of NOT_STARTED) {
   });
 }
 
-/** What hive asked Linear to make, such as `issueCreate`. */
-const madeOf = (asked: { query: string }[]) => asked.flatMap(({ query }) => /\w+Create/.exec(query)?.[0] ?? []);
+/** What hive asked the tracker to make, such as `issueCreate`. */
+const madeOf = (asked: { query: string }[]) => asked.flatMap(({ query }) => /\w+Create|createIssue|addComment/.exec(query)?.[0] ?? []);
 
 test("when the routine's issue is still open, hive do adds the card to it as a comment, prints its link, and makes no issue", (t) => {
   const { status, stderr, after, kept, asked } = makesIssue(t, OPEN);
@@ -364,19 +412,20 @@ test("when the routine's issue is still open, hive do adds the card to it as a c
 });
 
 const DOWN = { errors: [{ message: "It is down." }] };
-/** Each row is why the card can't be put in an issue: what Linear says, the key, what hive says, and what it had asked Linear to make. */
-const NOT_PUT: [what: string, has: Record<string, object>, key: string | undefined, why: RegExp, made: string[]][] = [
+/** Each row is why the card can't be put in an issue: what the tracker says, the key for Linear, what hive says, and what it had asked the tracker to make. It is for Linear, unless `place` says otherwise. */
+const NOT_PUT: [what: string, has: Record<string, object>, key: string | undefined, why: RegExp, made: string[], place?: "github"][] = [
   ["there is no key", {}, "", /LINEAR_API_KEY isn't set/, []],
   ["Linear can't be asked for the open issue", { "issues(": DOWN }, KEY, /It is down\./, []],
   ["Linear gives an error for the comment", { ...OPEN, "commentCreate(": DOWN }, KEY, /LAB-7 Fix the flaky tests, https:\/\/linear\.app\/acme\/issue\/LAB-7: It is down\./, ["commentCreate"]],
   ["Linear doesn't add the comment", { ...OPEN, "commentCreate(": { data: { commentCreate: { success: false } } } }, KEY, /LAB-7 Fix the flaky tests, https:\/\/linear\.app\/acme\/issue\/LAB-7: it gave no reason/, ["commentCreate"]],
   ["Linear has no such team", { "teams(": { data: { teams: { nodes: [] } } } }, KEY, /no team with the key LAB/, []],
   ["Linear doesn't make the issue", { "issueCreate(": DOWN }, KEY, /It is down\./, ["issueCreate"]],
+  ["the account that gh is signed in as may only read the repo", { "issues(": ghOpen("READ") }, KEY, /can't manage the issues of acme\/api/, [], "github"],
 ];
 
-for (const [what, has, key, why, made] of NOT_PUT) {
+for (const [what, has, key, why, made, place] of NOT_PUT) {
   test(`when ${what}, hive do says why the card is in no issue, prints it, keeps the report and fails`, (t) => {
-    const { status, stderr, after, kept, asked } = makesIssue(t, has, key);
+    const { status, stderr, after, kept, asked } = makesIssue(t, has, key, FIX, place);
     assert.equal(status, 1);
     assert.match(stderr, /^hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one\. /);
     assert.match(stderr, why);
@@ -433,7 +482,7 @@ const DOES: Record<string, string> = { [TESTS]: "busy", [AGENT]: "idle", [AT_ONC
 const LOGGED: Record<string, string[]> = { [TESTS]: ["passed", "started", "started"], [AGENT]: [], [AT_ONCE]: ["passed", "started", "started"], [QUEUED]: ["passed", "started", "started", "started"] };
 
 /** The runs of the tests that go on in the routine's checkout or wait, by the lock that each has in git's own folder. */
-const runsOn = (checkout: string) => readdirSync(path.join(checkout, ".git/worktrees"), { recursive: true }).filter((file) => /hive-tests-\d+\.lock$/.test(String(file))).length;
+const lockedIn = (checkout: string) => readdirSync(path.join(checkout, ".git/worktrees"), { recursive: true }).filter((file) => /hive-tests-\d+\.lock$/.test(String(file))).length;
 
 /** A claude that runs the tests again and again, each in a process group of its own, as Claude Code does with any command, and leaves them when it is stopped. With `idle`, it runs none, and with `once`, three at once, and notes their processes. */
 const TESTING = `const { spawn } = require("node:child_process");
@@ -469,7 +518,7 @@ for (const [how, when, stop] of STOPS) {
     const counted = uses().length;
     const running = spawn(process.execPath, [CLI, "do", "flaky-tests"], { cwd: checkout, stdio: "ignore", detached: true });
     await until(when, () => existsSync(path.join(folder, "began")));
-    if (atOnce) await until("the third run waits", () => runsOn(checkout) === 2 && (dispatching === null || rowsIn(dispatching.home).length === 3));
+    if (atOnce) await until("the third run waits", () => lockedIn(checkout) === 2 && (dispatching === null || rowsIn(dispatching.home).length === 3));
     assert.notDeepEqual(stateOf(checkout), before, "it has a checkout of its own meanwhile");
     remember();
     stop(running.pid!);

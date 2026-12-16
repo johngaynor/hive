@@ -8,20 +8,22 @@ export interface Tracker {
   keys: string[];
   /** What it calls the place that an issue is in, whose id is the issue's `home`. */
   place: "repo" | "team";
+  /** Whether read and readNamed give an issue's labels, which say at which step its card starts. */
+  readsLabels: boolean;
   /** Reads the issue that `link` leads to, or gives null when it isn't a link to one of this tracker's. Throws a HiveError that says what to do when the issue can't be read. */
   read(link: URL): Promise<Issue> | null;
   /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. */
   readNamed(name: string): Promise<Issue> | null;
   /** Makes a sub-issue of `parent`. */
   addSubIssue(parent: Issue, title: string, text: string): Promise<IssueName>;
-  /** Whether `name` can be what a repo calls one of its places, such as the key of a team. It asks no one whether there is such a place. A tracker that makes no issues of their own leaves this, addIssue, findOpen and addComment out. */
-  isPlace?(name: string): boolean;
-  /** Makes an issue that is part of no other in the place that isPlace takes as `place`. It gets the label `label`, written as an issue's `labels` are, when there is one, and `labelled` says whether there was. */
-  addIssue?(place: string, title: string, text: string, label: string): Promise<{ issue: IssueName; labelled: boolean }>;
-  /** Finds the newest open issue in such a place that has `line` as a line of its description, or gives null when there is none. Throws as read does when it can't tell. */
-  findOpen?(place: string, line: string): Promise<IssueName | null>;
+  /** Whether `name` can be what a repo calls one of its places, such as the key of a team. It asks no one whether there is such a place. */
+  isPlace(name: string): boolean;
+  /** Makes an issue that is part of no other in the place that isPlace takes as `place`. It gets the label `label`, such as `Flow/research`, when there is one, and `labelled` says whether there was. */
+  addIssue(place: string, title: string, text: string, label: string): Promise<{ issue: IssueName; labelled: boolean }>;
+  /** Finds the newest open issue in such a place that has `line` as a line of its description, or gives null when there is none. Where anyone can open an issue, only one that hive's own account wrote counts. Throws as read does when it can't tell, or when hive may not change the issues there. */
+  findOpen(place: string, line: string): Promise<IssueName | null>;
   /** Adds `text` to `issue` as a comment. */
-  addComment?(issue: IssueName, text: string): Promise<void>;
+  addComment(issue: IssueName, text: string): Promise<void>;
   /** Marks `issue` as blocked by `blocker`. */
   block(issue: IssueName, blocker: IssueName): Promise<void>;
   /** Closes `issue` as done. */
@@ -30,6 +32,11 @@ export interface Tracker {
   start?(issue: Issue): Promise<string>;
   /** Reads every issue that `issue` blocks, the closed ones too, for the watch to start once `issue` is closed. Throws as read does. */
   dependents(issue: Issue): Promise<(IssueName & Pick<Issue, "home">)[]>;
+}
+
+/** Whether `text` has `line` as a whole line, with any spaces around it. */
+export function hasLine(text: string, line: string): boolean {
+  return text.split("\n").some((one) => one.trim() === line);
 }
 
 /** An issue, as far as another one names it. */
@@ -52,7 +59,7 @@ export interface Issue extends IssueName {
   unstarted: boolean;
   /** Empty when it has none. */
   description: string;
-  /** Its own labels, each as `Group/name`, or only its name when it is in no group. Empty for a tracker whose labels have no groups. */
+  /** Its own labels, each as `Group/name`, or only its name when it is in no group. Empty for a tracker that doesn't read them. */
   labels: string[];
   /** The open issues that have to be closed before it can start. */
   blockers: IssueName[];

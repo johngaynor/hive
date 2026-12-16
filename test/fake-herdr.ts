@@ -6,12 +6,12 @@ import { registerHooks } from "node:module";
 
 const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `layout` the layout, and `visible` whether the window can be seen. */
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, and `visible` whether the window can be seen. */
 export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], asked: [], runs: [], sets: [], kept: {}, space: "s1", tabs: [], layout: null, visible: true }, more);
+  Object.assign(world, { reads: [], asked: [], runs: [], sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, visible: true }, more);
 }
 
 /** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, id, opacity, tooltip and what a click does. */
@@ -48,8 +48,10 @@ export function read(tree: any, color?: string, found: { texts: { text: string; 
 }
 
 const kit = () => ({
+  View: class {},
   div: element,
   svg: element,
+  image: element,
   h_flex: element,
   v_flex: element,
   PathBuilder: { fill: element, stroke: element },
@@ -83,12 +85,13 @@ const STUBS: Record<string, () => object> = {
     settings: () => ({ zoom: 1 }),
     layout: () => world.layout,
     focused: () => null,
-    panes: () => [],
-    terminals: () => [],
+    theme: () => THEME,
+    panes: () => world.panes,
+    terminals: () => world.terminals,
     run: (...asked: unknown[]) => void world.runs.push(asked),
     hc() {},
     window: () => ({ visible: world.visible, platform: "macos", fullscreen: true }),
-    spaces: () => [{ id: world.space, name: "api", active: true, tabs: world.tabs }],
+    spaces: () => world.spaces ?? [{ id: world.space, name: "api", active: true, tabs: world.tabs }],
     exec: (...asked: unknown[]) => {
       world.asked.push(asked);
       return new Promise((resolve) => world.reads.push(resolve));
@@ -125,7 +128,8 @@ export function context() {
   };
   cx.spawn = (body: (cx: object) => Promise<unknown>) => cx.spawned.push(body({ notify: () => cx.later.notified++, spawn: cx.spawn }));
   cx.stop_propagation = () => void (cx.stopped = true);
-  cx.timer = { every: (ms: number, tick: (cx: object) => void) => cx.timers.push({ ms, tick }) };
+  const note = (ms: number, tick: (cx: object) => void) => cx.timers.push({ ms, tick });
+  cx.timer = { every: note, after: note };
   return cx;
 }
 

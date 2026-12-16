@@ -1,7 +1,7 @@
 // Runs a repo's tests, here, on another machine or through the dispatcher. Every
 // run that an agent makes comes through here, and nothing else in hive knows how
-// the tests run, or chooses where, but for the dispatcher's worker, which runs
-// the ones that are handed in from here.
+// the tests run, or chooses where, but for the dispatcher and its workers, which
+// run the ones that are handed in from here.
 
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -24,7 +24,7 @@ import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
-import { ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
+import { NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
 import type { Dispatcher } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
@@ -36,9 +36,6 @@ const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 /** It never asks for a password, since no one may be there. It gives up on a machine it can't reach, and on a lost connection after 5 minutes, but never on a slow run. */
 const SSH = ["-T", ...["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=30", "ServerAliveCountMax=10"].map((option) => `-o${option}`)];
 
-/** How ssh ends when it can't connect or loses the connection, and how take-tests.sh does when it can't run the tests, also for the dispatcher's worker. */
-const NOT_RUN = 255;
-
 /** How often a run that waits looks whether it can go on, in milliseconds. */
 const LOOK = 1000;
 
@@ -49,7 +46,7 @@ const GRACE = 500;
 const ASK_AGAIN = 10_000;
 
 /** How long a machine has to say whether it can take a run, in milliseconds. It is never a limit on a run. */
-const CHECK_LIMIT = 30_000;
+export const CHECK_LIMIT = 30_000;
 
 /** What is said of a run that the dispatcher has no worker free for. */
 const WAITING = "Waiting for this run's turn.";
@@ -87,10 +84,12 @@ exit $code`;
  * takes one run at a time, and this one goes first. However long a run takes, it
  * goes on while its tests report, since a busy machine can make any run a long
  * one. It is ended, as failed, when no test has reported for 10 minutes, or when
- * it hasn't ended a minute after its last test did. One that reports nothing has
- * no limit. While a step of a card is running there, the run is logged as that
- * step's. Every run that no one stops counts in hive compute, with the card when
- * it was a step's. The checkout of a routine is for testForRoutine.
+ * it hasn't ended a minute after its last test did. The dispatcher also ends one,
+ * as failed, once its worker has had it for 1 hour. With no dispatcher, one that
+ * reports nothing goes on until someone stops it. While a step of a card is
+ * running there, the run is logged as that step's. Every run counts in hive
+ * compute, with the card when it was a step's, but for one that someone stopped
+ * or that the dispatcher ended. The checkout of a routine is for testForRoutine.
  */
 export async function runTests(checkout: string): Promise<number> {
   const routine = routineIn(checkout);
@@ -176,21 +175,26 @@ async function ask(machine: string, signal?: AbortSignal, readings = false): Pro
     const [, runs, load, processors] = /^hive has (\d+) runs, with a load of (\S+) (\S+)$/m.exec(stdout) ?? [];
     return { machine, busy: runs !== "0", load: Number(load) / Number(processors), why: null, ...(readings ? { readings: stdout } : {}) };
   } catch (error) {
-    if ((error as { killed?: boolean }).killed) return { machine, why: `it gave no answer in ${CHECK_LIMIT / 1000} seconds` };
-    // What the script says starts with the machine's name. When ssh itself failed, why comes last.
-    const said = saidBy(error).split("\n");
-    const why = said.find((line) => line.startsWith(`${machine}: `))?.slice(`${machine}: `.length) ?? said.at(-1)!;
-    return { machine, why };
+    return { machine, why: whyNot(error, machine) };
   }
+}
+
+/** Why the machine can't take any run, from how take-tests.sh failed there when it was asked. */
+export function whyNot(error: unknown, machine: string): string {
+  if ((error as { killed?: boolean }).killed) return `it gave no answer in ${CHECK_LIMIT / 1000} seconds`;
+  // What the script says starts with the machine's name. When ssh itself failed, why comes last.
+  const said = saidBy(error).split("\n");
+  return said.find((line) => line.startsWith(`${machine}: `))?.slice(`${machine}: `.length) ?? said.at(-1)!;
 }
 
 /**
  * Hands them in to the dispatcher, in the queue called `queue`, as the checkout
- * stands now, and shows what its worker tells of them. The dispatcher cancels
- * the run when this ends its request, or is killed. With `out`, all of that goes
- * to this open file, and other runs of the same checkout may go on meanwhile. So
- * this one then notes what it does and how far it is only while it is the one on
- * this computer, for the Herdr panel.
+ * stands now, and shows what its worker tells of them. When that worker is lost,
+ * the tests start again on the next one. The dispatcher cancels the run when this
+ * ends its request, or is killed. With `out`, all of that goes to this open file,
+ * and other runs of the same checkout may go on meanwhile. So this one then notes
+ * what it does and how far it is only while it is the one on this computer, for
+ * the Herdr panel.
  */
 async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, out?: number): Promise<Tested> {
   const since = Date.now();
@@ -206,20 +210,29 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
   const { signal } = stop;
   const onStop = () => stop.abort();
   for (const name of STOPS) process.on(name, onStop);
-  const printed = new PassThrough();
   let cpu: number | undefined;
   let tests = 0;
   let on: string | undefined;
   let complaint = ""; // The end of what came on stderr, which says why the tests couldn't be run.
-  const took = (times: string) => (cpu = cpuIn(times));
   const count = (counts: Counts) => {
     tests = counts.passed + counts.failed;
     if (out === undefined || on === undefined) reportTests(folder, counts);
   };
-  show(printed, took, count, out);
+  /** Shows what is written to what it gives back. Each start of the tests has its own, since a mark of the one before may have come only in part. */
+  const shown = () => {
+    const output = new PassThrough();
+    show(output, (times) => (cpu = cpuIn(times)), count, out);
+    return output;
+  };
+  let printed = shown();
   let began = since;
   let code: number | null = null;
   const tested = (code: number) => ({ code, stopped: signal.aborted, on, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu, tests });
+  /** Says it on stderr, or in the run's file. */
+  const say = (text: string) => {
+    if (out === undefined) console.error(plain(text));
+    else writeSync(out, `${plain(text)}\n`);
+  };
   try {
     const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder }, signal);
     request.end(files);
@@ -231,9 +244,18 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
         else writeSync(out, `${WAITING}\n`);
       } else if ("running" in line) {
         began = Date.now();
-        on = line.on === undefined ? undefined : plain(line.on);
+        on = line.on;
         if (out === undefined) noteTests(folder, `running the tests${on === undefined ? "" : ` on ${on}`}`);
         else if (on === undefined) noteIfPossible(folder, "running the tests");
+        say(`Running the tests ${on === undefined ? "here" : `on ${on}`}.`);
+      } else if ("back" in line) {
+        printed.end();
+        await finished(printed, { signal });
+        printed = shown();
+        cpu = undefined;
+        [tests, complaint] = [0, ""]; // Of the run that was lost.
+        if (out === undefined) noteTests(folder, "waiting to run the tests");
+        say(line.back);
       } else if ("out" in line) {
         if (!printed.write(Buffer.from(line.out, "base64"))) await once(printed, "drain", { signal });
       } else if ("err" in line) {
@@ -243,7 +265,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
           complaint = (complaint + said.toString()).slice(-MOST_COMPLAINT);
         } else if (!process.stderr.write(said)) await once(process.stderr, "drain", { signal });
       } else if ("failed" in line) throw new HiveError(line.failed);
-      else code = line.code;
+      else if ("code" in line) code = line.code;
     }
   } catch (error) {
     if (signal.aborted) return tested(1);

@@ -4,16 +4,17 @@
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import type { ClientRequest, IncomingMessage } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import type { Use } from "../src/compute.ts";
 import type { Entry } from "../src/log.ts";
-import { asText, ask, dispatcherHere } from "../src/reach.ts";
-import { git, readTests } from "../src/store.ts";
-import { clonedRepo, commands, setEnv, until } from "./fake-claude.ts";
+import { git, lockRun, readTests, saveRun } from "../src/store.ts";
+import { makeWorktree } from "../src/worktree.ts";
+import { clonedRepo, commands, newRun, setEnv, until } from "./fake-claude.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 
@@ -26,6 +27,10 @@ export const NONE_RUNS = "No dispatcher is running.\n";
 
 /** What it says when the dispatcher has no worker free for it. */
 export const WAITS = "Waiting for this run's turn.\n";
+
+/** What it says when its run starts, on the dispatcher's own computer and on another one. */
+export const HERE = "Running the tests here.\n";
+export const runsOn = (name: string) => `Running the tests on ${name}.\n`;
 
 export const logOf = (checkout: string) => {
   const file = path.join(checkout, ".git/hive-log.jsonl");
@@ -102,6 +107,51 @@ export async function startDispatcher(t: TestContext, just: string): Promise<Dis
   return { process: running, home, said, worker };
 }
 
+/**
+ * Tests that say in the home folder that they began, with a process that they
+ * started, and go on until a file there lets them end. Each checkout has its name
+ * in a file. That process has none of their output, which would stay open for as
+ * long as it goes on, and they stop it when they end by themselves.
+ */
+export const NAMED = `n=$(cat name)
+sleep 60 < /dev/null > /dev/null 2>&1 & started=$!
+echo $started > "$HOME/$n.new"
+mv "$HOME/$n.new" "$HOME/$n"
+until [ -e "$HOME/go-$n" ]; do sleep 0.05; done
+kill $started
+echo "$n is done"`;
+
+/** A card's worktree where a step is running, with a file that has `name`, which isn't committed. */
+export function cardAt(t: TestContext, name: string): { repo: string; folder: string } {
+  const { checkout: repo } = repoWithFile(t);
+  const { folder } = makeWorktree(repo, "A card");
+  saveRun(newRun("A card", folder));
+  t.after(lockRun(folder)!);
+  writeFileSync(path.join(folder, "name"), name);
+  return { repo, folder };
+}
+
+/** A step's run of hive test, whose tests are NAMED. */
+export interface Named extends Started {
+  name: string;
+  repo: string;
+}
+
+export function startNamed(t: TestContext, name: string): Named {
+  const { repo, folder } = cardAt(t, name);
+  return { name, repo, ...startTest(t, folder) };
+}
+
+export const isGoing = (pid: string | number) => spawnSync("kill", ["-0", String(pid)]).status === 0;
+
+/** Whether the tests called `name` have begun on the computer with that home folder. */
+export const hasBegun = (home: string, name: string) => existsSync(path.join(home, name));
+
+/** The process that the tests called `name` have started. */
+export const startedBy = (home: string, name: string) => readFileSync(path.join(home, name), "utf8").trim();
+
+export const letEnd = (home: string, name: string) => writeFileSync(path.join(home, `go-${name}`), "");
+
 /** The dispatcher's rows, as the queue of each run and how it stands. */
 export function rowsIn(home: string): string[][] {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
@@ -113,35 +163,86 @@ export function rowsIn(home: string): string[][] {
   }
 }
 
-/** A run that a stand-in for a worker has. */
-export interface Taken {
-  /** The checkout that it is of. */
-  checkout: string;
-  /** Ends it as passed, once it has printed `out` and `tests` tests have passed. */
-  pass: (out: string, tests: number) => Promise<void>;
+/** The port that the dispatcher of that home folder listens on, and its token. */
+export const portOf = (home: string) => Number(readFileSync(path.join(home, ".hive/dispatcher/port"), "utf8"));
+export const tokenOf = (home: string) => readFileSync(path.join(home, ".hive/dispatcher/token"), "utf8");
+
+/** What another computer has of its own. */
+export interface Computer {
+  home: string;
+  /** Puts a command first on its PATH. */
+  put: (name: string, script: string) => void;
+  env: NodeJS.ProcessEnv;
 }
 
-/** Stands in for a worker on the machine called `machine`. The function it gives asks for a run until there is one. */
-export function workerOn(t: TestContext, machine: string): () => Promise<Taken> {
-  const stop = new AbortController();
-  t.after(() => stop.abort());
-  const worker = { worker: `stand-in on ${machine}` };
-  const answerOf = async (request: ClientRequest) => ((await once(request, "response")) as [IncomingMessage])[0];
-  return async () => {
-    for (;;) {
-      const request = ask(dispatcherHere()!, "GET", "/work", { ...worker, machine }, stop.signal);
-      request.end();
-      const answer = await answerOf(request);
-      await answer.toArray();
-      if (answer.statusCode === 204) continue;
-      const { "x-run": id, "x-checkout": checkout } = answer.headers;
-      const pass = async (out: string, tests: number) => {
-        const output = ask(dispatcherHere()!, "POST", `/runs/${String(id)}/output`, worker, stop.signal);
-        const printed = `${out}\x1e${tests} 0 ${tests}\x1e\x1e0m1.00s 0m0.50s\x1e`; // With the marks that take-tests.sh puts there.
-        output.end(asText({ out: Buffer.from(printed).toString("base64") }) + asText({ code: 0 }));
-        (await answerOf(output)).resume();
-      };
-      return { checkout: decodeURIComponent(String(checkout)), pass };
+/** Another computer, as far as hive can tell: a home folder of its own, with the token in it when there is one. */
+export function otherComputer(t: TestContext, token?: string): Computer {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-other-")));
+  t.after(() => rmSync(home, { recursive: true }));
+  const bin = path.join(home, "bin");
+  mkdirSync(bin);
+  if (token !== undefined) {
+    mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+    writeFileSync(path.join(home, ".hive/dispatcher/token"), `${token}\n`);
+  }
+  return {
+    home,
+    put: (name, script) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 }),
+    env: { ...process.env, HOME: home, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+  };
+}
+
+export interface Working {
+  process: ChildProcess;
+  said: () => string;
+  ended: Promise<number | null>;
+}
+
+/** Runs hive worker on that computer, in a process group of its own, as in a terminal. */
+export function startWorker({ home, env }: Computer, port: number, ...name: string[]): Working {
+  const running = spawn(process.execPath, [CLI, "worker", `127.0.0.1:${port}`, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  return { process: running, said: heard(running), ended: once(running, "close").then(([code]) => code as number | null) };
+}
+
+/** A network between a worker and the dispatcher at `port`. While it is cut, what either sends doesn't arrive, and neither is told so. `change` has what the worker sends arrive as something else. */
+export async function network(t: TestContext, port: number, change = (text: string) => text): Promise<{ port: number; cut: () => void; mend: () => void }> {
+  const open = new Set<Socket>();
+  let isCut = false;
+  /** What each side is told once it is mended. */
+  let later: (() => void)[] = [];
+  const pass = (tell: () => void) => void (isCut ? later.push(tell) : tell()); // A paused socket still says that the other side closed it.
+  const server = createServer((from) => {
+    const to = connect(port, "127.0.0.1");
+    from.on("data", (chunk: Buffer) => void to.write(change(chunk.toString("latin1")), "latin1"));
+    to.on("data", (chunk: Buffer) => void from.write(chunk));
+    for (const [one, other] of [[from, to], [to, from]] as const) {
+      open.add(one);
+      one.on("error", () => {});
+      one.on("end", () => pass(() => other.end()));
+      one.on("close", () => {
+        open.delete(one);
+        pass(() => other.destroy());
+      });
+      if (isCut) one.pause();
     }
+  });
+  t.after(() => {
+    for (const one of open) one.destroy();
+    server.close();
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  return {
+    port: (server.address() as AddressInfo).port,
+    cut: () => {
+      isCut = true;
+      for (const one of open) one.pause();
+    },
+    mend: () => {
+      isCut = false;
+      for (const one of open) one.resume();
+      const told = later;
+      later = [];
+      setImmediate(() => told.forEach((tell) => tell())); // After what was sent before.
+    },
   };
 }

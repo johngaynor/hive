@@ -8,13 +8,15 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import type { Dispatcher } from "../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
 import { SessionError } from "../src/claude.ts";
 import { END } from "../src/factory.ts";
 import { appendLine, logStep, logTests } from "../src/log.ts";
+import { DISPATCHING, dispatcherFile } from "../src/reach.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { agentNote, git, lockRun, lockTests, lockWatch, noteTests, readLook, reportTests, saveLook, saveRun, saveSeen } from "../src/store.ts";
+import { agentNote, git, lock, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { all, clonedRepo, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
@@ -28,6 +30,9 @@ function cardAt(checkout: string, name: string, handoffs: Handoff[]) {
   saveRun(run);
   return { folder, run };
 }
+
+/** What cards.ts prints when it is given these folders. */
+const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher };
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -485,14 +490,37 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const { folder } = cardAt(checkout, "A card", []);
   const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(nowhere, { recursive: true }));
-  const read = (...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as ReturnType<typeof cardsOf> & { version: string };
+  const read = (...folders: string[]) => printed<ReturnType<typeof cardsOf> & { version: string }>(...folders);
   const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8")) as { version: string };
-  const { repo, cards, watch, version } = read(path.join(nowhere, "gone"), nowhere, folder);
+  const { repo, cards, watch, version, dispatcher } = read(path.join(nowhere, "gone"), nowhere, folder);
   assert.equal(repo, checkout);
   assert.equal(version, hive.version, "hive's own, whatever the repo");
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, version: hive.version });
+  assert.equal(dispatcher.running, null);
+  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
+});
+
+test("the panel says whether this computer has a dispatcher, and how to start one", (t) => {
+  const file = dispatcherFile("lock");
+  mkdirSync(path.dirname(file), { recursive: true });
+  t.after(() => rmSync(path.dirname(file), { recursive: true }));
+  const running = () => printed().dispatcher.running;
+  writeFileSync(file, "999999 Sun Dec 13 10:00:00 2026");
+  assert.equal(running(), null, "one that was killed left its lock");
+
+  const free = lock(file, DISPATCHING)!;
+  const now = running();
+  assert.equal(now?.pid, process.pid);
+  assert.ok(Math.abs(Date.now() - now.since) < 10_000);
+
+  // The command is the one for a dispatcher, since this one is turned away.
+  const { start, folder } = printed().dispatcher;
+  const { status, stderr } = spawnSync(start[0]!, start.slice(1), { cwd: folder, encoding: "utf8", timeout: 30_000 });
+  assert.equal(status, 1);
+  assert.match(stderr, /^A dispatcher is running already on this computer/);
+  free();
+  assert.equal(running(), null);
 });
 
 test("the panel says whether the repo has a watch, and how to start one", (t) => {
@@ -514,14 +542,14 @@ test("the panel says whether the repo has a watch, and how to start one", (t) =>
 });
 
 const LOOK = ".git/hive-watch.json";
-/** Each row is what becomes of a watch that has looked at a repo whose main can't be brought up to date, and that waits for a card to start again, and whether the panel then says when it looked, what needs you, and which card it waits for. */
-const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void, looked: boolean, needs: boolean, waits?: boolean][] = [
-  ["that runs and has looked", () => {}, true, true, true],
+/** Each row is what becomes of a watch that has looked at a repo whose main can't be brought up to date, and whether the panel then says when it looked, and what needs you. */
+const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void, looked: boolean, needs: boolean][] = [
+  ["that runs and has looked", () => {}, true, true],
   [
-    "whose look has something else than names in it",
+    "of an older hive, whose look also has the cards that it waits for",
     (checkout) => {
       const file = path.join(checkout, LOOK);
-      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), waitsFor: [7] }));
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), waitsFor: ["LAB-796"] }));
     },
     true,
     true,
@@ -540,8 +568,8 @@ const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void
   ["whose look was cut off", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","nee'), false, false],
   ["whose look has something else in it", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","needs":[null]}'), false, false],
 ];
-for (const [what, then, looked, needs, waits = false] of WATCHES) {
-  test(`the panel says when it looked, what needs you that isn't a card, and which cards it waits for, of a watch ${what}`, async (t) => {
+for (const [what, then, looked, needs] of WATCHES) {
+  test(`the panel says when it looked, and what needs you that isn't a card, of a watch ${what}`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     git(checkout, "switch", "--quiet", "--create", "mine");
     commitToOrigin("a.txt");
@@ -549,11 +577,8 @@ for (const [what, then, looked, needs, waits = false] of WATCHES) {
     const before = Date.now();
     await pass(newWatch(checkout));
     const after = Date.now();
-    const look = readLook(checkout)!;
-    saveLook(checkout, look.needs, ["LAB-796"], look.at);
     then(checkout, stop);
     const watch = cardsOf([checkout]).watch!;
-    assert.deepEqual(watch.waitsFor, waits ? ["LAB-796"] : []);
     if (looked) assert.ok(watch.looked! >= before && watch.looked! <= after, String(watch.looked));
     else assert.equal(watch.looked, null);
     assert.deepEqual(watch.needs, needs ? [{ kind: "repo", name: "repo", text: "main isn't up to date, since the checkout is on mine" }] : []);

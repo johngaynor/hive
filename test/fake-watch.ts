@@ -3,7 +3,7 @@
 // topic into the watch-*.test.ts files, since those run side by side.
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -44,6 +44,16 @@ export function watched(t: TestContext, handoffs: Handoff[], claude: string[] = 
   const { folder } = makeWorktree(checkout, "A card");
   saveRun({ ...newRun("A card", folder), handoffs });
   return { checkout, folder, gh, calls, watch: newWatch(checkout), commitToOrigin };
+}
+
+/** Has the claude that is first on the PATH wait until `finish` before it answers. `started` is whether one has been called. */
+export function waitingClaude(t: TestContext) {
+  const { PATH } = process.env;
+  const folder = commands(t, {});
+  const [called, go] = [path.join(folder, "called"), path.join(folder, "go")];
+  // It ends too once the test has, which takes the folder away.
+  writeFileSync(path.join(folder, "claude"), `#!/bin/sh\ntouch "${called}"\nwhile [ -d "${folder}" ] && [ ! -e "${go}" ]; do sleep 0.05; done\nPATH="${PATH}" exec claude "$@"\n`, { mode: 0o755 });
+  return { started: () => existsSync(called), finish: () => writeFileSync(go, "") };
 }
 
 /** Ends once the watch has no card left that it works on, with those that one of them has started meanwhile. */
