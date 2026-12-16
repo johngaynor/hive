@@ -546,7 +546,7 @@ test("a run in which no test has reported for 10 minutes is ended, whatever was 
   for (const { what, process: running, said } of runs) {
     await until(`the run ends when ${what}`, () => running.exitCode !== null);
     assert.notEqual(running.exitCode, 0, what);
-    assert.ok(said().startsWith(NONE_FOR_LONG), `${what}: ${said()}`);
+    assert.ok(said().startsWith(RUNS_HERE + NONE_FOR_LONG), `${what}: ${said()}`);
   }
 });
 

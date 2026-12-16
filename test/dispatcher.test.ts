@@ -137,8 +137,12 @@ test("each card has a queue, and each checkout where the human runs the tests, w
   const rows = rowsIn(home);
   assert.equal(new Set(rows.map(([queue]) => queue)).size, 3);
   assert.deepEqual(rows.map(([, status]) => status), ["passed", "passed", "passed"]);
-  noteRoutine(repo, "flaky-tests");
-  assert.deepEqual(hiveTest(repo), { status: 0, stdout: "", stderr: "" });
+  const kept = path.join(home, "kept");
+  mkdirSync(kept);
+  noteRoutine(repo, { name: "flaky-tests", kept });
+  const { status, stdout, stderr } = hiveTest(repo);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.match(stdout, /^Run 1 passed, in \d+ seconds?\. All that it printed is in \.hive-runs\/run-1\.txt\.\n$/);
   assert.deepEqual(rowsIn(home), rows);
 });
 
