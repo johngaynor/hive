@@ -324,6 +324,7 @@ test("a request without the dispatcher's token does nothing", async (t) => {
     ["POST", "/runs?queue=mine&checkout=/tmp", "files"],
     ["GET", "/work?worker=mini&id=1&version=1&ready=yes"],
     ["POST", "/takes/1/output", '{"out":"aGk="}\n{"code":0}\n'],
+    ["GET", "/state"],
     ["GET", "/nothing"],
     ["GET", "//"], // Which is no URL.
   ];

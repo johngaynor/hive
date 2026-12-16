@@ -13,6 +13,8 @@ export interface Queue {
   add: (agent: string) => number;
   /** Gives `worker` the oldest run of the queue whose turn it is, by its id, or null when none waits but for those in `except`. It is running from then on. */
   next: (worker: string, except?: number[]) => number | null;
+  /** The runs that wait, by their ids, in the order in which `next` would give them out if none came or went. */
+  order: () => number[];
   /** The runs that are running and that a worker got at `time` or before, in milliseconds since 1970, by their ids. */
   runningSince: (time: number) => number[];
   /** Has the run stay with its worker until `until`, in milliseconds since 1970. */
@@ -43,6 +45,14 @@ const NEXT = `
 SELECT id FROM runs AS run WHERE status = 'waiting' AND id NOT IN (SELECT value FROM json_each(?))
 ORDER BY (SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id), id LIMIT 1`;
 
+/** All the runs that wait, as NEXT would give them out one after another: the oldest of each queue in the order of their turns, then the second of each in the same order, and so on. */
+const ORDER = `
+SELECT id FROM (
+  SELECT id, row_number() OVER (PARTITION BY agent_id ORDER BY id) AS round, min(id) OVER (PARTITION BY agent_id) AS oldest,
+    (SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id) AS served
+  FROM runs AS run WHERE status = 'waiting'
+) ORDER BY round, served, oldest`;
+
 /** A time of its own for each start, also within a millisecond or when the clock was set back, since the turns go by it. */
 const START = `
 UPDATE runs SET status = 'running', worker_id = ?, started_at = max(?, (SELECT coalesce(max(started_at), 0) + 1 FROM runs)) WHERE id = ?`;
@@ -53,16 +63,17 @@ export function openQueue(file: string): Queue {
   const table = new DatabaseSync(file, { timeout: 5000 }); // Someone may be reading it just then, as with sqlite3.
   table.exec(TABLE);
   table.exec("UPDATE runs SET status = 'cancelled' WHERE status IN ('waiting', 'running')");
-  const [insert, find, start, since, renew, lapsed, putBack, finish] = [
+  const [insert, find, start, order, since, renew, lapsed, putBack, finish] = [
     "INSERT INTO runs (agent_id, status, created_at) VALUES (?, 'waiting', ?)",
     NEXT,
     START,
+    ORDER,
     "SELECT id FROM runs WHERE status = 'running' AND started_at <= ?",
     "UPDATE runs SET lease_expires_at = ? WHERE id = ?",
     "SELECT id FROM runs WHERE status = 'running' AND lease_expires_at < ?",
     "UPDATE runs SET status = 'waiting', worker_id = NULL, lease_expires_at = NULL, started_at = NULL WHERE id = ?",
     "UPDATE runs SET status = ? WHERE id = ?",
-  ].map((text) => table.prepare(text)) as [Statement, Statement, Statement, Statement, Statement, Statement, Statement, Statement];
+  ].map((text) => table.prepare(text)) as [Statement, Statement, Statement, Statement, Statement, Statement, Statement, Statement, Statement];
   return {
     add: (agent) => Number(insert.run(agent, Date.now()).lastInsertRowid),
     next: (worker, except = []) => {
@@ -71,6 +82,7 @@ export function openQueue(file: string): Queue {
       start.run(worker, Date.now(), found.id);
       return found.id;
     },
+    order: () => (order.all() as { id: number }[]).map(({ id }) => id),
     runningSince: (time) => (since.all(time) as { id: number }[]).map(({ id }) => id),
     renew: (id, until) => void renew.run(until, id),
     lapsed: (now) => (lapsed.all(now) as { id: number }[]).map(({ id }) => id),

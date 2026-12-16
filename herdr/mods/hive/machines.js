@@ -49,7 +49,7 @@ const OTHERS = {
   "you@mini-1": [{ state: "busy", text: "add-a-json-flag · build", more: "add-a-json-flag · build, in /code/add-a-json-flag", since: 0 }, MINI],
   "mini-2": [{ state: "idle", text: "idle", more: null, since: 0 }, { ...MINI, ...FULL_DISK, os: ok("27.1"), update: ok("27.2.1") }],
   "mini-3": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: Operation timed out", since: 0 }, MINI, OFF],
-  "mini-4": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: Operation timed out", since: 0 }, OFF],
+  "mini-4": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: 0, worker: true }, OFF],
   "mini-5": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: 0 }, MINI],
   "mini-6": [{ state: "idle", text: "idle", more: null, since: null }, { ...MINI, chip: null, cores: null, memory: null, up: null, cpu: { problem: "top isn't there" } }],
   "mini-7": [{ state: "idle", text: "idle", more: null, since: 0 }, { problem: "bash: not found" }],
@@ -102,7 +102,7 @@ export class MachinesView {
     });
   }
 
-  /** Reads each of the others whose turn it is. One that HIVE_TESTS_ON has only just named is read at once. */
+  /** Reads each of the others whose turn it is. One that is new, such as a worker that has just started, is read at once. */
   readOthers(cx) {
     for (const name of otherNames()) {
       const isDue = this.rounds - (this.askedAt.get(name) ?? -Infinity) >= OTHERS_MS / READ_MS;
@@ -122,7 +122,7 @@ export class MachinesView {
   cards() {
     const cards = seen().cards ?? [];
     const stands = machines();
-    const mine = thisMac(this.data, workingCount(cards, sent()), stands[0]?.state === "busy" || runningTests(cards));
+    const mine = thisMac(this.data, workingCount(cards, sent()), stands[0]?.state === "busy" || runningTests(cards), stands[0]);
     return machineCards(mine, otherNames(), reads(), stands.slice(1), Date.now());
   }
 

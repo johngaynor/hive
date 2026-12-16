@@ -23,7 +23,7 @@ import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
-import { NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
+import { NOT_RUN, OWN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
 import type { Dispatcher } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf } from "./runs.ts";
@@ -123,22 +123,19 @@ function otherMachines(): string[] {
   return (process.env.HIVE_TESTS_ON ?? "").split(/\s+/).filter((machine) => machine !== "");
 }
 
-/**
- * One of the other machines, whether it has a run going, and its load for each processor it has, or else why it can't take any run.
- * Asked for readings, it also has what it said of its processors and memory, which load.ts reads.
- */
-export type Machine = { machine: string; busy: boolean; load: number; why: null; readings?: string } | { machine: string; why: string };
+/** One of the other machines, whether it has a run going, and its load for each processor it has, or else why it can't take any run. */
+export type Machine = { machine: string; busy: boolean; load: number; why: null } | { machine: string; why: string };
 
-/** Asks each of the other machines how it stands. With `readings`, it takes each a second longer, and says how busy its processors and memory are. */
-export async function askMachines(readings = false): Promise<Machine[]> {
-  return Promise.all(otherMachines().map((machine) => ask(machine, undefined, readings)));
+/** Asks each of the other machines how it stands. */
+export async function askMachines(): Promise<Machine[]> {
+  return Promise.all(otherMachines().map((machine) => ask(machine)));
 }
 
-async function ask(machine: string, signal?: AbortSignal, readings = false): Promise<Machine> {
+async function ask(machine: string, signal?: AbortSignal): Promise<Machine> {
   try {
-    const { stdout } = await promisify(execFile)("ssh", ["-oConnectTimeout=5", ...takeTests(machine, "check", ...(readings ? ["readings"] : []))], { timeout: CHECK_LIMIT, signal });
+    const { stdout } = await promisify(execFile)("ssh", ["-oConnectTimeout=5", ...takeTests(machine, "check")], { timeout: CHECK_LIMIT, signal });
     const [, runs, load, processors] = /^hive has (\d+) runs, with a load of (\S+) (\S+)$/m.exec(stdout) ?? [];
-    return { machine, busy: runs !== "0", load: Number(load) / Number(processors), why: null, ...(readings ? { readings: stdout } : {}) };
+    return { machine, busy: runs !== "0", load: Number(load) / Number(processors), why: null };
   } catch (error) {
     return { machine, why: whyNot(error, machine) };
   }
@@ -191,10 +188,11 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
     if (answer.statusCode !== 200) throw new HiveError(`The dispatcher didn't take the tests. It answered with ${answer.statusCode}.`);
     for await (const line of linesFrom(answer)) {
       if ("waiting" in line) console.error("Waiting for this run's turn.");
+      else if ("place" in line) noteTests(folder, inLine(line.place));
       else if ("running" in line) {
         began = Date.now();
         on = line.on;
-        noteTests(folder, `running the tests${on === undefined ? "" : ` on ${on}`}`);
+        noteTests(folder, `running the tests on ${on ?? OWN}`);
         console.error(plain(`Running the tests ${on === undefined ? "here" : `on ${on}`}.`));
       } else if ("back" in line) {
         printed.end();
@@ -375,7 +373,7 @@ async function waitForMachine(folder: string, since: number, machines: string[])
   try {
     for (let before = -1; ; await nap()) {
       const ahead = place.ahead();
-      if (ahead !== before) noteTests(folder, `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`);
+      if (ahead !== before) noteTests(folder, inLine(ahead));
       before = ahead;
       if (ahead > 0) continue;
 
@@ -404,6 +402,11 @@ async function waitForMachine(folder: string, since: number, machines: string[])
     taken.abort();
     place.leave();
   }
+}
+
+/** What a run does that has `ahead` others before it. */
+function inLine(ahead: number): string {
+  return `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
 }
 
 /** Such as 2nd. */

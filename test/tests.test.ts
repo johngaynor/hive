@@ -15,7 +15,6 @@ import { readFactory } from "../src/factory.ts";
 import { takeMachine } from "../src/line.ts";
 import { runCard } from "../src/run.ts";
 import { git, save, saveRun, lockRun, lockWatch, readTests, testsReport } from "../src/store.ts";
-import { askMachines } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, NONE_RUNS, RUNS_HERE, hiveTest, logOf, repoWithFile, startDispatcher, startTest, uses } from "./dispatching.ts";
@@ -497,7 +496,7 @@ for (const [where, set] of WHERE) {
     t.after(lockRun(card.folder)!);
     const report = path.join(checkout, ".git/worktrees/a-card/hive-tests-report.txt");
     const watch = newWatch(checkout);
-    const stands = async () => (await pass(watch))[0]!.text.replace(/ on mini|, since \d\d:\d\d/g, "");
+    const stands = async () => (await pass(watch))[0]!.text.replace(/ on (mini|this Mac)|, since \d\d:\d\d/g, "");
 
     // The run that failed doesn't count, since it may have ended early.
     const runs = [["0", "", "3 so far, 1 failed"], ["1", "", "3 of about 4, 1 failed"], ["0", "", "3 of about 4, 1 failed"], ["0", "total 5\ntotal 2\n", "3 of 7, 1 failed"], ["0", "total 2\n", "3 so far, 1 failed"]] as const;
@@ -766,7 +765,7 @@ test("with no other machine named, the panel says that this computer is in use w
   assert.deepEqual(uses().map(({ waited }) => waited), [0, 0]);
 });
 
-test("the panel gets how busy each machine's processors and memory are, and one whose tools say nothing still stands as idle, while the watch asks for none", async (t) => {
+test("the panel gets how busy each machine's processors and memory are, and one whose tools say nothing still stands as idle", async (t) => {
   otherMachines(t, ["mini", "bare", "off"], "exit 0", '[ "$machine" != off ] || { echo "Operation timed out" >&2; exit 255; }');
   // As a machine of a kind that hive has no tools for.
   commands(t, { uname: '[ "$machine" != bare ] || { echo Plan9; exit; }; exec /usr/bin/uname "$@"' });
@@ -777,7 +776,6 @@ test("the panel gets how busy each machine's processors and memory are, and one 
   assert.ok(process.platform === "darwin" ? ["normal", "warning", "critical"].includes(pressure!) : pressure === null);
   assert.deepEqual([bare!.reading, off!.reading], [null, null]);
   assert.deepEqual((await macs()).map(({ reading }) => reading), [undefined, undefined, undefined], "none unless asked");
-  assert.ok((await askMachines()).every((asked) => !("readings" in asked)), "the watch asks for none");
 });
 
 /** A command that keeps a processor busy for half a second, in a process that another one waits for. */
