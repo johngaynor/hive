@@ -31,6 +31,7 @@ import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
+import type { IssueName } from "./trackers/tracker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
