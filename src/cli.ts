@@ -52,9 +52,11 @@ const USAGE = `Usage:
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
                               No watch runs it again until resume or answer goes on with it.
                               One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
-  hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
+  hive test [<area>...]       Run all the tests of the checkout you are in with just test, as a card's agents do.
                               They run through hive dispatcher while that runs. Otherwise they run here, or,
-                              when HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+                              when HIVE_TESTS_ON names other machines, each takes one run at a time, this one first.
+                              With areas, run only those, when just test takes them. That is only for tests that run here,
+                              with no dispatcher and no HIVE_TESTS_ON
   hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
                               Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
   hive worker <address> [<name>]
@@ -83,7 +85,7 @@ try {
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
   else if (command === "resume" && args.length === 0) await outliving(resume);
   else if (command === "stop" && args.length === 0) await stop();
-  else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
+  else if (command === "test") process.exitCode = await runTests(checkout(), [...new Set(args)]);
   else if (command === "dispatcher" && args.length === 0) await dispatcher();
   else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);

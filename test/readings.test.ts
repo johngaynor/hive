@@ -112,6 +112,7 @@ const RUNS: [status: string, text: string, runs: boolean][] = [
   ["Working", "build, running the tests", true],
   ["Working", "build, running the tests: 143 so far, 1 failed", true],
   ["Working", "pr, running the tests, as its pull request conflicts with main", true],
+  ["Working", "build, running the tests on this Mac: 143 so far", true],
   ["Working", "build, running the tests on mini", false],
   ["Working", "build, running the tests on mini: 143 so far", false],
   ["Working", "build", false],
@@ -176,6 +177,30 @@ for (const [what, kept, figures, of, tags, last] of LOST) {
     assert.deepEqual([card.tags.length, card.last], [tags, { text: last, warning: false }]);
   });
 }
+
+const FULL = { count: 1, level: "warning", text: "1 to watch" };
+const DOWN = { count: 1, level: "critical", text: "unreachable" };
+const gone = { worker: true, state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: NOON - 2 * MINUTE };
+const runs = { worker: true, state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOON - 4 * MINUTE };
+// Each row is what the dispatcher has of a machine, what is kept of what SSH read there, and what its card says: the light, the line, more on that, the verdict and the figure for its memory.
+const WORKERS: [what: string, stand: object, kept: object, says: unknown[]][] = [
+  ["runs tests and can be read", runs, keepRead(undefined, mac({ cpu: ok(80) }), NOON), ["busy", "a-card · build · 4m", runs.more, FULL, "25.8 GB"]],
+  ["runs tests and SSH can't read", runs, lost(), ["busy", "a-card · build · 4m", `${runs.more}. SSH can't read it: Operation timed out`, { count: 0, level: "problem", text: "can't tell" }, "25.8 GB"]],
+  ["has gone, also for SSH", gone, lost(), ["unreachable", "unreachable · 2m", `${gone.more}. SSH can't read it: Operation timed out`, DOWN, "25.8 GB"]],
+  ["has gone, though SSH can read it", gone, keepRead(undefined, mac({ cpu: ok(80) }), NOON), ["unreachable", "unreachable · 2m", gone.more, DOWN, "25.8 GB"]],
+];
+for (const [what, stand, kept, says] of WORKERS) {
+  test(`with a dispatcher, the card of a machine that ${what} says so`, () => {
+    const card = otherMac("mini", kept, stand, NOON);
+    assert.deepEqual([card.state, card.about, card.tip, card.verdict, card.rows[2]!.figure], says);
+  });
+}
+
+test("with a dispatcher, this Mac's card says when its own worker can't run tests, with its readings as ever", () => {
+  const card = thisMac(mac(), 3, false, gone, NOON);
+  assert.deepEqual([card.state, card.about, card.tip, card.verdict, card.rows[0]!.figure], ["unreachable", "unreachable · 2m", gone.more, DOWN, thisMac(mac(), 3, false).rows[0]!.figure]);
+  assert.equal(thisMac(mac(), 3, true, runs, NOON).about, "3 agents working · running tests");
+});
 
 test("a machine is out of reach since the first time in a row, and its last readings are those before any that failed as a whole", () => {
   let kept = keepRead(undefined, mac(), 1);

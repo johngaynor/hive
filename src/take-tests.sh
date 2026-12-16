@@ -24,10 +24,7 @@
 # It exits as the tests did. 255 says they didn't run, as it does from ssh.
 #
 # With check as $2, it only says whether this machine can take a run, how many
-# it has already, and how busy it is. With readings as $3 too, it then prints what
-# its system says of its processors and memory, for the Herdr panel, as parts that
-# each start with a line `@@ name`. That takes a second. A tool that fails leaves
-# its part out, and never changes how this ends.
+# it has already, and how busy it is.
 
 set -u
 exec 3<&0 < /dev/null
@@ -127,26 +124,6 @@ busy() {
   echo "$(LC_ALL=C uptime | sed "s/.*load average[s]*: *//; s/[ ,].*//") $(getconf _NPROCESSORS_ONLN)"
 }
 
-# What a Mac or a machine with /proc says of how busy it is, which load.ts reads. The
-# first row that iostat prints is since the machine started, so it prints a second.
-readings() {
-  case "$(uname -s)" in
-    Darwin)
-      echo "@@ darwin"
-      echo "@@ iostat"; iostat -w 1 -c 2
-      echo "@@ vm_stat"; vm_stat
-      echo "@@ sysctl"; sysctl hw.memsize kern.memorystatus_vm_pressure_level vm.swapusage # load.ts reads the swap too
-      ;;
-    Linux)
-      echo "@@ linux"
-      echo "@@ stat"; head -n 1 /proc/stat; sleep 1
-      echo "@@ stat"; head -n 1 /proc/stat
-      echo "@@ meminfo"; cat /proc/meminfo
-      ;;
-  esac 2> /dev/null
-  return 0
-}
-
 # Tests can count on git, as they can in a check on GitHub, which has one commit too.
 unpack() {
   local size
@@ -213,7 +190,6 @@ just_test() {
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
 if [ "${2-}" = check ]; then
   echo "hive has $(ahead) runs, with a load of $(busy)"
-  [ "${3-}" != readings ] || readings
   exit 0
 fi
 

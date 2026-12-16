@@ -7,8 +7,8 @@ import { test } from "node:test";
 import { git, lockRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, RUNS_HERE, hiveTest, logOf, repoWithFile, uses } from "./dispatching.ts";
-import { clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
+import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, repoWithFile, uses } from "./dispatching.ts";
+import { TAKES_AREAS, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 import { freeHere, otherMachine } from "./fake-machines.ts";
 import "./leftovers.ts";
 
@@ -72,6 +72,17 @@ test("hive counts the processor time of each run, with all that it started, wher
     assert.ok(cpu > 0.45, `${cpu} seconds of processor time`); // Linux's sh rounds down, which can make it less than the half a second.
     assert.ok(seconds > cpu, `${seconds} seconds, for ${cpu} of processor time`);
   }
+});
+
+test("the log and the count of use have the areas of a run that had some, each once, and none for a run of all the tests", (t) => {
+  commands(t, { just: `${TAKES_AREAS}echo passed >> "$HIVE_TESTS_REPORT"` });
+  const { repo, folder } = cardAt(t, "a");
+  const before = uses().length;
+  assert.equal(hiveTest(folder, "tests", "step", "tests").status, 0);
+  assert.equal(hiveTest(folder).status, 0);
+  const areas = ["tests", "step"];
+  assert.deepEqual(logOf(repo).map((line) => [line.event, line.areas]), [["started", areas], ["passed", areas], ["started", undefined], ["passed", undefined]]);
+  assert.deepEqual(uses().slice(before).map((use) => [use.tests, use.areas]), [[1, areas], [1, undefined]]);
 });
 
 /** Each row is what hive can't save in its folder, and what is in the way of it there. */

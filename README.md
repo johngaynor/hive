@@ -161,7 +161,9 @@ For each card's pull request, it does what GitHub's answer calls for:
 | GitHub says | What the watch does |
 |---|---|
 | Its checks are running | Waits |
-| It conflicts, or a check failed | Sends the card back to its last step, once for each commit |
+| It conflicts | Sends the card back to its last step, once for each commit |
+| A check failed, and its branch is behind its base with no conflict | Updates the branch, as `gh pr update-branch` does, and waits for the new checks, once for each commit |
+| A check failed, and its branch isn't behind, or was just updated, or can't be | Sends the card back to its last step, once for each commit |
 | Its checks passed | Lists it as ready for you to merge, unless [GitHub merges it by itself](#merging-without-you) |
 | It was closed without merging | Lists it for you |
 | It merged | Closes the issue the card came from, and each parent above it that then has no other open sub-issue, [starts the issues](#what-a-merge-starts) that any of them was the last blocker of, and removes the card's worktree, and its branch here and on GitHub |
@@ -183,7 +185,8 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
 - **It lists a card whose start was cut off,** such as by Ctrl-C while git made the worktree, with the commands that clear it away. It doesn't run them itself. Until you do, starting the card again gives you the same commands. When they would lose work, it says so.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
-- **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
+- **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why.
+- **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict and no failed check.
 
 #### What a merge starts
 
@@ -237,6 +240,7 @@ Each entry is the path of a file or a folder from the repo's root, and a folder 
 
 - **Some pull requests still wait for you:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
+- **It stays as it is when the watch updates a branch** [for a failed check](#watching-the-cards), since the files that the pull request changes are the same after that. Where it is on, GitHub merges the pull request once the new checks pass.
 - **It is off for a card that you stopped.** `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true`.
 - **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
 - **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, or when the pull request needs a review or is behind its base.
@@ -289,7 +293,7 @@ A card whose run or factory can't be read has only Open a terminal, since there 
 
 After the cards, the same list has what `hive watch` says needs you that isn't a card:
 
-- **A machine that can't run the tests,** as **Unreachable**, with why. It is one of those that [`HIVE_TESTS_ON` names](#other-machines-without-a-dispatcher).
+- **A machine that can't run the tests,** as **Unreachable**, with why. It is one that [the dispatcher](#running-the-tests-on-other-machines) has or has lost, or, while no dispatcher runs, one that [`HIVE_TESTS_ON` names](#other-machines-without-a-dispatcher).
 - **The repo's main folder,** as **Stuck**, when its default branch can't be brought up to date, with why, such as that it is on another branch.
 
 Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
@@ -303,7 +307,8 @@ Neither can be pressed again here while it is at work, wherever it was pressed.
 
 Under it is what the watch did, the newest first, each with its time, or the day too when it wasn't today, and the card, machine or repo it is about:
 
-- **A card it sent back,** and what for, which is a conflict or the checks that failed.
+- **A card it sent back,** and what for, which is a conflict or the checks that failed, with why its branch couldn't be updated first, if that was so.
+- **A pull request whose branch it updated,** and for which failed checks.
 - **A step it ran that handed off,** and whether it is done, failed or asks you something. Steps that `hive run`, `hive answer` or `hive resume` ran aren't listed.
 - **A card it broke down,** and into how many sub-issues, or why it couldn't.
 - **A sub-issue of such a card that nothing blocks,** and that it started it, or why not.
@@ -378,14 +383,14 @@ The chat blinks when you go to another tab or space. Herdr would have you type i
 
 A new version of the panel shows by itself within seconds of a pull in that checkout, which `hive watch` does for you while it runs for hive's own repo.
 
-In the sidebar, below your spaces, **Tests** has a row for your own computer, and for each of [the other machines that run your tests](#other-machines-without-a-dispatcher), once `HIVE_TESTS_ON` names them:
+In the sidebar, below your spaces, **Tests** has a row for your own computer, as `this Mac`, and for each of the other machines that run your tests. While [a dispatcher](#taking-turns-with-the-tests) runs on your computer, those are [its workers](#running-the-tests-on-other-machines), by name. One that starts shows by itself, and one that is stopped with Ctrl-C goes. With no dispatcher, they are the machines that [`HIVE_TESTS_ON` names](#other-machines-without-a-dispatcher), and the rows show once it names any:
 
 - **At the top** it says how many are busy, and how many runs are in the queue.
-- **A machine that runs tests** shows the card and its step, or the folder when you ran `hive test` yourself, with a bar for how many tests have ended. The bar is striped while hive doesn't know [how many there are](#how-far-the-tests-are).
-- **One that can't be reached** has a dulled bar. Point at it to see why.
+- **A machine that runs tests** shows the card and its step, or the folder when you ran `hive test` yourself, with a bar for how many tests have ended. The bar is striped while hive doesn't know [how many there are](#how-far-the-tests-are). It stays so for a routine's run on a `hive worker`, whose tests aren't counted.
+- **One that can't be reached** has a dulled bar. Point at it to see why. So does a worker that can't take runs, such as when `just` isn't installed there. A worker that has vanished stays in the list until it is back or the dispatcher is stopped.
 - **The time** is how long the run has gone on, or how long the machine has been idle or out of reach.
 
-A run that another computer sent shows as `running tests`, since hive knows nothing more of it.
+When the dispatcher can't say how its machines stand, the section says why in place of the rows. With no dispatcher, a run that another computer sent shows as `running tests`, since hive knows nothing more of it. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
 
 **Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard**, **Hive**, **Tests** and **Machines**, switch between the five. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
 
@@ -407,7 +412,7 @@ The small number under the word is the version of the hive that the panel is lin
   - A run is there once it has ended. One that was stopped never is.
   - Where a chart starts before the first run that was counted, it says so if there is room, such as `nothing counted before 14 Dec`.
 - **The total** is in [vCPU-hours](#what-the-tests-use), since the day of the first run that was counted. Beside it are how many runs that is over, and what as much would cost to rent, such as `over 170 runs, $0.24 to rent`.
-- **A row for each machine that has run tests,** with yours first, then those that `HIVE_TESTS_ON` names, in its order, then any others. The bar is full for the machine with the highest total. After it are the machine's total, its last 24 hours, its runs, and how many seconds of processor time a run took on average.
+- **A row for each machine that has run tests,** with yours first, then the other machines that the sidebar's Tests has, in its order, then any others. The bar is full for the machine with the highest total. After it are the machine's total, its last 24 hours, its runs, and how many seconds of processor time a run took on average.
 - **Test runs** lists the last 15 runs, the newest first, and says how many of all there are and how many of them all waited 3 seconds or more, such as `the last 15 of 170, 6 waited for a machine`. In a narrow tab, the list scrolls sideways. Each run has:
   - When it ended, in your local time.
   - The ID and title of the card whose step ran it. A card that didn't come from an issue has no ID. A run by hand has its repo instead, also in a card's worktree.
@@ -421,7 +426,7 @@ The small number under the word is the version of the hive that the panel is lin
 
 It goes by the file that `hive compute` does. Before the first run is counted it says that there is none, and when the file can't be read it says why. Going to another of Herdr's tabs shows your terminals again.
 
-**Machines**, the fifth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of [the other machines that run your tests](#other-machines-without-a-dispatcher), in the order that `HIVE_TESTS_ON` names them. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
+**Machines**, the fifth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of the other machines that run your tests: the workers of [the dispatcher](#running-the-tests-on-other-machines), by name, or with none running those in [`HIVE_TESTS_ON`](#other-machines-without-a-dispatcher), in its order. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
 
 - **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the sum of N over all the cards, in red when any has something to do and in orange otherwise, and nothing at 0.
 - **The line under it** says how many cards are working in the repo you are in, such as `3 agents working`, and `running tests` while this Mac runs tests, or `idle`.
@@ -441,7 +446,12 @@ The cards of the other machines have the same parts as this Mac's, with the same
 - **The line under it** says what **Tests** says of the machine, and for how long, such as `add-a-json-flag · build · 4m` or `idle · 9m`. One that can be read but can't run tests says why, such as `can't run the tests: just isn't installed`. That doesn't count in its verdict or the tab.
 - **One that can't be reached** says `unreachable` in red, and for how long. Point at that line to see why. It counts as one in the tab. Its last readings stay, in grey, with a dash for CPU and GPU, and its last line says when they were taken, such as `macOS 27.2.1, as of 11:51`. One that hasn't been reached since Herdr started has no figures.
 
-hive takes all the readings of a machine over one SSH connection, with only what macOS ships, so nothing of hive is installed there. A machine that gives no answer in 12 seconds counts as unreachable until it does.
+While a dispatcher runs, it says which of its machines can't be reached, and not SSH:
+
+- **A worker that has vanished or can't take runs** says `unreachable` in red and counts as one in the tab, also when SSH can still read it. Its readings then show as they are. Your own card does the same when the dispatcher's own worker can't run tests.
+- **A worker that SSH can't read** still says what it runs, and its verdict is `can't tell`. Its last readings are in grey. Point at the line under its name to see why.
+
+hive takes all the readings of a machine over one SSH connection, by the machine's name, with only what macOS ships, so nothing of hive is needed there for that. A machine that gives no answer in 12 seconds counts as one that can't be read until it does.
 
 Further down, **Watch** says whether `hive watch` is running for that repo. The section is one row high in every state, with the status on the left and the buttons on the right. Hover the status for more: when it is Off, that the repo's pull requests wait until the watch runs, or why there is nothing to watch.
 
@@ -470,16 +480,16 @@ It goes on when you close Herdr's window, and doesn't come back by itself after 
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
 
-Below that, **Machines** has a cell for your own computer and for each machine in `HIVE_TESTS_ON`, two to a row, with your own first. The section is as high as its rows. A cell has:
+Below that, **Machines** has a cell for your own computer and for each of the other machines that **Tests** has, two to a row, with your own first. The section is as high as its rows. A cell has:
 
 - **The light, and the name.** The light is the one of the Tests section, with one difference: yours is also filled while agents work on it.
-- **The CPU figure now,** the share of all the processors in use, and a chart of the readings before it, with the newest at the right. Yours is read every two seconds. Each of the others is read over SSH, with how it stands, about every 5 seconds, and takes a second longer to answer then. The panel waits for all of them before it shows any of the new readings, so while one can't be reached they come more slowly still, at the pace of its connection timing out, which takes 5 seconds or more. A Mac or a machine with `/proc`, such as Linux, can say how busy it is. For another kind, the cell has dashes, though the machine still runs tests.
+- **The CPU figure now,** the share of all the processors in use, and a chart of the readings before it, with the newest at the right. Yours is read every two seconds. Each of the others is read over SSH by its name, about every 5 seconds, which takes a second or more. The panel waits for all of them before it shows any of the new readings, so while one can't be reached they come more slowly still, at the pace of its connection timing out, which takes 5 seconds or more. A Mac or a machine with `/proc`, such as Linux, can say how busy it is. For another kind, the cell has dashes, though the machine still runs tests.
 - **A meter for the memory in use,** and its percent. On a Mac it is the memory in use as Activity Monitor counts it. On another machine it is all that isn't available.
 - **Colours.** The CPU figure and each bar of the chart are orange from 75% and red from 90%. A Mac's memory is orange, then red, when macOS says it is running short of memory, and another machine's from 75% and 90% in use.
 
 Hover a cell to see what its machine does: the card whose tests it runs and for how long, such as `LAB-718 · 4m` (a card that didn't come from an issue has its name, a run by hand has the folder's name as in the Tests section, and a run that another computer sent says `running tests`), `idle · 9m`, or on your own computer, while no tests run there, `3 agents`, which is the cards that are working in the repo you are in.
 
-**A machine that can't be reached** keeps its last readings, greyed, with a dash for its CPU. Its tooltip says so, and the right of the heading says how many there are, in red. With none named, or while they haven't been asked, there is only the cell of your own computer. A click on a cell does nothing yet.
+**A machine that can't be reached** keeps its last readings, greyed, with a dash for its CPU. Its tooltip says so, with why when it is a dispatcher's worker, and the right of the heading says how many there are, in red. With none named, or while they haven't been asked, there is only the cell of your own computer. A click on a cell does nothing yet.
 
 Your own computer needs a Mac to be read. Its cell has dashes on another system, and says why when you hover it.
 
@@ -519,6 +529,23 @@ So an agent has no reason to run only some of the tests. hive tells it never to 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 
+To run only some of the tests by hand, name their areas. With none, they all run:
+
+```sh
+hive test tests step
+```
+
+hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a file in `test/`, so this runs `test/tests.test.ts` and `test/step.test.ts`. An area with no such file fails the run there, with a line that names it, before any test runs.
+
+A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
+
+hive refuses areas before it runs anything, and says why, in these cases:
+
+- **The repo's `just test` takes none.**
+- **A name has something in it other than letters, digits, `_`, `-`, `.` and `/`,** or starts with `-`.
+- **The tests wouldn't surely run in the checkout,** since [a dispatcher](#taking-turns-with-the-tests) is running or `HIVE_TESTS_ON` names [other machines](#running-the-tests-on-other-machines). Neither can run the tests by area yet.
+- **The checkout is a [routine](#routines)'s.**
+
 When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
 
 ### How far the tests are
@@ -529,7 +556,7 @@ A repo's tests can report each one as it ends, and then the watch and the Herdr 
 build is running the tests, since 14:05: 143 of 185, 1 failed, none since 14:12
 ```
 
-- **The total is what the tests report as they start.** When they don't, it says `143 of about 185`, which is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`.
+- **The total is what the tests report as they start.** When they don't, it says `143 of about 185`, which is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`. A run of only [some areas](#the-tests) says that too when it reports no total, and never counts as the last run for another.
 - **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. When the tests report their files, as below, a file that starts or ends on your own machine also moves that time, but not yet in a run [through the dispatcher](#taking-turns-with-the-tests). After 10 minutes with no test, [hive ends the run as failed](#the-tests).
 
 To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` names:
@@ -561,7 +588,7 @@ Several test runners can add to the same file, each with a total of its own, whi
 - **Work after the last test,** such as a coverage report, may take longer than a minute. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out. Either way, it has 10 minutes.
 - **Runners that go one after another** should all have their totals in the file before the first test ends. Otherwise, the first one's tests look like all there are while the next one starts.
 
-Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which the `test` script in [`package.json`](package.json) gives to Node's. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](test/count.ts) counts them first.
+Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which [`test/run.sh`](test/run.sh) gives to Node's. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](test/count.ts) counts them first.
 
 ### Taking turns with the tests
 
@@ -576,6 +603,7 @@ hive dispatcher
 Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, or [once the run has ended](#the-tests) for an agent, and ends as the tests did.
 
 - **Each card has a queue of its own,** and so has each [routine](#routines), and each checkout where you run `hive test` yourself. The queues take turns, so no card's or routine's runs make the others wait for all of them. When a run ends, the next one starts at once.
+- **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. That goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
 - **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
@@ -609,12 +637,13 @@ hive worker mac.local
 
 Add the port when it isn't 4483, as in `mac.local:5000`. Nothing has to be set on the dispatcher's computer. Each machine runs one run at a time, and none of them goes first, not even that computer.
 
-- **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker mac.local you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since hive is to read how busy the machine is by that name. Two workers can't have the same one.
+- **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker mac.local you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since the Herdr panel reads by that name how busy the machine is. One that `ssh` can't read still shows its run there. Two workers can't have the same name.
 - **`hive test` says where its tests run,** such as `Running the tests on mini-1.`, or `here` for the dispatcher's computer. The log has the machine as `on` in the line for how they ended, and [`hive compute`](#what-the-tests-use) counts them under it.
 - **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off goes on with its tests, since to it that looks the same as [a dispatcher that starts again](#when-the-dispatcher-stops). Once it is back, it stops those of a run that it has lost, and how they ended doesn't count. It also stops them by itself after 1 hour.
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once.
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
+- **The watch tells you when a machine has vanished or can't take runs,** and why, under what needs you, such as `mini-1: can't run the tests: its worker hasn't been heard from for 30 seconds`. [The Herdr panel](#your-cards-in-herdr) shows it as unreachable. Both see it when it is back. One that you took away without Ctrl-C in its worker's terminal stays listed until you start the dispatcher again. When the dispatcher itself can't say how its machines stand, such as one that still runs an older hive after an update, the watch tells you that instead.
 
 Each machine needs:
 
@@ -688,7 +717,7 @@ Rent        $0.20     $1.22     $4.48
 - **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that [hive ended](#the-tests) since its tests had stopped reporting, or since it went on after the last one. A run that the dispatcher ended after 1 hour isn't counted, nor is one that you or an agent stopped, and neither is what the agents themselves use.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
 
-Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher and no other machine in `HIVE_TESTS_ON`. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. The file stays on the computer that started the run.
+Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher and no other machine in `HIVE_TESTS_ON`. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. A run of only [some areas](#the-tests) has their names as `areas`. The file stays on the computer that started the run.
 
 The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
 
@@ -834,6 +863,8 @@ A [routine](#routines)'s runs of the tests are there too, beside those of the ca
 
 Both lines of a run of the tests have `commit`, the full hash of the commit that the checkout was on as the run started. They also have `uncommitted`, which is `true`, when the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. A new file is such a change, and a file that git ignores isn't. Lines from before hive kept these have neither.
 
+When only [some areas](#the-tests) of the tests ran, both lines have their names as `areas`, such as `["tests","step"]`, and `tests` is how many those had. A run of all the tests has no `areas`.
+
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
 
@@ -843,10 +874,10 @@ To see how often each step ran, how long it took and what it cost, run this from
 jq -rs 'map(select(.seconds)) | group_by(.step)[] | "\(.[0].step): \(length) runs, \(map(.seconds) | add / 60 | round) minutes, $\(map(.cost // 0) | add * 100 | round / 100)"' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
 ```
 
-To list the commits whose tests both failed and passed, with no uncommitted changes either time, run this. Some of their tests may be flaky:
+To list the commits whose tests both failed and passed, with no uncommitted changes either time, run this. Some of their tests may be flaky. It leaves out the runs of only some areas, since two of those may have run other tests:
 
 ```sh
-jq -rs 'map(select(.commit and (.uncommitted | not))) | group_by(.commit)[] | select(any(.event == "failed") and any(.event == "passed")) | .[0].commit' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
+jq -rs 'map(select(.commit and (.uncommitted | not) and (.areas | not))) | group_by(.commit)[] | select(any(.event == "failed") and any(.event == "passed")) | .[0].commit' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
 ```
 
 ### What a repo needs
@@ -1005,7 +1036,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
-4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
+4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](#watching-the-cards) doesn't put right. A human merges it, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 

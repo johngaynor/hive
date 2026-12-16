@@ -24,7 +24,7 @@ import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
-import { NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
+import { NOT_RUN, OWN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
@@ -65,7 +65,7 @@ const MARK = /\x1e(?:(\d+) (\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s)|failed\n((?:f
 const MARK_IN_PART = /\x1e(?:[\dms., ]*|[failed]{1,6}|failed\n(?:(?:f|  )[^\n\x1e]*\n)*(?:[f ][^\n\x1e]*)?)$/;
 
 /**
- * Runs just test, then says on 3 how much processor time that took, which only
+ * Runs just test with the areas it is given, then says on 3 how much processor time that took, which only
  * the process that waited for it can ask. It stays when Ctrl-C reaches it and
  * the tests, until they have ended, and starts none after that. With no just,
  * it says nothing.
@@ -73,7 +73,7 @@ const MARK_IN_PART = /\x1e(?:[\dms., ]*|[failed]{1,6}|failed\n(?:(?:f|  )[^\n\x1
 const MEASURED = `stopped=
 trap stopped=yes INT TERM HUP
 command -v just > /dev/null || exit 127
-[ -n "$stopped" ] || just test 3>&-
+[ -n "$stopped" ] || just test "$@" 3>&-
 code=$?
 times >&3
 exit $code`;
@@ -93,9 +93,16 @@ exit $code`;
  * running there, the run is logged as that step's. Every run counts in hive
  * compute, with the card when it was a step's, but for one that someone stopped
  * or that the dispatcher ended. The checkout of a routine is for testForRoutine.
+ * With `areas`, it runs only those, or throws why it can't, before it runs anything.
  */
-export async function runTests(checkout: string): Promise<number> {
+export async function runTests(checkout: string, areas: string[] = []): Promise<number> {
   const routine = routineIn(checkout);
+  const machines = otherMachines();
+  const dispatcher = dispatcherHere(); // Asked only once, so that areas never go to one that starts just now.
+  if (areas.length > 0) {
+    const why = whyNoAreas(checkout, areas, { routine, dispatcher, machines });
+    if (why !== null) throw new HiveError(why);
+  }
   if (routine !== null) return testForRoutine(checkout, routine);
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
@@ -103,22 +110,49 @@ export async function runTests(checkout: string): Promise<number> {
     const run = readRun(checkout);
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
-    const machines = otherMachines();
-    const dispatcher = dispatcherHere();
+    const some = areas.length > 0 ? areas : undefined;
     const sayNone = () => console.error(`No dispatcher is running${machines.length > 0 ? "" : ", so the tests run here"}.`);
     if (dispatcher === null) sayNone();
     const test = async () => {
       const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`);
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
-      const tested = through ?? (await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout)));
-      return counted(checkout, tested, card);
+      const tested = through ?? (await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout, { areas })));
+      return counted(checkout, tested, { card, areas: some });
     };
-    const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test) : test());
+    const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test, some) : test());
     return code;
   } finally {
     free();
   }
 }
+
+/** What the name of an area can be. It reaches a shell through the repo's justfile, so it has nothing in it that means something there, and can't be taken for an option. */
+const AREA = /^[\w./][\w./-]*$/;
+
+/** Why the tests of `checkout` can't be run by area, or null when they can. just is asked last, so that it runs only when nothing else is in the way. */
+function whyNoAreas(checkout: string, areas: string[], { routine, dispatcher, machines }: { routine: RoutineNote | null; dispatcher: Dispatcher | null; machines: string[] }): string | null {
+  const odd = areas.find((area) => !AREA.test(area));
+  if (odd !== undefined) return `${JSON.stringify(odd)} can't be the name of a test area. It can have only letters, digits, _, -, . and /, with no - at its start.`;
+  if (routine !== null) return "The tests of a routine can't be run by area. Run hive test with no areas.";
+  if (dispatcher !== null) return "The dispatcher can't run the tests by area yet. Run hive test with no areas, or stop the dispatcher first.";
+  if (machines.length > 0) return "Other machines can't run the tests by area yet. Run hive test with no areas, or without HIVE_TESTS_ON.";
+  if (!takesAreas(checkout)) return "This repo's just test takes no areas. Run hive test with none, which runs all the tests.";
+  return null;
+}
+
+/** Whether the test recipe in the justfile of `checkout` takes any number of arguments. */
+function takesAreas(checkout: string): boolean {
+  let dump: string;
+  try {
+    dump = execFileSync("just", ["--dump", "--dump-format", "json"], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
+  } catch (error) {
+    throw new HiveError((error as NodeJS.ErrnoException).code === "ENOENT" ? NO_JUST : `just can't say whether this repo's just test takes areas: ${saidBy(error)}`);
+  }
+  const { recipes } = JSON.parse(dump) as { recipes: Record<string, { parameters: { kind: string }[] }> };
+  return recipes.test?.parameters.some(({ kind }) => kind === "star" || kind === "plus") ?? false;
+}
+
+const NO_JUST = "just isn't installed, or isn't on your PATH";
 
 /**
  * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
@@ -142,7 +176,7 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, out));
+            return counted(checkout, await testNoted(checkout, { out }));
           } finally {
             if (free === null) own?.();
           }
@@ -158,10 +192,10 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
   }
 }
 
-/** Counts a run in hive compute, unless it was stopped, and gives it back. */
-function counted(checkout: string, tested: Tested, card?: Use["card"]): Tested {
+/** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. */
+function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas"> = {}): Tested {
   const { code, stopped, on, waited, seconds, cpu } = tested;
-  if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), card });
+  if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), ...of });
   return tested;
 }
 
@@ -170,22 +204,19 @@ function otherMachines(): string[] {
   return (process.env.HIVE_TESTS_ON ?? "").split(/\s+/).filter((machine) => machine !== "");
 }
 
-/**
- * One of the other machines, whether it has a run going, and its load for each processor it has, or else why it can't take any run.
- * Asked for readings, it also has what it said of its processors and memory, which load.ts reads.
- */
-export type Machine = { machine: string; busy: boolean; load: number; why: null; readings?: string } | { machine: string; why: string };
+/** One of the other machines, whether it has a run going, and its load for each processor it has, or else why it can't take any run. */
+export type Machine = { machine: string; busy: boolean; load: number; why: null } | { machine: string; why: string };
 
-/** Asks each of the other machines how it stands. With `readings`, it takes each a second longer, and says how busy its processors and memory are. */
-export async function askMachines(readings = false): Promise<Machine[]> {
-  return Promise.all(otherMachines().map((machine) => ask(machine, undefined, readings)));
+/** Asks each of the other machines how it stands. */
+export async function askMachines(): Promise<Machine[]> {
+  return Promise.all(otherMachines().map((machine) => ask(machine)));
 }
 
-async function ask(machine: string, signal?: AbortSignal, readings = false): Promise<Machine> {
+async function ask(machine: string, signal?: AbortSignal): Promise<Machine> {
   try {
-    const { stdout } = await promisify(execFile)("ssh", ["-oConnectTimeout=5", ...takeTests(machine, "check", ...(readings ? ["readings"] : []))], { timeout: CHECK_LIMIT, signal });
+    const { stdout } = await promisify(execFile)("ssh", ["-oConnectTimeout=5", ...takeTests(machine, "check")], { timeout: CHECK_LIMIT, signal });
     const [, runs, load, processors] = /^hive has (\d+) runs, with a load of (\S+) (\S+)$/m.exec(stdout) ?? [];
-    return { machine, busy: runs !== "0", load: Number(load) / Number(processors), why: null, ...(readings ? { readings: stdout } : {}) };
+    return { machine, busy: runs !== "0", load: Number(load) / Number(processors), why: null };
   } catch (error) {
     return { machine, why: whyNot(error, machine) };
   }
@@ -261,12 +292,15 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, out
     if ("waiting" in line) {
       if (out === undefined) console.error(WAITING);
       else writeSync(out, `${WAITING}\n`);
+    } else if ("place" in line) {
+      doing = inLine(line.place);
+      if (out === undefined) noteTests(folder, doing); // A routine's runs share a checkout, so none of them notes where it stands.
     } else if ("running" in line) {
       began = Date.now();
       on = line.on;
-      doing = `running the tests${on === undefined ? "" : ` on ${on}`}`;
+      doing = `running the tests on ${on ?? OWN}`;
       if (out === undefined) noteTests(folder, doing);
-      else if (on === undefined) noteIfPossible(folder, "running the tests");
+      else if (on === undefined) noteIfPossible(folder, doing);
       say(`Running the tests ${on === undefined ? "here" : `on ${on}`}.`);
     } else if ("back" in line) {
       printed.end();
@@ -392,9 +426,15 @@ function noteIfPossible(folder: string, doing: string): void {
   }
 }
 
-/** Runs them here, with no other machine named, and so at once and with no line to wait in. `out` is as in testHere. */
-async function testNoted(folder: string, out?: number): Promise<Tested> {
-  return { ...(await noting(folder, () => testHere(folder, out))), waited: 0 };
+/** What a run here can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
+interface Here {
+  out?: number | undefined;
+  areas?: string[];
+}
+
+/** Runs them here, with no other machine named, and so at once and with no line to wait in. */
+async function testNoted(folder: string, here: Here): Promise<Tested> {
+  return { ...(await noting(folder, () => testHere(folder, here))), waited: 0 };
 }
 
 /**
@@ -475,26 +515,26 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
   }
 }
 
-/** Runs them here. `out` is as in printing. */
-async function testHere(folder: string, out?: number): Promise<Tested> {
+/** Runs them here. `out` is as in printing, and `areas` as in Here. */
+async function testHere(folder: string, { out, areas = [] }: Here = {}): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
-    const tested = await testInto(folder, file ?? "inherit");
+    const tested = await testInto(folder, file ?? "inherit", areas);
     return { ...tested, report: readReport(folder), failed: countTests(folder).failed };
   });
 }
 
 /** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. */
-async function testInto(folder: string, out: number | "inherit"): Promise<Tested> {
-  noteTests(folder, "running the tests");
+async function testInto(folder: string, out: number | "inherit", areas: string[]): Promise<Tested> {
+  noteTests(folder, "running the tests", areas);
   const report = testsReport(folder);
   const watch = await watchRun(report, out);
-  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
+  const tests = spawn("/bin/sh", ["-c", MEASURED, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
   watch.begin(tests);
   let times = "";
   tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
   const tested = await end(tests, (signal) => stopUnder(tests, signal));
   const overdue = await watch.end();
-  if (tested.code === 127 && times === "") throw new HiveError("just isn't installed, or isn't on your PATH");
+  if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
   return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
 }
 
@@ -571,7 +611,7 @@ async function waitForMachine(folder: string, since: number, machines: string[])
   try {
     for (let before = -1; ; await nap()) {
       const ahead = place.ahead();
-      if (ahead !== before) noteTests(folder, `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`);
+      if (ahead !== before) noteTests(folder, inLine(ahead));
       before = ahead;
       if (ahead > 0) continue;
 
@@ -600,6 +640,11 @@ async function waitForMachine(folder: string, since: number, machines: string[])
     taken.abort();
     place.leave();
   }
+}
+
+/** What a run does that has `ahead` others before it. */
+function inLine(ahead: number): string {
+  return `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
 }
 
 /** Such as 2nd. */

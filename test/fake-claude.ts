@@ -321,6 +321,9 @@ export function commands(t: TestContext, scripts: Record<string, string>): strin
   return folder;
 }
 
+/** What a stand-in for just does first, for hive to see that its just test takes areas. */
+export const TAKES_AREAS = `[ "$1" != --dump ] || { echo '{"recipes":{"test":{"parameters":[{"kind":"star","name":"areas"}]}}}'; exit; }\n`;
+
 /** Has ps fail from here on, as when the computer can start no more processes. */
 export function breakPs(t: TestContext): void {
   commands(t, { ps: 'echo "ps: no more processes" >&2; exit 1' });
@@ -353,20 +356,25 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * given, by branch, as `gh pr view --json` prints them, each with its `checks`
  * as `gh pr checks --json` does. A string in place of one is an error for gh
  * to fail with. `merges` is each `gh pr merge` it was asked for, which turns
- * auto-merge on or off, or fails with the pull request's `refuses`. It also
+ * auto-merge on or off, or fails with the pull request's `refuses`. `behind` is
+ * how many commits its base has and it doesn't, none when left out, or an error
+ * to fail with. `updates` is the link of each that it was asked to update the
+ * branch of, which changes nothing, or fails with its `refusesUpdate`. It also
  * tells of the issues that `tell` was last given, each by its number or its id.
  * As in linearWith, an issue blocks those that name it in their `blockers`, and
  * once it is closed, it is closed wherever it is named. `closes` is the id of
  * each that it was asked to close. It makes sub-issues as linearWith does, and
  * `makes` is what each of those, and each blocking link, was asked for with.
  */
-export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; tell: (issues: Told[]) => void; closes: () => string[]; makes: () => object[] } {
+export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; updates: () => string[]; tell: (issues: Told[]) => void; closes: () => string[]; makes: () => object[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const file = path.join(folder, "pulls.json");
   const log = path.join(folder, "merges.jsonl");
+  const updated = path.join(folder, "updated.txt");
   const issues = path.join(folder, "issues.json");
   const closed = path.join(folder, "closed.txt");
   const made = path.join(folder, "made.jsonl");
+  const updates = () => readFileSync(updated, "utf8").split("\n").slice(0, -1);
   const merges = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { asked: string; at: number }) : []);
   const makes = () => (existsSync(made) ? readFileSync(made, "utf8").trim().split("\n").map((line) => JSON.parse(line) as object) : []);
   const set = (pulls: Record<string, object | string>) => writeFileSync(file, JSON.stringify(pulls));
@@ -379,11 +387,20 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
   set({});
   tell([]);
   writeFileSync(closed, "");
+  writeFileSync(updated, "");
   writeFileSync(
     path.join(folder, "gh"),
     `#!${process.execPath}
 const fs = require("node:fs");
 const [pr, command, which, ...options] = process.argv.slice(2);
+const compared = /^repos\\/{owner}\\/{repo}\\/compare\\/(.+)\\.\\.\\.(.+)$/.exec(command);
+if (pr === "api" && compared !== null) {
+  const pulls = Object.values(JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8")));
+  const { behind = 0 } = pulls.find(({ baseRefName, headRefOid }) => baseRefName === compared[1] && headRefOid === compared[2]);
+  if (typeof behind === "string") console.error(behind);
+  else console.log(behind);
+  process.exit(typeof behind === "string" ? 1 : 0);
+}
 if (pr === "api") {
   const given = Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
   if (/(createIssue|addBlockedBy)\\(/.test(given.query)) {
@@ -438,6 +455,12 @@ if (pr === "pr" && command === "merge") {
   fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify(pulls));
   process.exit();
 }
+if (pr === "pr" && command === "update-branch") {
+  fs.appendFileSync(${JSON.stringify(updated)}, [which, ...options].join(" ") + "\\n");
+  const { refusesUpdate } = Object.values(pulls).find(({ url }) => url === which);
+  if (refusesUpdate !== undefined) console.error(refusesUpdate);
+  process.exit(refusesUpdate === undefined ? 0 : 1);
+}
 const answers = {
   view: () => pulls[which] ?? \`no pull requests found for branch "\${which}"\`,
   checks: () => {
@@ -445,7 +468,7 @@ const answers = {
     return checks.length > 0 ? checks : "no checks reported on the 'card/a' branch";
   },
 };
-if (pr !== "pr" || !Object.hasOwn(answers, command)) throw new Error("this gh can only view a pull request and its checks, and turn auto-merge on and off");
+if (pr !== "pr" || !Object.hasOwn(answers, command)) throw new Error("this gh can only view a pull request and its checks, update its branch, and turn auto-merge on and off");
 const answer = answers[command]();
 if (typeof answer === "string") {
   console.error(answer);
@@ -460,7 +483,7 @@ if (typeof answer === "string") {
     process.env.PATH = before;
     rmSync(folder, { recursive: true });
   });
-  return { set, merges, tell, closes, makes };
+  return { set, merges, updates, tell, closes, makes };
 }
 
 /** An open pull request that is ready to merge, opened just now, as gh prints it, changed by `change`. */
