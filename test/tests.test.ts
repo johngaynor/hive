@@ -4,7 +4,6 @@ import { once } from "node:events";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
 import { readFactory } from "../src/factory.ts";
 import { noteInUse } from "../src/in-use.ts";
 import { runCard } from "../src/run.ts";
@@ -77,7 +76,7 @@ const REFUSED: [why: string, areas: string[], justfile: string, says: string | R
   ["just test takes none", ["tests"], NONE, "This repo's just test takes no areas. Run hive test with none, which runs all the tests.\n"],
   ["just can't read the justfile", ["tests"], "test *areas\n", /^just can't say whether this repo's just test takes areas: error: .*justfile/s],
   ...["-x", "a b", "a;b", "$(a)", "a=b"].map((area): [string, string[], string, string] => [`one is ${area}`, ["tests", area], SOME, notPlain(JSON.stringify(area))]),
-  ["the checkout is a routine's", ["tests"], SOME, "The tests of a routine can't be run by area. Run hive test with no areas.\n", (_, folder) => noteRoutine(folder, { name: "flaky-tests", kept: folder })],
+  ["the checkout is a routine's", ["tests"], SOME, "The tests of a routine can't be run by area. Run hive test with no areas.\n", (folder) => noteRoutine(folder, { name: "flaky-tests", kept: folder })],
 ];
 
 for (const [why, areas, justfile, says, set] of REFUSED) {

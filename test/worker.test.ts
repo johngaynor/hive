@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -13,6 +14,7 @@ import { workerReadings } from "../herdr/mods/hive/macs.ts";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { addressIn } from "../src/reach.ts";
 import { lockWatch, noteRoutine } from "../src/store.ts";
+import { scriptText } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { HERE, LIMIT, NAMED, WAITS, dispatchHere, hasBegun, isGoing, letEnd, logOf, network, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Computer, Named } from "./dispatching.ts";
@@ -48,10 +50,10 @@ test("a worker on another computer takes runs from the same queues, hive test sa
   const mini = otherComputer(t, tokenOf(home));
   const worker = startWorker(mini, portOf(home), "mini");
   await until("it takes runs", () => said().includes(TAKES));
-  const b = startNamed(t, "b", "queue");
+  const b = startNamed(t, "b", "check"); // Also what worker.sh is given when it is to run none.
   await until("b runs there", () => hasBegun(mini.home, "b"));
-  await until("its output shows while it runs", () => b.said().endsWith("b begins: test queue\n"));
-  assert.equal(b.said().replace(WAITS, ""), `${runsOn("mini")}b begins: test queue\n`);
+  await until("its output shows while it runs", () => b.said().endsWith("b begins: test check\n"));
+  assert.equal(b.said().replace(WAITS, ""), `${runsOn("mini")}b begins: test check\n`);
   assert.equal(b.doing(), "running the tests on mini");
   assert.equal(a.said().replace(WAITS, ""), `${HERE}a begins: test tests step\n`);
 
@@ -70,10 +72,24 @@ test("a worker on another computer takes runs from the same queues, hive test sa
   assert.match(c.said(), /^c begins: test$/m, "with no areas, all of them run");
 
   assert.deepEqual(statuses(home), ["passed", "passed", "passed"]);
-  assert.deepEqual(uses().map(({ on, areas }) => [on, areas]), [["mini", ["queue"]], [undefined, ["tests", "step"]], ["mini", undefined]]);
+  assert.deepEqual(uses().map(({ on, areas }) => [on, areas]), [["mini", ["check"]], [undefined, ["tests", "step"]], ["mini", undefined]]);
   for (const [run, on] of [[a, undefined], [b, "mini"]] as const) assert.deepEqual(logOf(run.repo).map(({ event, on }) => [event, on]), [["started", undefined], ["passed", on]]);
   for (const text of [said(), worker.said(), b.said()]) assert.ok(!text.includes(tokenOf(home)));
   assert.match(worker.said(), /^Taking runs of the tests, as mini\. .*\n$/);
+});
+
+test("a worker from before an update, which gives worker.sh only the machine's name, has it run all the tests", async (t) => {
+  ownHome(t, 'echo "just was given: $*"; exit 3');
+  const files = execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]);
+  const script = spawn("bash", ["-c", scriptText("overdue.sh") + scriptText("worker.sh"), "hive", "mini"], { stdio: ["pipe", "pipe", "pipe"] });
+  let said = "";
+  for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  script.stdin.on("error", () => {}); // It may end without reading it all.
+  script.stdin.write(`${files.length}\n`);
+  script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
+  const [code] = await once(script, "close");
+  assert.equal(code, 3, said);
+  assert.match(said, /just was given: test$/m); // A count can come right before it.
 });
 
 /** The names in the rows of the panel's Tests section. */

@@ -86,7 +86,6 @@ exit $code`;
  */
 export async function runTests(checkout: string, areas: string[] = []): Promise<number> {
   const routine = routineIn(checkout);
-  const dispatcher = dispatcherHere(); // Asked only once, so that areas never go to one that starts just now.
   if (areas.length > 0) {
     const why = whyNoAreas(checkout, areas, routine);
     if (why !== null) throw new HiveError(why);
@@ -99,6 +98,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
+    const dispatcher = dispatcherHere();
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (dispatcher === null) sayNone();
     const test = async () => {
