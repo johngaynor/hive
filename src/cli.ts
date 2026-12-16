@@ -4,7 +4,8 @@
 
 import path from "node:path";
 import { inspect, styleText } from "node:util";
-import { breakDown, brokenDown, linked, readCard } from "./card.ts";
+import { madeSoFar, makeSlices } from "./breakdown.ts";
+import { readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
@@ -15,9 +16,9 @@ import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
 import { routines, runRoutine } from "./routine.ts";
-import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
+import { MOST_TIMES, answerGate, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { checkoutOf, holdOf, lockWatch, readRun, saveRun } from "./store.ts";
+import { checkoutOf, holdOf, lockWatch, readRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
@@ -196,6 +197,7 @@ async function watch(): Promise<void> {
       if (closing?.closed === null) say(leftOpen(closing));
     },
     chained: (text) => say(`\n${text}`),
+    sliced: (run, stands, kept) => say(`\n${path.basename(run.folder)} was broken down. Start what nothing blocks yourself.\n\n${stands}\n\n${afterwards(run, own.repo, kept)}`),
     parent: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
     outOfDate: (cards) => say(`\nhive itself has changed, so the watch ${cards.length === 0 ? "starts again" : `is restarting, and waits for ${listed(cards)}`}.`),
@@ -321,25 +323,26 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
 
 /** Breaks the run's card down into the slices its last step gave. The card itself is then never built, so its worktree goes. */
 async function makeSubIssues(run: Run): Promise<void> {
-  const { factory, issue, folder, handoffs } = run;
-  const { step, slices } = handoffs.at(-1)!;
-  const before = handoffs.slice(0, -1).flatMap(({ slices = [] }) => slices);
-  const made = () => slices!.flatMap(({ made }) => (made === undefined ? [] : [`\n- ${linked(made)}`])).join("");
+  const { folder } = run;
   try {
-    // Once all are made, only the worktree is left to see to, which needs nothing from the tracker.
-    const stands = isFinished(slices!) ? `Every sub-issue is made:${made()}` : brokenDown(await breakDown(issue!, slices!, before, () => saveRun(run)), before);
-    say(`\n${stands}\n`);
+    say(`\n${await makeSlices(run)}\n`);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
+    const made = madeSoFar(run);
     return fail(`${error.message}
 
-The breakdown isn't finished.${made() === "" ? "" : ` Made so far:${made()}\n`}
-Once that is put right, resume makes the rest. An answer sends the card back to ${step} instead, and leaves what was made for you to close:
+The breakdown isn't finished.${made === "" ? "" : ` Made so far:${made}\n`}
+Once that is put right, resume makes the rest. An answer sends the card back to ${run.handoffs.at(-1)!.step} instead, and leaves what was made for you to close:
 ${commands(folder, "resume", 'answer "<what to do instead>"')}`);
   }
   const { repo } = worktreesOf(folder);
   process.chdir(repo); // This may be in the folder that goes.
-  const kept = dropWorktree(folder);
-  say(`This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}. Start the others from the repo:`);
-  say(`  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`);
+  say(afterwards(run, repo, dropWorktree(folder)));
+}
+
+/** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start its sub-issues. */
+function afterwards({ factory }: Run, repo: string, kept: string | null): string {
+  return `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}. Start the others from the repo:
+  cd "${repo}"
+  ${HIVE} run "${factory}" <link>`;
 }

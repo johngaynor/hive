@@ -128,8 +128,10 @@ It also asks when the card, or a part of it, has to wait for an open issue that 
 
 The issue itself is never built, so its worktree and branch go. hive lists the sub-issues, and you start each one that nothing blocks with `hive run` and its link. In Linear, `hive watch` [starts the others](#what-a-merge-starts) as what blocks them merges. On GitHub, you start those too. Once the last open one has merged, the watch [closes the issue itself](#watching-the-cards) as done.
 
+`hive watch` does all of this too, for a card that it runs, such as one that [a merge started](#what-a-merge-starts). It prints the sub-issues, and starts none of them then.
+
 - **It makes at most 20 sub-issues.** A step that gives more parts than that fails, and none is made.
-- **If making them fails partway,** `hive resume` in the card's worktree makes the rest. It leaves alone what you have renamed, closed or deleted meanwhile. When they can't be made, `hive answer "<what to do instead>"` sends the card back to the step. What was made is then yours to close, since hive makes any new slices afresh. It names those that are still open when the card is broken down again.
+- **If making them fails partway,** `hive resume` in the card's worktree makes the rest. When the watch was making them, it lists the card under what needs you, with why, and doesn't try again until it is started anew. Neither touches what you have renamed, closed or deleted meanwhile. When they can't be made, `hive answer "<what to do instead>"` sends the card back to the step. What was made is then yours to close, since hive makes any new slices afresh. It names those that are still open when the card is broken down again.
 - **It goes one level deep.** A sub-issue isn't broken down again.
 - **A card that is only text** has no issue to break down, so the step asks you instead, with the parts for you to make cards of. It does the same for an issue in a GitHub repo where you can't manage issues.
 
@@ -188,7 +190,8 @@ Some of it is still yours:
 
 - **Only a merge that the watch sees starts anything.** A blocker that you close by hand, or cancel, starts nothing. A merge that a watch saw while it waited to [start itself again](#watching-the-cards) counts too: the next watch starts what that one blocked. When that can't be saved for it, as on a full disk, the merged card's worktree stays, and the watch says why and tries again.
 - **It tries once.** When it can't read what an issue blocked, or can't start one of them, it says why, and you start that with `hive run`.
-- **A card that it started may need you,** as any other does, such as when a step asks you something or fails. If a step breaks the card down, it is listed under what needs you, and `hive resume` in its worktree goes on. If the watch is stopped while it runs the card, the next watch goes on with it.
+- **A card that it started may need you,** as any other does, such as when a step asks you something or fails. If the watch is stopped while it runs the card, the next watch goes on with it.
+- **A card that it started may be [broken down](#breaking-a-card-down).** The watch then makes the sub-issues, removes the card's worktree and branch, and prints the sub-issues with their links. You start those that nothing blocks, and merges start the others. If the watch is stopped before all are made, the next watch makes the rest.
 - **GitHub issues** don't start by themselves.
 
 ### Merging without you
@@ -279,6 +282,7 @@ Under it is what the watch did, the newest first, each with its time, or the day
 
 - **A card it sent back,** and what for, which is a conflict or the checks that failed.
 - **A step it ran that handed off,** and whether it is done, failed or asks you something. Steps that `hive run`, `hive answer` or `hive resume` ran aren't listed.
+- **A card it broke down,** and into how many sub-issues, or why it couldn't.
 - **A pull request that merged,** once its card's worktree and branch are gone.
 - **A Linear issue that a merged one blocked, or a closed one above that,** and that it started it, or why not. So is an issue that couldn't be closed, or whose blocked issues couldn't be read.
 - **A parent whose last open sub-issue merged, or was closed since its own did,** and that it was closed for that, or why it couldn't be read or closed.
