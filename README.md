@@ -209,7 +209,18 @@ GitHub has to allow auto-merge and squash merges in the repo too. With admin rig
 gh repo edit --enable-auto-merge --enable-squash-merge
 ```
 
-- **Some pull requests still wait for you:** those that change `hive.yaml`, or anything in `.claude/` or `.github/workflows/`. Those files say what the agents may do and what checks their work, so a change to them counts only once you have merged it. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
+To keep more of the repo's files for you to merge, such as its migrations or deploy config, list them under `automerge-except`:
+
+```yaml
+automerge: true
+automerge-except:
+  - db/migrations/
+  - deploy.yml
+```
+
+Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. For this list too, only the file on the default branch on GitHub counts.
+
+- **Some pull requests still wait for you:** those that change `hive.yaml`, anything in `.claude/` or `.github/workflows/`, or anything that `automerge-except` lists. The first three are protected in every repo, whether the list names them or not. They say what the agents may do and what checks their work, so a change to them counts only once you have merged it. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
 - **It is off for a card that you stopped.** `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true`.
 - **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
@@ -670,7 +681,7 @@ commands:
 
 - **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
 - **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
-- **`commands` and [`automerge`](#merging-without-you) are all that the file holds.** Either can be left out, but not both. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
+- **The file holds three keys:** `commands`, and [`automerge` and `automerge-except`](#merging-without-you). Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
 - **Only the file on the default branch on GitHub counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it. Each time a step starts, hive asks origin which commit is the newest on its default branch, and reads the file from that commit. What the repo's own refs say, such as `origin/HEAD`, doesn't count, since an agent can change those. A new card starts from that same commit, and `hive watch` brings your checkout up to it.
 - **No step starts when GitHub can't be asked.** hive says so and stops there, also for `hive answer`, which then keeps no answer. Once GitHub can be reached again, `hive resume` goes on.
 - **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.

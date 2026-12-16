@@ -15,21 +15,23 @@ test("a repo's commands are those on origin's default branch, whatever the check
   assert.deepEqual(readRepo(checkout).commands, ["just lint", "npm run check -- --all"], "with no git fetch");
 });
 
-/** Each row is a hive.yaml on origin's default branch, and whether the repo's cards merge by themselves then. */
-const AUTOMERGE: [what: string, text: string | null, automerge: boolean, commands: string[]][] = [
-  ["no hive.yaml", null, false, []],
-  ["no automerge", "commands: [just lint]", false, ["just lint"]],
-  ["automerge: false", "commands: [just lint]\nautomerge: false", false, ["just lint"]],
-  ["automerge: true", "commands: [just lint]\nautomerge: true", true, ["just lint"]],
-  ["automerge: true and no commands", "automerge: true", true, []],
+/** Each row is a hive.yaml on origin's default branch, whether the repo's cards merge by themselves then, and the paths that keep one from it. */
+const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except: string[], commands: string[]][] = [
+  ["no hive.yaml", null, false, [], []],
+  ["no automerge", "commands: [just lint]", false, [], ["just lint"]],
+  ["automerge: false", "commands: [just lint]\nautomerge: false", false, [], ["just lint"]],
+  ["automerge: true", "commands: [just lint]\nautomerge: true", true, [], ["just lint"]],
+  ["automerge: true and no commands", "automerge: true", true, [], []],
+  ["automerge: true and paths that it leaves out", "automerge: true\nautomerge-except: [docs/, a.txt]", true, ["docs", "a.txt"], []],
+  ["only paths that automerge leaves out", "automerge-except: [docs]", false, ["docs"], []],
 ];
 
-for (const [what, text, automerge, commands] of AUTOMERGE) {
+for (const [what, text, automerge, except, commands] of AUTOMERGE) {
   test(`with ${what} on origin's default branch, automerge is ${automerge}, whatever the checkout's own file says`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     if (text !== null) commitToOrigin("hive.yaml", text);
-    writeFileSync(path.join(checkout, "hive.yaml"), `automerge: ${!automerge}\n`);
-    assert.equal(readAutomerge(checkout, latestOf(checkout)), automerge);
+    writeFileSync(path.join(checkout, "hive.yaml"), `automerge: ${!automerge}\nautomerge-except: [mine]\n`);
+    assert.deepEqual(readAutomerge(checkout, latestOf(checkout)), { automerge, except });
     assert.deepEqual(readRepo(checkout).commands, commands);
   });
 }
@@ -71,6 +73,7 @@ test("hive's own repo lets its agents check the Herdr panel", () => {
 });
 
 const NOT_PLAIN = "has to be one exact command, in plain words with one space between them";
+const NOT_A_PATH = "in automerge-except has to be the path of a file or folder from the repo's root, with no *, no / at its start and no empty, . or .. part";
 
 /** Each row is a file that hive can't take, and what it says is wrong. */
 const BAD: [what: string, text: string, problem: string][] = [
@@ -88,6 +91,16 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["two commands in one entry", 'commands: ["just lint && just fix"]', `"just lint && just fix" ${NOT_PLAIN}`],
   ["a line break", 'commands: ["just lint\\njust fix"]', `"just lint\\njust fix" ${NOT_PLAIN}`],
   ["a variable before the command", 'commands: ["CI=1 just lint"]', `"CI=1 just lint" ${NOT_PLAIN}`],
+  ["an automerge-except that is text", "automerge-except: docs", 'automerge-except has to be a list, not "docs"'],
+  ["an automerge-except with no value", "automerge-except:", "automerge-except has to be a list, not null"],
+  ["a path that isn't text", "automerge-except: [docs, 12]", `12 ${NOT_A_PATH}`],
+  ["an empty path", 'automerge-except: [""]', `"" ${NOT_A_PATH}`],
+  ["a wildcard in a path", 'automerge-except: ["docs/*"]', `"docs/*" ${NOT_A_PATH}`],
+  ["a path that starts with a slash", "automerge-except: [/docs]", `"/docs" ${NOT_A_PATH}`],
+  ["a path with an empty part", "automerge-except: [docs//a]", `"docs//a" ${NOT_A_PATH}`],
+  ["a path with two slashes at its end", "automerge-except: [docs//]", `"docs//" ${NOT_A_PATH}`],
+  ["a path with a . part", "automerge-except: [./docs]", `"./docs" ${NOT_A_PATH}`],
+  ["a path with a .. part", "automerge-except: [docs/../a]", `"docs/../a" ${NOT_A_PATH}`],
 ];
 
 for (const [what, text, problem] of BAD) {
