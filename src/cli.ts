@@ -5,13 +5,14 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
-import { listSlices, madeSoFar } from "./breakdown.ts";
-import { linked, putInIssue, readCard } from "./card.ts";
-import type { Card } from "./card.ts";
+import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
+import { headOf, linked, putInIssue, readCard } from "./card.ts";
+import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
-import { isInChat, startApart, underWay } from "./detach.ts";
+import { CARRY_ON, isInChat, keepOutput, startApart, takeHanded, underWay } from "./detach.ts";
+import type { Apart, Kept } from "./detach.ts";
 import { dispatch, portIn } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
@@ -20,9 +21,9 @@ import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
-import { MOST_TIMES, answerGate, position, resumeRun, runCard } from "./run.ts";
+import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { checkoutOf, holdOf, lockWatch, readRun } from "./store.ts";
+import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
@@ -64,6 +65,9 @@ const USAGE = `Usage:
 /** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
 const STUCK = ["resume", 'answer "<what to change>"'];
 
+/** Says why this hive ends to the watch that started it for a card, if one did. */
+let tellWatch: (why: string) => void = () => {};
+
 process.on("uncaughtException", crash); // Such as one thrown in a callback, which the catch below doesn't get.
 
 const [command, ...args] = process.argv.slice(2);
@@ -79,6 +83,7 @@ try {
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
+  else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
 } catch (error) {
   if (!(error instanceof HiveError)) crash(error);
@@ -103,6 +108,7 @@ function fail(message: string, code = 1): void {
 /** Ends hive at once on an error that it doesn't expect, as node would, but with what it prints made safe. */
 function crash(error: unknown): never {
   complain(inspect(error));
+  tellWatch(wrongWith(error));
   process.exit(1);
 }
 
@@ -122,8 +128,25 @@ function show(factory: Factory): string {
 
 /** Does `work` on a card here, or in a chat, has a hive do it that goes on when the chat is closed. */
 async function outliving(work: () => Promise<void>): Promise<void> {
-  if (isInChat()) process.exitCode = await startApart(checkout());
-  else await work();
+  if (!isInChat()) return work();
+  checkout(); // Or it fails here, and says so.
+  process.exitCode = tellApart(await startApart(process.cwd(), process.argv.slice(2)));
+}
+
+/** Prints what a hive that was started apart has said, and gives back the exit code for this one. */
+function tellApart(apart: Apart): number {
+  if ("kept" in apart) {
+    say(`${apart.said}\n${runsOn(apart.kept)}`);
+    return 0;
+  }
+  (apart.code === 0 ? process.stdout : process.stderr).write(apart.said);
+  return apart.code;
+}
+
+/** Says that a card that was started apart goes on, and where to read how. */
+function runsOn({ file, after }: Kept): string {
+  const moves = after === undefined ? "" : `\nIf the card is broken down, its worktree goes, and the file is then ${after}`;
+  return `The card runs on by itself from here, also once this chat or terminal is closed. What it prints is kept in ${file}${moves}`;
 }
 
 async function start(folder: string, text: string): Promise<void> {
@@ -149,7 +172,7 @@ async function answer(text: string): Promise<void> {
     const run = keptRun();
     const factory = readFactory(run.factory);
     answerGate(factory, run, text);
-    holdOf(run.folder).lift();
+    takeUp(run);
     await goOn(factory, run);
   });
 }
@@ -160,9 +183,33 @@ async function resume(): Promise<void> {
     const factory = readFactory(run.factory);
     if (position(factory, run).gate !== undefined) say(run.handoffs.at(-1)!.text);
     else resumeRun(run);
-    holdOf(run.folder).lift();
+    takeUp(run);
     await goOn(factory, run);
   });
+}
+
+/** Makes the card the human's to go on with: it is stopped no more, and no watch tells of the steps that run from here as its own. */
+function takeUp({ folder }: Run): void {
+  holdOf(folder).lift();
+  carriedIn(folder).drop();
+}
+
+/** Runs a card's steps for the watch that started this hive, and says to it why they ended. The watch sees to all the rest, such as a breakdown. */
+async function carryOn(): Promise<void> {
+  const folder = checkout();
+  const free = await takeHanded(folder);
+  tellWatch = (why) => saveEnding(folder, why);
+  try {
+    const run = readRun(folder)!;
+    await runSteps(readFactory(run.factory), run);
+    tellWatch("");
+  } catch (error) {
+    tellWatch(wrongWith(error));
+    throw error;
+  } finally {
+    tellWatch = () => {}; // Once the run is free, another hive may have it.
+    free();
+  }
 }
 
 async function stop(): Promise<void> {
@@ -213,11 +260,11 @@ async function giveCard({ place, ...card }: ReportCard): Promise<void> {
   if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
   const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
   say(`\nhive made the card an issue: ${linked(issue)}${missing}`);
-  await startMade(issue, card.label, put.labelled);
+  await startMade(put, card.label);
 }
 
 /** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When that can't be, it says how to start it. */
-async function startMade(issue: IssueName, label: string, labelled: boolean): Promise<void> {
+async function startMade({ issue, labelled, readsLabels }: NewIssue, label: string): Promise<void> {
   const from = checkout();
   let folder = "";
   try {
@@ -226,12 +273,15 @@ async function startMade(issue: IssueName, label: string, labelled: boolean): Pr
       folder = run.folder;
     });
   } catch (error) {
-    const first = labelled ? "" : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
-    return fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${first}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+    const how =
+      !readsLabels ? `, at the factory's first step and not at the one that the label ${label} leads to, since hive run reads no labels of this issue`
+      : labelled ? ""
+      : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
+    return fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${how}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
   }
   let why = "";
   try {
-    if ((await startApart(folder, ["resume"], folder)) === 0) return; // Otherwise, it has printed why.
+    if (tellApart(await startApart(folder, ["resume"])) === 0) return; // Otherwise, it has printed why.
   } catch (error) {
     why = ` ${wrongWith(error)}`;
   }
@@ -250,7 +300,20 @@ function listRoutines(): string {
 }
 
 async function watch(): Promise<void> {
-  const own = newWatch(checkout(), {
+  // The watch passes Ctrl-C on to the hives that it started, whose sessions take a few seconds to end. A second Ctrl-C doesn't wait for them. It is heard from here on, since a watch before this one may have left some running.
+  const stop = new AbortController();
+  process.once("SIGINT", () => stop.abort());
+  /** What `ask` gives. A Ctrl-C reaches its git and its ps too, so when one has come, that may be all that went wrong, and it is asked again. */
+  const evenIfStopped = async <T>(ask: () => T): Promise<T> => {
+    try {
+      return ask();
+    } catch (error) {
+      await hearInterrupt();
+      if (!stop.signal.aborted) throw error;
+      return ask();
+    }
+  };
+  const own = await evenIfStopped(() => newWatch(checkout(), {
     handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
     merged: (card, { url }, closing) => {
       const closed = closing?.closed === "now" ? `, and ${closing.name} is closed` : "";
@@ -261,14 +324,11 @@ async function watch(): Promise<void> {
     sliced: (run, stands, kept, yours) => say(`\n${path.basename(run.folder)} was broken down.\n\n${stands}\n\n${afterwards(run, own.repo, kept, yours ? "what is yours" : null)}`),
     parent: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
-    outOfDate: (cards) => say(`\nhive itself has changed, so the watch ${cards.length === 0 ? "starts again" : `is restarting, and waits for ${listed(cards)}`}.`),
-  });
-  const free = lockWatch(own.repo);
+    outOfDate: () => say("\nhive itself has changed, so the watch starts again."),
+  }));
+  const free = await evenIfStopped(() => lockWatch(own.repo));
   if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
   process.chdir(own.repo); // The folder it was started in may be a card's, which goes once the card has merged.
-  // Ctrl-C reaches the sessions too, and they take a few seconds to end. A second Ctrl-C doesn't wait for them.
-  const stop = new AbortController();
-  process.once("SIGINT", () => stop.abort());
   say(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
   let before = "";
   let again: boolean;
@@ -306,11 +366,6 @@ async function dispatcher(): Promise<void> {
     stop.signal,
   );
   process.exit(130);
-}
-
-/** The names in a sentence, such as LAB-1, LAB-2 and LAB-3. The Dashboard's Watch row has them the same way. */
-function listed(names: string[]): string {
-  return names.join(", ").replace(/, ([^,]*)$/, " and $1");
 }
 
 /** How the cards stand, with those that wait for the human first. */
@@ -364,9 +419,8 @@ function printHandoff({ step, text, next, needsHuman, session }: Handoff, card =
   say(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
 }
 
-/** Runs the card on from where it is, printing each hand-off, and says why it stopped. */
-async function goOn(factory: Factory, run: Run): Promise<void> {
-  let stop: Stop;
+/** Runs the card's steps on from where it is, printing each hand-off, and gives back why they stopped. */
+async function runSteps(factory: Factory, run: Run): Promise<Stop> {
   // Ctrl-C and hive stop reach the agent too, which ends by itself. The run is left as it was when its step began.
   const interrupted = () => {
     const { next, slices } = position(factory, run);
@@ -376,21 +430,32 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   };
   process.once("SIGINT", interrupted);
   try {
-    stop = await runCard(factory, run, {
+    const stop = await runCard(factory, run, {
       start: ({ name, agent }) => {
         say(`Running ${name}, with ${agent}. This can take a few minutes.`);
-        underWay(run.folder);
+        underWay(run);
       },
       doing: showDoing,
       handoff: (handoff) => printHandoff(handoff),
     });
     if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.
+    return stop;
   } catch (error) {
     await hearInterrupt(); // It may be why this failed.
-    if (!(error instanceof SessionError)) throw error;
-    return fail(`${error.message}\nOnce that is put right, go on with resume. An answer also says what to do differently:\n${commands(run.folder, ...STUCK)}`);
+    throw error;
   } finally {
     process.off("SIGINT", interrupted);
+  }
+}
+
+/** Runs the card on from where it is, as runSteps does, and says why it stopped. */
+async function goOn(factory: Factory, run: Run): Promise<void> {
+  let stop: Stop;
+  try {
+    stop = await runSteps(factory, run);
+  } catch (error) {
+    if (!(error instanceof SessionError)) throw error;
+    return fail(`${error.message}\nOnce that is put right, go on with resume. An answer also says what to do differently:\n${commands(run.folder, ...STUCK)}`);
   }
 
   const { next, gate } = position(factory, run);
@@ -404,14 +469,18 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   else fail(`\nThe run stops here. To run ${next} again, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
 }
 
-/** Breaks the run's card down into the slices its last step gave. The card itself is then never built, so its worktree goes. */
+/** Breaks the run's card down into the slices its last step gave, and starts each that nothing blocks. The card itself is then never built, so its worktree goes. That goes last, so that resume there does the rest when hive is stopped meanwhile. */
 async function makeSubIssues(run: Run): Promise<void> {
   const { folder } = run;
+  let sliced: Awaited<ReturnType<typeof makeSlices>>;
   try {
-    say(`\n${await listSlices(run)}\n`);
+    sliced = await makeSlices(run);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     const made = madeSoFar(run);
+    if (isFinished(run.handoffs.at(-1)!.slices!)) {
+      return fail(`${error.message}\n\nThe sub-issues are made, but couldn't be read, so no more of them were started:${made}\n\nOnce that is put right, resume starts the rest:\n${commands(folder, "resume")}`);
+    }
     return fail(`${error.message}
 
 The breakdown isn't finished.${made === "" ? "" : ` Made so far:${made}\n`}
@@ -420,7 +489,38 @@ ${commands(folder, "resume", 'answer "<what to do instead>"')}`);
   }
   const { repo } = worktreesOf(folder);
   process.chdir(repo); // This may be in the folder that goes.
-  say(afterwards(run, repo, dropWorktree(folder), "the others"));
+  if (sliced !== null) await startFree(run, sliced, (issue) => startSubIssue(repo, run, issue));
+  const { stands, yours } = howStand(run, sliced);
+  say(`\n${stands}\n`);
+  keepOutput(folder);
+  say(afterwards(run, repo, dropWorktree(folder), yours ? "what is yours" : null));
+}
+
+/** Starts a sub-issue of the run's card, in the same factory, with a hive of its own that goes on once this one has ended. Says what became of it, also when it can't be started, and gives back whether it has a card then. */
+async function startSubIssue(repo: string, run: Run, { name, link }: IssueName): Promise<"started" | "left"> {
+  const parent = headOf(run.card).id;
+  const hadCard = `\nhive didn't start ${name} after ${parent} was broken down, since it has a card already: ${link}`;
+  let why: string;
+  try {
+    if (hasCard(repo, name)) {
+      say(hadCard);
+      return "started";
+    }
+    const apart = await startApart(repo, ["run", run.factory, link]);
+    if ("kept" in apart) {
+      say(`\n${name} has started, since ${parent} was broken down and nothing blocks it.\n${apart.said}\n${runsOn(apart.kept)}`);
+      return "started";
+    }
+    why = apart.said.trimEnd();
+    if (hasCard(repo, name)) {
+      say(`${hadCard}\n${why}`); // Such as by a hive that one started which was stopped since.
+      return "started";
+    }
+  } catch (error) {
+    why = wrongWith(error);
+  }
+  say(`\nhive couldn't start ${name} after ${parent} was broken down: ${link}\n${why}`);
+  return "left";
 }
 
 /** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start. */

@@ -130,8 +130,18 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
   return issue;
 }
 
-/** The issue that a routine's card went to: a new one, and whether that got its label, or the open one that an earlier run made. */
-export type Put = { issue: IssueName; isNew: true; labelled: boolean } | { issue: IssueName; isNew: false };
+/** The issue that a routine's card went to: a new one, or the open one that an earlier run made. */
+export type Put = NewIssue | { issue: IssueName; isNew: false };
+
+/** An issue that hive made of a routine's card. */
+export interface NewIssue {
+  issue: IssueName;
+  isNew: true;
+  /** Whether it got its label. */
+  labelled: boolean;
+  /** Whether hive reads the labels of such an issue when someone starts its card. */
+  readsLabels: boolean;
+}
 
 /**
  * Puts a routine's card in an issue in `place`, as the repo's hive.yaml has it.
@@ -142,13 +152,13 @@ export type Put = { issue: IssueName; isNew: true; labelled: boolean } | { issue
  * since that could be a second one.
  */
 export async function putInIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">): Promise<Put> {
-  const tracker = TRACKERS.find((tracker) => tracker.isPlace?.(place))!; // hive.yaml is refused when there is none.
-  const open = await tracker.findOpen!(place, from);
+  const tracker = TRACKERS.find((tracker) => tracker.isPlace(place))!; // hive.yaml is refused when there is none.
+  const open = await tracker.findOpen(place, from);
   if (open !== null) {
-    await tracker.addComment!(open, text);
+    await tracker.addComment(open, text);
     return { issue: open, isNew: false };
   }
-  return { ...(await tracker.addIssue!(place, title, `${text}\n\n${from}`, label)), isNew: true };
+  return { ...(await tracker.addIssue(place, title, `${text}\n\n${from}`, label)), isNew: true, readsLabels: tracker.readsLabels };
 }
 
 /** The name of the issue that a card came from, or null when it came from none, and its title. The text of one that came from an issue starts with both, and then its link, as cardOf writes it. */
@@ -320,38 +330,36 @@ export function partsOf({ blockers, subIssues: all }: Issue, before: Slice[]): P
 
 /**
  * How the sub-issues of an issue stand, and how to start one. They are what
- * gets built, so the issue itself is only the record of the whole. What was
- * made of the slices `before`, as in breakDown, doesn't count, and is for the
- * human to close. `slices` tell which of them a watch has started already.
+ * gets built, so the issue itself is only the record of the whole.
  */
-export function brokenDown(issue: Issue, before: Slice[] = [], slices: Slice[] = []): string {
-  const parts = partsOf(issue, before);
-  const text = listed(issue, parts, (part) => (hasStarted(slices, part) ? STARTED : ""));
+function brokenDown(issue: Issue): string {
+  const parts = partsOf(issue, []);
+  const text = listed(issue, parts, () => "");
   return parts.free.length === 0 ? text : `${text}\n\nTo start one that nothing blocks, give hive its link in place of this one.`;
 }
-
-const STARTED = "\n  It has started.";
 
 function hasStarted(slices: Slice[], { id }: Part): boolean {
   return slices.some(({ made, start }) => made?.id === id && start === "started");
 }
 
 /**
- * The same once the watch has started what it could of `slices`: which of them
- * have started, and which are the human's to start. `yours` is whether any is.
+ * The same once hive has started what it could of `slices`: which of them have
+ * started, and which are the human's to start. `yours` is whether any is. What
+ * was made of the slices `before`, as in breakDown, doesn't count, and is for
+ * the human to close.
  */
 export function afterStarts(issue: Issue, before: Slice[], slices: Slice[]): { stands: string; yours: boolean } {
   const parts = partsOf(issue, before);
   const note = (part: Part) => {
     if (part.onlyByParent) return " No merge starts this one, so start it yourself once nothing blocks it any more.";
     if (part.blockers.length > 0) return "";
-    return hasStarted(slices, part) ? STARTED : "\n  hive didn't start it, so start it yourself.";
+    return hasStarted(slices, part) ? "\n  It has started." : "\n  hive didn't start it, so start it yourself.";
   };
   return { stands: listed(issue, parts, note), yours: parts.free.some((part) => !hasStarted(slices, part)) || parts.blocked.some(({ onlyByParent }) => onlyByParent) };
 }
 
 /** The sub-issues of an issue in a list, each with what `note` adds to it. */
-function listed(issue: Issue, { free, blocked, left, total }: Parts, note: (part: Part) => string = () => ""): string {
+function listed(issue: Issue, { free, blocked, left, total }: Parts, note: (part: Part) => string): string {
   const open = free.length + blocked.length;
   const closed = `Closed so far: ${total - open} of ${total}${open === 0 ? ", so there is nothing left to start" : ""}.`;
   const parts = [`${title(issue)} is broken down into sub-issues, so hive runs those as cards, and never the issue itself. ${closed}`];

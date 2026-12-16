@@ -57,9 +57,11 @@ function endBy(signal: NodeJS.Signals): void {
 
 /**
  * Holds the card in `checkout`, interrupts what runs it, and waits until that
- * has ended. That is its own hive with its agent, or only its agent when the
- * watch runs it, since the watch and its other cards go on. Throws a HiveError
- * with the reason when it can't.
+ * has ended. That is its own hive with its agent, also for a card of the watch.
+ * The watch itself has a card only for a moment, such as before it hands it to
+ * that hive, and is never interrupted, since it and its other cards go on. A
+ * watch of an older hive ran the steps itself, so there it is only the agent.
+ * Throws a HiveError with the reason when it can't.
  */
 export async function stopRun(checkout: string): Promise<void> {
   const pid = runnerOf(checkout);
@@ -81,7 +83,11 @@ export async function stopRun(checkout: string): Promise<void> {
   try {
     const end = Date.now() + MOST_SECONDS * 1000;
     // Another hive may take the card up as soon as this one has let go of it, and that one isn't to be waited for.
-    const isGoing = () => runnerOf(checkout) === pid || agentLeftIn(checkout) !== null;
+    const isGoing = () => {
+      const now = runnerOf(checkout);
+      // The watch may have been just about to hand the card to its own hive, which ends by itself as it sees the hold.
+      return now === pid || (byWatch && now !== null && hold.isOn()) || agentLeftIn(checkout) !== null;
+    };
     while (isGoing()) {
       if (Date.now() > end) throw stillGoing(checkout, pid, byWatch);
       if (byWatch) stopAgent(); // The watch may have been just about to start one.

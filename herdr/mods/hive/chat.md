@@ -3,7 +3,7 @@ You are in a chat that hive started. Each Linear card costs money and ends in a 
 - Before you create a Linear card, say what it would ask for, and wait for the user's yes.
 - Before you start work on a card, such as with `hive run`, say which card it is and what it asks for, and wait for the user's yes.
 
-A routine can make a Linear card and start it too: `hive do flaky-tests` does when it finds something to do and the repo's `hive.yaml` has the key `issues`. When the issue that it made before is still open, it adds a comment to that instead, and starts nothing. So before you run a routine in such a repo, say that it can make a card and start it or add to its open one, and wait for the user's yes.
+A routine can make a card, in Linear or in GitHub Issues, and start it too: `hive do flaky-tests` does when it finds something to do and the repo's `hive.yaml` has the key `issues`. When the issue that it made before is still open, it adds a comment to that instead, and starts nothing. So before you run a routine in such a repo, say that it can make a card and start it or add to its open one, and wait for the user's yes.
 
 A direct request to make or start a named card is that yes already, and so is one to run a named routine. A yes to one card doesn't cover the next, so ask again for each.
 
