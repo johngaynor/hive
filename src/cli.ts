@@ -6,7 +6,7 @@ import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { listSlices, madeSoFar } from "./breakdown.ts";
 import { linked, putInIssue, readCard } from "./card.ts";
-import type { Card } from "./card.ts";
+import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
@@ -28,7 +28,6 @@ import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
-import type { IssueName } from "./trackers/tracker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -207,11 +206,11 @@ async function giveCard({ place, ...card }: ReportCard): Promise<void> {
   if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
   const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
   say(`\nhive made the card an issue: ${linked(issue)}${missing}`);
-  await startMade(issue, card.label, put.labelled);
+  await startMade(put, card.label);
 }
 
 /** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When that can't be, it says how to start it. */
-async function startMade(issue: IssueName, label: string, labelled: boolean): Promise<void> {
+async function startMade({ issue, labelled, readsLabels }: NewIssue, label: string): Promise<void> {
   const from = checkout();
   let folder = "";
   try {
@@ -220,8 +219,11 @@ async function startMade(issue: IssueName, label: string, labelled: boolean): Pr
       folder = run.folder;
     });
   } catch (error) {
-    const first = labelled ? "" : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
-    return fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${first}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+    const how =
+      !readsLabels ? `, at the factory's first step and not at the one that the label ${label} leads to, since hive run reads no labels of this issue`
+      : labelled ? ""
+      : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
+    return fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${how}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
   }
   let why = "";
   try {

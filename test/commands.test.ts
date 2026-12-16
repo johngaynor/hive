@@ -26,6 +26,7 @@ const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except:
   ["only paths that automerge leaves out", "automerge-except: [docs]", false, ["docs"], []],
   ["only a team for issues", "issues: LAB", false, [], [], "LAB"],
   ["a team for issues beside the other keys", "commands: [just lint]\nautomerge: true\nissues: WEB2", true, [], ["just lint"], "WEB2"],
+  ["only GitHub for issues", "issues: github", false, [], [], "github"],
 ];
 
 for (const [what, text, automerge, except, commands, issues = null] of AUTOMERGE) {
@@ -77,7 +78,7 @@ test("hive's own repo lets its agents check the Herdr panel, and keeps their set
 
 const NOT_PLAIN = "has to be one exact command, in plain words with one space between them";
 const NOT_A_PATH = "in automerge-except has to be the path of a file or folder from the repo's root, with no *, no / at its start and no empty, . or .. part";
-const NOT_A_TEAM = "issues has to be a team's key, in capitals and digits, such as LAB, not";
+const NO_PLACE = "issues has to be github, or a team's key, in capitals and digits, such as LAB, not";
 
 /** Each row is a file that hive can't take, and what it says is wrong. */
 const BAD: [what: string, text: string, problem: string][] = [
@@ -105,11 +106,11 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["a path with two slashes at its end", "automerge-except: [docs//]", `"docs//" ${NOT_A_PATH}`],
   ["a path with a . part", "automerge-except: [./docs]", `"./docs" ${NOT_A_PATH}`],
   ["a path with a .. part", "automerge-except: [docs/../a]", `"docs/../a" ${NOT_A_PATH}`],
-  ["a team's key in small letters", "issues: lab", `${NOT_A_TEAM} "lab"`],
-  ["a tracker in place of a team", "issues: github", `${NOT_A_TEAM} "github"`],
-  ["a team's key that is a number", "issues: 12", `${NOT_A_TEAM} 12`],
-  ["issues with no value", "issues:", `${NOT_A_TEAM} null`],
-  ["a list of teams", "issues: [LAB]", `${NOT_A_TEAM} ["LAB"]`],
+  ["a team's key in small letters", "issues: lab", `${NO_PLACE} "lab"`],
+  ["github in other capitals", "issues: GitHub", `${NO_PLACE} "GitHub"`],
+  ["a team's key that is a number", "issues: 12", `${NO_PLACE} 12`],
+  ["issues with no value", "issues:", `${NO_PLACE} null`],
+  ["a list of teams", "issues: [LAB]", `${NO_PLACE} ["LAB"]`],
 ];
 
 for (const [what, text, problem] of BAD) {
