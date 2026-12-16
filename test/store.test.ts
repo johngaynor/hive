@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { HiveError } from "../src/error.ts";
 import { agentLeftIn, agentNote, git, isLocked, lockRun, lockTests, lockWatch, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { breakPs, clonedRepo, setEnv } from "./fake-claude.ts";
+import { breakPs, clonedRepo, setEnv, until } from "./fake-claude.ts";
 
 test("only one hive at a time has a card's run, and one that was stopped doesn't keep it", (t) => {
   const { checkout } = clonedRepo(t);
@@ -43,6 +43,21 @@ test("a card that an agent is still at work on goes to no hive, until the agent 
   assert.equal(agentLeftIn(checkout), null);
   assert.equal(isLocked(checkout), false);
   lockRun(checkout)!();
+});
+
+test("a process that has ended keeps nothing, also when its parent never asks how it ended", async (t) => {
+  const { checkout } = clonedRepo(t);
+  // Its parent becomes a sleep, as a watch that starts itself again becomes one that knows of no child.
+  const parent = spawn("sh", ["-c", "sleep 60 & echo $!; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => parent.kill());
+  const [said] = await once(parent.stdout, "data");
+  const child = Number(String(said));
+  agentNote(checkout)(child);
+  assert.equal(isLocked(checkout), true);
+  process.kill(child, "SIGKILL");
+  await until("it no longer counts", () => !isLocked(checkout));
+  const { stdout } = spawnSync("ps", ["-o", "stat=", "-p", String(child)], { encoding: "utf8" });
+  assert.match(stdout, /^Z/, "ps still lists it");
 });
 
 test("a lock left behind goes to only one of two hives that find it at once", (t) => {

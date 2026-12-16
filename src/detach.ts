@@ -1,18 +1,31 @@
-// Has a card that a chat in Herdr starts outlive that chat. All that a chat
-// started is killed when it is closed, so hive starts itself again there, in a
-// session and a process group of its own. That second hive does all of the work,
-// from reading the card on, so that the card has one hive throughout. The first
-// one only waits until the card is under way, and says what the second one said.
+// Has a card outlive the hive that starts it, by giving it a hive in a session
+// and a process group of its own.
+//
+// All that a chat in Herdr started is killed when it is closed, so hive starts
+// itself again there. That second hive does all of the work, from reading the
+// card on, so that the card has one hive throughout. The first one only waits
+// until the card is under way, and says what the second one said.
+//
+// A watch gives each card whose steps it runs such a hive too, so that the watch
+// can start itself again while they go on. That hive only runs the steps. The
+// watch has the card's run locked by then, and hands it over.
 
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { outputOf, sharedFile } from "./store.ts";
+import path from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { HiveError } from "./error.ts";
+import { outputOf, runHanded, sharedFile } from "./store.ts";
 
 /** Set in the environment of a chat by claudeWith, in herdr/mods/hive/chats.js. */
 const CHAT = "HIVE_CHAT";
 /** Tells the second hive which file its output goes to. */
 const OUTPUT = "HIVE_OUTPUT";
+
+/** The command that a watch starts a card's own hive with. It is for no human, so the usage doesn't list it. */
+export const CARRY_ON = "carry-on";
 
 /** The file that this hive's output goes to, when it is a second one whose card isn't under way yet. */
 let output = process.env[OUTPUT];
@@ -23,6 +36,12 @@ export function isInChat(): boolean {
   return Boolean(process.env[CHAT]);
 }
 
+/** Starts a hive with these arguments to node, in `cwd`, that prints to the open file `to`. With `OUTPUT` in `more`, it has a channel to say that it is under way. */
+function hiveApart(args: string[], to: number, cwd: string, more: NodeJS.ProcessEnv = {}): ChildProcess {
+  const { [CHAT]: _, ...env } = process.env;
+  return spawn(process.execPath, [...process.execArgv, ...args], { cwd, env: { ...env, ...more }, stdio: ["ignore", to, to, ...(OUTPUT in more ? ["ipc" as const] : [])], detached: true });
+}
+
 /**
  * Starts this hive again with the same arguments, apart from the chat that
  * started it. Waits until its card is under way, or it has ended before that.
@@ -31,10 +50,9 @@ export function isInChat(): boolean {
 export async function startApart(checkout: string): Promise<number> {
   // A file, since a pipe would break once this hive has ended. The card may have no worktree yet to keep it with.
   const file = sharedFile(checkout, `hive-output-${process.pid}.txt`);
-  const { [CHAT]: _, ...env } = process.env;
   const to = openSync(file, "w");
   const said = openSync(file, "r"); // It is moved meanwhile, and goes with the worktree.
-  const hive = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { env: { ...env, [OUTPUT]: file }, stdio: ["ignore", to, to, "ipc"], detached: true });
+  const hive = hiveApart(process.argv.slice(1), to, process.cwd(), { [OUTPUT]: file });
   closeSync(to);
   let moved: string | undefined;
   hive.on("message", (file) => (moved = file as string));
@@ -64,4 +82,37 @@ export function underWay(folder: string): void {
   output = undefined;
   // The chat may have been closed already. That is no fault here, so whether it got this isn't looked at.
   if (process.connected) process.send!(file, () => process.connected && process.disconnect!());
+}
+
+/** A hive that a watch has started for a card. */
+export interface Apart {
+  pid: number;
+  /** Aborts once it has ended. */
+  ended: AbortSignal;
+  /** Ends it before it has been handed the run, so that it has done nothing. */
+  drop: () => void;
+}
+
+/** Starts a hive for the card in `folder`, whose run this process has locked. It begins once it is handed that. What it prints is kept with the worktree, in place of what an earlier hive printed. */
+export async function startCarrying(folder: string): Promise<Apart> {
+  const to = openSync(outputOf(folder), "w");
+  const hive = hiveApart([path.join(import.meta.dirname, "cli.ts"), CARRY_ON], to, folder);
+  closeSync(to);
+  const over = new AbortController();
+  hive.once("exit", () => over.abort());
+  if (hive.pid === undefined) throw (await once(hive, "error"))[0];
+  hive.unref();
+  return { pid: hive.pid, ended: over.signal, drop: () => hive.kill("SIGKILL") };
+}
+
+/** How long a card's own hive waits to be handed the run. The watch does so at once, unless it was killed. */
+const HANDED_MS = 10_000;
+
+/** Waits until the watch that started this hive has handed it the run in `folder`, and gives back the function that lets go of that. */
+export async function takeHanded(folder: string): Promise<() => void> {
+  for (const end = Date.now() + HANDED_MS; Date.now() < end; await setTimeout(50)) {
+    const free = runHanded(folder);
+    if (free !== null) return free;
+  }
+  throw new HiveError("No hive watch has handed this card over, so nothing was run. Go on with it with hive resume.");
 }
