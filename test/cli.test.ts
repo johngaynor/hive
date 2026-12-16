@@ -944,7 +944,8 @@ test("hive with no command lists hive stop", () => {
 
 test("the watch lists every card, those that need you first, and goes on when the folder it was started in goes", async (t) => {
   fakeClaude(t, [asks]);
-  const gh = fakeGh(t, ghIssue({ number: 12, title: "Three" }));
+  const gh = fakeGh(t);
+  gh.tell([{ number: 12, title: "Three" }]);
   setEnv(t, "LINEAR_API_KEY", undefined);
   const { checkout, commitToOrigin } = clonedRepo(t);
   const [one, three, four] = ["one", "three", "four"].map((name) => path.join(`${checkout}-worktrees`, name)) as [string, string, string];

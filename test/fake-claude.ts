@@ -79,7 +79,7 @@ export interface Told {
   closed?: boolean;
   /** The type of its state in Linear, when it isn't that of an issue in hand, or a completed one. */
   state?: string;
-  /** The id of its team in Linear, when it isn't the one that most are in. */
+  /** The id of its team in Linear, or of its repo in GitHub, when it isn't the one that most are in. */
   team?: string;
   blockers?: Told[];
   parent?: Told;
@@ -88,22 +88,27 @@ export interface Told {
   labels?: { name: string; group?: string }[];
 }
 
-/** What gh prints when hive asks it for the issue, which is in the repo acme/api. */
-export function ghIssue(told: Told): string {
-  const issue = ({ number, title, text = "", closed = false, blockers = [], parent, subIssues = [] }: Told): object => ({
+/** The link of an issue in the repo acme/api, or in the one that is called `repo` when that isn't the one that most are in. */
+export function ghLink(number: number, repo = "home"): string {
+  return `https://github.com/acme/${repo === "home" ? "api" : repo}/issues/${number}`;
+}
+
+/** What gh prints when hive asks it for the issue, or for what that blocks, which is `blocked`. */
+export function ghIssue(told: Told, blocked: Told[] = []): string {
+  const issue = ({ number, title, text = "", closed = false, team = "home", blockers = [], parent, subIssues = [] }: Told): object => ({
     __typename: "Issue",
     id: `id-${number}`,
-    repository: { id: "home", viewerPermission: "WRITE" },
+    repository: { id: team, viewerPermission: "WRITE" },
     number,
     title,
-    url: `https://github.com/acme/api/issues/${number}`,
+    url: ghLink(number, team),
     state: closed ? "CLOSED" : "OPEN",
     body: text,
     blockedBy: { nodes: blockers.map(issue) },
     parent: parent === undefined ? null : issue(parent),
     subIssues: { nodes: subIssues.map(issue) },
   });
-  return JSON.stringify({ data: { repository: { issueOrPullRequest: issue(told) } } });
+  return JSON.stringify({ data: { repository: { issueOrPullRequest: issue(told) }, node: { blocking: all(blocked.map(issue)) } } });
 }
 
 /** A key for Linear, as the tests have it in the environment. */
@@ -286,25 +291,47 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * Puts a gh first on the PATH that knows the pull requests that `set` was last
  * given, by branch, as `gh pr view --json` prints them, each with its `checks`
  * as `gh pr checks --json` does. A string in place of one is an error for gh
- * to fail with. It also tells of `issue`, as ghIssue gives it, and says yes to
- * any change to that. `merges` is each `gh pr merge` it was asked for, which
- * turns auto-merge on or off, or fails with the pull request's `refuses`.
+ * to fail with. `merges` is each `gh pr merge` it was asked for, which turns
+ * auto-merge on or off, or fails with the pull request's `refuses`. It also
+ * tells of the issues that `tell` was last given, each by its number or its id.
+ * As in linearWith, an issue blocks those that name it in their `blockers`, and
+ * once it is closed, it is closed wherever it is named. `closes` is the id of
+ * each that it was asked to close, which is the one change it makes to them.
  */
-export function fakeGh(t: TestContext, issue?: string): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[] } {
+export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; tell: (issues: Told[]) => void; closes: () => string[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const file = path.join(folder, "pulls.json");
   const log = path.join(folder, "merges.jsonl");
+  const issues = path.join(folder, "issues.json");
+  const closed = path.join(folder, "closed.txt");
   const merges = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { asked: string; at: number }) : []);
   const set = (pulls: Record<string, object | string>) => writeFileSync(file, JSON.stringify(pulls));
+  const closes = () => readFileSync(closed, "utf8").split("\n").slice(0, -1);
+  const tell = (known: Told[]) => {
+    const blockedBy = (blocker: Told) => known.filter(({ blockers = [] }) => blockers.some(({ number }) => number === blocker.number));
+    const answers = Object.fromEntries(known.map((told) => [`id-${told.number}`, ghIssue(told, blockedBy(told))]));
+    writeFileSync(issues, JSON.stringify({ answers, done: known.filter((told) => told.closed).map(({ number }) => `id-${number}`) }));
+  };
   set({});
+  tell([]);
+  writeFileSync(closed, "");
   writeFileSync(
     path.join(folder, "gh"),
     `#!${process.execPath}
 const fs = require("node:fs");
 const [pr, command, which, ...options] = process.argv.slice(2);
-const issue = ${JSON.stringify(issue ?? null)};
-if (pr === "api" && issue !== null) {
-  console.log(process.argv.some((arg) => arg.startsWith("query=mutation")) ? "{}" : issue);
+if (pr === "api") {
+  const given = Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+  if (given.query.startsWith("mutation")) {
+    if (!given.query.includes("closeIssue(")) throw new Error("this gh can only close an issue");
+    fs.appendFileSync(${JSON.stringify(closed)}, given.issue + "\\n");
+    console.log("{}");
+    process.exit();
+  }
+  const { answers, done } = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
+  const closed = [...done, ...fs.readFileSync(${JSON.stringify(closed)}, "utf8").split("\\n")];
+  const answer = JSON.parse(answers[given.id ?? "id-" + given.number]);
+  console.log(JSON.stringify(answer, (_, value) => (closed.includes(value?.id) ? { ...value, state: "CLOSED" } : value)));
   process.exit();
 }
 const pulls = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8"));
@@ -341,7 +368,7 @@ if (typeof answer === "string") {
     process.env.PATH = before;
     rmSync(folder, { recursive: true });
   });
-  return { set, merges };
+  return { set, merges, tell, closes };
 }
 
 /** An open pull request that is ready to merge, opened just now, as gh prints it, changed by `change`. */

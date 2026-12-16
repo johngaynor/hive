@@ -6,6 +6,8 @@ export interface Tracker {
   example: string;
   /** The environment variables that hold its keys. No agent's session is given them. */
   keys: string[];
+  /** What it calls the place that an issue is in, whose id is the issue's `home`. */
+  place: "repo" | "team";
   /** Reads the issue that `link` leads to, or gives null when it isn't a link to one of this tracker's. Throws a HiveError that says what to do when the issue can't be read. */
   read(link: URL): Promise<Issue> | null;
   /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. */
@@ -18,8 +20,8 @@ export interface Tracker {
   close(issue: Issue): Promise<void>;
   /** Moves `issue` to the status for work in hand, and gives back that status's name. A tracker with no such status leaves this out. */
   start?(issue: Issue): Promise<string>;
-  /** Reads every issue that `issue` blocks, the closed ones too, for the watch to start once `issue` is closed. Throws as read does. A tracker whose issues the watch doesn't start leaves this out. */
-  dependents?(issue: Issue): Promise<(IssueName & Pick<Issue, "home">)[]>;
+  /** Reads every issue that `issue` blocks, the closed ones too, for the watch to start once `issue` is closed. Throws as read does. */
+  dependents(issue: Issue): Promise<(IssueName & Pick<Issue, "home">)[]>;
 }
 
 /** An issue, as far as another one names it. */
