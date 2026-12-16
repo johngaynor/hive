@@ -69,7 +69,7 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
   };
   /** Tells the dispatcher how this worker stands, and gives back why that refuses it, or null. */
   const greet = async (unable: string | null) => {
-    const request = ask(reach(), "GET", "/work", { ...self, ...(unable === null ? {} : { unable }) }, AbortSignal.timeout(ANSWERS));
+    const request = ask(reach(), "GET", "/work", { ...self, ...(unable === null ? {} : { unable }) }, AbortSignal.any([stop, AbortSignal.timeout(ANSWERS)]));
     request.end();
     return refusal(await answerTo(request));
   };
@@ -89,6 +89,7 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
       if (take === undefined) return (await refusal(answer)) === null;
       letGo = keepLease(dispatcher, take, Number(lease), drop); // From now on, since a large checkout can take longer than the lease to get here.
       const files = Buffer.concat((await answer.toArray()) as Buffer[]);
+      if (stop.aborted) return true; // The run has gone back.
       const run = () => runTests({ dispatcher, name, take, files, held, stop });
       const why = await (name === OWN ? noting(decodeURIComponent(checkout!), run) : run());
       if (why !== null) say(`A run couldn't start here: ${why}`);
@@ -99,13 +100,16 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
     }
   };
 
+  // Once it is stopped, the dispatcher hears nothing more from it, or would take it for a worker that is there.
   for (let isFine = false; !stop.aborted; ) {
     const why: string[] = [];
     try {
       if (!isFine) {
-        const unable = await whyUnable(name);
+        const unable = await whyUnable(name, stop);
+        if (stop.aborted) break;
         if (unable !== null) why.push(`This machine can't run the tests: ${unable}`);
         const refused = await greet(unable);
+        if (stop.aborted) break;
         if (refused !== null) why.push(refused);
       }
       if (why.length === 0) {
@@ -140,10 +144,10 @@ async function refusal(answer: IncomingMessage): Promise<string | null> {
   return `What answers there isn't a dispatcher that this hive knows. It answered with ${answer.statusCode}.`;
 }
 
-/** Why this machine can't run any tests, or null when it can. */
-async function whyUnable(name: string): Promise<string | null> {
+/** Why this machine can't run any tests, or null when it can. What it gives says nothing once `stop` has ended it. */
+async function whyUnable(name: string, stop: AbortSignal): Promise<string | null> {
   try {
-    await promisify(execFile)("bash", ["-c", takeTestsScript(), "hive", name, "check"], { timeout: CHECK_LIMIT, env: environment() });
+    await promisify(execFile)("bash", ["-c", takeTestsScript(), "hive", name, "check"], { timeout: CHECK_LIMIT, env: environment(), signal: stop });
     return null;
   } catch (error) {
     return whyNot(error, name);

@@ -235,6 +235,48 @@ test("Ctrl-C on a worker ends its tests, and its run goes back at once", async (
   assert.deepEqual(statuses(home), ["passed", "passed"]);
 });
 
+/** Each row is how a worker is stopped. Ctrl-C reaches all that runs in its terminal, also what checks the machine. */
+const STOPS: [how: string, stop: (pid: number) => void][] = [
+  ["Ctrl-C", (pid) => process.kill(-pid, "SIGINT")],
+  ["SIGTERM", (pid) => process.kill(pid, "SIGTERM")],
+];
+
+for (const [how, stop] of STOPS) {
+  test(`${how} on a worker while it checks its machine ends it at once, and another one can have its name`, async (t) => {
+    const { home, said } = await startDispatcher(t, NAMED);
+    const mini = otherComputer(t, tokenOf(home));
+    mini.put("slow", '[ -e "$HOME/be-slow" ] || exit 1; touch "$HOME/checks"; exec sleep 6');
+    mini.env.SHELL = path.join(mini.home, "bin/slow");
+    const worker = startWorker(mini, portOf(home), "mini");
+    await until("the dispatcher knows it", () => said().includes("mini: can't run the tests: just isn't installed"));
+    writeFileSync(path.join(mini.home, "be-slow"), "");
+    await until("it checks again", () => hasBegun(mini.home, "checks"));
+    remember();
+    stop(worker.process.pid!);
+    await until("it has ended", () => worker.process.exitCode !== null, 4);
+    assert.equal(await worker.ended, 130);
+    assert.ok(said().endsWith("mini: was stopped.\n"), said());
+    startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
+    await until("the next one takes runs", () => said().endsWith(`mini: was stopped.\n${TAKES}`), 10);
+  });
+}
+
+test("Ctrl-C on a worker that waits for a dispatcher that doesn't answer ends it soon", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  const net = await network(t, portOf(home));
+  net.cut();
+  const mini = otherComputer(t, tokenOf(home));
+  mini.put("noted", 'touch "$HOME/checks"; exit 0');
+  mini.env.SHELL = path.join(mini.home, "bin/noted");
+  const worker = startWorker(mini, net.port, "mini");
+  await until("it checks its machine", () => hasBegun(mini.home, "checks"));
+  await setTimeout(1500); // It has told the dispatcher how it stands.
+  process.kill(-worker.process.pid!, "SIGINT");
+  await until("it has ended", () => worker.process.exitCode !== null, 5);
+  assert.deepEqual([await worker.ended, worker.said()], [130, ""]);
+  assert.ok(!said().includes("mini"), said());
+});
+
 /** Each row is an address for hive worker, and the host and port that it is, or null when it is none. */
 const ADDRESSES: [text: string, is: [host: string, port: number] | null][] = [
   ["mac.local", ["mac.local", 4483]],
