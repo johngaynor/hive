@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { takeMachine } from "../src/line.ts";
 import { NONE_RUNS, hiveTest, repoWithFile, startTest, uses } from "./dispatching.ts";
-import { until } from "./fake-claude.ts";
+import { setEnv, until } from "./fake-claude.ts";
 import { freeHere, onRun, otherMachine, otherMachines } from "./fake-machines.ts";
 import "./leftovers.ts";
 
@@ -70,17 +70,26 @@ test("with several other machines free, the tests run on the least busy for the 
   assert.deepEqual(Object.values(homes).map((home) => existsSync(path.join(home, "hive-tests"))), [false, true, false]);
 });
 
-test("when a machine can't run the tests, or loses the connection partway, another one does, with the same areas", async (t) => {
-  const lost = `case "$machine" in off) exit 255;; lost) ${onRun('read -r size; echo "half the tests"; sleep 1; exit 255')};; esac`;
-  const homes = otherMachines(t, ["off", "lost", "mini"], "exit 0", lost);
-  writeFileSync(path.join(homes.lost!, "load"), "0.10");
-  const { said, ended } = startTest(t, undefined, "tests", "step");
-  assert.equal(await ended, 0);
-  assert.match(said(), /half the tests\n/);
-  assert.match(said(), /The tests didn't run to their end on lost\.\n/);
-  assert.match(said(), /^test tests step on mini\n$/m);
-  assert.doesNotMatch(said(), /on here/);
-  const [use, ...more] = uses();
-  assert.deepEqual([use!.on, more], ["mini", []]);
-  assert.ok(use!.waited! >= 1, `it waited ${use!.waited} seconds, with those on the machine that was lost`);
-});
+/** Each row is whose run it is, what hive test is given for that, and whether it shows what a machine printed that was lost. */
+const LOSES: [whose: string, forAgent: string | undefined, shows: boolean][] = [
+  ["by hand", undefined, true],
+  ["of an agent's", "yes", false],
+];
+
+for (const [whose, forAgent, shows] of LOSES) {
+  test(`when a machine can't run the tests, or loses the connection partway, another one does, with the same areas, in a run ${whose}`, async (t) => {
+    const lost = `case "$machine" in off) exit 255;; lost) ${onRun('read -r size; echo "half the tests"; echo "why it was lost" >&2; sleep 1; exit 255')};; esac`;
+    const homes = otherMachines(t, ["off", "lost", "mini"], "exit 0", lost);
+    writeFileSync(path.join(homes.lost!, "load"), "0.10");
+    setEnv(t, "HIVE_FOR_AGENT", forAgent);
+    const { said, ended } = startTest(t, undefined, "tests", "step");
+    assert.equal(await ended, 0);
+    for (const text of ["half the tests\n", "why it was lost\n"]) assert.equal(said().includes(text), shows, said());
+    assert.match(said(), /The tests didn't run to their end on lost\.\n/);
+    assert.match(said(), /test tests step on mini\n$/);
+    assert.doesNotMatch(said(), /on here/);
+    const [use, ...more] = uses();
+    assert.deepEqual([use!.on, more], ["mini", []]);
+    assert.ok(use!.waited! >= 1, `it waited ${use!.waited} seconds, with those on the machine that was lost`);
+  });
+}

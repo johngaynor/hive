@@ -39,7 +39,7 @@ export function otherMachines(t: TestContext, names: string[], just: string, ssh
   setEnv(t, "HOME", path.join(homes, "here"));
   takeMachine(null, homes);
   commands(t, {
-    ssh: `while [ "$1" != -- ]; do shift; done; export machine="$2" HOME="${homes}/$2" SHELL="$(dirname "$0")/shell"; ${ssh}\nexec sh -c "$3"`,
+    ssh: `while [ "$1" != -- ]; do shift; done; export machine="$2" HOME="${homes}/$2" SHELL="$(dirname "$0")/shell"; unset HIVE_FOR_AGENT; ${ssh}\nexec sh -c "$3"`, // A real ssh gives the other machine none of hive's environment.
     shell: 'exec sh -c "$2"', // A real login shell would set the PATH again.
     just: `${TAKES_AREAS}echo "$@ on \${machine:-here}"; [ -n "$machine" ] || exit 4; ${just}`,
     uptime: 'echo "up 1 day, 2 users, load average: $(cat "$HOME/load" 2>/dev/null || echo 1.00), 9.00, 9.00"',

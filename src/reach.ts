@@ -21,10 +21,11 @@ export const PORT = 4483;
 
 /**
  * Which way the dispatcher and a worker talk to each other. Make it one higher
- * with each change to that: a route, a header, or a line of a run. A worker whose
- * number is another gets no runs. For it to hear why, `GET /work` with `worker`,
- * `id` and `version` is never to change, nor are the dispatcher's answers to it:
- * 204, 401 for the token, and 409 with why as its text.
+ * with each change to that: a route, a header, or a line of a run, with what
+ * take-tests.sh puts in the output. A worker whose number is another gets no runs.
+ * For it to hear why, `GET /work` with `worker`, `id` and `version` is never to
+ * change, nor are the dispatcher's answers to it: 204, 401 for the token, and 409
+ * with why as its text.
  *
  * hive test has no such number, and one may wait while hive is updated. So `GET`
  * and `DELETE /runs/<id>` are never to change either, nor is what it is told of a
@@ -32,7 +33,7 @@ export const PORT = 4483;
  * for hive test. So one that can run only some areas of the tests says so in each
  * answer about a run, in the header AREAS, and hive test goes by that.
  */
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 
 /** The header that is `yes` in what a dispatcher that knows areas answers to hive test, and that has the areas of a run that goes to a worker, as a part of a URL. */
 export const AREAS = "x-areas";
