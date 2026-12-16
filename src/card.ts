@@ -2,9 +2,11 @@
 // link or the name of the issue that holds it. Breaks that issue down into the
 // slices that a step gave, moves it to In Progress as the card starts, closes
 // it once the card has merged, and each issue above it once the one below was
-// its last open part, and says what they blocked.
+// its last open part, and says what they blocked. Also makes the card that a
+// routine ends in an issue.
 
 import { HiveError } from "./error.ts";
+import type { ReportCard } from "./routine.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { Issue, IssueName, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";
@@ -126,6 +128,17 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
     save();
   }
   return issue;
+}
+
+/**
+ * Makes a routine's card an issue in `place`, as the repo's hive.yaml has it,
+ * with the line that says where it came from as its last. `labelled` says
+ * whether it got its label, since hive makes none that isn't there. Throws a
+ * HiveError that says what to do when it can't.
+ */
+export async function makeIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">): Promise<{ issue: IssueName; labelled: boolean }> {
+  const tracker = TRACKERS.find((tracker) => tracker.isPlace?.(place))!; // hive.yaml is refused when there is none.
+  return tracker.addIssue!(place, title, `${text}\n\n${from}`, label);
 }
 
 /** The name of the issue that a card came from, or null when it came from none, and its title. The text of one that came from an issue starts with both, and then its link, as cardOf writes it. */
