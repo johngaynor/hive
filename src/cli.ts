@@ -5,7 +5,7 @@
 import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { listSlices, madeSoFar } from "./breakdown.ts";
-import { linked, makeIssue, readCard } from "./card.ts";
+import { linked, putInIssue, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
@@ -48,7 +48,7 @@ const USAGE = `Usage:
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
-                              It can make an issue too, in the team that the repo's hive.yaml names.
+                              It can make an issue too, in the team that the repo's hive.yaml names, or add to the open one it made before.
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
@@ -185,17 +185,19 @@ async function doRoutine(name?: string): Promise<void> {
   }
 }
 
-/** Makes a routine's card an issue where the repo says to, and says how to start it. Where it says nothing, or that can't be done, the card is printed, for the human to make. */
+/** Makes a routine's card an issue where the repo says to, and says how to start it, or adds it to the routine's open one. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. */
 async function giveCard({ place, ...card }: ReportCard): Promise<void> {
   const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
   if (place === null) return say(printed);
   try {
-    const { issue, labelled } = await makeIssue(place, card);
-    const missing = labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
+    const put = await putInIssue(place, card);
+    const { issue } = put;
+    if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
+    const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
     say(`\nhive made the card an issue: ${linked(issue)}${missing}\nTo start it:\n${commands(checkout(), `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
   } catch (error) {
     say(printed);
-    fail(`hive couldn't make the card an issue, so make it yourself. ${wrongWith(error)}`);
+    fail(`hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one. ${wrongWith(error)}`);
   }
 }
 

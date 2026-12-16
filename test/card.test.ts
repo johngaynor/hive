@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { breakDown, brokenDown, closeIssue, makeIssue, readCard } from "../src/card.ts";
+import { breakDown, brokenDown, closeIssue, putInIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
@@ -356,23 +356,66 @@ const PICKED: [what: string, label: string, has: object[], gets: string[]][] = [
   ["has the label, which is in no group", "research", [labelled("flow", "Flow", "home"), labelled("alone", null, "home")], ["alone"]],
 ];
 
+/** What Linear answers as a routine's card is put in an issue, with `open` as what it finds of the issues there, and `labels` as its labels. An issue that it makes is LAB-12. */
+const forRoutine = (open: object[], labels: object[]) => (query: string) => ({
+  data: /issues\(/.test(query) ? { issues: { nodes: open } }
+    : /teams\(/.test(query) ? { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } }
+    : /issueLabels\(/.test(query) ? { issueLabels: { nodes: labels } }
+    : /commentCreate\(/.test(query) ? { commentCreate: { success: true } }
+    : { issueCreate: { issue: linearIssue({ number: 12, title: "Fix the timer" }) } },
+});
+
 for (const [what, label, has, gets] of PICKED) {
   test(`a routine's card becomes a Linear issue that is part of no other, ${gets.length > 0 ? "with" : "without"} its label, when Linear ${what}`, async (t) => {
-    const requests = fakeLinear(t, (query: string) => ({
-      data: /teams\(/.test(query) ? { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } }
-        : /issueLabels\(/.test(query) ? { issueLabels: { nodes: has } }
-        : { issueCreate: { issue: linearIssue({ number: 12, title: "Fix the timer" }) } },
-    }));
-    const made = await makeIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label, from: "Made by a routine." });
-    assert.deepEqual(made, { issue: { id: "id-12", name: "LAB-12", title: "Fix the timer", link: "https://linear.app/acme/issue/LAB-12" }, labelled: gets.length > 0 });
+    const requests = fakeLinear(t, forRoutine([], has));
+    const made = await putInIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label, from: "Made by a routine." });
+    assert.deepEqual(made, { issue: { id: "id-12", name: "LAB-12", title: "Fix the timer", link: "https://linear.app/acme/issue/LAB-12" }, isNew: true, labelled: gets.length > 0 });
 
     const asked = requests.map(({ init }) => JSON.parse(init.body as string));
-    assert.deepEqual(asked.slice(0, -1).map(({ variables }) => variables), [{ key: "LAB" }, { name: "research" }]);
-    assert.match(asked[1].query, /nodes \{ id name parent \{ name \} team \{ id \} \}/, "it is asked for them, which the stand-in gives unasked");
+    assert.deepEqual(asked.slice(0, -1).map(({ variables }) => variables), [{ team: "LAB", line: "Made by a routine." }, { key: "LAB" }, { name: "research" }]);
+    assert.match(asked[2].query, /nodes \{ id name parent \{ name \} team \{ id \} \}/, "it is asked for them, which the stand-in gives unasked");
     // All that it changes is the new issue, so it makes no label.
     const changes = asked.filter(({ query }) => query.startsWith("mutation")).map(({ query, variables }) => inputOf(query, variables));
     assert.deepEqual(changes, [{ teamId: "home", title: "Fix the timer", description: "It failed in 3 of 10 runs.\n\nMade by a routine.", labelIds: gets }]);
     assert.equal(asked.at(-1).query.match(/\w+Create/g)?.join(), "issueCreate");
+  });
+}
+
+const FROM = "Made by hive's routine flaky-tests, in the repo api.";
+/** An issue as Linear finds it by the line FROM, made in the month `number`. */
+const routines = (number: number, text = `It failed in 1 of 10 runs.\n\n${FROM}`, closed = false) =>
+  ({ ...linearIssue({ number, title: "Fix the timer", text, closed }), createdAt: `2026-0${number}-01T10:00:00.000Z` });
+
+/** Each row is the issues that Linear gives for a routine's line, and the id of the one that gets the new findings as a comment, or null when they go to a new issue. */
+const FOUND: [what: string, has: object[], gets: string | null][] = [
+  ["an open issue has its line", [routines(3)], "id-3"],
+  ["an open issue has its line above what a human added", [routines(3, `It failed.\n\n${FROM}  \n\nSeen on CI too.`)], "id-3"],
+  ["two open issues have its line, the newest last", [routines(3), routines(5)], "id-5"],
+  ["the newest issue with its line is closed, and an older one is open", [routines(5, undefined, true), routines(3)], "id-3"],
+  ["the issue with its line is closed", [routines(3, undefined, true)], null],
+  ["the open issue is another routine's", [routines(3, "Made by hive's routine slow-tests, in the repo api.")], null],
+  ["the open issue is another repo's", [routines(3, "Made by hive's routine flaky-tests, in the repo web.")], null],
+  ["an open issue has its line only inside another", [routines(3, `It is like the one that says: ${FROM}`)], null],
+  ["an open issue has no text", [{ ...routines(3), description: null }], null],
+];
+
+for (const [what, has, gets] of FOUND) {
+  test(`when ${what}, a routine's card becomes ${gets === null ? "a new issue" : "a comment on that, and no issue"}`, async (t) => {
+    const requests = fakeLinear(t, forRoutine(has, []));
+    const put = await putInIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: FROM });
+    assert.deepEqual([put.isNew, put.issue.id], [gets === null, gets ?? "id-12"]);
+
+    const asked = requests.map(({ init }) => JSON.parse(init.body as string));
+    const changes = asked.filter(({ query }) => query.startsWith("mutation"));
+    assert.deepEqual(changes.map(({ query }) => /\w+Create/.exec(query)?.[0]), [gets === null ? "issueCreate" : "commentCreate"]);
+    if (gets !== null) assert.deepEqual(inputOf(changes[0].query, changes[0].variables), { issueId: gets, body: "It failed in 3 of 10 runs." });
+
+    const { query, variables } = asked[0];
+    assert.deepEqual(variables, { team: "LAB", line: FROM });
+    assert.match(query, /team: \{ key: \{ eq: \$team \} \}/);
+    assert.match(query, /type: \{ in: \["triage", "backlog", "unstarted", "started"\] \}/);
+    assert.match(query, /description: \{ contains: \$line \}/);
+    assert.match(query, /nodes \{ id identifier title url trashed state \{ type \} description createdAt \}/, "it is asked for all that hive goes by, which the stand-in gives unasked");
   });
 }
 
