@@ -15,7 +15,7 @@ import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
-import { howEnded, routines, runRoutine } from "./routine.ts";
+import { routines, runRoutine } from "./routine.ts";
 import { MOST_TIMES, answerGate, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { checkoutOf, holdOf, lockWatch, readRun } from "./store.ts";
@@ -61,10 +61,8 @@ try {
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
   else if (command === "resume" && args.length === 0) await outliving(resume);
   else if (command === "stop" && args.length === 0) await stop();
-  else if (command === "test" && args.length === 0) {
-    process.exitCode = await runTests(checkout());
-    process.send?.("ran", () => {}); // Tells the routine that started this, if one did, that the exit code is the tests' own. It may have been killed meanwhile.
-  } else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
+  else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
+  else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
   else fail(USAGE, 2);
@@ -165,14 +163,13 @@ async function doRoutine(name?: string): Promise<void> {
   let left = "";
   try {
     const report = await runRoutine(folder, checkout(), {
-      ended: (run) => say(`Run ${run.n} of ${run.of} ${howEnded(run)}.`),
-      judging: ({ step, agent }) => say(`Running ${step.name}, with ${agent.name}. This can take a few minutes.`),
+      start: ({ step, agent }) => say(`Running ${step.name}, with ${agent.name}. This can take a while, since the agent may run the tests many times.`),
       doing: showDoing,
       left: (own, why) => (left = `The routine's own checkout is still there, since it can't be removed: ${why}\nTo remove it:\n  git worktree remove --force --force "${own}"`),
     });
     if (report === null) process.exitCode = 130;
     else {
-      say(`\n${report.text}\nThe report is kept in ${report.file}\nThe output of each run is beside it.`);
+      say(`\n${report.text}\nThe report is kept in ${report.file}${report.runs === 0 ? "" : "\nThe output of each run is beside it."}`);
       if (report.problem !== null) fail(report.problem);
     }
   } finally {

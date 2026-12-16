@@ -448,15 +448,6 @@ export function copyOfDefault(t: TestContext): string {
   return folder;
 }
 
-/** A copy of the flaky-tests routine that runs the tests once. */
-export function copyOfRoutine(t: TestContext): string {
-  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
-  t.after(() => rmSync(folder, { recursive: true }));
-  cpSync(path.join(import.meta.dirname, "../routines/flaky-tests"), folder, { recursive: true });
-  swap(folder, "factory.yaml", "x-test-runs: 10", "x-test-runs: 1");
-  return folder;
-}
-
 /** A copy of the default factory with no model on any step, for a test to set its own. */
 export function copyWithNoModels(t: TestContext): string {
   const folder = copyOfDefault(t);

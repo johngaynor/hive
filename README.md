@@ -550,7 +550,7 @@ The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for 
 
 ### Routines
 
-A routine is a task that hive does on a repo and that ends in a report. It has no card, no issue and no branch, and it changes nothing in your checkout. It runs the repo's tests several times on one commit, and then an agent reads what they printed.
+A routine is a task that hive has an agent do on a repo and that ends in a report. It has no card, no issue and no branch, and it changes nothing in your checkout. The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
 
 From any checkout of the repo, list the routines, or do one:
 
@@ -559,7 +559,7 @@ hive do
 hive do flaky-tests
 ```
 
-`flaky-tests` runs the tests 10 times, one run after another, and says how each run ended. Its report starts with what hive counted:
+The agent of `flaky-tests` runs the tests 10 times, one run after another. The report starts with what hive itself counted, and how each run ended:
 
 ```
 10 runs on abc1234: 7 passed, 3 failed.
@@ -571,9 +571,9 @@ Below that is what the agent found. It names each test that passed in some runs 
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
-- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. hive never removes a report, so delete the folders you no longer need.
-- **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why and fails. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
-- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in, also when every run passed, since a test may have passed only when it was tried again. Its own runs of the tests are on your machine, and are in `hive compute` and the log too, but not in the report's counts.
+- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need.
+- **Failed tests are a result,** so `hive do` then exits with 0 too. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
+- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
 - **Ctrl-C stops the routine, its tests and its agent.** It then keeps no report, and no output of the runs before.
 
@@ -586,7 +586,6 @@ description: What it does, for the list that hive do prints
 repositories: []
 workerDefaults:
   harness: { type: claude-code, model: "" }
-x-test-runs: 10
 blueprint:
   worker: judge
   start: { to: judge }
@@ -599,12 +598,13 @@ blueprint:
       to: end
 ```
 
-- **`x-test-runs`** is hive's own key, as [`x-model`](#setting-a-steps-model) is, and says how many times to run the tests. It is a whole number, 1 or more.
-- **The `blueprint` has one step,** which an agent does once the tests have run. hive refuses a routine with more than one, or whose step has a gate or `x-web`. Without a `blueprint`, no agent runs, and the report is only what hive counts.
+- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate or `x-web`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
-- **`stages/judge.md`** says what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. hive itself tells the agent what it may do, how many runs passed and failed, and that what each printed is in `.hive-runs/` in its folder, as `run-1.txt` and on. What the agent answers is the report, below hive's counts.
+- **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change the 10 there. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 
-`.hive-runs/` is git's to ignore, through a line that hive adds to git's own `info/exclude`, so that the agent's own runs of the tests are logged as on the same code.
+hive itself tells the agent what it may do, which commit it is on, and where its runs are kept. What the agent answers is the report, below hive's counts.
+
+In a routine's checkout, `hive test` prints only one line, which says how the run ended and which it was. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
 
 ### The log
 

@@ -1,11 +1,10 @@
 schemaVersion: "0.1"
 name: Flaky tests
-description: Runs the repo's tests 10 times on the latest commit of the default branch, and names each test that passes in some runs and fails in others, with its likely cause
+description: Runs the repo's tests many times on the latest commit of the default branch, and names each test that passes in some runs and fails in others, with its likely cause
 repositories: []                # none, since it works in any repo
 workerDefaults:
   harness: { type: claude-code, model: "" }
-x-test-runs: 10
-blueprint:                      # what happens once the tests have run
+blueprint:
   worker: judge
   start: { to: judge }
   stages:
