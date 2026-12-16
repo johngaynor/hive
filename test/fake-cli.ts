@@ -3,12 +3,19 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { renameSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import type { Slice } from "../src/card.ts";
+import { END } from "../src/factory.ts";
 import { MOST_TIMES } from "../src/run.ts";
-import { answered, clonedRepo, fakeClaude } from "./fake-claude.ts";
+import { isLocked, runnerOf, saveRun } from "../src/store.ts";
+import type { Run } from "../src/store.ts";
+import { makeWorktree, worktreesOf } from "../src/worktree.ts";
+import { answered, clonedRepo, fakeClaude, fakeGhIssues, newRun, until } from "./fake-claude.ts";
+import type { Told } from "./fake-claude.ts";
+import { remember } from "./leftovers.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 export const FACTORY = path.join(import.meta.dirname, "../factories/default");
@@ -22,13 +29,13 @@ export function hive(cwd: string, ...args: string[]) {
 
 export const STOP = path.join(import.meta.dirname, "../herdr/mods/hive/stop.ts");
 
-/** A claude that is at work until `finish`, and then asks. It notes the marks of a chat that it has in its environment, and when it is interrupted. */
-export function workingClaude(t: TestContext) {
-  const claude = fakeClaude(t, [asks]);
+/** A claude that is at work until `finish`, and then asks, or gives the next of `outputs`. It notes the marks of a chat that it has in its environment, and when it is interrupted. One in a folder that doesn't end in `at` answers at once. */
+export function workingClaude(t: TestContext, outputs = [asks], at = "") {
+  const claude = fakeClaude(t, outputs);
   const [answers, go, started, ended] = ["answers", "go", "started", "ended"].map((name) => path.join(claude.folder, name)) as [string, string, string, string];
   renameSync(path.join(claude.folder, "claude"), answers);
   // It ends too once the test has, which takes the folder away.
-  const script = `trap 'sleep 0.5; touch "${ended}"; exit 1' INT\necho "\${HIVE_CHAT-unset} \${HIVE_OUTPUT-unset}" > "${started}"\nwhile [ -d "${claude.folder}" ] && [ ! -e "${go}" ]; do sleep 0.05; done\nexec "${answers}" "$@"`;
+  const script = `case "$(pwd -P)" in *"${at}") ;; *) exec "${answers}" "$@" ;; esac\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\necho "\${HIVE_CHAT-unset} \${HIVE_OUTPUT-unset}" > "${started}"\nwhile [ -d "${claude.folder}" ] && [ ! -e "${go}" ]; do sleep 0.05; done\nexec "${answers}" "$@"`;
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   return { started, ended, finish: () => writeFileSync(go, "") };
 }
@@ -56,3 +63,57 @@ export function picksUp([what, output, code]: Stopped): void {
     assert.match(claude.calls()[before]?.message ?? "no session starts", /Do it differently/);
   });
 }
+
+/**
+ * A card from an issue that its first step breaks down into two, the second of
+ * which `needs` the first. It does so `times` times, and any agent after that
+ * asks. Set what gh answers, in turn, as `gh.answers`.
+ */
+export function twoSlices(t: TestContext, { needs = [1], times = 1 }: { needs?: number[]; times?: number } = {}) {
+  const link = (number: number) => `https://github.com/acme/api/issues/${number}`;
+  const made = ({ number, title }: Told) => JSON.stringify({ data: { createIssue: { issue: { id: `id-${number}`, number, title, url: link(number), state: "OPEN" } } } });
+  const [orders, csv, filters] = [{ number: 12, title: "Export orders" }, { number: 13, title: "Download a CSV" }, { number: 14, title: "Keep the filters" }];
+  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: filters.title, text: "The ones on screen.", needs }];
+  const slicing = answered("main", { status: "done", handoff: "It is more than one slice.", slices });
+  const claude = fakeClaude(t, [...Array<string>(times).fill(slicing), asks]);
+  const { checkout } = clonedRepo(t);
+  let calls = () => [] as object[];
+  const gh = { set answers(answers: (string | Error)[]) { calls = fakeGhIssues(t, answers).calls; }, calls: () => calls() };
+  const folderOf = (name: string) => path.join(`${checkout}-worktrees`, name);
+  return { gh, claude, checkout, folder: folderOf("12-export-orders"), folderOf, orders, csv, filters, slices, slicing, link, made };
+}
+
+/** Waits until the card in `folder`, which hive has started apart from itself, has stopped, so that the test leaves none running. */
+export async function stops(folder: string): Promise<void> {
+  assert.ok(existsSync(folder), `hive hasn't started ${path.basename(folder)}`);
+  const runner = runnerOf(folder);
+  if (runner !== null) remember(runner);
+  await until(`the card in ${folder} has stopped`, () => !isLocked(folder));
+}
+
+/** The names of the cards that have a worktree. */
+export const cardsIn = (checkout: string) => worktreesOf(checkout).worktrees.map(({ folder }) => path.basename(folder)).sort();
+
+/**
+ * As twoSlices, with the card where a watch that started it was stopped, just
+ * before its sub-issues were made, or with as much of `slices` done as they
+ * say. Any agent asks from there on. A watch's `gh.answers` begin with that it
+ * has no pull request.
+ */
+export function leftSliced(t: TestContext, needs?: number[], done: Partial<Slice>[] = []) {
+  const two = twoSlices(t, { ...(needs === undefined ? {} : { needs }), times: 0 });
+  const { link } = two;
+  const slices = two.slices.map((slice, i) => ({ ...slice, ...done[i] }));
+  const card = `#12 Export orders\n\nLink: ${link(12)}`;
+  const { folder } = makeWorktree(two.checkout, card);
+  saveRun({ ...newRun(card, folder), issue: link(12), byWatch: true, handoffs: [{ step: "plan", text: "It is more than one slice.", next: END, slices, session: "main", answers: [] }] });
+  return { ...two, noPull: new Error("no pull requests found for branch") };
+}
+
+/** What waits for an answer that has it break the card down. */
+export const QUESTION: Run["handoffs"] = [{ step: "plan", text: "Two?", next: null, needsHuman: true, session: "main", answers: [] }];
+
+export const STOPS: [how: string, stop: (pid: number) => void][] = [
+  ["Ctrl-C in its terminal", (pid) => process.kill(-pid, "SIGINT")], // It reaches the session and that git too.
+  ["the panel's Stop, which is given only its pid", (pid) => assert.equal(spawnSync(process.execPath, [STOP, String(pid)]).status, 0)],
+];

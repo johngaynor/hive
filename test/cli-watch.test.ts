@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -9,7 +9,7 @@ import { readDid } from "../src/log.ts";
 import { git, isLocked, lockRun, readLook, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
-import { CLI, FACTORY, STOP, asks, hive } from "./fake-cli.ts";
+import { CLI, FACTORY, STOPS, asks, hive } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
 test("the watch lists every card, those that need you first, and goes on when the folder it was started in goes", async (t) => {
@@ -51,10 +51,6 @@ test("the watch lists every card, those that need you first, and goes on when th
   assert.equal(existsSync(three), false);
 });
 
-const STOPS: [how: string, stop: (pid: number) => void][] = [
-  ["Ctrl-C in its terminal", (pid) => process.kill(-pid, "SIGINT")], // It reaches the session and that git too.
-  ["the panel's Stop, which is given only its pid", (pid) => assert.equal(spawnSync(process.execPath, [STOP, String(pid)]).status, 0)],
-];
 for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits for its sessions to end, so that the next one never runs a second beside them`, async (t) => {
   const { PATH } = process.env;
   const claude = fakeClaude(t, [asks]);

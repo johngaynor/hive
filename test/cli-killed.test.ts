@@ -79,7 +79,7 @@ for (const [how, signal, both] of KILLED) {
   });
 }
 
-test("a watch that is killed says so for each step it was running, and the next one runs those again", async (t) => {
+test("the steps that a watch was running go on when it is killed, and the next one goes on from there", async (t) => {
   const { finish } = workingClaude(t);
   fakeGh(t).set({ "card/one": ghPull({ mergeable: "CONFLICTING" }), "card/two": ghPull({ mergeable: "CONFLICTING", url: "https://gh.test/2" }) });
   const { checkout } = clonedRepo(t);
@@ -94,13 +94,12 @@ test("a watch that is killed says so for each step it was running, and the next 
   const exited = once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
   watching.kill("SIGTERM");
   assert.deepEqual(await exited, [null, "SIGTERM"]);
-  await until("both agents have ended", () => !folders.some(isLocked));
-  for (const name of ["one", "two"]) assert.deepEqual(logOf(checkout, name).map(({ step, event }) => [step, event]), [["pr", "started"], ["pr", "killed"]]);
-  assert.deepEqual(cardsOf([checkout]).cards.map(({ status, text }) => [status, text]), Array(2).fill(["Stuck", "hive was killed during pr"]));
+  assert.deepEqual(cardsOf([checkout]).cards.map(({ status }) => status), ["Working", "Working"]);
 
-  finish();
   const next = newWatch(checkout);
   for (const { text } of await pass(next)) assert.match(text, /^pr is running/);
+  finish();
   await Promise.all(next.working.values());
   for (const folder of folders) assert.equal(readRun(folder)!.handoffs.at(-1)!.text, "Text or a number?");
+  for (const name of ["one", "two"]) assert.deepEqual(logOf(checkout, name).map(({ step, event }) => [step, event]), [["pr", "started"], ["pr", "needs-human"]]);
 });

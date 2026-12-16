@@ -8,8 +8,8 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, fakeClaude, fromChat, newRun, setEnv, until } from "./fake-claude.ts";
-import { FACTORY, asks, hive, workingClaude } from "./fake-cli.ts";
+import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, newRun, setEnv, until } from "./fake-claude.ts";
+import { FACTORY, asks, hive, twoSlices, workingClaude } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
 /** Each row is a command that goes on with a card, and the hand-offs that the card has by then. With null, the command starts the card. */
@@ -53,6 +53,44 @@ for (const [args, handoffs] of FROM_CHAT) {
     assert.deepEqual(readRun(folder)!.handoffs.slice(handoffs?.length ?? 0).map(({ text }) => text), ["Text or a number?"]);
     assert.match(readFileSync(outputOf(folder), "utf8"), /\n## plan\n\nText or a number\?\n[^]*answer yes\n/);
     assert.deepEqual(leftOutputs(checkout), []);
+  });
+}
+
+/** Each row is where hive breaks a card down, its marks in the environment, and the files that are left with what it printed itself. */
+const BROKEN_IN: [where: string, marks: Record<string, string>, left: string[]][] = [
+  ["a terminal", {}, []],
+  ["a chat", IN_CHAT, ["hive-output-12-export-orders.txt"]],
+];
+for (const [where, marks, left] of BROKEN_IN) {
+  test(`a sub-issue that was started from ${where} runs on to its hand-off when that is closed, and what hive printed can be read`, async (t) => {
+    const { gh, checkout, folder, folderOf, orders, csv, filters, slicing, link, made } = twoSlices(t);
+    const own = folderOf("13-download-a-csv");
+    const { started, finish } = workingClaude(t, [slicing, asks], path.basename(own));
+    gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), made(filters), "{}", ghIssue({ ...csv, parent: orders })];
+
+    const { shell, printed } = await fromShell(marks, checkout, "run", FACTORY, link(12));
+    const first = existsSync(folder) ? runnerOf(folder) : null; // In a chat, the hive that breaks the card down goes on too.
+    if (first !== null) remember(first);
+    assert.ok(printed.endsWith("\nended with 0\n"), printed);
+    await until("the sub-issue's agent is at work", () => existsSync(started) && readFileSync(started, "utf8") !== "");
+    remember(runnerOf(own) ?? assert.fail(`no hive runs the sub-issue: ${printed}`));
+    assert.equal(readFileSync(started, "utf8"), "unset unset\n", "the agent doesn't seem to be in a chat");
+    process.kill(-shell.pid!, "SIGHUP");
+    await once(shell, "exit");
+
+    const [file] = left.map((name) => path.join(checkout, ".git", name));
+    if (file !== undefined) assert.ok(printed.includes(` ${file}\n`), printed);
+    const said = () => (file === undefined ? printed : existsSync(file) ? readFileSync(file, "utf8") : "");
+    await until("the card that was broken down is gone", () => said().includes("\nThis card's own worktree and branch are gone.\n"));
+    assert.ok(said().includes(`What it prints is kept in ${outputOf(own)}\n`), said());
+    assert.ok(said().includes(`- #13 Download a CSV, ${link(13)}\n  It has started.\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.\n`), said());
+    assert.equal(existsSync(folder), false);
+
+    assert.deepEqual(cardsOf([checkout]).cards.map(({ status }) => status), ["Working"]);
+    finish();
+    await until("the run has stopped", () => !isLocked(own));
+    assert.match(readFileSync(outputOf(own), "utf8"), /\n## plan\n\nText or a number\?\n[^]*answer yes\n/);
+    assert.deepEqual(leftOutputs(checkout), left);
   });
 }
 

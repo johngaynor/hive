@@ -6,18 +6,20 @@
 type Sqlite = typeof import("node:sqlite");
 
 /** How a run can end. */
-export type End = "passed" | "failed" | "cancelled";
+export type End = "passed" | "failed" | "timed out" | "cancelled";
 
 export interface Queue {
   /** Puts a run at the end of the agent's queue, and gives back its id. */
   add: (agent: string) => number;
   /** Gives `worker` the oldest run of the queue whose turn it is, by its id, or null when none waits. It is running from then on. */
   next: (worker: string) => number | null;
+  /** The runs that are running and that a worker got at `time` or before, in milliseconds since 1970, by their ids. */
+  runningSince: (time: number) => number[];
   end: (id: number, how: End) => void;
   close: () => void;
 }
 
-// No run is timed out yet, and no lease is kept, since the one worker is a process that the dispatcher started itself.
+// No lease is kept, since the one worker is a process that the dispatcher started itself.
 const TABLE = `
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,12 +48,13 @@ export function openQueue(file: string): Queue {
   const table = new DatabaseSync(file, { timeout: 5000 }); // Someone may be reading it just then, as with sqlite3.
   table.exec(TABLE);
   table.exec("UPDATE runs SET status = 'cancelled' WHERE status IN ('waiting', 'running')");
-  const [insert, find, start, finish] = [
+  const [insert, find, start, since, finish] = [
     "INSERT INTO runs (agent_id, status, created_at) VALUES (?, 'waiting', ?)",
     NEXT,
     START,
+    "SELECT id FROM runs WHERE status = 'running' AND started_at <= ?",
     "UPDATE runs SET status = ? WHERE id = ?",
-  ].map((text) => table.prepare(text)) as [Statement, Statement, Statement, Statement];
+  ].map((text) => table.prepare(text)) as [Statement, Statement, Statement, Statement, Statement];
   return {
     add: (agent) => Number(insert.run(agent, Date.now()).lastInsertRowid),
     next: (worker) => {
@@ -60,6 +63,7 @@ export function openQueue(file: string): Queue {
       start.run(worker, Date.now(), found.id);
       return found.id;
     },
+    runningSince: (time) => (since.all(time) as { id: number }[]).map(({ id }) => id),
     end: (id, how) => void finish.run(how, id),
     close: () => table.close(),
   };

@@ -162,6 +162,54 @@ test("a worker that was told that nothing waits yet asks again, and gets a run a
   assert.deepEqual([rows.map(([, status]) => status), waited], [["passed"], 0]);
 });
 
+/**
+ * NAMED, where the tests called a also start a process that leaves another one,
+ * in a group of its own, and ends. They note that one too before they say that
+ * they began. They report nothing, so no other rule ends them.
+ */
+const LEAVES = `if [ "$(cat name)" = a ]; then
+  "${process.execPath}" -e 'const left = require("node:child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" }); left.unref(); console.log(left.pid); setTimeout(() => {}, 3000)' > "$HOME/left.new"
+  mv "$HOME/left.new" "$HOME/left"
+fi
+${NAMED}`;
+
+const MINUTE = 60_000;
+
+test("a run that a worker has had for 1 hour is ended as timed out, with all that it started, and the next one has an hour from when it starts", async (t) => {
+  const home = ownHome(t, LEAVES);
+  const began = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: began }); // The dispatcher is in this process, and all else goes by the real time.
+  const stop = new AbortController();
+  let port = 0;
+  t.after(() => stop.abort());
+  const running = dispatch(0, { listening: (own) => (port = own) }, stop.signal);
+  await until("it can take runs", () => port > 0);
+  const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
+  const left = [startedBy(home, "a"), startedBy(home, "left")];
+  remember(...left.map(Number));
+
+  t.mock.timers.setTime(began + 59 * MINUTE);
+  await setTimeout(2500); // The dispatcher has looked again.
+  assert.deepEqual([a.process.exitCode, ...left.map(isGoing)], [null, true, true]);
+
+  t.mock.timers.setTime(began + 60 * MINUTE);
+  await until("the run ends", () => a.process.exitCode !== null);
+  assert.equal(await a.ended, 1);
+  assert.equal(a.said().replace(WAITS, ""), "The run went on for 1 hour. So hive ended it as failed, with all that it started.\n");
+  await until("the next one runs", () => existsSync(path.join(home, "b")));
+  assert.deepEqual(left.map(isGoing), [false, false]);
+  assert.deepEqual(logOf(a.repo).map(({ event }) => event), ["started", "failed"]);
+  assert.equal(uses().length, 0, "it isn't counted");
+
+  await setTimeout(2500);
+  assert.equal(b.process.exitCode, null, "its hour in the queue doesn't count");
+  letEnd(home, "b");
+  assert.equal(await b.ended, 0, b.said());
+  assert.deepEqual(rowsIn(home).map(([, status]) => status), ["timed out", "passed"]);
+  stop.abort();
+  await running;
+});
+
 /** Each row is how hive test ends early, and where its run is then. */
 const CUT_SHORT: ["SIGTERM" | "SIGKILL", which: "waits" | "runs"][] = [
   ["SIGTERM", "waits"],

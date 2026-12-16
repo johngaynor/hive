@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { openQueue } from "../src/queue.ts";
 
@@ -29,3 +32,31 @@ for (const [what, happens, gets] of TURNS) {
     assert.deepEqual(got, gets);
   });
 }
+
+test("how long a run has gone on counts from when a worker got it, and again from the start once it has been back in the queue", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const file = path.join(folder, "runs.db");
+  const queue = openQueue(file);
+  t.after(queue.close);
+  const id = queue.add("A");
+  assert.deepEqual(queue.runningSince(1_000_000), [], "it only waits");
+
+  t.mock.timers.setTime(2_000_000);
+  assert.equal(queue.next("worker"), id);
+  assert.deepEqual([queue.runningSince(1_999_999), queue.runningSince(2_000_000)], [[], [id]]);
+
+  // Nothing in hive puts a run back yet.
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const other = new DatabaseSync(file);
+  other.exec("UPDATE runs SET status = 'waiting', worker_id = NULL");
+  other.close();
+  assert.deepEqual(queue.runningSince(2_000_000), []);
+  t.mock.timers.setTime(3_000_000);
+  assert.equal(queue.next("another worker"), id);
+  assert.deepEqual([queue.runningSince(2_999_999), queue.runningSince(3_000_000)], [[], [id]]);
+
+  queue.end(id, "timed out");
+  assert.deepEqual(queue.runningSince(3_000_000), []);
+});

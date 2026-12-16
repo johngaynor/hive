@@ -152,6 +152,19 @@
           }
         },
         {
+          "id": "hive-dispatcher",
+          "type": "block",
+          "size": {
+            "px": 36
+          },
+          "content": {
+            "mod": "hive",
+            "props": {
+              "part": "dispatcher"
+            }
+          }
+        },
+        {
           "id": "hive-limits",
           "type": "block",
           "size": {

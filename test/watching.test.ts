@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
+import { dispatcherTip, heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
 
 const API = "/code/api";
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
@@ -24,10 +24,27 @@ for (const [what, at, narrow] of STATES) {
   test(`the Watch section is 36px high while the watch ${what}`, () => assert.equal(heightOf(at, narrow), 36));
 }
 
+/** The states of the Dispatcher section, which knows of no repo, and what hovering its status says in each. */
+const UNTIL = "hive test runs the tests at once on this Mac until it runs.";
+const DISPATCHER: [what: string, at: object | null, tip: string][] = [
+  ["is not known yet", null, ""],
+  ["is unknown", { problem: "node ended with 1" }, "node ended with 1"],
+  ["is off", { running: null }, UNTIL],
+  ["is starting", { running: null, starting: true }, UNTIL],
+  ["runs in a tab", { running, tab: "t1" }, "Since 14:02"],
+  ["runs outside Herdr", { running, tab: null }, "Since 14:02, outside Herdr"],
+];
+for (const [what, at, tip] of DISPATCHER) {
+  test(`the Dispatcher section is 36px high and says "${tip}" on hover while the dispatcher ${what}`, () => {
+    assert.deepEqual([heightOf(at, false), heightOf(at, true)], [36, 36]);
+    assert.equal(dispatcherTip(at), tip);
+  });
+}
+
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 const PID = { pid: 7, since: SINCE };
 const KEY = `7 ${SINCE}`;
-const runs = (looked: number | null, waitsFor: string[] = []) => ({ repo: API, watch: { running: PID, looked, needs: [], waitsFor } });
+const runs = (looked: number | null) => ({ repo: API, watch: { running: PID, looked, needs: [] } });
 const off = (looked: number | null) => ({ repo: API, watch: { running: null, looked, needs: [] } });
 const ago = (seconds: number) => NOW - seconds * 1000;
 const RUNNING = "running since 14:02 · looked 20s ago";
@@ -39,10 +56,6 @@ const LINES: [what: string, at: object, presses: object, words: string | null, b
   ["looked minutes ago", runs(ago(190)), {}, "running since 14:02 · looked 3m ago", "Stop", true],
   ["has yet to look", runs(null), {}, "running since 14:02 · hasn't looked yet", "Stop", true],
   ["was read by an older panel", { repo: API, watch: { running: PID } }, {}, "running since 14:02 · hasn't looked yet", "Stop", true],
-  ["waits for one card to start again", runs(ago(20), ["LAB-796"]), {}, "restarting, waits for LAB-796 · looked 20s ago", "Stop", true],
-  ["waits for two cards to start again", runs(ago(20), ["LAB-796", "#12"]), {}, "restarting, waits for LAB-796 and #12 · looked 20s ago", "Stop", true],
-  ["waits for three cards to start again", runs(ago(20), ["LAB-796", "#12", "a-card"]), {}, "restarting, waits for LAB-796, #12 and a-card · looked 20s ago", "Stop", true],
-  ["was told to stop while it waits to start again", runs(ago(20), ["LAB-796"]), { stops: { [KEY]: { at: ago(19) } } }, "stopping…", "Stop", false],
   ["was told to stop", runs(ago(20)), { stops: { [KEY]: { at: ago(19) } } }, "stopping…", "Stop", false],
   ["was told to stop a while ago", runs(ago(20)), { stops: { [KEY]: { at: ago(20) } } }, RUNNING, "Stop", true, /^It hasn't stopped yet.*without waiting for its sessions/],
   ["couldn't be stopped", runs(ago(20)), { stops: { [KEY]: { at: ago(1), why: "Couldn't stop it: no" } } }, RUNNING, "Stop", true, /^Couldn't stop it: no$/],

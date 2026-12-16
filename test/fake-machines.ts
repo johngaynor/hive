@@ -138,7 +138,7 @@ export function overdue([where, set]: Where): void {
     const card = makeWorktree(checkout, "A card");
     saveRun(newRun("A card", card.folder));
     t.after(lockRun(card.folder)!);
-    const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: ["ignore", "pipe", "pipe"] });
+    const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: ["ignore", "pipe", "pipe"], detached: true }); // In a group of its own, as in a terminal, so that no other test's run takes what its tests leave for its own.
     let said = "";
     for (const output of [tests.stdout, tests.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
     let code: number | null | undefined;

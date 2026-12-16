@@ -4,32 +4,15 @@ import { once } from "node:events";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
-import { END } from "../src/factory.ts";
-import { git, saveRun } from "../src/store.ts";
+import { git } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, didOf, fakeClaude, fakeGhIssues, ghIssue, newRun, until } from "./fake-claude.ts";
-import type { Told } from "./fake-claude.ts";
-import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
+import { didOf, ghIssue, until } from "./fake-claude.ts";
+import { CLI, FACTORY, cardsIn, hive, leftSliced, stops, twoSlices } from "./fake-cli.ts";
 import "./leftovers.ts";
 
-/** A card from an issue that its first step breaks down into two. Set what gh answers, in turn, as `gh.answers`. */
-function twoSlices(t: TestContext) {
-  const link = (number: number) => `https://github.com/acme/api/issues/${number}`;
-  const made = ({ number, title }: Told) => JSON.stringify({ data: { createIssue: { issue: { id: `id-${number}`, number, title, url: link(number), state: "OPEN" } } } });
-  const [orders, csv, filters] = [{ number: 12, title: "Export orders" }, { number: 13, title: "Download a CSV" }, { number: 14, title: "Keep the filters" }];
-  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: filters.title, text: "The ones on screen.", needs: [1] }];
-  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is more than one slice.", slices })]);
-  const { checkout } = clonedRepo(t);
-  let calls = () => [] as object[];
-  const gh = { set answers(answers: (string | Error)[]) { calls = fakeGhIssues(t, answers).calls; }, calls: () => calls() };
-  return { gh, claude, checkout, folder: path.join(`${checkout}-worktrees`, "12-export-orders"), orders, csv, filters, link, made };
-}
-
-test("a card of more than one slice is broken down without asking, and goes once all its sub-issues are made", (t) => {
-  const { gh, claude, checkout, folder, orders, csv, filters, link, made } = twoSlices(t);
-  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", new Error("It is down.")];
+test("a card of more than one slice is broken down without asking, and goes once all its sub-issues are made", async (t) => {
+  const { gh, claude, checkout, folder, folderOf, orders, csv, filters, link, made } = twoSlices(t);
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", ghIssue({ ...csv, parent: orders }), new Error("It is down.")];
   const failed = hive(checkout, "run", FACTORY, link(12));
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /It is more than one slice\./);
@@ -40,19 +23,19 @@ test("a card of more than one slice is broken down without asking, and goes once
   writeFileSync(path.join(folder, "notes.txt"), "Mine");
   const kept = hive(folder, "resume");
   assert.equal(kept.status, 0, kept.stderr);
-  assert.ok(kept.stdout.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.`), kept.stdout);
+  assert.ok(kept.stdout.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n  It has started.\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.`), kept.stdout);
   assert.match(kept.stdout, /worktree is still there, since it has changes that aren't committed\./);
   assert.ok(existsSync(folder));
+  await stops(folderOf("13-download-a-csv"));
 
   rmSync(path.join(folder, "notes.txt"));
   const { status, stdout, stderr } = hive(folder, "resume");
   assert.equal(status, 0, stderr);
   assert.ok(stdout.includes(`Every sub-issue is made:\n- #13 Download a CSV, ${link(13)}\n- #14 Keep the filters, ${link(14)}\n`), stdout);
-  assert.match(stdout, /worktree and branch are gone\./);
-  assert.ok(stdout.endsWith(`\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), stdout);
+  assert.ok(stdout.endsWith("worktree and branch are gone.\n"), stdout);
   assert.equal(existsSync(folder), false);
-  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
-  assert.deepEqual([claude.calls().length, gh.calls().length], [1, 7], "no step runs again, nothing is made twice, and once all are made the tracker isn't asked");
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "card/13-download-a-csv\nmain");
+  assert.deepEqual([claude.calls().length, gh.calls().length], [2, 8], "no step runs again, nothing is made or started twice, and once all are the tracker isn't asked");
 });
 
 test("a card that can't be broken down goes back to its step with an answer", (t) => {
@@ -63,17 +46,21 @@ test("a card that can't be broken down goes back to its step with an answer", (t
   assert.match(claude.calls()[1]!.message, /\*\*The human answered:\*\* Do it in one piece\./);
 });
 
-test("a card that goes back to its step after a breakdown that failed gets each of its new slices made, and hive says which old ones to close", (t) => {
-  const { gh, checkout, folder, orders, csv, filters, link, made } = twoSlices(t);
-  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made({ ...csv, number: 15 }), made(filters), "{}"];
+test("a card that goes back to its step after a breakdown that failed gets each of its new slices made, and hive says which old ones to close", async (t) => {
+  const { gh, checkout, folder, folderOf, orders, csv, filters, link, made } = twoSlices(t, { times: 2 });
+  const again = { ...csv, number: 15 };
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(again), made(filters), "{}", ghIssue({ ...again, parent: orders })];
   hive(checkout, "run", FACTORY, link(12));
   const { status, stdout, stderr } = hive(folder, "answer", "Cut it in another way.");
   assert.equal(status, 0, stderr);
+  await stops(folderOf("15-download-a-csv"));
+  assert.deepEqual(cardsIn(checkout), ["15-download-a-csv"], "an old one isn't started");
   assert.ok(
     stdout.includes(`Closed so far: 0 of 2.
 
 Nothing blocks:
 - #15 Download a CSV, ${link(15)}
+  It has started.
 
 Blocked:
 - #14 Keep the filters, ${link(14)}
@@ -86,20 +73,8 @@ Left from before the card was sent back, and still open. Close each one, or it l
   );
 });
 
-/** As twoSlices, with the card where a watch that started it was stopped, just before its sub-issues were made. `gh.answers` begin with that it has no pull request. */
-function leftSliced(t: TestContext) {
-  const two = twoSlices(t);
-  const { csv, filters, link } = two;
-  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: filters.title, text: "The ones on screen.", needs: [1] }];
-  const card = `#12 Export orders\n\nLink: ${link(12)}`;
-  const { folder } = makeWorktree(two.checkout, card);
-  saveRun({ ...newRun(card, folder), issue: link(12), byWatch: true, handoffs: [{ step: "plan", text: "It is more than one slice.", next: END, slices, session: "main", answers: [] }] });
-  return { ...two, folder, noPull: new Error("no pull requests found for branch") };
-}
-
 test("the watch prints the sub-issues that it broke a card down into, which of them it started, and what the others wait for", async (t) => {
   const { gh, checkout, folder, orders, csv, filters, link, made, noPull } = leftSliced(t);
-  fakeClaude(t, [asks]);
   gh.answers = [noPull, ghIssue(orders), made(csv), made(filters), "{}", ghIssue({ ...csv, parent: orders }), noPull];
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => watching.kill("SIGKILL")); // A watch that is left running would keep the tests from ending.
@@ -131,8 +106,8 @@ This card's own worktree and branch are gone.
 });
 
 test("when the watch can't finish breaking a card down, it lists the card with why, and hive resume makes only the rest", async (t) => {
-  const { gh, checkout, folder, orders, csv, filters, made, noPull } = leftSliced(t);
-  gh.answers = [noPull, ghIssue(orders), made(csv), new Error("No access."), noPull, ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}"];
+  const { gh, checkout, folder, folderOf, orders, csv, filters, made, noPull } = leftSliced(t);
+  gh.answers = [noPull, ghIssue(orders), made(csv), new Error("No access."), noPull, ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", ghIssue({ ...csv, parent: orders })];
   const watch = newWatch(checkout);
   await pass(watch);
   await Promise.all(watch.working.values());
@@ -143,6 +118,7 @@ test("when the watch can't finish breaking a card down, it lists the card with w
 
   const { status: code, stderr } = hive(folder, "resume");
   assert.equal(code, 0, stderr);
+  await stops(folderOf("13-download-a-csv"));
   assert.equal(existsSync(folder), false);
   const tried = (title: string) => gh.calls().filter((call) => JSON.stringify(call).includes(`"title=${title}"`)).length;
   assert.deepEqual([tried(csv.title), tried(filters.title)], [1, 2], "the one that was made isn't made again");

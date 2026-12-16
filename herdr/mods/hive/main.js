@@ -5,13 +5,15 @@
 // sections. The repo is that of the terminal you are in, or else of another one
 // in the space. A space's own folder comes last, since it may be no checkout at
 // all. cards.ts works out how each card stands, with hive's own code, and reads
-// the version.
+// the version, and whether this computer's dispatcher runs. Those two are of no
+// repo, so they are read also where the cards can't be.
 //
-// The layout has this mod thirteen times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod fourteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space: for the word, the
 // Agents section, which agents.js draws, with the Issues and Block Chains tabs that issues.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
-// which tests.js draws, the Watch section, which watch.js draws, the Usage
+// which tests.js draws, the Watch section, which watch.js draws, the Dispatcher
+// section, which dispatcher.js draws, the Usage
 // section, which limits.js draws, the grid of Machines, which grid.js
 // draws, the Dashboard, which dashboard.js draws, the pixel hive, which pixel.js
 // draws, the Tests tab, which runs.js draws, the Machines tab, which machines.js
@@ -23,6 +25,7 @@ import { appHome, checking, exec, focused, panes, props, settings, spaces, theme
 import { AgentsSection } from "./agents.js";
 import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
 import { Dashboard, samples as dashboardSamples } from "./dashboard.js";
+import { DispatcherSection, samples as dispatcherSamples } from "./dispatcher.js";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { MachinesGrid, samples as gridSamples } from "./grid.js";
 import { MachinesView, samples as machinesSamples } from "./machines.js";
@@ -45,6 +48,7 @@ const SECTIONS = {
   agents: (cx) => new AgentsSection(cx),
   tests: (cx) => new TestsSection(cx),
   watch: () => new WatchSection(),
+  dispatcher: () => new DispatcherSection(),
   limits: (cx) => new LimitsSection(cx),
   load: (cx) => new MachinesGrid(cx),
   chat: (cx) => new ChatHead(cx),
@@ -76,8 +80,21 @@ function activeSpace() {
 
 async function readCards(space) {
   if (space?.machine) throw new Error("this space is on another computer");
-  // With no space there is no repo, but still the version.
-  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, ...(space ? folders(space) : [])]);
+  return readIn(space ? folders(space) : []);
+}
+
+/** What is of no repo: the version, and the dispatcher, or why that couldn't be read. */
+async function readRest() {
+  try {
+    const { version, dispatcher } = await readIn([]);
+    return { version, dispatcher };
+  } catch (error) {
+    return { dispatcher: { problem: error.message } };
+  }
+}
+
+async function readIn(folders) {
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, ...folders]);
   if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
   return JSON.parse(stdout);
 }
@@ -102,7 +119,7 @@ export default class Hive extends View {
     this.look(cx);
   }
 
-  /** Reads the repo's cards and watch, and tells the other sections. */
+  /** Reads the repo's cards and watch, and this computer's dispatcher, and tells the other sections. */
   look(cx) {
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
     if (this.busy || hidden) return;
@@ -116,7 +133,7 @@ export default class Hive extends View {
         read = await readCards(space);
       } catch (error) {
         // What the last look at this space found still shows.
-        read = { repo, cards, watch: null, problem: error.message };
+        read = { repo, cards, watch: null, problem: error.message, ...(await readRest()) };
       }
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
@@ -138,7 +155,7 @@ export default class Hive extends View {
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...runsSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...dispatcherSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...runsSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;
