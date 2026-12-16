@@ -27,7 +27,7 @@ for (const [what, at, narrow] of STATES) {
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 const PID = { pid: 7, since: SINCE };
 const KEY = `7 ${SINCE}`;
-const runs = (looked: number | null, waitsFor: string[] = []) => ({ repo: API, watch: { running: PID, looked, needs: [], waitsFor } });
+const runs = (looked: number | null) => ({ repo: API, watch: { running: PID, looked, needs: [] } });
 const off = (looked: number | null) => ({ repo: API, watch: { running: null, looked, needs: [] } });
 const ago = (seconds: number) => NOW - seconds * 1000;
 const RUNNING = "running since 14:02 · looked 20s ago";
@@ -39,10 +39,6 @@ const LINES: [what: string, at: object, presses: object, words: string | null, b
   ["looked minutes ago", runs(ago(190)), {}, "running since 14:02 · looked 3m ago", "Stop", true],
   ["has yet to look", runs(null), {}, "running since 14:02 · hasn't looked yet", "Stop", true],
   ["was read by an older panel", { repo: API, watch: { running: PID } }, {}, "running since 14:02 · hasn't looked yet", "Stop", true],
-  ["waits for one card to start again", runs(ago(20), ["LAB-796"]), {}, "restarting, waits for LAB-796 · looked 20s ago", "Stop", true],
-  ["waits for two cards to start again", runs(ago(20), ["LAB-796", "#12"]), {}, "restarting, waits for LAB-796 and #12 · looked 20s ago", "Stop", true],
-  ["waits for three cards to start again", runs(ago(20), ["LAB-796", "#12", "a-card"]), {}, "restarting, waits for LAB-796, #12 and a-card · looked 20s ago", "Stop", true],
-  ["was told to stop while it waits to start again", runs(ago(20), ["LAB-796"]), { stops: { [KEY]: { at: ago(19) } } }, "stopping…", "Stop", false],
   ["was told to stop", runs(ago(20)), { stops: { [KEY]: { at: ago(19) } } }, "stopping…", "Stop", false],
   ["was told to stop a while ago", runs(ago(20)), { stops: { [KEY]: { at: ago(20) } } }, RUNNING, "Stop", true, /^It hasn't stopped yet.*without waiting for its sessions/],
   ["couldn't be stopped", runs(ago(20)), { stops: { [KEY]: { at: ago(1), why: "Couldn't stop it: no" } } }, RUNNING, "Stop", true, /^Couldn't stop it: no$/],

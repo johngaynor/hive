@@ -17,28 +17,19 @@ const NOTES_TOP = "LAB-8: Closed, since its last open sub-issue, LAB-10, is clos
 const AFTER_TOP: Told[] = [{ ...NEXT, blockers: [TOP] }, { ...NEXT, number: 14, blockers: [ORDERS, TOP] }];
 const STARTED_AFTER_TOP = ["LAB-13 has started, since LAB-8 is closed", "LAB-14 has started, since LAB-10 is closed"];
 
-for (const restarting of [false, true]) {
-  test(`a merge closes each issue above it that has no other open part, and what those blocked is started once${restarting ? " by the next watch, when this one waits to start again" : ""}`, async (t) => {
-    const top = { ...TOP, parent: undefined };
-    const { checkout, folder, watch, changes, said, lines, calls, go } = family(t, { parent: { parent: top }, more: [{ ...top, subIssues: [ORDERS] }, ...AFTER_TOP] });
-    await go();
-    watch.restarting = restarting;
-    let stands = await pass(watch);
-    assert.deepEqual([lines, existsSync(folder)], [[CLOSES_PARENT, CLOSES_TOP], false]);
-    assert.deepEqual(changes().slice(0, 3), [DONE(12), DONE(10), DONE(8)], "all are closed before anything is started");
-    assert.deepEqual(didOf(checkout).filter((line) => /^LAB-(10|8): /.test(line)).sort(), [NOTES_PARENT, NOTES_TOP].sort());
-    let last = watch;
-    if (restarting) {
-      assert.deepEqual([stands, said], [[], []]);
-      last = newWatch(checkout, { ...watch.on });
-      stands = await pass(last);
-    }
-    await idle(last);
-    assert.deepEqual(stands.map(({ card }) => card).sort(), ["lab-13-next-card", "lab-14-next-card"]);
-    await pass(last);
-    assert.deepEqual([startsIn(said), said.length, calls().length, lines.length], [STARTED_AFTER_TOP, 4, 2, 2], said.join("\n"));
-  });
-}
+test("a merge closes each issue above it that has no other open part, and what those blocked is started once", async (t) => {
+  const top = { ...TOP, parent: undefined };
+  const { checkout, folder, watch, changes, said, lines, calls, go } = family(t, { parent: { parent: top }, more: [{ ...top, subIssues: [ORDERS] }, ...AFTER_TOP] });
+  await go();
+  const stands = await pass(watch);
+  assert.deepEqual([lines, existsSync(folder)], [[CLOSES_PARENT, CLOSES_TOP], false]);
+  assert.deepEqual(changes().slice(0, 3), [DONE(12), DONE(10), DONE(8)], "all are closed before anything is started");
+  assert.deepEqual(didOf(checkout).filter((line) => /^LAB-(10|8): /.test(line)).sort(), [NOTES_PARENT, NOTES_TOP].sort());
+  await idle(watch);
+  assert.deepEqual(stands.map(({ card }) => card).sort(), ["lab-13-next-card", "lab-14-next-card"]);
+  await pass(watch);
+  assert.deepEqual([startsIn(said), said.length, calls().length, lines.length], [STARTED_AFTER_TOP, 4, 2, 2], said.join("\n"));
+});
 
 /** Each row is where the watch stops closing upwards from LAB-12: what differs, which issues it closes, and why LAB-8 couldn't be, if that is what stopped it. */
 const CLIMB_STOPS: [what: string, differs: { sister?: Partial<Told>; aunt?: Told[]; fails?: RegExp }, closes: number[], why?: string][] = [

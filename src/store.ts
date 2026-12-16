@@ -61,7 +61,10 @@ export function save(file: string, text: string): void {
 
 /** The run kept in `checkout`, or null when none was started there. */
 export function readRun(checkout: string): Run | null {
-  const file = fileOf(checkout);
+  return readRunIn(fileOf(checkout), checkout);
+}
+
+function readRunIn(file: string, checkout: string): Run | null {
   if (!existsSync(file)) return null;
   try {
     // The folder is where the run is found, since the one it was saved with may have been moved.
@@ -86,6 +89,63 @@ export function isLocked(checkout: string): boolean {
 /** The hive that has the run in `checkout`, by its process, or null when none has. */
 export function runnerOf(checkout: string): number | null {
   return heldBy(fileOf(checkout, RUN_LOCK), RUNNING);
+}
+
+/** Hands the run in `checkout`, which this process has locked, to the process `pid`, so that nobody else can take it in between. When that one has ended already, the run is free. */
+export function handRun(checkout: string, pid: number): void {
+  save(fileOf(checkout, RUN_LOCK), asked("Couldn't hand this card to its own hive", pid));
+}
+
+/** Gives the function that lets go of the run in `checkout` once another process has handed it to this one, and null until then. */
+export function runHanded(checkout: string): (() => void) | null {
+  const file = fileOf(checkout, RUN_LOCK);
+  return heldBy(file, RUNNING) === process.pid ? () => rmSync(file, { force: true }) : null;
+}
+
+/** What a watch notes of the hive that it has started for a card. */
+export interface Carried {
+  /** That hive's process. */
+  pid: number;
+  /** How many of the run's hand-offs the watches have told of. */
+  told: number;
+}
+
+/**
+ * The hive that a watch has started for the card in `checkout`. Its notes are
+ * files beside the run, so that a watch that starts later can go on from them.
+ * Only getting this runs git, so it can be asked every second, and after the
+ * worktree has gone too.
+ */
+export function carriedIn(checkout: string) {
+  const folder = path.dirname(fileOf(checkout));
+  const [run, runLock, agentLock, note, ending] = ["hive-run.json", RUN_LOCK, AGENT_LOCK, CARRIED, ENDING].map((name) => path.join(folder, name)) as [string, string, string, string, string];
+  return {
+    /** The watch's note, or null when there is none, as once a human has gone on with the card. */
+    note: (): Carried | null => {
+      const text = read(note);
+      return text === null ? null : (JSON.parse(text) as Carried);
+    },
+    /** Notes that the hive `pid` has the card from here, before it begins. */
+    begin: (carried: Carried) => {
+      rmSync(ending, { force: true });
+      save(note, JSON.stringify(carried));
+    },
+    tell: (carried: Carried) => save(note, JSON.stringify(carried)),
+    drop: () => rmSync(note, { force: true }),
+    /** Whether the hive `pid` still has the run, or was killed and left its agent there. */
+    isGoing: (pid: number): boolean => {
+      const by = heldBy(runLock, RUNNING);
+      return by === null ? isHeld(agentLock, RUNNING) : by === pid;
+    },
+    run: () => readRunIn(run, checkout),
+    /** Why that hive has ended, which is empty when the card only came to where it stops, or null when it didn't say, as when it was killed. */
+    ending: () => read(ending),
+  };
+}
+
+/** Says, for the watch that started this hive for the card in `checkout`, why it ends, as `ending` of carriedIn has it. Call it with the run still locked. */
+export function saveEnding(checkout: string, why: string): void {
+  save(fileOf(checkout, ENDING), why);
 }
 
 /** Gives a function that notes which process is the agent at work in `checkout`, since an agent goes on when its hive is killed. Get it before the agent starts, as it runs git, which Ctrl-C stops too. The function throws a HiveError when ps fails. */
@@ -117,7 +177,7 @@ export function holdOf(checkout: string): { isOn: () => boolean; put: () => void
   return { isOn: () => existsSync(file), put: () => writeFileSync(file, ""), lift: () => rmSync(file, { force: true }) };
 }
 
-/** The file that has what the hive that startApart started last prints as it runs the card in `checkout`. */
+/** The file that has what the hive that startApart or startCarrying started last prints as it runs the card in `checkout`. */
 export function outputOf(checkout: string): string {
   return fileOf(checkout, OUTPUT);
 }
@@ -293,23 +353,20 @@ export interface Need {
 export interface Look {
   at: Date;
   needs: Need[];
-  /** The names of the cards that the watch waits for before it starts again with hive's new code. Empty when it isn't restarting. */
-  waitsFor: string[];
 }
 
-/** Saves what the watch over the repo that `checkout` is of found when it looked, which is now unless `at` says when, for the Herdr panel. */
-export function saveLook(checkout: string, needs: Need[], waitsFor: string[] = [], at = new Date()): void {
-  save(sharedFile(checkout, LOOK), JSON.stringify({ at, needs, waitsFor } satisfies Look));
+/** Saves what the watch over the repo that `checkout` is of found when it looked, which is now, for the Herdr panel. */
+export function saveLook(checkout: string, needs: Need[]): void {
+  save(sharedFile(checkout, LOOK), JSON.stringify({ at: new Date(), needs } satisfies Look));
 }
 
 /** The last look of a watch at the repo that `checkout` is of, or null when that isn't saved or can't be read. */
 export function readLook(checkout: string): Look | null {
   try {
-    const { at: time, needs, waitsFor } = JSON.parse(readFileSync(sharedFile(checkout, LOOK), "utf8"));
+    const { at: time, needs } = JSON.parse(readFileSync(sharedFile(checkout, LOOK), "utf8"));
     const at = new Date(time);
     const whole = typeof time === "string" && !Number.isNaN(at.getTime()) && Array.isArray(needs) && needs.every(isNeed);
-    const named = Array.isArray(waitsFor) && waitsFor.every((name) => typeof name === "string"); // An older watch saved none.
-    return whole ? { at, needs, waitsFor: named ? waitsFor : [] } : null;
+    return whole ? { at, needs } : null;
   } catch {
     return null;
   }
@@ -319,19 +376,13 @@ function isNeed(need: Partial<Need> | null): boolean {
   return (need?.kind === "machine" || need?.kind === "repo") && typeof need.name === "string" && typeof need.text === "string";
 }
 
-/** A card that merged and was cleared away while the watch waited to start again, so that what its issue blocked is still to be started. */
+/** A card that merged and was cleared away by a watch of an older hive, which left what its issue blocked to be started by the next one. No watch saves these any more. */
 export interface Merged extends Pick<Run, "factory" | "card"> {
   /** The issues above its own that were closed too, so that what they blocked is to be started as well. */
   parents: Pick<Closing, "name" | "link">[];
 }
 
-/** Saves what the next watch needs to start what the card of `run` blocked, and what each of `parents` did, the issues above its own that are closed too. Each card has a file of its own, so that it can be dropped on a full disk too. */
-export function saveMerged(checkout: string, { folder, factory, card }: Run, parents: Closing[]): void {
-  const merged: Merged = { factory, card, parents: parents.map(({ name, link }) => ({ name, link })) };
-  save(sharedFile(checkout, `${MERGED}${path.basename(folder)}.json`), JSON.stringify(merged));
-}
-
-/** The cards that saveMerged has saved in the repo that `checkout` is of, by name. `read` throws a HiveError when the file is damaged, and `drop` is for once all that the card blocked is seen to. */
+/** The cards that an older watch has saved so in the repo that `checkout` is of, by name, each in a file of its own. `read` throws a HiveError when the file is damaged, and `drop` is for once all that the card blocked is seen to. */
 export function mergedIn(checkout: string): { name: string; read: () => Merged; drop: () => void }[] {
   const shared = sharedFile(checkout, "");
   // One that ends in .new was never saved whole.
@@ -361,13 +412,15 @@ const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
 const HOLD = "hive-stopped";
 const OUTPUT = "hive-output.txt";
+const CARRIED = "hive-carried.json";
+const ENDING = "hive-ending.txt";
 const TESTS_LOCK = "hive-tests.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
 const ROUTINE = "hive-routine.txt";
 const SEEN = "hive-pull.json";
 const LOOK = "hive-watch.json";
-/** What the name of each file that saveMerged makes starts with. */
+/** What the name of each file that mergedIn reads starts with. */
 const MERGED = "hive-merged-";
 
 /**
@@ -426,11 +479,18 @@ function read(file: string): string | null {
   }
 }
 
-/** A process, by its id and when it started, since ids are used again. Empty when it has ended. Throws a HiveError when ps can't say. */
+/**
+ * A process, by its id and when it started, since ids are used again. Empty when
+ * it has ended, also when its parent has yet to ask how. A watch never does that
+ * for the hives that it started before it started itself again. Throws a
+ * HiveError when ps can't say.
+ */
 function holder(pid: number): string {
   try {
     const env = { ...process.env, LC_ALL: "C", TZ: "UTC" }; // So that every hive writes the time the same way.
-    return `${pid} ${execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }).trim()}`;
+    const said = execFileSync("ps", ["-o", "stat=", "-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const [, state = "", started = ""] = /^(\S+)\s+(.*)$/.exec(said) ?? [];
+    return state.startsWith("Z") ? "" : `${pid} ${started}`;
   } catch (error) {
     const { status, stderr, message } = error as Error & { status?: number | null; stderr?: string | null };
     const said = stderr?.trim() ?? "";

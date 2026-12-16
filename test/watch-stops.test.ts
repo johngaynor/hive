@@ -2,16 +2,22 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { git, holdOf, readRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, ghPull } from "./fake-claude.ts";
+import { clonedRepo, commands, ghPull } from "./fake-claude.ts";
 import { BRANCH, CONFLICT, NOTE, REVIEWED, commitOn, detach, idle, opened, watched } from "./fake-watch.ts";
+
+/** Has each session from here on stop its card as the human does, just before it ends. */
+function stopsItsCard(t: TestContext): void {
+  commands(t, { claude: `touch "$(git rev-parse --git-path hive-stopped)"\nPATH="${process.env.PATH}" exec claude "$@"` });
+}
 
 test("a card that is stopped just as a step hands off keeps that, and doesn't go on to the next step", async (t) => {
   const { folder, gh, calls, watch } = watched(t, [opened], REVIEWED);
   gh.set({ [BRANCH]: ghPull(CONFLICT) });
-  watch.on.handoff = () => holdOf(folder).put();
+  stopsItsCard(t);
   await pass(watch);
   await idle(watch);
   assert.equal(calls().length, 1);
@@ -21,9 +27,10 @@ test("a card that is stopped just as a step hands off keeps that, and doesn't go
 test("a session that a stop ended doesn't keep the watch from the card once the stop is lifted", async (t) => {
   const { folder, gh, calls, watch } = watched(t, [opened], [""], 1);
   gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  stopsItsCard(t);
   await pass(watch);
-  holdOf(folder).put();
   await idle(watch);
+  assert.equal(holdOf(folder).isOn(), true);
   holdOf(folder).lift();
   const [status] = await pass(watch);
   await idle(watch);

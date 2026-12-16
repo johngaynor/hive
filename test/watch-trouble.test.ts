@@ -5,11 +5,11 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { END } from "../src/factory.ts";
-import { git, lockRun, readRun, saveRun } from "../src/store.ts";
+import { git, lockRun, readRun, runnerOf, saveRun } from "../src/store.ts";
 import { pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { breakPs, ghPull, newRun, setEnv } from "./fake-claude.ts";
-import { BRANCH, CONFLICT, SLICE, handoff, idle, opened, runFile, watched } from "./fake-watch.ts";
+import { breakPs, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
+import { BRANCH, CONFLICT, SLICE, handoff, idle, opened, runFile, waitingClaude, watched } from "./fake-watch.ts";
 
 test("a card whose worktree goes as the watch looks at it is no longer listed", async (t) => {
   const { folder, calls, watch } = watched(t, []);
@@ -66,7 +66,26 @@ test("a session that hive trips over waits for the human, and leaves the watch a
   assert.notEqual(lockRun(folder), null);
 });
 
-test("a card whose repo was moved goes on from where it is now", async (t) => {
+test("a card whose own hive is killed, so that it can't say why, needs you, and isn't tried again by itself", async (t) => {
+  const { folder, gh, calls, watch } = watched(t, [opened]);
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  const { started, finish } = waitingClaude(t);
+  await pass(watch);
+  await until("its session is at work", started);
+  const hive = runnerOf(folder)!;
+  assert.notEqual(hive, process.pid, "it has a hive of its own");
+  process.kill(hive, "SIGKILL");
+  finish();
+  await idle(watch);
+  for (let look = 0; look < 2; look++) {
+    const [status] = await pass(watch);
+    await idle(watch);
+    assert.deepEqual([status!.text, status!.needsYou, status!.resume], ["pr stopped: its hive ended without saying why, such as when it is killed", true, true]);
+  }
+  assert.equal(calls().length, 1);
+});
+
+test("a card whose repo was moved goes on from where it is now",async (t) => {
   const { folder, gh, calls, watch } = watched(t, [opened]);
   writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, folder: `${folder}-before` }));
   gh.set({ [BRANCH]: ghPull(CONFLICT) });

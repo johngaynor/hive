@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { readRun } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { pass } from "../src/watch.ts";
 import { didOf } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { AFTER, CLOSES_PARENT, FIRST, LOGIN, NEXT, ORDERS, family, folderOf, idle, readsBlocked } from "./fake-watch.ts";
@@ -15,30 +15,21 @@ const PARENT_FREES: [what: string, differs: Parameters<typeof family>[1], both?:
   ["had its last two sub-issues merge by the same look", { sister: {} }, true],
 ];
 
-for (const restarting of [false, true]) {
-  for (const [what, differs, both = false] of PARENT_FREES) {
-    test(`what a parent blocked that ${what} is started once${restarting ? " by the next watch, when this one waits to start again" : ""}`, async (t) => {
-      const { checkout, factory, watch, said, lines, calls, go, mergeSister } = family(t, { ...differs, more: [AFTER] });
-      if (both) mergeSister();
-      await go();
-      watch.restarting = restarting;
-      let stands = await pass(watch);
-      let last = watch;
-      if (restarting) {
-        assert.deepEqual([stands, said, calls()], [[], [], []]);
-        last = newWatch(checkout, { ...watch.on });
-        stands = await pass(last);
-      }
-      await idle(last);
-      assert.deepEqual(stands.map(({ card }) => card), ["lab-13-next-card"]);
-      await pass(last);
-      const own = folderOf(checkout, "lab-13-next-card");
-      assert.deepEqual([calls().map(({ cwd }) => cwd), readRun(own)!.factory], [[own], factory]);
-      assert.deepEqual([...said].sort(), ["LAB-13 is now In Progress.", `LAB-13 has started, since LAB-10 is closed and nothing blocks it any more. It runs in ${own}, on the branch card/lab-13-next-card.`].sort());
-      assert.ok(didOf(checkout).includes("LAB-13: Started, since LAB-10 is closed"), didOf(checkout).join("\n"));
-      assert.equal(lines.length, differs?.parent?.closed ? 0 : 1, "one that was closed already isn't said to be closed");
-    });
-  }
+for (const [what, differs, both = false] of PARENT_FREES) {
+  test(`what a parent blocked that ${what} is started once`, async (t) => {
+    const { checkout, factory, watch, said, lines, calls, go, mergeSister } = family(t, { ...differs, more: [AFTER] });
+    if (both) mergeSister();
+    await go();
+    const stands = await pass(watch);
+    await idle(watch);
+    assert.deepEqual(stands.map(({ card }) => card), ["lab-13-next-card"]);
+    await pass(watch);
+    const own = folderOf(checkout, "lab-13-next-card");
+    assert.deepEqual([calls().map(({ cwd }) => cwd), readRun(own)!.factory], [[own], factory]);
+    assert.deepEqual([...said].sort(), ["LAB-13 is now In Progress.", `LAB-13 has started, since LAB-10 is closed and nothing blocks it any more. It runs in ${own}, on the branch card/lab-13-next-card.`].sort());
+    assert.ok(didOf(checkout).includes("LAB-13: Started, since LAB-10 is closed"), didOf(checkout).join("\n"));
+    assert.equal(lines.length, differs?.parent?.closed ? 0 : 1, "one that was closed already isn't said to be closed");
+  });
 }
 
 /** Each row is an issue that a parent blocked and that isn't to be started, and why the watch says it left it. */
