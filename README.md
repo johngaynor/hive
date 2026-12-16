@@ -497,9 +497,9 @@ The tests that failed:
 And 3 more failed.
 ```
 
-It has about 5,000 characters at most, and cuts a long error short. So when many failed, it has the first of them and says how many more there are. A run that passed, or that names no failed test, gets nothing more. A run [on another machine](#running-the-tests-on-other-machines) doesn't have it yet.
+It has about 5,000 characters at most, and cuts a long error short. So when many failed, it has the first of them and says how many more there are. A run that passed, or that names no failed test, gets nothing more. A run [through the dispatcher](#taking-turns-with-the-tests) or [on another machine](#running-the-tests-on-other-machines) doesn't have it yet.
 
-**An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run on your machine fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. An agent's run that passed, and any run of yours, has all that the tests printed.
+**An agent always sees that part whole, where a run has it.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run on your machine fails, and didn't go through the dispatcher, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. An agent's run that passed, and any run of yours, has all that the tests printed.
 
 So an agent has no reason to run only some of the tests. hive tells it never to change how the repo runs them, such as the `test` script, to run fewer.
 
@@ -517,7 +517,7 @@ build is running the tests, since 14:05: 143 of 185, 1 failed, none since 14:12
 ```
 
 - **The total is what the tests report as they start.** When they don't, it says `143 of about 185`, which is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`.
-- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. When the tests report their files, as below, a file that starts or ends on your own machine also moves that time. After 10 minutes with no test, [hive ends the run as failed](#the-tests).
+- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. When the tests report their files, as below, a file that starts or ends on your own machine also moves that time, but not yet in a run [through the dispatcher](#taking-turns-with-the-tests). After 10 minutes with no test, [hive ends the run as failed](#the-tests).
 
 To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` names:
 
@@ -558,7 +558,7 @@ Run a dispatcher in a terminal of its own, from any folder, and your computer ru
 hive dispatcher
 ```
 
-Every `hive test` then hands its run to it, whether an agent or you started it. It prints the output as it comes, and ends as the tests did, as it does without a dispatcher.
+Every `hive test` then hands its run to it, whether an agent or you started it. It prints the output as it comes, and ends as the tests did. It doesn't yet [list the tests that failed](#the-tests) at the end, nor shorten the output for an agent.
 
 - **Each card has a queue of its own,** and so has each checkout where you run `hive test` yourself. The queues take turns, so no card's runs make the others wait for all of them. When a run ends, the next one starts at once.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.

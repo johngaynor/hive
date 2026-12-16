@@ -74,7 +74,7 @@ for (const [what, report, code, part] of PARTS) {
     commands(t, { just: `cat to-report >> "$HIVE_TESTS_REPORT"; echo "all of it"; exit ${code}` });
     const { checkout } = clonedRepo(t);
     writeFileSync(path.join(checkout, "to-report"), report);
-    assert.deepEqual(hiveTest(checkout), { status: code, stdout: `all of it\n${part}`, stderr: "" });
+    assert.deepEqual(hiveTest(checkout), { status: code, stdout: `all of it\n${part}`, stderr: RUNS_HERE });
   });
 }
 
@@ -106,8 +106,8 @@ n=0; while [ $n -lt ${lines} ]; do printf '%s' "${says("out", "$n")}"; printf '%
       assert.ok(end.endsWith(part) && all("out", "err").endsWith(end.slice(0, -part.length)), end);
       assert.ok(end.length > start.length);
       assert.equal(start.length + Number(left) + end.length - part.length, all("out", "err").length);
-    } else if (forAgent) assert.deepEqual([stdout, stderr], [all("out", "err") + part, ""], "in the order that it was printed");
-    else assert.deepEqual([stdout, stderr], [all("out") + part, all("err")]);
+    } else if (forAgent) assert.deepEqual([stdout, stderr], [all("out", "err") + part, RUNS_HERE], "in the order that it was printed");
+    else assert.deepEqual([stdout, stderr], [all("out") + part, RUNS_HERE + all("err")]);
     assert.equal(readFileSync(path.join(checkout, "given"), "utf8"), "none\n", "the tests aren't told whose run it is");
     assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => name.includes("output")), []);
   });
