@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import type { Use } from "../src/compute.ts";
+import { dispatch } from "../src/dispatcher.ts";
 import type { Entry } from "../src/log.ts";
 import { git, lockRun, readTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
@@ -27,6 +28,13 @@ export const NONE_RUNS = "No dispatcher is running.\n";
 
 /** What it says when the dispatcher has no worker free for it. */
 export const WAITS = "Waiting for this run's turn.\n";
+
+/** What it says when the dispatcher stops before its run has ended, and once one runs again. */
+export const LOST = "The dispatcher has stopped. Waiting for the dispatcher, since this run goes on once it is started again. Ctrl-C cancels the run.\n";
+export const AGAIN = "The dispatcher runs again.\n";
+
+/** What it says when its run was on the dispatcher's own computer then. */
+export const RESTARTED = "The dispatcher was started again, and its own worker had stopped with it, so the run starts from the beginning.\n";
 
 /** What it says when its run starts, on the dispatcher's own computer and on another one. */
 export const HERE = "Running the tests here.\n";
@@ -99,12 +107,38 @@ export interface Dispatching {
 
 /** Starts hive dispatcher in a home folder of its own, where each run does `just`, and waits until it can take runs. It has a process group of its own, as in a terminal. */
 export async function startDispatcher(t: TestContext, just: string): Promise<Dispatching> {
-  const home = ownHome(t, just);
-  const running = spawn(process.execPath, [CLI, "dispatcher"], { cwd: home, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  return dispatcherIn(ownHome(t, just));
+}
+
+/** Starts hive dispatcher as startDispatcher does, in a home folder that may have had one before, on the port it had when it is given. */
+export async function dispatcherIn(home: string, port?: number): Promise<Dispatching> {
+  const env = { ...process.env, ...(port === undefined ? {} : { HIVE_DISPATCHER_PORT: String(port) }) };
+  const running = spawn(process.execPath, [CLI, "dispatcher"], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const said = heard(running);
   await until("the dispatcher can take runs", () => said().includes("Ctrl-C") || running.exitCode !== null);
   const worker = () => Number(spawnSync("pgrep", ["-P", String(running.pid)], { encoding: "utf8" }).stdout.trim());
   return { process: running, home, said, worker };
+}
+
+export interface Here {
+  port: number;
+  said: () => string;
+  /** Stops it as Ctrl-C does, and waits until it has ended. */
+  stop: () => Promise<void>;
+}
+
+/** Runs the dispatcher of this process's home folder in this process, with times so short that a test can wait for them. */
+export async function dispatchHere(t: TestContext, times: { hold?: number; lease?: number; alone?: number }, port = 0): Promise<Here> {
+  const stopping = new AbortController();
+  let [own, said] = [0, ""];
+  const running = dispatch(port, { listening: (at) => (own = at), says: (text) => (said += `${text}\n`) }, stopping.signal, times);
+  const stop = () => {
+    stopping.abort();
+    return running;
+  };
+  t.after(stop); // Or it would keep the test file's process going when the test fails.
+  await until("it can take runs", () => own > 0);
+  return { port: own, said: () => said, stop };
 }
 
 /**

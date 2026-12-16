@@ -453,7 +453,7 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 Below it, **Dispatcher** says whether [`hive dispatcher`](#taking-turns-with-the-tests) is running on your computer. It looks and works as Watch does, but there is one dispatcher for the computer, so it is the same in every space, also in one with no repo.
 
 - **Off:** Start runs it in a new tab called `hive dispatcher`, with the hive that the panel is linked from. The tab opens in the space you are in, or in another one when that space is on another computer. When all of them are, Start is dimmed. Until the dispatcher runs, `hive test` runs the tests at once on your Mac, as hovering the status says.
-- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation, so the tests that it runs or that wait for their turn stop too. One that runs outside Herdr has no tab, so it has Stop only.
+- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation. The tests that your computer runs for it stop too, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). One that runs outside Herdr has no tab, so it has Stop only.
 
 It goes on when you close Herdr's window, and doesn't come back by itself after a restart of the computer either.
 
@@ -579,12 +579,25 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
 - **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
-- **Stopping `hive test`,** or killing it, takes its run out of the queue, or stops its tests.
-- **Ctrl-C stops the dispatcher and its tests.** Each `hive test` that waits or runs then says that the dispatcher has ended, and fails. From then on, `hive test` runs the tests in the checkout again.
+- **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
+- **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
 - **`HIVE_TESTS_ON` is ignored** while a dispatcher runs. [A routine's runs](#routines) don't go through it.
 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
 The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
+
+#### When the dispatcher stops
+
+Stop the dispatcher whenever you like, such as to update hive, and start it again. No run is lost, also when it was killed. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
+
+- **A run that waited** is still in its queue, with the same turn.
+- **A run on [another machine](#running-the-tests-on-other-machines)** goes on there meanwhile. `hive test` then prints what it missed, with nothing lost or twice, and ends as the tests did. When that machine doesn't come back within 30 seconds of the start, the run goes back in its queue. It also does when the new dispatcher's hive doesn't match the machine's any more.
+- **A run on the dispatcher's own computer** stops with the dispatcher, and starts from the beginning. `hive test` says so.
+- **A run whose `hive test` is gone** is cancelled about 30 seconds after the start, and never begins if it hadn't. So a restart of the computer, which ends each `hive test`, leaves no runs.
+
+The wait for the dispatcher has no limit. Ctrl-C in `hive test` ends it, and cancels the run.
+
+For this, the dispatcher keeps each run's files and output in the folder `runs` in `~/.hive/dispatcher`, which only you can read. They go once the run has ended and `hive test` has read its output. When they can't be written, such as when the disk is full, the run fails and `hive test` says why.
 
 ### Running the tests on other machines
 
@@ -598,14 +611,14 @@ Add the port when it isn't 4483, as in `mac.local:5000`. Nothing has to be set o
 
 - **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker mac.local you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since hive is to read how busy the machine is by that name. Two workers can't have the same one.
 - **`hive test` says where its tests run,** such as `Running the tests on mini-1.`, or `here` for the dispatcher's computer. The log has the machine as `on` in the line for how they ended, and [`hive compute`](#what-the-tests-use) counts them under it.
-- **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off stops the tests of a run that it has lost, and how they ended doesn't count.
+- **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off goes on with its tests, since to it that looks the same as [a dispatcher that starts again](#when-the-dispatcher-stops). Once it is back, it stops those of a run that it has lost, and how they ended doesn't count. It also stops them by itself after 1 hour.
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once.
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
 
 Each machine needs:
 
-- **Node 24 or newer, and hive,** with `npm install` run in it once. The worker's hive has to match the dispatcher's, or it gets no runs and says so. Update hive on all of them together, then start the dispatcher and each worker again. Neither does that by itself, nor does a worker start after a reboot.
+- **Node 24 or newer, and hive,** with `npm install` run in it once. The worker's hive has to match the dispatcher's, or it gets no runs and says so. Update hive on all of them together, then start the dispatcher and each worker again, which loses no run. Neither does that by itself, nor does a worker start after a reboot.
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
 

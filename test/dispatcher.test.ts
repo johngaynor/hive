@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -10,9 +10,9 @@ import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../src/dispatcher.ts";
-import { DISPATCHING, HOST, asText, dispatcherFile } from "../src/reach.ts";
+import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../src/reach.ts";
 import { lock, noteRoutine } from "../src/store.ts";
-import { CLI, HERE, LIMIT, NAMED, RUNS_HERE, WAITS, cardAt, hiveTest, isGoing, letEnd, logOf, ownHome, portOf, repoWithFile, rowsIn, startDispatcher, startNamed, startTest, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, portOf, repoWithFile, rowsIn, startDispatcher, startNamed, startTest, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Named } from "./dispatching.ts";
 import { KEY, commitAll, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
@@ -169,7 +169,8 @@ const CUT_SHORT: ["SIGTERM" | "SIGKILL", which: "waits" | "runs"][] = [
 
 for (const [signal, which] of CUT_SHORT) {
   test(`${signal} for a hive test that ${which} cancels its run, and the worker goes on to the next one`, async (t) => {
-    const { home } = await startDispatcher(t, NAMED);
+    const home = ownHome(t, NAMED);
+    await dispatchHere(t, signal === "SIGKILL" ? { alone: 2000 } : {}); // One that is stopped says so, and needs no such time.
     const [a, b, c] = (await startAll(t, home, ["a", "b", "c"])) as [Named, Named, Named];
     const [own, others] = which === "runs" ? [a, [b, c]] : [b, [a, c]];
     remember();
@@ -178,6 +179,7 @@ for (const [signal, which] of CUT_SHORT) {
     assert.equal(butTurns(own.said()), "", "it ends with no error of its own");
     if (signal === "SIGTERM") assert.ok(!existsSync(path.join(own.repo, ".git/worktrees/a-card/hive-tests.lock")), "it has cleared up after itself");
     if (which === "runs") await until("its tests have stopped", () => !isGoing(startedBy(home, "a")));
+    await until("its run is cancelled", () => rowsIn(home)[which === "runs" ? 0 : 1]![1] === "cancelled");
     for (const { name, ended, said } of others) {
       await until(`${name} runs`, () => existsSync(path.join(home, name)));
       letEnd(home, name);
@@ -199,7 +201,7 @@ const ENDS: [how: string, end: (pid: number) => void, code: number | null][] = [
 ];
 
 for (const [how, end, code] of ENDS) {
-  test(`when the dispatcher ${how}, each hive test says so and fails, nothing is left running, and the next one runs the tests itself`, async (t) => {
+  test(`when the dispatcher ${how}, each hive test waits for it until it is stopped, nothing is left running, and one that starts then runs the tests itself`, async (t) => {
     const { home, process: dispatcher, worker } = await startDispatcher(t, NAMED);
     const runs = await startAll(t, home, ["a", "b"]);
     const left = [worker(), startedBy(home, "a")];
@@ -207,30 +209,31 @@ for (const [how, end, code] of ENDS) {
     remember();
     const ended = once(dispatcher, "exit");
     end(dispatcher.pid!);
-    for (const run of runs) {
-      assert.equal(await run.ended, 1);
-      assert.match(run.said(), /^The dispatcher has ended, and so the tests were stopped\./m);
-    }
+    for (const { said } of runs) await until("it waits", () => butTurns(said()) === LOST);
     assert.equal((await ended)[0], code);
     await until("nothing is left", () => !left.some(isGoing) && readdirSync(path.join(home, "hive-tests")).length === 0);
     assert.ok(!existsSync(path.join(home, "b")));
-    assert.equal(uses().length, 0);
 
-    letEnd(home, "a");
-    assert.deepEqual(hiveTest(runs[0]!.checkout), { status: 0, stdout: "a is done\n", stderr: RUNS_HERE });
+    letEnd(home, "c");
+    assert.deepEqual(hiveTest(cardAt(t, "c").folder), { status: 0, stdout: "c is done\n", stderr: RUNS_HERE });
+    for (const run of runs) {
+      run.process.kill("SIGTERM");
+      assert.equal(await run.ended, 1);
+      assert.equal(butTurns(run.said()), LOST, "it ends with no error of its own");
+    }
+    assert.equal(uses().length, 1, "only the one that ran to its end is counted");
   });
 }
 
-/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer and then does `then`. A worker that only says how it stands is heard. */
-async function standIn(t: TestContext, begins: string, then: (answer: ServerResponse) => void): Promise<void> {
+/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. A worker that only says how it stands is heard. */
+async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse) => void): Promise<void> {
   const home = ownHome(t, "exit 0");
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
   const server = createServer((request, answer) => {
     request.resume().on("end", () => {
       if (request.method === "GET" && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
-      answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here" });
-      answer.write(begins);
+      if (begins !== null) answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here" }).write(begins);
       then(answer);
     });
   });
@@ -243,15 +246,23 @@ async function standIn(t: TestContext, begins: string, then: (answer: ServerResp
   writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
 }
 
-test("a connection to the dispatcher that is reset partway counts as its end", async (t) => {
-  let reset = () => {};
-  await standIn(t, asText({ waiting: true }), (answer) => (reset = () => void answer.socket!.resetAndDestroy()));
-  const { said, ended } = startTest(t);
-  await until("it has heard of its run", () => said() === WAITS);
-  reset();
-  assert.equal(await ended, 1);
-  assert.equal(said(), `${WAITS}The dispatcher has ended, and so the tests were stopped. Run them again.\n`);
-});
+/** Each row is when the connection to the dispatcher is reset, what that has answered by then, what hive test then says, and its exit code. */
+const RESETS: [when: string, begins: string | null, says: string, code: number][] = [
+  ["before it has answered that it has the run, so the tests run here", null, RUNS_HERE, 0],
+  ["once an older one, which can't go on with a run, has it", asText({ waiting: true }), `${WAITS}The dispatcher has ended, and so the tests were stopped. Run them again.\n`, 1],
+];
+
+for (const [when, begins, says, code] of RESETS) {
+  test(`the connection to the dispatcher is reset ${when}`, async (t) => {
+    let reset: (() => void) | undefined;
+    await standIn(t, begins, (answer) => (reset = () => void answer.socket!.resetAndDestroy()));
+    const { said, ended } = startTest(t);
+    await until("it has heard what there is", () => reset !== undefined && said() === (begins === null ? "" : WAITS));
+    reset!();
+    assert.equal(await ended, code);
+    assert.equal(said(), says);
+  });
+}
 
 test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {
   let sending = false;
@@ -301,6 +312,19 @@ test("a process that the tests leave with their output open keeps no other run w
   assert.deepEqual(rowsIn(home).map(([, status]) => status), ["passed"]);
 });
 
+test("a run whose output can't be kept, as on a full disk, fails with why, and the dispatcher goes on", async (t) => {
+  const { home } = await startDispatcher(t, `${NAMED}; echo more`);
+  const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
+  chmodSync(path.join(home, ".hive/dispatcher/runs/1/log"), 0o400);
+  letEnd(home, "a");
+  assert.equal(await a.ended, 1);
+  assert.match(butTurns(a.said()), /^What the tests print couldn't be kept: EACCES.*\n$/);
+  await until("the next one runs", () => existsSync(path.join(home, "b")));
+  letEnd(home, "b");
+  assert.equal(await b.ended, 0, b.said());
+  assert.deepEqual(rowsIn(home).map(([, status]) => status), ["failed", "passed"]);
+});
+
 test("when no worker can run the tests, hive test says why and fails, with no count, whether that is known already or only found with its run", async (t) => {
   const { home, said } = await startDispatcher(t, "exit 0");
   await until("the worker has looked", () => said().includes("this Mac: takes runs.\n"));
@@ -322,8 +346,10 @@ test("a request without the dispatcher's token does nothing", async (t) => {
   /** Each row is a route, with what would do something there. */
   const routes: [method: string, route: string, body?: string][] = [
     ["POST", "/runs?queue=mine&checkout=/tmp", "files"],
-    ["GET", "/work?worker=mini&id=1&version=1&ready=yes"],
-    ["POST", "/takes/1/output", '{"out":"aGk="}\n{"code":0}\n'],
+    ["GET", "/runs/1?from=0"],
+    ["DELETE", "/runs/1"],
+    ["GET", `/work?worker=mini&id=1&version=${PROTOCOL}&ready=yes`],
+    ["POST", "/takes/1/output?from=0", '{"out":"aGk="}\n{"code":0}\n'],
     ["GET", "/nothing"],
     ["GET", "//"], // Which is no URL.
   ];

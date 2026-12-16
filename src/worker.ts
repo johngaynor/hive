@@ -2,9 +2,10 @@
 // dispatcher for a run of the tests, runs that with take-tests.sh, sends back what
 // it prints and how it ended, and asks again.
 //
-// It has a run for as long as the dispatcher hears from it. So it sends a
-// heartbeat while it has one, and stops the tests once none has got through for
-// the length of the lease, since another worker may have the run by then.
+// It has a run for as long as the dispatcher hears from it, and so sends a
+// heartbeat while it has one. When the dispatcher can't be reached, that may only
+// be starting again. So the tests go on, the worker keeps what they print, and it
+// stops them once the dispatcher says that the run is no longer its own.
 
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -13,7 +14,7 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { everyTick } from "./lease.ts";
-import { NOT_RUN, OWN, PROTOCOL, asText, ask } from "./reach.ts";
+import { LIMIT, MOST_WAITING, NOT_RUN, OWN, PROTOCOL, asText, ask } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { CHECK_LIMIT, noting, takeTestsScript, whyNot } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -23,6 +24,9 @@ const SILENT = 2000;
 
 /** How long until a worker that can't do runs, or can't reach the dispatcher, tries again, in milliseconds. */
 const AGAIN = 5000;
+
+/** How long until a worker that has a run tries again to reach the dispatcher, in milliseconds. It is to be well within the lease. */
+const RETRY = 1000;
 
 /** How long the dispatcher has to answer, in milliseconds: a request that it answers at once, and one for a run, which it holds for 25 seconds. */
 const ANSWERS = 10_000;
@@ -80,17 +84,18 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
     const limit = setTimeout(drop, HOLDS);
     let letGo = () => {};
     try {
-      const dispatcher = reach();
-      const request = ask(dispatcher, "GET", "/work", { ...self, ready: "yes" }, held.signal);
+      const request = ask(reach(), "GET", "/work", { ...self, ready: "yes" }, held.signal);
       request.end();
       const answer = await answerTo(request);
       clearTimeout(limit);
       const { "x-take": take, "x-lease": lease, "x-checkout": checkout } = answer.headers as Record<string, string | undefined>;
       if (take === undefined) return (await refusal(answer)) === null;
-      letGo = keepLease(dispatcher, take, Number(lease), drop); // From now on, since a large checkout can take longer than the lease to get here.
+      const toTell = openToTell(reach, take, held);
+      const onReach = (why: string | null) => tell(why === null ? "The dispatcher is there again." : `The dispatcher can't be reached: ${why}\nThe tests go on, and what they print is kept until it is there again.`);
+      letGo = keepLease({ reach, take, lease: Number(lease), toTell, lost: drop, onReach }); // From now on, since a large checkout can take longer than the lease to get here.
       const files = Buffer.concat((await answer.toArray()) as Buffer[]);
       if (stop.aborted) return true; // The run has gone back.
-      const run = () => runTests({ dispatcher, name, take, files, held, stop });
+      const run = () => runTests({ name, files, toTell, held, stop });
       const why = await (name === OWN ? noting(decodeURIComponent(checkout!), run) : run());
       if (why !== null) say(`A run couldn't start here: ${why}`);
       return why === null;
@@ -118,9 +123,7 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
         continue;
       }
     } catch (error) {
-      const { name: kind, message, code } = error as NodeJS.ErrnoException;
-      const gaveUp = kind === "AbortError" || kind === "TimeoutError" || code === "ABORT_ERR";
-      why.push(`The dispatcher can't be reached: ${gaveUp ? "it doesn't answer" : message || code}`);
+      why.push(`The dispatcher can't be reached: ${whyUnreached(error)}`);
     }
     isFine = false;
     if (stop.aborted) break;
@@ -128,6 +131,12 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
     await wait(AGAIN, undefined, { signal: stop }).catch(() => {});
   }
   await left;
+}
+
+function whyUnreached(error: unknown): string {
+  const { name: kind, message, code } = error as NodeJS.ErrnoException;
+  const gaveUp = kind === "AbortError" || kind === "TimeoutError" || code === "ABORT_ERR";
+  return gaveUp ? "it doesn't answer" : message || String(code);
 }
 
 async function answerTo(request: ClientRequest): Promise<IncomingMessage> {
@@ -161,53 +170,162 @@ function environment(): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Sends heartbeats for the run until the function it gives back is called. Calls `lost` when the dispatcher says that this worker no longer has it, or none got through for as long as the lease. */
-function keepLease(dispatcher: Dispatcher, take: string, lease: number, lost: () => void): () => void {
-  let renewed = Date.now();
-  let asked = renewed;
-  return everyTick(lease, (slept) => {
+interface Lease {
+  reach: Worker["reach"];
+  take: string;
+  /** How long the dispatcher waits for a heartbeat, in milliseconds. */
+  lease: number;
+  toTell: ToTell;
+  /** Called when the dispatcher says that this worker no longer has the run. */
+  lost: () => void;
+  /** Called with why the dispatcher can't be reached, and with null once it can be again. */
+  onReach: (why: string | null) => void;
+}
+
+/** Sends heartbeats for the run until the function it gives back is called. */
+function keepLease({ reach, take, lease, toTell, lost, onReach }: Lease): () => void {
+  let asked = Date.now();
+  let isAsking = false;
+  let isReached = true;
+  let isDone = false;
+  const note = (why: string | null) => {
+    if (isDone || isReached === (why === null)) return;
+    isReached = why === null;
+    onReach(why);
+  };
+  const stopTicking = everyTick(lease, (slept) => {
     const now = Date.now();
-    if (slept) renewed = now; // The next heartbeat tells whether the run is still this worker's.
-    if (now - renewed > lease) return lost();
-    if (!slept && now - asked < lease / 3) return;
+    if (isAsking || (!slept && now - asked < Math.min(lease / 3, isReached ? Infinity : RETRY))) return;
     asked = now;
-    const request = ask(dispatcher, "POST", `/takes/${take}/heartbeat`, {}, AbortSignal.timeout(lease / 3));
-    request.on("response", (answer) => {
-      answer.resume();
-      if (answer.statusCode === 204) renewed = Math.max(renewed, now);
-      else if (answer.statusCode === 410) lost();
-    });
-    request.end();
+    try {
+      const request = ask(reach(), "POST", `/takes/${take}/heartbeat`, toTell.isOver() ? { over: "yes" } : {}, AbortSignal.timeout(lease / 3));
+      isAsking = true;
+      request.on("close", () => (isAsking = false));
+      request.on("error", (error) => note(whyUnreached(error)));
+      request.on("response", (answer) => {
+        answer.on("error", () => {}).resume();
+        if (answer.statusCode === 410) return lost();
+        if (answer.statusCode !== 204) return note(`it answers with ${answer.statusCode}`);
+        note(null);
+        toTell.has(Number(answer.headers["x-got"]));
+      });
+      request.end();
+    } catch (error) {
+      note(whyUnreached(error));
+    }
   });
+  return () => {
+    isDone = true;
+    stopTicking();
+  };
+}
+
+/** What a worker has to tell of its run, each line of which is kept until the dispatcher is known to have it. */
+interface ToTell {
+  /** Begins to send it. It goes on until the worker no longer has the run, and tries again when the connection breaks. */
+  open: () => void;
+  add: (line: Line) => void;
+  /** Adds the last line, and waits until the dispatcher has it all, or the worker no longer has the run. */
+  finish: (line: Line) => Promise<void>;
+  /** The last line is there. */
+  isOver: () => boolean;
+  /** The dispatcher has so many of the lines. */
+  has: (count: number) => void;
+  /** So much is kept that the tests are to wait. */
+  isFull: () => boolean;
+  /** Calls it each time that it may no longer be full. */
+  onRoom: (call: () => void) => void;
+}
+
+function openToTell(reach: Worker["reach"], take: string, held: AbortController): ToTell {
+  const { signal } = held;
+  const lines: string[] = [];
+  /** The number of the first one in `lines`, and of the next one to send. */
+  let first = 0;
+  let next = 0;
+  let size = 0;
+  let isOver = false;
+  let output: ClientRequest | null = null;
+  let isBlocked = false;
+  let room = () => {};
+
+  const send = () => {
+    if (output === null) return;
+    for (; !isBlocked && next < first + lines.length; next++) isBlocked = !output.write(lines[next - first]!);
+    if (isOver && next === first + lines.length && !output.writableEnded) output.end();
+  };
+  const connect = () => {
+    if (signal.aborted) return;
+    const again = () => void wait(RETRY).then(connect);
+    let request: ClientRequest;
+    try {
+      request = ask(reach(), "POST", `/takes/${take}/output`, { from: String(first), ...(isOver ? { over: "yes" } : {}) }, signal);
+    } catch {
+      return again(); // Such as when the dispatcher of this computer isn't there.
+    }
+    const isBroken = () => {
+      if (output !== request) return;
+      output = null;
+      request.destroy();
+      again();
+    };
+    request.on("response", (answer) => {
+      answer.on("error", () => {}).resume();
+      if (answer.statusCode === 204 || answer.statusCode === 410) held.abort(); // It has it all, or no one wants the run of this worker any more.
+      else isBroken();
+    });
+    request.on("error", isBroken);
+    request.on("close", isBroken);
+    request.on("drain", () => {
+      if (output !== request) return;
+      isBlocked = false;
+      send();
+    });
+    [output, next, isBlocked] = [request, first, false];
+    request.flushHeaders(); // Or the dispatcher would only hear of it, and could only answer, once the tests print something.
+    send();
+  };
+  const add = (line: Line) => {
+    if (signal.aborted) return;
+    const text = asText(line);
+    lines.push(text);
+    size += text.length;
+    send();
+  };
+  return {
+    open: connect,
+    add,
+    finish: async (line) => {
+      if (signal.aborted) return;
+      isOver = true;
+      add(line);
+      if (!signal.aborted) await once(signal, "abort");
+    },
+    isOver: () => isOver,
+    has: (count) => {
+      const gone = lines.splice(0, Math.max(0, Math.min(count, next) - first)); // Those that this connection is still to send again are counted there.
+      first += gone.length;
+      for (const { length } of gone) size -= length;
+      if (gone.length > 0 && size <= MOST_WAITING) room();
+    },
+    isFull: () => size > MOST_WAITING,
+    onRoom: (call) => (room = call),
+  };
 }
 
 interface Work {
-  dispatcher: Dispatcher;
   name: string;
-  take: string;
   files: Buffer;
+  toTell: ToTell;
   /** Aborted once the worker no longer has the run. */
   held: AbortController;
   stop: AbortSignal;
 }
 
-/** Runs them to their end, or until the worker no longer has the run or is stopped. The dispatcher answers early only when no one wants the run of this worker any more. Gives back why the run couldn't start, or else null. */
-async function runTests({ dispatcher, name, take, files, held, stop }: Work): Promise<string | null> {
+/** Runs them to their end, or until the worker no longer has the run or is stopped. Gives back why the run couldn't start, or else null. */
+async function runTests({ name, files, toTell, held, stop }: Work): Promise<string | null> {
   const { signal } = held;
-  const output = ask(dispatcher, "POST", `/takes/${take}/output`, {}, signal);
-  const answered = new Promise<void>((resolve) => {
-    const done = () => {
-      held.abort();
-      resolve();
-    };
-    output.on("response", (answer) => {
-      answer.on("error", () => {}).resume();
-      done();
-    });
-    output.on("error", done);
-    output.on("close", done);
-  });
-  output.flushHeaders(); // Or the dispatcher would only hear of it, and could only answer, once the tests print something.
+  toTell.open();
 
   // Detached, so that Ctrl-C doesn't reach it. It would end then, as if the tests had failed.
   const script = spawn("bash", ["-c", takeTestsScript(), "hive", name], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
@@ -227,8 +345,9 @@ async function runTests({ dispatcher, name, take, files, held, stop }: Work): Pr
   };
   const pass = (line: Line) => {
     heard = Date.now();
-    if (signal.aborted || output.write(asText(line))) return;
-    full = true; // Whoever reads it is slower than the tests.
+    toTell.add(line);
+    if (signal.aborted || !toTell.isFull()) return;
+    full = true; // The dispatcher is slower than the tests, or hasn't been there for long.
     for (const stream of printed) stream.pause();
   };
   script.stdout.on("data", (chunk: Buffer) => pass({ out: chunk.toString("base64") }));
@@ -236,7 +355,12 @@ async function runTests({ dispatcher, name, take, files, held, stop }: Work): Pr
     complaint = (complaint + chunk).slice(-KEPT);
     pass({ err: chunk.toString("base64") });
   });
-  output.on("drain", goOn);
+  toTell.onRoom(goOn);
+  let isLate = false;
+  const limit = setTimeout(() => {
+    isLate = true;
+    cancel();
+  }, LIMIT); // The dispatcher ends it then, but may not be there.
   const onLost = () => {
     cancel();
     goOn();
@@ -252,9 +376,13 @@ async function runTests({ dispatcher, name, take, files, held, stop }: Work): Pr
   while (!(await Promise.race([closed, wait(SILENT / 4, false)]))) if (!full && Date.now() - heard > SILENT) break;
   for (const stream of printed) stream.destroy();
   stop.removeEventListener("abort", cancel);
+  clearTimeout(limit);
   if (signal.aborted || stop.aborted) return null; // How the tests ended says nothing.
+  if (isLate) { // Nor does it here. The dispatcher has the run as timed out as soon as it is there.
+    await once(signal, "abort");
+    return null;
+  }
   const why = code === NOT_RUN ? whyNot({ stderr: complaint }, name) : null;
-  output.end(asText(why !== null ? { unstarted: why } : code === null ? { failed: `What ran the tests was ended by ${endedBy}.` } : { code }));
-  await answered;
+  await toTell.finish(why !== null ? { unstarted: why } : code === null ? { failed: `What ran the tests was ended by ${endedBy}.` } : { code });
   return why;
 }

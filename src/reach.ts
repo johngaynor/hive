@@ -25,8 +25,18 @@ export const PORT = 4483;
  * number is another gets no runs. For it to hear why, `GET /work` with `worker`,
  * `id` and `version` is never to change, nor are the dispatcher's answers to it:
  * 204, 401 for the token, and 409 with why as its text.
+ *
+ * hive test has no such number, and one may wait while hive is updated. So `GET`
+ * and `DELETE /runs/<id>` are never to change either, nor is what it is told of a
+ * run in any way that an older one can't read.
  */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
+
+/** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
+export const LIMIT = 60 * 60_000;
+
+/** How much of a run's output can wait for whoever is to get it, in bytes, before the tests are held up. */
+export const MOST_WAITING = 64 * 1024 * 1024;
 
 /** The name of the worker on the dispatcher's own computer, as Herdr calls that. No other worker can have it, since it has a space. */
 export const OWN = "this Mac";
@@ -37,8 +47,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own. A worker's computer has only the token. */
-export function dispatcherFile(name: "lock" | "token" | "port" | "runs.db"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only the token. */
+export function dispatcherFile(name: "lock" | "token" | "port" | "runs.db" | "runs"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -89,7 +99,7 @@ export function isName(text: string): boolean {
  * Begins a request to the dispatcher. It isn't a fetch, which gives up on an answer that is silent for 5 minutes, as slow tests can be.
  * When the connection breaks or `signal` stops it, whoever waits for the answer or reads it gets the error.
  */
-export function ask({ host, port, token }: Dispatcher, method: "GET" | "POST", route: string, query: Record<string, string>, signal?: AbortSignal): ClientRequest {
+export function ask({ host, port, token }: Dispatcher, method: "GET" | "POST" | "DELETE", route: string, query: Record<string, string>, signal?: AbortSignal): ClientRequest {
   const headers = token === "" ? {} : { authorization: `Bearer ${token}` };
   const made = request({ host, port, method, path: `${route}?${new URLSearchParams(query)}`, headers, agent: false, signal });
   made.on("error", () => {}); // Once the answer has begun, no one else here listens for it, and a version of node that gives one then would end this process.
@@ -109,12 +119,12 @@ export function asText(line: Line): string {
   return `${JSON.stringify(line)}\n`;
 }
 
-/** The lines in what `from` sends, as they come. It throws when the connection breaks. */
-export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<Line> {
+/** The lines in what `from` sends, as they come, each with how many bytes it took. It throws when the connection breaks. */
+export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ line: Line; size: number }> {
   let part = "";
   for await (const chunk of from) {
     const lines = (part + chunk.toString("latin1")).split("\n"); // Each byte is a character of its own, so that none is cut in two.
     part = lines.pop()!;
-    for (const line of lines) yield JSON.parse(Buffer.from(line, "latin1").toString()) as Line;
+    for (const line of lines) yield { line: JSON.parse(Buffer.from(line, "latin1").toString()) as Line, size: line.length + 1 };
   }
 }
