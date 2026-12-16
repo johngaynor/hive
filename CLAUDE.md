@@ -12,8 +12,8 @@ A test file that you add or change is an area of its own. For any other file, fi
 
 | What changed | Its areas |
 |---|---|
-| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `line` `tests-panel` `tests-count-dispatcher` `tests-wont-end-dispatcher` `worker` |
-| In `src/`: `tests.ts`, `line.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `take-tests.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-line` `tests-machines` `tests-panel` `tests-place` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `tests-wont-end-machine` `line` `routine`, and for `tests.ts` also `dispatcher` `worker` |
+| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `line` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `worker` |
+| In `src/`: `tests.ts`, `line.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `take-tests.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-line` `tests-machines` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-place` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `tests-wont-end-machine` `line` `routine`, and for `tests.ts`, `take-tests.sh` and `overdue.sh` also `dispatcher` `worker` |
 | In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests` |
 | In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch-main` `watch-automerge` `watch-automerge-off` `watch-protected` |
 | `src/factory.ts`, and all in `factories/`, `routines/` and `schemas/` | `factory` `step` `run` `routine` `cli` |

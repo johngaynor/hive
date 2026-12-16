@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -84,73 +84,6 @@ for (const [why, areas, justfile, says, set] of REFUSED) {
     if (typeof says === "string") assert.equal(stderr, says);
     else assert.match(stderr, says);
     assert.deepEqual([existsSync(path.join(folder, "ran")), logOf(repo), uses().length], [false, [], before]);
-  });
-}
-
-const HEADING = "\nThe tests that failed:\n";
-
-/** Each row is what the tests report, the code that they exit with, and what hive test prints after all that they printed. */
-const PARTS: [what: string, report: string, code: number, part: string][] = [
-  [
-    "two failed, with their files and errors",
-    "total 3\nfailed one\n  test/a.test.ts:3\n  1 is not 2\n  \n  failed to add\npassed two\n  not of a failed test\nfailed three\n  test/b.test.ts:7\n  no\n",
-    3,
-    `${HEADING}  one\n    test/a.test.ts:3\n    1 is not 2\n\n    failed to add\n  three\n    test/b.test.ts:7\n    no\n`,
-  ],
-  ["only their names are known", "failed one\nfailed two\n", 1, `${HEADING}  one\n  two\n`],
-  ["one has no name", "failed one\nfailed\n", 1, `${HEADING}  one\nAnd 1 more failed.\n`],
-  ["none has a name", "failed\nfailed\n", 1, ""],
-  [
-    "a hundred failed, with long errors",
-    Array.from({ length: 100 }, (_, i) => `failed test ${i}\n  a.test.ts:1\n  ${"x".repeat(2000)}\n`).join(""),
-    1,
-    `${HEADING}${[0, 1, 2, 3, 4].map((i) => `  test ${i}\n    a.test.ts:1\n    ${"x".repeat(787)}…\n`).join("")}And 95 more failed.\n`,
-  ],
-  ["an error has colours and control characters", "failed one\n  a.test.ts:1\n  \x1b[31mred\x1b[39m\x07\rall is well\n", 1, `${HEADING}  one\n    a.test.ts:1\n    red␇␍all is well\n`],
-  ["some failed, and yet the run passed", "failed one\npassed one\n", 0, ""],
-];
-
-for (const [what, report, code, part] of PARTS) {
-  test(`what hive test prints last, when ${what}`, (t) => {
-    commands(t, { just: `cat to-report >> "$HIVE_TESTS_REPORT"; echo "all of it"; exit ${code}` });
-    const { checkout } = clonedRepo(t);
-    writeFileSync(path.join(checkout, "to-report"), report);
-    assert.deepEqual(hiveTest(checkout), { status: code, stdout: `all of it\n${part}`, stderr: RUNS_HERE });
-  });
-}
-
-/** Each row is a run whose tests print a number of lines on stdout and as many on stderr, how it ends, whether an agent runs it, and whether some of the lines are left out. */
-const PRINTED: [what: string, lines: number, code: number, forAgent: boolean, isCut: boolean][] = [
-  ["a long run of an agent's that failed, less its middle", 500, 1, true, true],
-  ["all of a long run of an agent's that passed", 500, 0, true, false],
-  ["all of a short run of an agent's that failed", 5, 1, true, false],
-  ["all of a long run by hand that failed", 500, 1, false, false],
-];
-
-for (const [what, lines, code, forAgent, isCut] of PRINTED) {
-  test(`hive test prints ${what}`, (t) => {
-    const says = (stream: string, n: number | string) => `${stream} ${n} ${"-".repeat(50)}\n`;
-    commands(t, {
-      just: `printf "failed one\\n  a.test.ts:1\\n  no\\n" >> "$HIVE_TESTS_REPORT"; echo "\${HIVE_FOR_AGENT-none}" > given
-n=0; while [ $n -lt ${lines} ]; do printf '%s' "${says("out", "$n")}"; printf '%s' "${says("err", "$n")}" >&2; n=$((n + 1)); done; exit ${code}`,
-    });
-    const { checkout } = clonedRepo(t);
-    setEnv(t, "HIVE_FOR_AGENT", forAgent ? "yes" : undefined);
-    const { status, stdout, stderr } = hiveTest(checkout);
-    assert.equal(status, code);
-    const all = (...streams: string[]) => Array.from({ length: lines }, (_, n) => streams.map((stream) => says(stream, n)).join("")).join("");
-    const part = code === 0 ? "" : `${HEADING}  one\n    a.test.ts:1\n    no\n`;
-    if (isCut) {
-      assert.ok(all("out", "err").length > 50_000 && stdout.length <= 10_000, `it printed ${stdout.length}`);
-      const [, start = "", left, end = ""] = /^(.+)\n\n… hive left out (\d+) characters here …\n\n(.+)$/s.exec(stdout) ?? [];
-      assert.ok(start.length > 1000 && all("out", "err").startsWith(start), start);
-      assert.ok(end.endsWith(part) && all("out", "err").endsWith(end.slice(0, -part.length)), end);
-      assert.ok(end.length > start.length);
-      assert.equal(start.length + Number(left) + end.length - part.length, all("out", "err").length);
-    } else if (forAgent) assert.deepEqual([stdout, stderr], [all("out", "err") + part, RUNS_HERE], "in the order that it was printed");
-    else assert.deepEqual([stdout, stderr], [all("out") + part, RUNS_HERE + all("err")]);
-    assert.equal(readFileSync(path.join(checkout, "given"), "utf8"), "none\n", "the tests aren't told whose run it is");
-    assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => name.includes("output")), []);
   });
 }
 

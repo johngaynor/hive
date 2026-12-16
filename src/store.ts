@@ -257,11 +257,16 @@ export function countTests(checkout: string): { ended: number; failed: number; l
   return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
 }
 
-/** The tests that failed in `checkout` by their report, in the order they ended, each with what the lines below it say, which may be nothing. One that it doesn't name is left out. */
-export function failedTests(checkout: string): { name: string; about: string }[] {
+/** The report of the tests in `checkout`, or nothing when there is none. */
+export function readReport(checkout: string): string {
+  return read(testsReport(checkout)) ?? "";
+}
+
+/** The tests that failed by the text of their report, in the order they ended, each with what the lines below it say, which may be nothing. One that it doesn't name is left out. */
+export function failedTests(report: string): { name: string; about: string }[] {
   const failed: { name: string; about: string[] }[] = [];
   let last: string[] | undefined; // What is said of the test that the line above is of, when that one is in `failed`.
-  for (const line of (read(testsReport(checkout)) ?? "").split("\n")) {
+  for (const line of report.split("\n")) {
     if (line.startsWith("  ")) last?.push(line.slice(2));
     else {
       const name = line.startsWith("failed ") ? line.slice("failed ".length).trim() : "";

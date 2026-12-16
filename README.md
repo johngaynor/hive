@@ -508,7 +508,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
   - **Every test has reported, and the run still hasn't ended a minute later,** such as when a test left a process running.
 - **With no dispatcher, hive never ends a run that reports nothing.** When its tests hang, they are yours to stop, with Ctrl-C in the terminal that the card runs in, or `hive stop` in its worktree.
 
-After a run on your own machine in which tests failed, the last thing that `hive test` prints is which ones, each with its file and its error when [the repo reports them](#how-far-the-tests-are):
+After a run in which tests failed, wherever it ran, the last thing that `hive test` prints is which ones, each with its file and its error when [the repo reports them](#how-far-the-tests-are):
 
 ```
 The tests that failed:
@@ -520,9 +520,9 @@ The tests that failed:
 And 3 more failed.
 ```
 
-It has about 5,000 characters at most, and cuts a long error short. So when many failed, it has the first of them and says how many more there are. A run that passed, or that names no failed test, gets nothing more. A run [through the dispatcher](#taking-turns-with-the-tests) or [on another machine](#running-the-tests-on-other-machines) doesn't have it yet.
+It has about 5,000 characters at most, and cuts a long error short. So when many failed, it has the first of them and says how many more there are. A run that passed, or that names no failed test, gets nothing more. Neither does one that was ended after 1 hour, since its tests never got to their end.
 
-**An agent always sees that part whole, where a run has it.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run on your machine fails, and didn't go through the dispatcher, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. An agent's run that passed, and any run of yours, has all that the tests printed.
+**An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. When a machine was lost and the tests started again elsewhere, it has only what the last start printed. An agent's run that passed, and any run of yours, has all that the tests printed.
 
 **A card's agent runs only some areas of the tests while it builds,** and all of them once, as its last run before the commit. When that run fails, it runs the areas of the tests that failed after its fix, and then all of them again. hive tells it to name [areas](#test-areas) to run fewer tests, and never to change how the repo runs them, such as the `test` script. Where hive refuses areas, it runs all the tests each time.
 
@@ -604,7 +604,7 @@ hive dispatcher
 
 [In Herdr](#your-cards-in-herdr), Start in the sidebar's Dispatcher section does the same. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
 
-Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, and ends as the tests did. It doesn't yet [list the tests that failed](#the-tests) at the end, nor shorten the output for an agent.
+Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, or [once the run has ended](#the-tests) for an agent, and ends as the tests did.
 
 - **Each card has a queue of its own,** and so has each [routine](#routines), and each checkout where you run `hive test` yourself. The queues take turns, so no card's or routine's runs make the others wait for all of them. When a run ends, the next one starts at once.
 - **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. That goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
@@ -678,7 +678,7 @@ export HIVE_TESTS_ON="mini-1 mini-2"
 
 Each is whatever you give `ssh`, such as a name from `~/.ssh/config` or `you@mini.local`. One is enough. Set it in the terminal that `hive run` or `hive watch` runs in.
 
-hive sends the checkout as it stands, with what isn't committed and without what git ignores. The output comes back as it is printed, and `hive test` ends as the tests did.
+hive sends the checkout as it stands, with what isn't committed and without what git ignores. The output comes back as it is printed, or [once the run has ended](#the-tests) for an agent, and `hive test` ends as the tests did.
 
 - **Each machine runs one at a time, and yours goes first.** While yours has a run, the next one goes to the least busy of the others that are free, by its load for each processor it has.
 - **When all are busy, runs wait in one line,** in the order they were started, whichever repo they are of. The first in line takes the first machine to be free, and yours if several are. There is no time limit on the wait. Once a run has its machine, hive ends it there in [the same two cases](#the-tests) as on yours.
@@ -841,7 +841,7 @@ blueprint:
 
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
-In a routine's checkout, `hive test` prints only one line, which says how the run ended, on which machine, and which it was. The runs have their numbers in the order that they ended. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](#the-tests) at the end when the run didn't go through the dispatcher. `runs.txt` there lists the runs as the report does. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
+In a routine's checkout, `hive test` prints only one line, which says how the run ended, on which machine, and which it was. The runs have their numbers in the order that they ended. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](#the-tests) at the end. `runs.txt` there lists the runs as the report does. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
 
 ### The log
 

@@ -11,7 +11,8 @@
 # While they run, it puts in their output how many have passed and failed, and
 # how many there are in all, for hive to take out, when they report it in the
 # file that HIVE_TESTS_REPORT names.
-# Once they have ended, it puts there how much processor time they took.
+# Once they have ended, it puts there how much processor time they took, and which
+# failed with what is said of each.
 # When all have reported and the run still goes on a minute later, or when none
 # has reported for 10 minutes, it ends the run, which has then failed. In the
 # second case it also says which test files were still running, when the tests
@@ -135,6 +136,28 @@ tests_ended() {
   printf "\036%s\036" "$1"
 }
 
+# The tests that failed by the report $1, as it has them, between two such marks, or
+# nothing when none did. It is at most about 10 KB of each test and 100 KB in all,
+# which is more than hive shows. A mark in the text becomes the sign that hive shows
+# for it. This is too long to go out in one piece, so only once the tests have ended
+# does nothing of theirs come in between.
+tests_failed() {
+  LC_ALL=C awk '
+    /^failed/ { failed = 1; size = 0 }
+    !/^failed/ && !/^  / { failed = 0 }
+    !failed || size > 9990 { next }
+    {
+      gsub(/\036/, "␞")
+      line = substr($0, 1, 10000 - size)
+      size += length(line) + 1
+      all += length(line) + 1
+      if (all > 100000) exit
+      if (!any++) printf "\036failed\n"
+      print line
+    }
+    END { if (any) printf "\036" }' "$1"
+}
+
 # Says so every second that it has changed, and ends the run when it is overdue.
 keep_counting() {
   local before= count
@@ -209,6 +232,7 @@ code=$?
 counter=
 tests_ended "$(counts "$report")"
 printf "\036%s\036" "$(tail -n 1 "$own/times")"
+tests_failed "$report"
 [ "$code" != 255 ] || code=1
 [ ! -e "$own/overdue" ] || [ "$code" != 0 ] || code=1
 exit "$code"
