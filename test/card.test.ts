@@ -377,7 +377,7 @@ for (const [tracker, name, link, tell, change] of CLOSERS) {
     const parent: Told = { number: 10, title: "Export orders", subIssues: [{ ...told, closed: false }, { number: 11, title: "Pick the dates", closed: true }] };
     const { changes } = tell(t, told, parent);
     const closed = (await closeIssue(`${name} Keep the filters\n\nLink: ${link}`))!;
-    assert.deepEqual(await closed.closeParent?.(), { name: name.replace("12", "10"), link: link.replace("12", "10"), closed: "now" });
+    assert.deepEqual((await closed.closeParent?.())?.closing, { name: name.replace("12", "10"), link: link.replace("12", "10"), closed: "now" });
     assert.deepEqual(changes(), [change("id-12"), change("id-10")]);
   });
 
