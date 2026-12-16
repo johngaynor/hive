@@ -1,7 +1,8 @@
 # Takes a run of the tests that hive sends to this machine, which hive calls $1.
 # hive gives ssh the whole of this script as its command, after overdue.sh, whose
 # functions it uses (see takeTests in tests.ts), so nothing of hive is installed
-# here. It needs bash, git, tar and just.
+# here. It needs bash, git, tar and just. The worker of hive's dispatcher runs it
+# too, on its own computer and with no ssh (see worker.ts).
 #
 # hive sends the checkout on stdin, as a line with the size of the archive and
 # then the archive. It sends one run at a time, but other computers may send
