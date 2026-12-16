@@ -156,6 +156,11 @@ const FIX = { title: "Fix the timer's test", text: "It failed in 1 of 2 runs." }
 const LABEL = { id: "label", name: "research", parent: { name: "Flow" }, team: null };
 const NO_LABEL = "It has no label, since there is no label Flow/research there, and hive makes none.\n";
 
+/** The line of an issue that hive made of what flaky-tests found in the repo of these tests. */
+const FROM = "Made by hive's routine flaky-tests, in the repo repo.";
+/** Linear with an open issue that an earlier run of the routine made. */
+const OPEN = { "issues(": { data: { issues: { nodes: [{ ...linearIssue({ number: 7, title: "Fix the flaky tests", text: `One is flaky.\n\n${FROM}` }), createdAt: "2026-01-01T10:00:00.000Z" }] } } } };
+
 const LINK = "https://linear.app/acme/issue/LAB-12";
 const MADE = `\nhive made the card an issue: LAB-12 ${FIX.title}, ${LINK}\n`;
 /** The issue of FIX as Linear gives it, in the backlog. */
@@ -165,12 +170,12 @@ const UNLABELLED = { "issueLabels(": { data: { issueLabels: { nodes: [] } } }, "
 
 /**
  * A repo whose hive.yaml has `issues: LAB`, with an agent for flaky-tests that
- * gives the card FIX. What stands in for Linear in hive's own process, where
- * the test can't, has the team and the label, unless `has` says otherwise. The
- * agent of the card, whose worktree is to be `folder`, is at work until
- * `finish`, and then asks.
+ * gives `card`. What stands in for Linear in hive's own process, where the test
+ * can't, has the team and the label, and no open issue of the routine, unless
+ * `has` says otherwise. The agent of the card, whose worktree is to be `folder`,
+ * is at work until `finish`, and then asks.
  */
-function withTeam(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY) {
+function withTeam(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX) {
   // With no key in the environment, hive asks the keychain, which isn't to be the real one.
   const bin = commands(t, {
     just: "exit 0",
@@ -178,7 +183,7 @@ function withTeam(t: TestContext, has: Record<string, object> = {}, key: string 
     claude: `here=$(dirname "$0")
 if [ ! -e "$here/reported" ]; then
 touch "$here/reported"; ${testing(2)}; cat << 'EOF'
-${answered("s1", { report: "One is flaky.", card: FIX })}
+${answered("s1", { report: "One is flaky.", card })}
 EOF
 exit; fi
 while [ -d "$here" ] && [ ! -e "$here/go" ]; do sleep 0.05; done
@@ -190,6 +195,8 @@ EOF`,
   commitToOrigin("hive.yaml", "issues: LAB\n");
   const [linear, log] = ["linear.mjs", "asked.jsonl"].map((name) => path.join(path.dirname(checkout), name)) as [string, string];
   const answers = {
+    "issues(": { data: { issues: { nodes: [] } } },
+    "commentCreate(": { data: { commentCreate: { success: true } } },
     "teams(": { data: { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } } },
     "issueLabels(": { data: { issueLabels: { nodes: [LABEL] } } },
     "issueCreate(": { data: { issueCreate: { issue: issueWith() } } },
@@ -219,6 +226,13 @@ if (process.env.NO_RESUME && process.argv[2] === "resume") {
   };
 }
 
+/** Does flaky-tests as withTeam has it, not in a chat, and gives back what it said and asked Linear. For a card that is put in an issue without a start, or none. */
+function makesIssue(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX) {
+  const { checkout, asked } = withTeam(t, has, key, card);
+  const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+  return { status, stderr, ...afterReport(stdout), asked };
+}
+
 /** What hive do printed after its report, and the folder of that as a card names it, once it is sure that the report is kept. */
 function afterReport(stdout: string): { after: string; kept: string } {
   const file = /^The report is kept in (.*)$/m.exec(stdout)?.[1];
@@ -239,7 +253,7 @@ for (const [what, has, says] of [["the label", {}, ""], ["no such label", UNLABE
     const made = asked().find(({ query }) => query.includes("issueCreate("))!;
     const text = String(made.variables.text);
     assert.ok(text.startsWith(`${FIX.text}\n\n`) && text.includes(kept), text);
-    assert.ok(text.endsWith("\n\nMade by hive's routine flaky-tests, in the repo repo."), text);
+    assert.ok(text.endsWith(`\n\n${FROM}`), text);
     assert.deepEqual(asked().filter(({ query }) => query.includes("issueUpdate(")).map(({ variables }) => variables), [{ issue: "id-12", state: "progress" }]);
     const { start, factory, handoffs } = readRun(folder)!;
     assert.deepEqual([start, factory, handoffs], ["research", DEFAULT, []]);
@@ -284,34 +298,52 @@ for (const [what, has, spoil, why, how, left] of NOT_STARTED) {
   });
 }
 
-/** Each row is why the card can't be made an issue: what Linear says, the key, and what hive says. */
-const NOT_MADE: [what: string, has: Record<string, object>, key: string | undefined, why: RegExp][] = [
-  ["there is no key", {}, "", /LINEAR_API_KEY isn't set/],
-  ["Linear has no such team", { "teams(": { data: { teams: { nodes: [] } } } }, KEY, /no team with the key LAB/],
-  ["Linear doesn't make it", { "issueCreate(": { errors: [{ message: "It is down." }] } }, KEY, /It is down\./],
+/** What hive asked Linear to make, such as `issueCreate`. */
+const madeOf = (asked: { query: string }[]) => asked.flatMap(({ query }) => /\w+Create/.exec(query)?.[0] ?? []);
+
+test("when the routine's issue is still open, hive do adds the card to it as a comment, prints its link, and makes no issue", (t) => {
+  const { status, stderr, after, kept, asked } = makesIssue(t, OPEN);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(after, "\nhive added what it found to the routine's open issue, as a comment: LAB-7 Fix the flaky tests, https://linear.app/acme/issue/LAB-7\n");
+  assert.deepEqual(madeOf(asked()), ["commentCreate"]);
+  const { issue, text } = asked().at(-1)!.variables;
+  assert.equal(issue, "id-7");
+  assert.ok(String(text).startsWith(`${FIX.text}\n\n`) && String(text).includes(kept), String(text));
+});
+
+const DOWN = { errors: [{ message: "It is down." }] };
+/** Each row is why the card can't be put in an issue: what Linear says, the key, what hive says, and what it had asked Linear to make. */
+const NOT_PUT: [what: string, has: Record<string, object>, key: string | undefined, why: RegExp, made: string[]][] = [
+  ["there is no key", {}, "", /LINEAR_API_KEY isn't set/, []],
+  ["Linear can't be asked for the open issue", { "issues(": DOWN }, KEY, /It is down\./, []],
+  ["Linear gives an error for the comment", { ...OPEN, "commentCreate(": DOWN }, KEY, /LAB-7 Fix the flaky tests, https:\/\/linear\.app\/acme\/issue\/LAB-7: It is down\./, ["commentCreate"]],
+  ["Linear doesn't add the comment", { ...OPEN, "commentCreate(": { data: { commentCreate: { success: false } } } }, KEY, /LAB-7 Fix the flaky tests, https:\/\/linear\.app\/acme\/issue\/LAB-7: it gave no reason/, ["commentCreate"]],
+  ["Linear has no such team", { "teams(": { data: { teams: { nodes: [] } } } }, KEY, /no team with the key LAB/, []],
+  ["Linear doesn't make the issue", { "issueCreate(": DOWN }, KEY, /It is down\./, ["issueCreate"]],
 ];
 
-for (const [what, has, key, why] of NOT_MADE) {
-  test(`when ${what}, hive do says why it made no issue, prints the card, keeps the report and fails`, (t) => {
-    const { status, stdout, stderr } = hive(withTeam(t, has, key).checkout, "do", "flaky-tests");
-    const { after, kept } = afterReport(stdout);
+for (const [what, has, key, why, made] of NOT_PUT) {
+  test(`when ${what}, hive do says why the card is in no issue, prints it, keeps the report and fails`, (t) => {
+    const { status, stderr, after, kept, asked } = makesIssue(t, has, key);
     assert.equal(status, 1);
-    assert.match(stderr, /^hive couldn't make the card an issue, so make it yourself\. /);
+    assert.match(stderr, /^hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one\. /);
     assert.match(stderr, why);
     assert.ok(after.startsWith(`\nThe card to make, with the label Flow/research:\n\n${FIX.title}\n\n${FIX.text}\n\n`) && after.includes(kept), after);
+    assert.deepEqual(madeOf(asked()), made);
   });
 }
 
-test("when the agent finds nothing to do, hive do says in one line that there is no card to make", (t) => {
-  commands(t, { just: "exit 1", claude: `${testing(2)}; printf '%s' '${answered("s1", { report: "One test fails in every run.", card: null })}'` });
-  const { status, stdout, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+test("when the agent finds nothing to do, hive do says in one line that there is no card to make, and asks Linear nothing", (t) => {
+  const { status, stderr, after, asked } = makesIssue(t, OPEN, KEY, null);
   assert.deepEqual([status, stderr], [0, ""]);
-  assert.ok(stdout.endsWith("\nThe output of each run is beside it.\n\nThere is no card to make.\n"), stdout);
+  assert.equal(after, "\nThere is no card to make.\n");
+  assert.deepEqual(asked(), []);
 });
 
 test("when the agent gives no answer, hive do says why and fails, and the counts and the output of the runs are kept", (t) => {
   const failure = JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" });
-  commands(t, { just: numbered('echo "test $n"; [ "$n" != 2 ]'), claude: `${testing(3)}; printf '%s' '${failure}'; exit 1` });
+  const fails = 'printf "failed two\\n  test/two.test.ts:3\\n  no\\n" >> "$HIVE_TESTS_REPORT"; exit 1';
+  commands(t, { just: numbered(`echo "test $n"; [ "$n" != 2 ] || { ${fails}; }`), claude: `${testing(3)}; printf '%s' '${failure}'; exit 1` });
   const { checkout } = clonedRepo(t);
   const before = stateOf(checkout);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
@@ -322,7 +354,8 @@ test("when the agent gives no answer, hive do says why and fails, and the counts
   assert.doesNotMatch(stdout, /card/, "no one knows whether there is one to make");
   assert.match(report, /: 2 passed, 1 failed\.\n/);
   assert.ok(report.endsWith(`: run-3.txt\n\n${why}`), report);
-  for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n`);
+  const part = "\nThe tests that failed:\n  two\n    test/two.test.ts:3\n    no\n";
+  for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n${n === 2 ? part : ""}`);
   assert.deepEqual(stateOf(checkout), before);
 });
 
