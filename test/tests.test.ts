@@ -201,6 +201,7 @@ test("with no just, hive test says so", (t) => {
   const { status, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "utf8" });
   assert.deepEqual([status, stderr], [1, `${RUNS_HERE}just isn't installed, or isn't on your PATH\n`]);
 });
+
 test("Ctrl-C stops the tests here, and hive waits for them to end", async (t) => {
   const folder = commands(t, { just: 'here=$(dirname "$0"); trap \'sleep 0.5; touch "$here/stopped"; exit 1\' INT; touch "$here/began"; while :; do sleep 0.05; done' });
   const { checkout } = clonedRepo(t);
@@ -213,11 +214,19 @@ test("Ctrl-C stops the tests here, and hive waits for them to end", async (t) =>
   assert.notEqual(code, 0);
 });
 
-test("the hook takes any time limit off a command, and keeps it in the foreground", (t) => {
-  setEnv(t, "BASH_MAX_TIMEOUT_MS", "2147483647");
-  const tool_input = { command: "git status && hive test", description: "Run the tests", timeout: 5000, run_in_background: true };
-  const { stdout } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/no-limit.ts")], { input: JSON.stringify({ tool_input }), encoding: "utf8" });
-  assert.deepEqual(JSON.parse(stdout), {
-    hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: tool_input.command, description: tool_input.description, timeout: 2147483647 } },
+/** Each row is where the hook has a command run that an agent starts in the background, whose agent that is, what the hook is given for it, and what the command then keeps. */
+const HOOKS: [where: string, whose: string, args: string[], keeps: object][] = [
+  ["in the foreground", "a card", [], {}],
+  ["in the background", "a routine", ["background"], { run_in_background: true }],
+];
+
+for (const [where, whose, args, keeps] of HOOKS) {
+  test(`the hook takes any time limit off a command of ${whose}'s agent, and keeps it ${where}`, (t) => {
+    setEnv(t, "BASH_MAX_TIMEOUT_MS", "2147483647");
+    const tool_input = { command: "git status && hive test", description: "Run the tests", timeout: 5000, run_in_background: true };
+    const { stdout } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/no-limit.ts"), ...args], { input: JSON.stringify({ tool_input }), encoding: "utf8" });
+    assert.deepEqual(JSON.parse(stdout), {
+      hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: tool_input.command, description: tool_input.description, timeout: 2147483647, ...keeps } },
+    });
   });
-});
+}

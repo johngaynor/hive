@@ -21,7 +21,7 @@ import { CLI, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "./dis
 import { commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 
 /** Ends the run that otherMachines has going on this machine. */
-export const freeHere = ()=> rmSync(path.join(process.env.HOME!, ".hive/tests/machines/this one"));
+export const freeHere = () => rmSync(path.join(process.env.HOME!, ".hive/tests/machines/this one"));
 
 /** For the ssh of otherMachines: what it does when it is given a run, and not only asked how the machine stands. */
 export const onRun = (script: string) => `case "$3" in *"'check'") ;; *) ${script};; esac`;
@@ -97,6 +97,8 @@ export function clock(t: TestContext): (seconds: number) => void {
   return setAhead;
 }
 
+export const UNTIL_GO = "until [ -e go ]; do sleep 0.05; done";
+
 /** Leaves sleep 1003 in a process group of its own, and ends 3 seconds later. */
 const LEAVER = `const left = require("node:child_process").spawn("sleep", ["1003"], { detached: true, stdio: "ignore" });
 left.unref();
@@ -138,7 +140,7 @@ export function overdue([where, set]: Where): void {
     const card = makeWorktree(checkout, "A card");
     saveRun(newRun("A card", card.folder));
     t.after(lockRun(card.folder)!);
-    const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: ["ignore", "pipe", "pipe"], detached: true }); // In a group of its own, as in a terminal, so that no other test's run takes what its tests leave for its own.
+    const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: ["ignore", "pipe", "pipe"] });
     let said = "";
     for (const output of [tests.stdout, tests.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
     let code: number | null | undefined;

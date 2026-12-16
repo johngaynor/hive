@@ -1,25 +1,54 @@
-// How hive test and a worker reach the dispatcher of this computer: where its
-// files are, how to ask it something, and the lines that tell of a run.
+// How hive test and the workers reach the dispatcher: where its files are, how to
+// ask it something, and the lines that tell of a run.
 //
-// Its token lets whoever has it run any code here. So it is only ever read from
-// its file and sent to the dispatcher, and is in no argument, environment or
-// output.
+// Its token lets whoever has it run any code on each machine that has a worker.
+// So it is only ever read from its file and sent to the dispatcher, and is in no
+// argument, environment or output.
 
 import { existsSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import type { ClientRequest } from "node:http";
 import { homedir } from "node:os";
 import path from "node:path";
+import { HiveError } from "./error.ts";
 import { heldSince, isHeld } from "./store.ts";
 
-/** The dispatcher and all that reach it are on this computer. */
+/** Where what runs on the dispatcher's own computer reaches it. */
 export const HOST = "127.0.0.1";
+
+/** The port when none is named, which is hive on the keys of a phone. */
+export const PORT = 4483;
+
+/**
+ * Which way the dispatcher and a worker talk to each other. Make it one higher
+ * with each change to that: a route, a header, or a line of a run. A worker whose
+ * number is another gets no runs. For it to hear why, `GET /work` with `worker`,
+ * `id` and `version` is never to change, nor are the dispatcher's answers to it:
+ * 204, 401 for the token, and 409 with why as its text.
+ *
+ * hive test has no such number, and one may wait while hive is updated. So `GET`
+ * and `DELETE /runs/<id>` are never to change either, nor is what it is told of a
+ * run in any way that an older one can't read.
+ */
+export const PROTOCOL = 2;
+
+/** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
+export const LIMIT = 60 * 60_000;
+
+/** How much of a run's output can wait for whoever is to get it, in bytes, before the tests are held up. */
+export const MOST_WAITING = 64 * 1024 * 1024;
+
+/** The name of the worker on the dispatcher's own computer, as Herdr calls that. No other worker can have it, since it has a space. */
+export const OWN = "this Mac";
+
+/** How take-tests.sh ends when it can't run the tests, and ssh when it can't connect or loses the connection. */
+export const NOT_RUN = 255;
 
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own. */
-export function dispatcherFile(name: "lock" | "token" | "port" | "runs.db"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only the token. */
+export function dispatcherFile(name: "lock" | "token" | "port" | "runs.db" | "runs"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -28,8 +57,9 @@ export function dispatcherOf(): { pid: number; since: Date } | null {
   return heldSince(dispatcherFile("lock"), DISPATCHING);
 }
 
-/** What it takes to reach a dispatcher. */
+/** What it takes to reach a dispatcher. With no token here, that is empty. */
 export interface Dispatcher {
+  host: string;
   port: number;
   token: string;
 }
@@ -39,41 +69,64 @@ export function dispatcherHere(): Dispatcher | null {
   const file = dispatcherFile("port");
   if (!existsSync(file) || !isHeld(dispatcherFile("lock"), DISPATCHING)) return null;
   try {
-    return { port: Number(readFileSync(file, "utf8")), token: readFileSync(dispatcherFile("token"), "utf8") };
+    return { host: HOST, port: Number(readFileSync(file, "utf8")), token: tokenHere() };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return null; // It has just ended.
   }
 }
 
+/** The token that this computer has, or nothing when it has none. */
+export function tokenHere(): string {
+  const file = dispatcherFile("token");
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+}
+
+/** The host and port in an address such as mac.local, 10.0.0.5:4483 or [fe80::1]:4483. */
+export function addressIn(text: string): Pick<Dispatcher, "host" | "port"> {
+  const [, v6, name, said = String(PORT)] = /^(?:\[([^\]\s]+)\]|([^\s:/@[\]]+))(?::(\d+))?$/.exec(text) ?? [];
+  const [host, port] = [v6 ?? name, Number(said)];
+  if (host === undefined || port < 1 || port > 65535) throw new HiveError(`${text} is no address of a dispatcher. Give its computer's name or IP address, such as mac.local, and :port after it when that isn't ${PORT}.`);
+  return { host, port };
+}
+
+/** Whether a worker on another computer can have this name, which is also to be one for ssh. */
+export function isName(text: string): boolean {
+  return /^(?!-)[^\s\p{C}]{1,255}$/u.test(text);
+}
+
 /**
  * Begins a request to the dispatcher. It isn't a fetch, which gives up on an answer that is silent for 5 minutes, as slow tests can be.
  * When the connection breaks or `signal` stops it, whoever waits for the answer or reads it gets the error.
  */
-export function ask({ port, token }: Dispatcher, method: "GET" | "POST", route: string, query: Record<string, string>, signal?: AbortSignal): ClientRequest {
-  const made = request({ host: HOST, port, method, path: `${route}?${new URLSearchParams(query)}`, headers: { authorization: `Bearer ${token}` }, agent: false, signal });
+export function ask({ host, port, token }: Dispatcher, method: "GET" | "POST" | "DELETE", route: string, query: Record<string, string>, signal?: AbortSignal): ClientRequest {
+  const headers = token === "" ? {} : { authorization: `Bearer ${token}` };
+  const made = request({ host, port, method, path: `${route}?${new URLSearchParams(query)}`, headers, agent: false, signal });
   made.on("error", () => {}); // Once the answer has begun, no one else here listens for it, and a version of node that gives one then would end this process.
   return made;
 }
 
 /**
  * What is told of a run, a line of JSON at a time. The dispatcher says whether it
- * waits or runs. The worker tells the rest: what the tests print, in base64 so
+ * waits or runs, with the machine when that is another one, and why it goes back
+ * in the queue. The worker tells the rest: what the tests print, in base64 so
  * that each byte stays as it is, and how the run ended, as its exit code or as
- * why there is none.
+ * why there is none. It tells the dispatcher alone why a run couldn't start. When
+ * no worker can do the run, the dispatcher says that it failed, and in `why` the
+ * reason of each worker, such as `mini: just isn't installed`.
  */
-export type Line = { waiting: true } | { running: true } | { out: string } | { err: string } | { code: number } | { failed: string };
+export type Line = { waiting: true } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number } | { failed: string; why?: string[] } | { unstarted: string };
 
 export function asText(line: Line): string {
   return `${JSON.stringify(line)}\n`;
 }
 
-/** The lines in what `from` sends, as they come. It throws when the connection breaks. */
-export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<Line> {
+/** The lines in what `from` sends, as they come, each with how many bytes it took. It throws when the connection breaks. */
+export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ line: Line; size: number }> {
   let part = "";
   for await (const chunk of from) {
     const lines = (part + chunk.toString("latin1")).split("\n"); // Each byte is a character of its own, so that none is cut in two.
     part = lines.pop()!;
-    for (const line of lines) yield JSON.parse(Buffer.from(line, "latin1").toString()) as Line;
+    for (const line of lines) yield { line: JSON.parse(Buffer.from(line, "latin1").toString()) as Line, size: line.length + 1 };
   }
 }

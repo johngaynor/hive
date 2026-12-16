@@ -1,40 +1,61 @@
 // The dispatcher: takes the runs that hive test hands in, has their queues take
-// turns, and gives each run to the worker once that is free. It listens on this
-// computer only, and starts the one worker itself.
+// turns, and gives each run to the next worker that is free. It starts one worker
+// beside it, and any other computer that has its token can run more.
 //
-// A run is wanted for as long as its hive test keeps its request open. So
-// nothing has to tell of one that was stopped or killed.
+// A run is wanted for as long as its hive test is connected. One that was killed
+// doesn't come back, and its run is cancelled after a while. A worker only
+// borrows a run. When it isn't heard from for as long as the lease, or its
+// connection breaks, the run goes back in its queue.
+//
+// The dispatcher can stop at any moment, also by being killed, and the next one
+// goes on with its runs, from the queue and from what is kept of each. Each hive
+// test and each worker comes back by itself then, and says how far it got.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { HiveError } from "./error.ts";
+import { allKept, forget, keep, keptOf } from "./kept.ts";
+import type { Kept } from "./kept.ts";
+import { everyTick } from "./lease.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { DISPATCHING, HOST, asText, dispatcherFile, linesFrom } from "./reach.ts";
+import { DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, dispatcherFile, isName, linesFrom, tokenHere } from "./reach.ts";
 import type { Line } from "./reach.ts";
 import { lock, save } from "./store.ts";
-import { TRACKERS } from "./trackers/index.ts";
 
-const WORKER = path.join(import.meta.dirname, "worker.ts");
+const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
-/** The port when HIVE_DISPATCHER_PORT names none, which is hive on the keys of a phone. */
-const PORT = 4483;
-
-/** How long a worker's request for a run is held open while none waits, in milliseconds. */
+/** How long a worker's request for a run is held open while none waits, in milliseconds. A worker gives up on it after 40 seconds. */
 const HOLD = 25_000;
+
+/** How long a worker that isn't heard from has its run, in milliseconds. It sends a heartbeat every third of that. */
+const LEASE = 30_000;
+
+/** How long a run is kept whose hive test isn't connected, in milliseconds. When the dispatcher starts again, each is so at first. */
+const ALONE = 30_000;
+
+/** How long no run is given out after a start while the hive test of one that waits isn't back, in milliseconds. Each looks every second. So the queues keep their turns, and no run starts whose hive test is gone. */
+const BACK = 5000;
 
 /** How long until another worker starts when one has died, in milliseconds. */
 const START_AGAIN = 1000;
 
-/** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
-const LIMIT = 60 * 60_000;
+/** The most names that are remembered of those that were refused, since anyone on the network can send any. */
+const MOST_REFUSED = 100;
+
+/** Why a worker gets no runs whose PROTOCOL is another. */
+const NO_MATCH = "its hive doesn't match the dispatcher's. Update hive on both computers, then start both again.";
+
+/** Why a run starts from the beginning after a start, when the dispatcher's own worker had it, and when another one did whose hive can't go on with it. */
+const RESTARTED = "The dispatcher was started again, and its own worker had stopped with it, so the run starts from the beginning.";
+const UPDATED = "The dispatcher was started again with another version of hive, so the run starts from the beginning.";
 
 /** What the hive test of a run that has reached it says. */
 const TIMED_OUT = "The run went on for 1 hour. So hive ended it as failed, with all that it started.\n";
@@ -46,21 +67,49 @@ const LOOK = 1000;
 export interface Told {
   /** It can take runs. */
   listening?: (port: number) => void;
-  /** A worker died, and another one is started. */
-  lost?: (why: string) => void;
+  /** How a worker stands now, or what became of it. A worker may have written some of it. */
+  says?: (text: string) => void;
 }
 
-/** A run that waits or runs. */
+/** A run that waits or runs, or that has ended while its hive test hasn't read all of it. */
 interface Run {
   checkout: string;
-  /** The checkout as it stood, as a gzipped tar, until a worker has it. */
-  files: Buffer | null;
-  /** The hive test that waits for it. */
-  to: ServerResponse;
-  /** The worker that has it. */
-  worker: string | null;
-  /** Tells that worker that no one wants the run any more. */
+  kept: Kept;
+  /** The hive test that waits for it, or null while none is connected. */
+  to: ServerResponse | null;
+  /** How much of the log that was sent, in bytes. */
+  sent: number;
+  /** Since when no hive test is connected, in milliseconds since 1970, which counts only then. */
+  alone: number;
+  /** Says "change" when any of this has changed. */
+  news: EventEmitter;
+  /** The workers that couldn't start it, which don't get it again, each with why. */
+  notBy: Map<string, string>;
+}
+
+/** A run that a worker has. Each time that one is given out, it is another one of these, so that what comes late from an earlier time isn't taken for this one's. */
+interface Take {
+  run: number;
+  worker: string;
+  /** The request that the worker sends the output in, the last one if there were more. */
+  output: ServerResponse | null;
+  /** The worker was heard since this dispatcher started. */
+  isBack: boolean;
+  /** Its tests have ended, and only the rest of what they told is still to come. */
+  isOver: boolean;
+  /** Tells the worker that it no longer has the run. */
   stop: () => void;
+}
+
+/** A worker, under its name. One that has gone stays until it asks again or the dispatcher ends. */
+interface Standing {
+  /** Tells its process from another one with the same name. */
+  id: string;
+  /** When it was last heard from, in milliseconds since 1970. */
+  heard: number;
+  isGone: boolean;
+  /** Why it can't do any runs, or null when it can. */
+  why: string | null;
 }
 
 /** The port that HIVE_DISPATCHER_PORT names, where 0 is any that is free. */
@@ -71,8 +120,8 @@ export function portIn(env: NodeJS.ProcessEnv): number {
   return port;
 }
 
-/** Runs the dispatcher of this computer until `stop`, and then until its worker has stopped the tests. A request for a run is held for `hold` milliseconds. */
-export async function dispatch(port: number, on: Told, stop: AbortSignal, hold = HOLD): Promise<void> {
+/** Runs the dispatcher of this computer until `stop`, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
+export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
   mkdirSync(path.dirname(dispatcherFile("lock")), { recursive: true, mode: 0o700 });
   const free = lock(dispatcherFile("lock"), DISPATCHING);
   if (free === null) throw new HiveError("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
@@ -83,20 +132,24 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, hold =
     const token = ownToken();
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
-      const desk = openDesk(queue, hold);
+      const desk = openDesk(queue, on, hold, lease, alone);
       const server = serve(token, desk);
-      await listen(server, port);
-      const own = (server.address() as AddressInfo).port;
-      save(isAt, String(own));
-      const workers = keepWorker(desk.lost, on);
-      looking = setInterval(desk.endLong, LOOK);
-      on.listening?.(own);
-      if (!stop.aborted) await once(stop, "abort");
-      rmSync(isAt, { force: true });
-      server.close();
-      desk.close();
-      await workers.stop();
-      server.closeAllConnections();
+      try {
+        await listen(server, port);
+        const own = (server.address() as AddressInfo).port;
+        save(isAt, String(own));
+        const worker = keepWorker(desk.lost);
+        looking = setInterval(desk.endLong, LOOK);
+        on.listening?.(own);
+        if (!stop.aborted) await once(stop, "abort");
+        rmSync(isAt, { force: true });
+        server.close();
+        desk.close();
+        server.closeAllConnections(); // Each hive test says so at once, and each worker goes on without it.
+        await worker.stop();
+      } finally {
+        desk.close();
+      }
     } finally {
       clearInterval(looking); // It can't ask the queue from here on.
       queue.close();
@@ -117,11 +170,14 @@ function ownToken(): string {
     renameSync(made, file); // Whole or not at all.
   }
   chmodSync(file, 0o600);
-  return readFileSync(file, "utf8");
+  const token = tokenHere();
+  if (token === "") throw new HiveError(`There is no token in ${file}. Remove that file, and the dispatcher makes a new one.`); // Or a request with none would do.
+  return token;
 }
 
+/** Listens on every network that this computer is on, for the workers of others. */
 async function listen(server: Server, port: number): Promise<void> {
-  server.listen(port, HOST);
+  server.listen(port);
   try {
     await once(server, "listening");
   } catch (error) {
@@ -133,13 +189,25 @@ async function listen(server: Server, port: number): Promise<void> {
 /** What each route does. */
 interface Desk {
   handIn: (request: IncomingMessage, to: ServerResponse, query: URLSearchParams) => Promise<void>;
+  /** Goes on telling the hive test of a run, from how far it got. */
+  goOn: (to: ServerResponse, run: number, query: URLSearchParams) => void;
+  /** No one wants the run any more. */
+  drop: (to: ServerResponse, run: number) => void;
+  /** Hears how a worker stands, and gives it a run once there is one when it is ready. */
   giveWork: (to: ServerResponse, query: URLSearchParams) => void;
-  takeOutput: (request: IncomingMessage, to: ServerResponse, id: number, query: URLSearchParams) => Promise<void>;
-  /** The worker has died, and so its run has failed, if it had one. */
-  lost: (worker: string, why: string) => void;
+  /** Takes what a worker tells of its run, from the line on whose number it gives. */
+  takeOutput: (request: IncomingMessage, to: ServerResponse, take: string, query: URLSearchParams) => Promise<void>;
+  /** Hears that a worker still has its run, and says how many lines of its output are here. */
+  heartbeat: (to: ServerResponse, take: string, query: URLSearchParams) => void;
+  /** A worker was stopped by whoever runs it. */
+  leave: (to: ServerResponse, query: URLSearchParams) => void;
+  /** Something that calls itself by the name of a worker has no token, or a wrong one. */
+  refused: (name: string, hasToken: boolean) => void;
+  /** The worker that this dispatcher started has died. */
+  lost: (why: string) => void;
   /** Ends each run that a worker has had for too long, as timed out. */
   endLong: () => void;
-  /** Cancels every run, and takes no more. */
+  /** Does nothing more, and leaves every run as it is. */
   close: () => void;
 }
 
@@ -150,13 +218,20 @@ function serve(token: string, desk: Desk): Server {
     return given.length === expected.length && timingSafeEqual(given, expected);
   };
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
-    if (!isKnown(request)) return refuse(to, 401); // Before anything else of the request counts.
-    const { pathname, searchParams } = new URL(request.url!, `http://${HOST}`);
+    const { pathname, searchParams } = URL.parse(request.url!, `http://${HOST}`) ?? { pathname: "", searchParams: new URLSearchParams() }; // Anyone on the network can send one that can't be read.
     const route = `${request.method} ${pathname}`;
-    const [, id] = /^POST \/runs\/(\d+)\/output$/.exec(route) ?? [];
+    if (!isKnown(request)) { // Nothing else of such a request counts.
+      if (route === "GET /work") desk.refused(searchParams.get("worker") ?? "", request.headers.authorization !== undefined);
+      return refuse(to, 401);
+    }
+    const [, take, what] = /^POST \/takes\/([\da-f-]+)\/(output|heartbeat)$/.exec(route) ?? [];
+    const run = Number(/^(?:GET|DELETE) \/runs\/(\d{1,15})$/.exec(route)?.[1] ?? NaN);
     if (route === "POST /runs") await desk.handIn(request, to, searchParams);
+    else if (!Number.isNaN(run)) request.method === "GET" ? desk.goOn(to, run, searchParams) : desk.drop(to, run);
     else if (route === "GET /work") desk.giveWork(to, searchParams);
-    else if (id !== undefined) await desk.takeOutput(request, to, Number(id), searchParams);
+    else if (route === "POST /leave") desk.leave(to, searchParams);
+    else if (what === "output") await desk.takeOutput(request, to, take!, searchParams);
+    else if (what === "heartbeat") desk.heartbeat(to, take!, searchParams);
     else refuse(to, 404);
   };
   // Without this limit off, node ends a request that is still being sent after 5 minutes, as the output of a run is.
@@ -169,40 +244,246 @@ function serve(token: string, desk: Desk): Server {
   });
 }
 
-function refuse(to: ServerResponse, status: number): void {
-  to.writeHead(status, { connection: "close" }).end();
+/** Answers with no more than `status`, and with `why` when there is something to say. */
+function refuse(to: ServerResponse, status: number, why?: string): void {
+  to.writeHead(status, { connection: "close" }).end(why);
 }
 
-function openDesk(queue: Queue, hold: number): Desk {
+function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: number): Desk {
   const runs = new Map<number, Run>();
+  /** The runs that have ended and whose hive test hasn't read all of it. */
+  const over = new Map<number, Run>();
+  /** The runs that wait since before this dispatcher, whose hive test is still to come back. */
+  const missing = new Set<number>();
+  const takes = new Map<string, Take>();
+  const workers = new Map<string, Standing>();
   /** The requests for work that are held open, the oldest first. */
   let free: { worker: string; to: ServerResponse; done: () => void }[] = [];
+  /** Why each name was refused last, so that it is said once and not each time that it tries again. */
+  const refusals = new Map<string, string>();
   let closed = false;
 
+  const says = (text: string) => on.says?.(text);
+  const takeOf = (run: number) => [...takes].find(([, take]) => take.run === run);
+  const isWaiting = (run: number) => takeOf(run) === undefined;
+
+  const newRun = (checkout: string, kept: Kept): Run => ({ checkout, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map() });
+
+  /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
-    const { to } = runs.get(id)!;
+    const run = runs.get(id)!;
     runs.delete(id);
-    queue.end(id, how);
-    if (last === undefined) to.destroy();
-    else to.end(asText(last));
+    missing.delete(id);
+    const [number] = takeOf(id) ?? [];
+    if (number !== undefined) takes.delete(number);
+    if (last === undefined) run.kept.remove();
+    else {
+      run.kept.finish(last);
+      over.set(id, run);
+    }
+    queue.end(id, how); // After the log has it, from which another dispatcher would know.
+    if (last === undefined) run.to?.destroy();
+    run.news.emit("change");
   };
   const cancel = (id: number) => {
-    const run = runs.get(id)!;
+    const [, take] = takeOf(id) ?? [];
     end(id, "cancelled");
-    run.stop();
+    take?.stop();
   };
-  /** Gives out runs for as long as one waits and a worker is free. */
-  const giveOut = () => {
-    for (let first = free[0]; first !== undefined; first = free[0]) {
-      const id = queue.next(first.worker);
-      if (id === null) return;
-      const run = runs.get(id)!;
-      first.done();
-      first.to.writeHead(200, { "x-run": id, "x-checkout": encodeURIComponent(run.checkout) }).end(run.files);
-      Object.assign(run, { worker: first.worker, files: null });
-      run.to.write(asText({ running: true }));
+  /** Has the hive test of the run told this, by way of the log. When that can't be kept, the run has failed. */
+  const tell = (id: number, line: Line) => {
+    const run = runs.get(id)!;
+    try {
+      run.kept.add(line);
+      run.news.emit("change");
+    } catch (error) {
+      const [, take] = takeOf(id) ?? [];
+      end(id, "failed", { failed: `What the tests print couldn't be kept: ${(error as Error).message}` });
+      take?.stop();
     }
   };
+
+  /** Sends the log to a hive test from there on, as it grows, until the run has ended. */
+  const follow = async (id: number, run: Run, to: ServerResponse, from: number) => {
+    run.to?.destroy(); // It asks anew, so that connection has broken.
+    Object.assign(run, { to, sent: from });
+    to.on("close", () => {
+      if (run.to !== to) return;
+      Object.assign(run, { to: null, alone: Date.now() });
+      if (to.writableFinished && over.delete(id)) run.kept.remove(); // It has read all of it.
+      run.news.emit("change");
+    });
+    while (run.to === to) {
+      const part = run.kept.read(run.sent);
+      if (part.length > 0) {
+        run.sent += part.length;
+        run.news.emit("change");
+        if (!to.write(part)) await drained(to); // Whoever reads it is slower than the tests.
+      } else if (over.has(id)) return void to.end();
+      else await once(run.news, "change");
+    }
+  };
+  const startFollowing = (id: number, run: Run, to: ServerResponse, from: number) => {
+    follow(id, run, to, from).catch(() => to.destroy()); // Such as when someone removed the log.
+  };
+
+  /** Gives out runs for as long as one waits that a free worker can have. One whose hive test isn't connected keeps its place. */
+  const giveOut = () => {
+    if (missing.size > 0) return;
+    for (const { worker, to, done } of [...free]) {
+      const number = randomUUID();
+      const not = [...runs].flatMap(([id, { to, notBy }]) => (to === null || notBy.has(worker) ? [id] : []));
+      const id = queue.next(worker, not, workers.get(worker)!.id, number);
+      if (id === null) continue;
+      queue.renew(id, Date.now() + lease);
+      const { checkout, kept } = runs.get(id)!;
+      let files: Buffer;
+      try {
+        files = kept.files();
+      } catch (error) {
+        end(id, "failed", { failed: `The checkout that was kept for the tests can't be read: ${(error as Error).message}` });
+        continue;
+      }
+      takes.set(number, { run: id, worker, output: null, isBack: true, isOver: false, stop: () => to.destroy() });
+      done();
+      to.on("close", () => {
+        if (!to.writableFinished && takes.has(number)) broke(worker);
+      });
+      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout) }).end(files);
+      tell(id, { running: true, ...(worker === OWN ? {} : { on: worker }) });
+    }
+  };
+
+  /** Ends the runs that wait and that no worker can do, since whoever waits for one would wait for good. */
+  const giveUp = () => {
+    const own = workers.get(OWN);
+    if (own === undefined || own.isGone) return; // It is about to start.
+    if (Date.now() < patientUntil) return;
+    const there = [...workers].filter(([, { isGone }]) => !isGone);
+    for (const [id, { to, notBy }] of [...runs]) {
+      if (to === null || !isWaiting(id) || !there.every(([name, { why }]) => why !== null || notBy.has(name))) continue;
+      const unable = there.flatMap(([name, { why }]) => (why === null || notBy.has(name) ? [] : [`${name}: ${why}`]));
+      const tried = [...notBy].map(([name, why]) => `${name}: ${why}`); // They have said so in the run's output already.
+      end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
+    }
+  };
+
+  const settle = () => {
+    if (closed) return;
+    giveOut();
+    giveUp();
+  };
+
+  /** Takes back the run that the worker has, if any. */
+  const takeBack = (worker: string, why: string) => {
+    for (const [number, take] of takes) {
+      if (take.worker !== worker) continue;
+      takes.delete(number);
+      queue.putBack(take.run);
+      tell(take.run, { back: `${why}, so the run goes back in the queue.` });
+      take.stop();
+    }
+  };
+  /** Closes the requests for work that the worker has open. */
+  const dismiss = (worker: string) => {
+    for (const one of free.filter((other) => other.worker === worker)) {
+      one.done();
+      refuse(one.to, 204);
+    }
+  };
+  const vanish = (worker: string, why: string) => {
+    const standing = workers.get(worker);
+    if (standing === undefined || standing.isGone || closed) return;
+    standing.isGone = true;
+    says(`${why}.`);
+    dismiss(worker);
+    takeBack(worker, why);
+    settle();
+  };
+  /** A connection to the worker closed partway. The worker beside this process asks again by itself, or has died, and then `lost` says why. */
+  const broke = (worker: string) => {
+    if (worker !== OWN) vanish(worker, `The connection to the worker on ${worker} broke`);
+  };
+
+  const refuseOnce = (name: string, why: string) => {
+    if (refusals.get(name) === why || (refusals.size >= MOST_REFUSED && !refusals.has(name))) return;
+    refusals.set(name, why);
+    says(`${name}: can't run the tests: ${why}`);
+  };
+
+  /** Notes how the worker stands that sent this. */
+  const note = (name: string, id: string, why: string | null) => {
+    const before = workers.get(name);
+    workers.set(name, { id, heard: Date.now(), isGone: false, why });
+    if (before !== undefined && !before.isGone && before.why === why) return;
+    refusals.delete(name);
+    says(why === null ? `${name}: takes runs.` : `${name}: can't run the tests: ${why}`);
+  };
+
+  const stopTicking = everyTick(lease, (slept) => {
+    const now = Date.now();
+    if (slept) {
+      for (const { run } of takes.values()) queue.renew(run, now + lease);
+      for (const standing of workers.values()) standing.heard = now;
+      for (const run of [...runs.values(), ...over.values()]) run.alone = now;
+      return;
+    }
+    for (const [id, run] of [...runs, ...over]) {
+      if (run.to !== null || now - run.alone <= alone) continue;
+      if (runs.has(id)) cancel(id);
+      else discard(id);
+    }
+    const lapsed = new Set(queue.lapsed(now));
+    const silent = [...takes.values()].filter(({ run }) => lapsed.has(run)).map(({ worker }) => worker);
+    const busy = new Set([...takes.values(), ...free].map(({ worker }) => worker));
+    for (const [name, { heard, isGone }] of workers) if (!isGone && !busy.has(name) && now - heard > lease) silent.push(name);
+    for (const name of silent) vanish(name, `The worker on ${name} hasn't been heard from for ${lease / 1000} seconds`);
+    if (runs.size > 0) settle(); // It may have been too soon before.
+  });
+  /** Removes what is kept of a run that has ended. */
+  const discard = (id: number) => {
+    over.get(id)?.kept.remove();
+    over.delete(id);
+  };
+
+  // What an earlier dispatcher left.
+  const isOther = queue.protocol() !== PROTOCOL;
+  for (const { id, checkout, by } of queue.left()) {
+    const kept = keptOf(id);
+    if (kept === null || checkout === null) {
+      queue.end(id, "cancelled");
+      continue;
+    }
+    runs.set(id, newRun(checkout, kept));
+    const last = kept.ended();
+    if (last !== null) { // It was killed before it could note that in the queue.
+      runs.delete(id);
+      over.set(id, newRun(checkout, kept));
+      queue.end(id, "code" in last && last.code === 0 ? "passed" : "failed");
+    } else if (by === null) missing.add(id);
+    else if (by.worker === OWN || isOther) {
+      queue.putBack(id);
+      missing.add(id);
+      tell(id, { back: by.worker === OWN ? RESTARTED : UPDATED });
+    } else {
+      takes.set(by.take, { run: id, worker: by.worker, output: null, isBack: false, isOver: false, stop: () => {} });
+      workers.set(by.worker, { id: by.process, heard: Date.now(), isGone: false, why: null }); // So that no other one gets its name meanwhile.
+      queue.renew(id, Date.now() + lease);
+    }
+  }
+  queue.setProtocol(PROTOCOL);
+  for (const id of allKept()) {
+    if (runs.has(id) || over.has(id)) continue;
+    const kept = keptOf(id);
+    if (kept === null || kept.ended() === null) forget(id);
+    else over.set(id, newRun("", kept));
+  }
+  /** Until then, a worker that could do the runs may only not be back. */
+  const patientUntil = runs.size > 0 ? Date.now() + lease : 0;
+  const waitForBack = setTimeout(() => {
+    missing.clear();
+    settle();
+  }, BACK);
 
   return {
     handIn: async (request, to, query) => {
@@ -210,66 +491,152 @@ function openDesk(queue: Queue, hold: number): Desk {
       if (agent === null || checkout === null) return refuse(to, 400);
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
-      const id = queue.add(agent);
-      const run: Run = { checkout, files, to, worker: null, stop: () => {} };
+      const id = queue.add(agent, checkout);
+      let kept: Kept;
+      try {
+        kept = keep(id, files);
+      } catch (error) {
+        queue.end(id, "failed");
+        return refuse(to, 507, `The checkout couldn't be kept: ${(error as Error).message}`);
+      }
+      const run = newRun(checkout, kept);
       runs.set(id, run);
-      to.on("close", () => {
-        if (runs.has(id)) cancel(id);
-      });
-      to.writeHead(200);
-      giveOut();
-      if (run.worker === null) to.write(asText({ waiting: true }));
+      to.writeHead(200, { "x-run": id });
+      startFollowing(id, run, to, 0);
+      settle();
+      if (runs.has(id) && isWaiting(id)) tell(id, { waiting: true });
+    },
+    goOn: (to, id, query) => {
+      if (closed) return void to.destroy(); // The next dispatcher has it.
+      const run = runs.get(id) ?? over.get(id);
+      if (run === undefined) return refuse(to, 404);
+      const from = Number(query.get("from"));
+      if (!Number.isInteger(from) || from < 0 || from > run.kept.size()) return refuse(to, 400);
+      to.writeHead(200).flushHeaders(); // Nothing more may come of it for long.
+      startFollowing(id, run, to, from);
+      missing.delete(id);
+      settle();
+    },
+    drop: (to, id) => {
+      if (closed) return void to.destroy();
+      if (runs.has(id)) cancel(id);
+      else discard(id);
+      refuse(to, 204);
+      settle();
     },
     giveWork: (to, query) => {
-      const worker = query.get("worker");
-      if (worker === null) return refuse(to, 400);
+      const [name, id, version] = ["worker", "id", "version"].map((part) => query.get(part));
+      if (!name || !id || (name !== OWN && !isName(name))) return refuse(to, 400);
       if (closed) return refuse(to, 204);
-      const done = () => {
-        clearTimeout(timer);
-        free = free.filter((other) => other.to !== to);
-      };
-      const timer = setTimeout(() => {
-        done();
-        refuse(to, 204);
-      }, hold);
-      to.on("close", done);
-      free.push({ worker, to, done });
-      giveOut();
-    },
-    takeOutput: async (request, to, id, query) => {
-      const run = runs.get(id);
-      if (run === undefined || run.worker !== query.get("worker")) return refuse(to, 410);
-      run.stop = () => refuse(to, 410);
-      for await (const line of linesFrom(request)) {
-        if (!runs.has(id)) return;
-        if ("code" in line) end(id, line.code === 0 ? "passed" : "failed", line);
-        else if ("failed" in line) end(id, "failed", line);
-        else if (!run.to.write(asText(line))) await drained(run.to); // Whoever reads it is slower than the tests.
+      const before = workers.get(name);
+      if (before !== undefined && !before.isGone && before.id !== id) {
+        const why = "another worker has this name. Give one of them another, after the address.";
+        refuseOnce(name, why);
+        return refuse(to, 409, why);
       }
-      if (!to.writableEnded) refuse(to, 204);
-    },
-    lost: (worker, why) => {
-      for (const one of free.filter((other) => other.worker === worker)) {
-        one.done();
-        one.to.destroy();
+      const why = version === String(PROTOCOL) ? query.get("unable") : NO_MATCH;
+      dismiss(name); // It asks anew, so its connection for an earlier request has broken.
+      takeBack(name, `The connection to the worker on ${name} broke`);
+      note(name, id, why);
+      if (version !== String(PROTOCOL)) refuse(to, 409, NO_MATCH);
+      else if (why !== null || !query.has("ready")) refuse(to, 204);
+      else {
+        const done = () => {
+          clearTimeout(timer);
+          free = free.filter((other) => other.to !== to);
+        };
+        const timer = setTimeout(() => {
+          done();
+          workers.get(name)!.heard = Date.now(); // From now on, it has some time to ask again.
+          refuse(to, 204);
+        }, hold);
+        to.on("close", () => {
+          if (!free.some((other) => other.to === to)) return;
+          done();
+          broke(name);
+        });
+        free.push({ worker: name, to, done });
       }
-      for (const [id, run] of runs) if (run.worker === worker) end(id, "failed", { failed: why });
+      settle();
     },
+    takeOutput: async (request, to, number, query) => {
+      const take = takes.get(number);
+      if (take === undefined || closed) return refuse(to, closed ? 503 : 410);
+      const { run: id, worker } = take;
+      const run = runs.get(id)!;
+      Object.assign(take, { output: to, isBack: true, isOver: take.isOver || query.has("over"), stop: () => refuse(to, 410) });
+      run.news.emit("change");
+      queue.renew(id, Date.now() + lease);
+      workers.get(worker)!.heard = Date.now();
+      /** It is still the run of this worker, which sends its output in this request. */
+      const isOwn = () => !closed && takes.get(number) === take && take.output === to;
+      let next = Number(query.get("from"));
+      try {
+        for await (const { line } of linesFrom(request)) {
+          if (!isOwn()) return; // The worker has been told, or knows.
+          if (next++ < run.kept.printed()) continue; // It came before the connection broke.
+          if ("code" in line) end(id, line.code === 0 ? "passed" : "failed", line);
+          else if ("failed" in line) end(id, "failed", line);
+          else if ("unstarted" in line) {
+            run.notBy.set(worker, line.unstarted);
+            takes.delete(number);
+            says(`${worker}: couldn't start a run: ${line.unstarted}`);
+            queue.putBack(id);
+            giveUp();
+            if (runs.has(id)) tell(id, { back: `The tests couldn't be run on ${worker}, so the run goes back in the queue.` });
+            settle();
+          } else {
+            tell(id, line);
+            while (isOwn() && run.kept.size() - run.sent > MOST_WAITING) await once(run.news, "change"); // Whoever reads it is slower than the tests.
+          }
+        }
+      } catch (error) {
+        if (request.complete) throw error;
+      }
+      if (isOwn()) broke(worker);
+      else if (!takes.has(number) && !to.writableEnded) refuse(to, 204);
+    },
+    heartbeat: (to, number, query) => {
+      const take = takes.get(number);
+      if (take === undefined || closed) return refuse(to, closed ? 503 : 410);
+      queue.renew(take.run, Date.now() + lease);
+      workers.get(take.worker)!.heard = Date.now();
+      take.isBack = true;
+      take.isOver ||= query.has("over");
+      to.writeHead(204, { connection: "close", "x-got": runs.get(take.run)!.kept.printed() }).end();
+    },
+    leave: (to, query) => {
+      const name = query.get("worker") ?? "";
+      if (workers.get(name)?.id === query.get("id") && !closed) {
+        workers.delete(name);
+        says(`${name}: was stopped.`);
+        dismiss(name);
+        takeBack(name, `The worker on ${name} was stopped`);
+        settle();
+      }
+      refuse(to, 204);
+    },
+    refused: (name, hasToken) => {
+      if (isName(name)) refuseOnce(name, hasToken ? "its token isn't this dispatcher's." : "it has no token.");
+    },
+    lost: (why) => vanish(OWN, why),
     endLong: () => {
+      if (closed) return;
       for (const id of queue.runningSince(Date.now() - LIMIT)) {
-        const run = runs.get(id)!;
-        run.to.write(asText({ err: Buffer.from(TIMED_OUT).toString("base64") }));
-        end(id, "timed out", { code: 1 }); // And not why it failed, or hive test would take it for a run that has no result to log.
-        run.stop();
+        const [, take] = takeOf(id) ?? [];
+        if (take === undefined || !take.isBack || take.isOver) continue; // Its tests may have ended in time, while no dispatcher ran.
+        tell(id, { err: Buffer.from(TIMED_OUT).toString("base64") });
+        if (runs.has(id)) end(id, "timed out", { code: 1 }); // And not why it failed, or hive test would take it for a run that has no result to log.
+        take.stop();
       }
     },
     close: () => {
+      if (closed) return;
       closed = true;
-      for (const id of [...runs.keys()]) cancel(id);
-      for (const { done, to } of free) {
-        done();
-        refuse(to, 204);
-      }
+      stopTicking();
+      clearTimeout(waitForBack);
+      for (const { done } of [...free]) done();
+      for (const { news } of [...runs.values(), ...over.values()]) news.emit("change");
     },
   };
 }
@@ -282,23 +649,17 @@ async function drained(to: ServerResponse): Promise<void> {
   await Promise.race([once(to, "drain", { signal }), once(to, "close", { signal })]).finally(() => done.abort());
 }
 
-/** Keeps a worker running beside this process, and calls `lost` when one has died. */
-function keepWorker(lost: Desk["lost"], on: Told): { stop: () => Promise<void> } {
-  const env = { ...process.env };
-  // The tests of a card get the worker's environment, and no agent is to have these.
-  for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
+/** Keeps a worker running beside this process, and calls `lost` with why when one has died. */
+function keepWorker(lost: Desk["lost"]): { stop: () => Promise<void> } {
   let worker: ChildProcess;
   let again: NodeJS.Timeout | undefined;
   let stopping = false;
   const start = () => {
     // Detached, so that Ctrl-C doesn't reach it, nor the tests before it has told them. It ends when this process does.
-    worker = spawn(process.execPath, [WORKER], { env, stdio: ["ignore", "inherit", "inherit", "ipc"], detached: true });
-    const own = String(worker.pid);
+    worker = spawn(process.execPath, [OWN_WORKER], { stdio: ["ignore", "inherit", "inherit", "ipc"], detached: true });
     worker.on("exit", (code, signal) => {
       if (stopping) return;
-      const why = `The worker that ran the tests has died: ${signal === null ? `it exited with ${code}` : `${signal} ended it`}.`;
-      lost(own, why);
-      on.lost?.(why);
+      lost(`The worker on ${OWN} has died: ${signal === null ? `it exited with ${code}` : `${signal} ended it`}`);
       again = setTimeout(start, START_AGAIN);
     });
   };

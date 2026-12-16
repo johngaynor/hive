@@ -1,22 +1,32 @@
 // Keeps each run of the tests in a routine's checkout: what it printed, with the
 // routine's report and where its agent can read it, and how it ended, in git's
 // own folder, where the agent can't change it. The report counts from that.
+// Several runs can go on at once, each in a hive of its own.
 
-import { closeSync, cpSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import type { Tested } from "./log.ts";
-import { fileOf, save } from "./store.ts";
+import { fileOf, lockKeeping, save } from "./store.ts";
 
 /** Where the agent finds the output of its runs in the routine's checkout, since it can't read outside that. */
 export const RUNS_FOLDER = ".hive-runs";
 
+/** The file there that says how each run ended, and on which machine. */
+export const RUNS_LIST = "runs.txt";
+
+/** How often a run that is to be kept looks whether another still is, in milliseconds. */
+const LOOK = 50;
+
 /** How a run of the tests ended. */
 export interface Ended {
-  /** Which run it was, from 1 on. */
+  /** Which run it was, from 1 on, in the order that they ended. */
   n: number;
   passed: boolean;
   seconds: number;
+  /** The other machine that it ran on. With none, it ran here. */
+  on?: string | undefined;
 }
 
 /** What is known of the runs in a routine's checkout. */
@@ -31,29 +41,66 @@ interface Runs {
  * Does `work`, which runs the tests in `checkout` and has all that they print
  * go to the open file it is given. Once they have ended by themselves, that is
  * kept as the next run in `folder`, which is the report's, and a copy of them
- * all is put in RUNS_FOLDER. A run that was stopped isn't kept. Call it only
- * while the tests are locked, so that no two runs get the same number.
+ * all is put in RUNS_FOLDER. A run that was stopped isn't kept.
  */
 export async function keepRun(checkout: string, folder: string, work: (out: number) => Promise<Tested>): Promise<{ tested: Tested; run: Ended | null }> {
-  const output = fileOf(checkout, OUTPUT);
+  const output = fileOf(checkout, `hive-routine-output-${process.pid}.txt`);
   const out = openSync(output, "w"); // One file for all of it, so that it stays in order, and a process that is left over holds up nothing.
   try {
     const tested = await work(out);
     if (tested.stopped) return { tested, run: null };
-    const { ended, problem } = readRuns(checkout);
-    const run = { n: ended.length + 1, passed: tested.code === 0, seconds: tested.seconds };
-    renameSync(output, path.join(folder, outputOf(run.n)));
-    saveRuns(checkout, { ended: [...ended, run], problem });
-    const given = path.join(checkout, RUNS_FOLDER);
-    rmSync(given, { recursive: true, force: true }); // The tests may have changed it.
-    cpSync(folder, given, { recursive: true });
-    return { tested, run };
+    return await alone(checkout, () => {
+      const { ended, problem } = readRuns(checkout);
+      const run = { n: ended.length + 1, passed: tested.code === 0, seconds: tested.seconds, on: tested.on };
+      renameSync(output, path.join(folder, outputOf(run.n)));
+      const all = [...ended, run];
+      saveRuns(checkout, { ended: all, problem });
+      give(checkout, folder, all);
+      return { tested, run };
+    });
   } catch (error) {
-    if (error instanceof HiveError) saveRuns(checkout, { ...readRuns(checkout), problem: error.message });
+    if (error instanceof HiveError) await alone(checkout, () => saveRuns(checkout, { ...readRuns(checkout), problem: error.message }));
     throw error;
   } finally {
     closeSync(out);
     rmSync(output, { force: true });
+  }
+}
+
+/** Does `work` while no other hive keeps a run of the same checkout, so that no two runs get the same number. */
+async function alone<T>(checkout: string, work: () => T): Promise<T> {
+  const free = await whenFree(() => lockKeeping(checkout), LOOK);
+  try {
+    return work();
+  } finally {
+    free();
+  }
+}
+
+/** Tries to get a lock every `look` milliseconds, until it is free. */
+export async function whenFree(lock: () => (() => void) | null, look: number): Promise<() => void> {
+  for (;;) {
+    const free = lock();
+    if (free !== null) return free;
+    await setTimeout(look);
+  }
+}
+
+/** Puts the list of the runs and a copy of what each printed where the agent can read them. The agent may wait for the newest run's file, so that comes last, and each is there only once it is whole. */
+function give(checkout: string, folder: string, runs: Ended[]): void {
+  const given = path.join(checkout, RUNS_FOLDER);
+  const names = [RUNS_LIST, ...runs.map(({ n }) => outputOf(n))];
+  // The tests may have changed it, when they ran in the checkout.
+  if (!lstatSync(given, { throwIfNoEntry: false })?.isDirectory()) rmSync(given, { force: true });
+  mkdirSync(given, { recursive: true });
+  for (const entry of readdirSync(given, { withFileTypes: true })) {
+    if (!entry.isFile() || !names.includes(entry.name)) rmSync(path.join(given, entry.name), { recursive: true, force: true });
+  }
+  for (const name of names) {
+    const part = path.join(given, `${name}.new`);
+    if (name === RUNS_LIST) writeFileSync(part, runs.map((run) => `${lineOf(run)}\n`).join(""));
+    else copyFileSync(path.join(folder, name), part);
+    renameSync(part, path.join(given, name));
   }
 }
 
@@ -76,9 +123,14 @@ export function outputOf(n: number): string {
   return `run-${n}.txt`;
 }
 
-/** Such as `passed, in 12 seconds`. */
-export function howEnded({ passed, seconds }: Ended): string {
-  return `${passed ? "passed" : "failed"}, in ${count(seconds, "second")}`;
+/** Such as `Run 1 passed, in 12 seconds, on this Mac: run-1.txt`. */
+export function lineOf(run: Ended): string {
+  return `Run ${run.n} ${howEnded(run)}: ${outputOf(run.n)}`;
+}
+
+/** Such as `passed, in 12 seconds, on this Mac`. */
+export function howEnded({ passed, seconds, on = "this Mac" }: Ended): string {
+  return `${passed ? "passed" : "failed"}, in ${count(seconds, "second")}, on ${on}`;
 }
 
 /** Such as `1 run` or `2 runs`. */
@@ -86,5 +138,4 @@ export function count(n: number, what: string): string {
   return `${n} ${what}${n === 1 ? "" : "s"}`;
 }
 
-const OUTPUT = "hive-routine-output.txt";
 const RUNS = "hive-routine-runs.json";

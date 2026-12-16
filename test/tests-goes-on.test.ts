@@ -6,36 +6,8 @@ import { setTimeout } from "node:timers/promises";
 import { testsReport } from "../src/store.ts";
 import { RUNS_HERE, startTest } from "./dispatching.ts";
 import { commands, until } from "./fake-claude.ts";
-import { NONE_FOR_LONG, STILL_RUNNING, clock } from "./fake-machines.ts";
+import { UNTIL_GO, clock } from "./fake-machines.ts";
 import "./leftovers.ts";
-
-const UNTIL_GO = "until [ -e go ]; do sleep 0.05; done";
-
-/** Each row is another way to report that doesn't say that all the tests have ended. */
-const REPORTS: [what: string, report: string][] = [
-  ["they give no total", "passed\npassed\n"],
-  ["more have ended than the total", "total 1\npassed\npassed\n"],
-  ["only the total is reported", "total 2\n"],
-];
-
-test("a run in which no test has reported for 10 minutes is ended, whatever was reported before", async (t) => {
-  commands(t, { just: UNTIL_GO });
-  const setAhead = clock(t);
-  const runs = REPORTS.map(([what, report]) => ({ what, report, ...startTest(t) }));
-  for (const { what, doing } of runs) await until(`the tests run when ${what}`, () => doing() === "running the tests");
-  for (const { report, checkout } of runs) appendFileSync(testsReport(checkout), report);
-  await setTimeout(2500); // It has looked at them.
-  setAhead(540);
-  await setTimeout(2500);
-  for (const { what, process: running } of runs) assert.equal(running.exitCode, null, what);
-  setAhead(601);
-  for (const { what, process: running, said } of runs) {
-    await until(`the run ends when ${what}`, () => running.exitCode !== null);
-    assert.notEqual(running.exitCode, 0, what);
-    assert.ok(said().startsWith(RUNS_HERE + NONE_FOR_LONG), `${what}: ${said()}`);
-    assert.ok(!said().includes(STILL_RUNNING), `${what}: ${said()}`); // They report no files.
-  }
-});
 
 /** Each row is what a run's tests report, 9 minutes apart. */
 const GOES_ON: [what: string, reports: string[]][] = [

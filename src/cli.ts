@@ -2,7 +2,7 @@
 // The command line: reads the command, calls the engine and prints what it
 // gives back. It decides nothing itself.
 
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
@@ -19,6 +19,7 @@ import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
+import { addressIn, isName, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
@@ -32,6 +33,7 @@ import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
 import type { IssueName } from "./trackers/tracker.ts";
+import { work } from "./worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -54,7 +56,10 @@ const USAGE = `Usage:
                               They run through hive dispatcher while that runs. Otherwise they run here, or,
                               when HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
-                              Each card has a queue, and each checkout where you run hive test, and the queues take turns
+                              Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
+  hive worker <address> [<name>]
+                              On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
+                              The name is what ssh knows this computer by, when that isn't its hostname
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
                               It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
                               or add to the open one it made before.
@@ -80,6 +85,7 @@ try {
   else if (command === "stop" && args.length === 0) await stop();
   else if (command === "test" && args.length === 0) process.exitCode = await runTests(checkout());
   else if (command === "dispatcher" && args.length === 0) await dispatcher();
+  else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
@@ -346,9 +352,30 @@ async function watch(): Promise<void> {
   process.exit(130);
 }
 
-/** Runs the dispatcher until it is stopped, and then until its tests have stopped. A second stop doesn't wait for them. */
+/** Runs the dispatcher until it is stopped, and then until its tests have stopped. */
 async function dispatcher(): Promise<void> {
   const port = portIn(process.env);
+  await untilStopped((stop) =>
+    dispatch(
+      port,
+      {
+        listening: (own) => say(`Running what hive test hands in, one run at a time here, and as many on each computer that runs hive worker with this one's address and port ${own}. Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`),
+        says: complain,
+      },
+      stop,
+    ),
+  );
+}
+
+/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. */
+async function worker(address: string, name = hostname()): Promise<void> {
+  const at = addressIn(address);
+  if (!isName(name)) throw new HiveError(`A worker can't be called ${name}. Give it a name with no spaces, such as the one that ssh knows this computer by, after the address.`);
+  await untilStopped((stop) => work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop }));
+}
+
+/** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. */
+async function untilStopped(work: (stop: AbortSignal) => Promise<void>): Promise<never> {
   const stop = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
@@ -357,14 +384,7 @@ async function dispatcher(): Promise<void> {
     });
   }
   process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
-  await dispatch(
-    port,
-    {
-      listening: (own) => say(`Running what hive test hands in, one run at a time, on port ${own} of this computer. Stop it with Ctrl-C, which stops its tests too.`),
-      lost: (why) => complain(`${why} Another one starts.`),
-    },
-    stop.signal,
-  );
+  await work(stop.signal);
   process.exit(130);
 }
 

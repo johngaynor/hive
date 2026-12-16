@@ -289,7 +289,7 @@ A card whose run or factory can't be read has only Open a terminal, since there 
 
 After the cards, the same list has what `hive watch` says needs you that isn't a card:
 
-- **A machine that can't run the tests,** as **Unreachable**, with why. It is one of those that [`HIVE_TESTS_ON` names](#running-the-tests-on-other-machines).
+- **A machine that can't run the tests,** as **Unreachable**, with why. It is one of those that [`HIVE_TESTS_ON` names](#other-machines-without-a-dispatcher).
 - **The repo's main folder,** as **Stuck**, when its default branch can't be brought up to date, with why, such as that it is on another branch.
 
 Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
@@ -378,7 +378,7 @@ The chat blinks when you go to another tab or space. Herdr would have you type i
 
 A new version of the panel shows by itself within seconds of a pull in that checkout, which `hive watch` does for you while it runs for hive's own repo.
 
-In the sidebar, below your spaces, **Tests** has a row for your own computer, and for each of [the other machines that run your tests](#running-the-tests-on-other-machines), once `HIVE_TESTS_ON` names them:
+In the sidebar, below your spaces, **Tests** has a row for your own computer, and for each of [the other machines that run your tests](#other-machines-without-a-dispatcher), once `HIVE_TESTS_ON` names them:
 
 - **At the top** it says how many are busy, and how many runs are in the queue.
 - **A machine that runs tests** shows the card and its step, or the folder when you ran `hive test` yourself, with a bar for how many tests have ended. The bar is striped while hive doesn't know [how many there are](#how-far-the-tests-are).
@@ -421,7 +421,7 @@ The small number under the word is the version of the hive that the panel is lin
 
 It goes by the file that `hive compute` does. Before the first run is counted it says that there is none, and when the file can't be read it says why. Going to another of Herdr's tabs shows your terminals again.
 
-**Machines**, the fifth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of [the other machines that run your tests](#running-the-tests-on-other-machines), in the order that `HIVE_TESTS_ON` names them. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
+**Machines**, the fifth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of [the other machines that run your tests](#other-machines-without-a-dispatcher), in the order that `HIVE_TESTS_ON` names them. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
 
 - **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the sum of N over all the cards, in red when any has something to do and in orange otherwise, and nothing at 0.
 - **The line under it** says how many cards are working in the repo you are in, such as `3 agents working`, and `running tests` while this Mac runs tests, or `idle`.
@@ -453,7 +453,7 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 Below it, **Dispatcher** says whether [`hive dispatcher`](#taking-turns-with-the-tests) is running on your computer. It looks and works as Watch does, but there is one dispatcher for the computer, so it is the same in every space, also in one with no repo.
 
 - **Off:** Start runs it in a new tab called `hive dispatcher`, with the hive that the panel is linked from. The tab opens in the space you are in, or in another one when that space is on another computer. When all of them are, Start is dimmed. Until the dispatcher runs, `hive test` runs the tests at once on your Mac, as hovering the status says.
-- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation, so the tests that it runs or that wait for their turn stop too. One that runs outside Herdr has no tab, so it has Stop only.
+- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation. The tests that your computer runs for it stop too, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). One that runs outside Herdr has no tab, so it has Stop only.
 
 It goes on when you close Herdr's window, and doesn't come back by itself after a restart of the computer either.
 
@@ -571,24 +571,73 @@ Run a dispatcher in a terminal of its own, from any folder, and your computer ru
 hive dispatcher
 ```
 
-[In Herdr](#your-cards-in-herdr), Start in the sidebar's Dispatcher section does the same.
+[In Herdr](#your-cards-in-herdr), Start in the sidebar's Dispatcher section does the same. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
 
-Every `hive test` then hands its run to it, whether an agent or you started it. It prints the output as it comes, and ends as the tests did. It doesn't yet [list the tests that failed](#the-tests) at the end, nor shorten the output for an agent.
+Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, and ends as the tests did. It doesn't yet [list the tests that failed](#the-tests) at the end, nor shorten the output for an agent.
 
-- **Each card has a queue of its own,** and so has each checkout where you run `hive test` yourself. The queues take turns, so no card's runs make the others wait for all of them. When a run ends, the next one starts at once.
+- **Each card has a queue of its own,** and so has each [routine](#routines), and each checkout where you run `hive test` yourself. The queues take turns, so no card's or routine's runs make the others wait for all of them. When a run ends, the next one starts at once.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
 - **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
-- **Stopping `hive test`,** or killing it, takes its run out of the queue, or stops its tests.
-- **Ctrl-C stops the dispatcher and its tests.** Each `hive test` that waits or runs then says that the dispatcher has ended, and fails. From then on, `hive test` runs the tests in the checkout again.
-- **`HIVE_TESTS_ON` is ignored** while a dispatcher runs. [A routine's runs](#routines) don't go through it.
+- **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
+- **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
+- **`HIVE_TESTS_ON` is ignored** while a dispatcher runs.
 
-There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, for this computer only. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
-The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again.
+There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
+The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
+
+#### When the dispatcher stops
+
+Stop the dispatcher whenever you like, such as to update hive, and start it again. No run is lost, also when it was killed. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
+
+- **A run that waited** is still in its queue, with the same turn.
+- **A run on [another machine](#running-the-tests-on-other-machines)** goes on there meanwhile. `hive test` then prints what it missed, with nothing lost or twice, and ends as the tests did. When that machine doesn't come back within 30 seconds of the start, the run goes back in its queue. It also does when the new dispatcher's hive doesn't match the machine's any more.
+- **A run on the dispatcher's own computer** stops with the dispatcher, and starts from the beginning. `hive test` says so.
+- **A run whose `hive test` is gone** is cancelled about 30 seconds after the start, and never begins if it hadn't. So a restart of the computer, which ends each `hive test`, leaves no runs.
+
+The wait for the dispatcher has no limit. Ctrl-C in `hive test` ends it, and cancels the run.
+
+For this, the dispatcher keeps each run's files and output in the folder `runs` in `~/.hive/dispatcher`, which only you can read. They go once the run has ended and `hive test` has read its output. When they can't be written, such as when the disk is full, the run fails and `hive test` says why.
 
 ### Running the tests on other machines
 
-Your own machine runs the tests. While [a dispatcher](#taking-turns-with-the-tests) runs, it does all of them, and nothing here applies. Otherwise, set `HIVE_TESTS_ON` to other machines that can, with a space between them, and they take the runs that yours has no room for, whether an agent or you started them:
+Run a worker on another machine, with the address of the computer that [the dispatcher](#taking-turns-with-the-tests) runs on, and that machine takes runs from the same queues:
+
+```sh
+hive worker mac.local
+```
+
+Add the port when it isn't 4483, as in `mac.local:5000`. Nothing has to be set on the dispatcher's computer. Each machine runs one run at a time, and none of them goes first, not even that computer.
+
+- **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker mac.local you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since hive is to read how busy the machine is by that name. Two workers can't have the same one.
+- **`hive test` says where its tests run,** such as `Running the tests on mini-1.`, or `here` for the dispatcher's computer. The log has the machine as `on` in the line for how they ended, and [`hive compute`](#what-the-tests-use) counts them under it.
+- **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off goes on with its tests, since to it that looks the same as [a dispatcher that starts again](#when-the-dispatcher-stops). Once it is back, it stops those of a run that it has lost, and how they ended doesn't count. It also stops them by itself after 1 hour.
+- **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
+- **Ctrl-C stops a worker and its tests,** and its run goes back at once.
+- **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
+
+Each machine needs:
+
+- **Node 24 or newer, and hive,** with `npm install` run in it once. The worker's hive has to match the dispatcher's, or it gets no runs and says so. Update hive on all of them together, then start the dispatcher and each worker again, which loses no run. Neither does that by itself, nor does a worker start after a reboot.
+- **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
+- **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
+
+  ```sh
+  ssh mini-1 'mkdir -p ~/.hive/dispatcher && chmod 700 ~/.hive/dispatcher'
+  scp -p ~/.hive/dispatcher/token mini-1:.hive/dispatcher/token
+  ```
+
+- **To stay awake.** hive keeps a Mac from falling asleep only while it runs tests, and one that sleeps takes no runs.
+
+When macOS on the dispatcher's computer asks whether `node` may accept incoming connections, allow it, or no other machine can reach it.
+
+**Use this only on a network that you trust.** All of it goes over plain HTTP, so the token and your code cross the network unencrypted. Whoever reads the token there can run any command as you on each of these machines.
+
+The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal. A test can do anything on each machine that your account there can.
+
+### Other machines without a dispatcher
+
+While no dispatcher runs, your own machine runs the tests. Set `HIVE_TESTS_ON` to other machines that can, with a space between them, and they take the runs that yours has no room for, whether an agent or you started them:
 
 ```sh
 export HIVE_TESTS_ON="mini-1 mini-2"
@@ -654,15 +703,18 @@ hive do
 hive do flaky-tests
 ```
 
-The agent of `flaky-tests` runs the tests 10 times, one run after another. The report starts with what hive itself counted, and how each run ended:
+The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
 
 ```
 10 runs on abc1234: 7 passed, 3 failed.
 
 The tests passed in some runs and failed in others, on the same commit.
+
+- Run 1 passed, in 48 seconds, on this Mac: run-1.txt
+- Run 2 failed, in 51 seconds, on this Mac: run-2.txt
 ```
 
-Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and what went wrong. Tests that fail in every run are listed as failing, not as flaky. It looks for no causes.
+Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and what went wrong. Tests that fail in every run are listed as failing, not as flaky, and so are those that fail in every run on one machine and pass on the others. It looks for no causes.
 
 Last comes one card for all the flaky tests. It has what each failure printed, shortened, and names the folder that has the full output. Its run [starts at research](#the-default-factory), which looks for the causes and asks you what to fix. When no test is flaky, `hive do` says that there is no card to make.
 
@@ -720,12 +772,12 @@ The card to make, with the label Flow/research:
 #### What a routine does and keeps
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
-- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line or [the dispatcher's](#taking-turns-with-the-tests) queues, so they can run beside one of its runs. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
+- **The runs go through [the dispatcher](#taking-turns-with-the-tests) while that runs,** in a queue under the routine's name. So a card's run that comes meanwhile waits for one of them to end, and not for all. With no dispatcher, they are all on your own machine, one after another, also with `HIVE_TESTS_ON` set. They then don't wait for the runs of your cards, and can run beside one. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
-- **Ctrl-C stops the routine, its tests and its agent.** It then keeps no report, and no output of the runs before.
+- **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before.
 
 To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 
@@ -751,12 +803,12 @@ blueprint:
 
 - **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate or `x-web`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
-- **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change the 10 there. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
+- **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 - **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. The steps of a factory don't use it.
 
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
-In a routine's checkout, `hive test` prints only one line, which says how the run ended and which it was. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](#the-tests) at the end. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
+In a routine's checkout, `hive test` prints only one line, which says how the run ended, on which machine, and which it was. The runs have their numbers in the order that they ended. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](#the-tests) at the end when the run didn't go through the dispatcher. `runs.txt` there lists the runs as the report does. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
 
 ### The log
 
