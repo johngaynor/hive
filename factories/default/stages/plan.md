@@ -169,7 +169,7 @@ Name the outside issue, what depends on it, which is the whole card or the slice
 For a card that you cut:
 
 - **Block the whole card.** The human marks the card's own issue as blocked by the outside issue, and then answers. Every slice then waits for it. Recommend this when every slice depends on it, itself or through a slice it needs.
-- **Block only what depends on it.** The human answers, and once the slices are made, marks each slice that you named as blocked by the outside issue. Recommend this otherwise, since the other slices can then go ahead.
+- **Block only what depends on it.** The human marks the card's own issue as blocked by the outside issue, and then answers, so that no slice starts as soon as it is made. Once the slices are made, they mark each slice that you named as blocked by the outside issue, take the block off the card's own issue, and start each slice that nothing blocks with `hive run`. Give them these steps in this order. Recommend this otherwise, since the other slices can then go ahead.
 
 A card that stays whole is running already, so marking it as blocked now doesn't stop it:
 

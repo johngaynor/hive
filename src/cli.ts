@@ -4,8 +4,8 @@
 
 import path from "node:path";
 import { inspect, styleText } from "node:util";
-import { madeSoFar, makeSlices } from "./breakdown.ts";
-import { readCard } from "./card.ts";
+import { listSlices, madeSoFar } from "./breakdown.ts";
+import { linked, makeIssue, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
@@ -16,6 +16,7 @@ import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
 import { routines, runRoutine } from "./routine.ts";
+import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { checkoutOf, holdOf, lockWatch, readRun } from "./store.ts";
@@ -26,10 +27,13 @@ import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
-import { dropWorktree, worktreesOf } from "./worktree.ts";
+import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
+
+/** The factory to start a routine's card with. */
+const DEFAULT_FACTORY = path.join(import.meta.dirname, "../factories/default");
 
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
@@ -44,6 +48,7 @@ const USAGE = `Usage:
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
                               When HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
+                              It can make an issue too, in the team that the repo's hive.yaml names.
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
@@ -170,10 +175,27 @@ async function doRoutine(name?: string): Promise<void> {
     if (report === null) process.exitCode = 130;
     else {
       say(`\n${report.text}\nThe report is kept in ${report.file}${report.runs === 0 ? "" : "\nThe output of each run is beside it."}`);
+      const { card } = report;
+      if (card === null) say("\nThere is no card to make.");
+      else if (card !== undefined) await giveCard(card);
       if (report.problem !== null) fail(report.problem);
     }
   } finally {
     if (left !== "") complain(left);
+  }
+}
+
+/** Makes a routine's card an issue where the repo says to, and says how to start it. Where it says nothing, or that can't be done, the card is printed, for the human to make. */
+async function giveCard({ place, ...card }: ReportCard): Promise<void> {
+  const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
+  if (place === null) return say(printed);
+  try {
+    const { issue, labelled } = await makeIssue(place, card);
+    const missing = labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
+    say(`\nhive made the card an issue: ${linked(issue)}${missing}\nTo start it:\n${commands(checkout(), `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+  } catch (error) {
+    say(printed);
+    fail(`hive couldn't make the card an issue, so make it yourself. ${wrongWith(error)}`);
   }
 }
 
@@ -197,7 +219,7 @@ async function watch(): Promise<void> {
       if (closing?.closed === null) say(leftOpen(closing));
     },
     chained: (text) => say(`\n${text}`),
-    sliced: (run, stands, kept) => say(`\n${path.basename(run.folder)} was broken down. Start what nothing blocks yourself.\n\n${stands}\n\n${afterwards(run, own.repo, kept)}`),
+    sliced: (run, stands, kept, yours) => say(`\n${path.basename(run.folder)} was broken down.\n\n${stands}\n\n${afterwards(run, own.repo, kept, yours ? "what is yours" : null)}`),
     parent: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
     outOfDate: (cards) => say(`\nhive itself has changed, so the watch ${cards.length === 0 ? "starts again" : `is restarting, and waits for ${listed(cards)}`}.`),
@@ -325,7 +347,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
 async function makeSubIssues(run: Run): Promise<void> {
   const { folder } = run;
   try {
-    say(`\n${await makeSlices(run)}\n`);
+    say(`\n${await listSlices(run)}\n`);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     const made = madeSoFar(run);
@@ -337,12 +359,11 @@ ${commands(folder, "resume", 'answer "<what to do instead>"')}`);
   }
   const { repo } = worktreesOf(folder);
   process.chdir(repo); // This may be in the folder that goes.
-  say(afterwards(run, repo, dropWorktree(folder)));
+  say(afterwards(run, repo, dropWorktree(folder), "the others"));
 }
 
-/** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start its sub-issues. */
-function afterwards({ factory }: Run, repo: string, kept: string | null): string {
-  return `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}. Start the others from the repo:
-  cd "${repo}"
-  ${HIVE} run "${factory}" <link>`;
+/** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start. */
+function afterwards({ factory }: Run, repo: string, kept: string | null, yours: string | null): string {
+  const own = `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}.`;
+  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`;
 }

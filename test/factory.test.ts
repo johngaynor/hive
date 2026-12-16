@@ -84,7 +84,7 @@ test("the flaky-tests routine has one step, with a prompt for it, which says how
   assert.equal(readRoutine(folder).name, "flaky-tests");
   const { steps, agents } = readFactory(folder);
   assert.match(steps.judge!.prompt, /Run `hive test` 10 times, one run after another/);
-  assert.deepEqual(Object.values(steps).map(({ name, agent, model }) => [name, agent, model]), [["judge", "judge", "opus"]]);
+  assert.deepEqual(Object.values(steps).map(({ name, agent, model, card }) => [name, agent, model, card]), [["judge", "judge", "opus", "Flow/research"]]);
   for (const { name, prompt } of [steps.judge!, agents.judge!]) assert.notEqual(prompt, "", `${name} has a prompt`);
 });
 
@@ -95,6 +95,9 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["two steps", blueprint("to: tell }, tell: { worker: one, prompt: Tell., to: end"), "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
+  ["an empty label for its card", blueprint('to: end, x-card: " "'), "factory.yaml look: its x-card must be the name of a label"],
+  ["nothing for its card's label", blueprint("to: end, x-card: null"), "factory.yaml look: its x-card must be the name of a label"],
+  ["a list for its card's label", blueprint("to: end, x-card: [Flow/research]"), "factory.yaml look: its x-card must be the name of a label"],
   ["an agent that isn't there", blueprint("to: end").replaceAll("one", "two"), "factory.yaml blueprint: there is no agent two in workers/\nfactory.yaml look: there is no agent two in workers/"],
 ];
 

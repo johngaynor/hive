@@ -114,8 +114,11 @@ function quoted(commands: string[]): string {
   return commands.map((command) => `\`${command}\``).join(", ");
 }
 
+/** What an agent that may run the tests is told of them. */
+const THE_TESTS = `\`${TESTS}\` runs all of the repo's tests, and can take long. When the tests report as they end, hive ends a run as failed once none has reported for 10 minutes, or when it still goes on a minute after the last one, and says why and which processes it stopped. A run that reports nothing has no time limit.`;
+
 // What these say an agent may do is what claude.ts allows it. A test compares the two.
-const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(ALLOWED.exact)}; these with any arguments: ${quoted(ALLOWED.withAny)}; and commands that only read. \`hive test\` runs all of the repo's tests and has no time limit. After a run on this machine in which tests failed, those come last in what it prints, each with its file and error when the repo reports them. Never change how the repo runs its tests, such as its \`test\` script, to run fewer of them. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
+const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(ALLOWED.exact)}; these with any arguments: ${quoted(ALLOWED.withAny)}; and commands that only read. ${THE_TESTS} After a run on this machine in which tests failed, those come last in what it prints, each with its file and error when the repo reports them. Never change how the repo runs its tests, such as its \`test\` script, to run fewer of them. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
 
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Edit and Write tools.
 - A file written outside this folder, \`/tmp\` included: write it in this folder, or pass the text on stdin, as with \`gh pr create --body-file - <<'EOF'\`.
@@ -127,7 +130,7 @@ const OTHER_AGENTS = `${NO_ONE} You may read files in this folder, and change no
 ${READ_INSTEAD}
 - A file written anywhere, \`/tmp\` included: put what you have to say in your hand-off.
 ${REFUSED}`;
-const ROUTINE_AGENT = `No one is at the keyboard while you work, so nothing can be asked or approved. You may read files in this folder, and change none. You may run \`${TESTS}\`, exactly as it is here, and commands that only read, such as git log. \`${TESTS}\` runs all of the repo's tests and has no time limit. When tests failed in a run, those come last in what it printed, each with its file and error when the repo reports them. Any other command that changes something is refused. ${IN_PLACE} These are always refused:
+const ROUTINE_AGENT = `No one is at the keyboard while you work, so nothing can be asked or approved. You may read files in this folder, and change none. You may run \`${TESTS}\`, exactly as it is here, and commands that only read, such as git log. ${THE_TESTS} When tests failed in a run, those come last in what it printed, each with its file and error when the repo reports them. Any other command that changes something is refused. ${IN_PLACE} These are always refused:
 
 ${READ_INSTEAD}
 - A file written anywhere, \`/tmp\` included: put what you have to say in your report.

@@ -69,13 +69,14 @@ exit $code`;
  * have ended when an agent runs them here, and gives back the exit code. After
  * a run here that failed, the tests that did come last. They run here, but when
  * HIVE_TESTS_ON names other machines, with a space between them, each machine
- * takes one run at a time, and this one goes first. There is no time limit, since a busy machine can make any run a
- * long one. Only a run that hasn't ended a minute after its last test reported
- * is ended, as failed. While a step of a card is running there, the run is
- * logged as that step's. In the checkout of a routine it is logged as the
- * routine's, always runs here, and has its output kept, with one line printed
- * that says where. Every run that no one stops counts in hive compute, with the
- * card when it was a step's.
+ * takes one run at a time, and this one goes first. However long a run takes, it goes on while its tests report, since
+ * a busy machine can make any run a long one. It is ended, as failed, when no
+ * test has reported for 10 minutes, or when it hasn't ended a minute after its
+ * last test did. One that reports nothing has no limit. While a step of a card
+ * is running there, the run is logged as that step's. In the checkout of a
+ * routine it is logged as the routine's, always runs here, and has its output
+ * kept, with one line printed that says where. Every run that no one stops
+ * counts in hive compute, with the card when it was a step's.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);

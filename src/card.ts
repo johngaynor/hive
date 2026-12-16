@@ -2,9 +2,11 @@
 // link or the name of the issue that holds it. Breaks that issue down into the
 // slices that a step gave, moves it to In Progress as the card starts, closes
 // it once the card has merged, and each issue above it once the one below was
-// its last open part, and says what they blocked.
+// its last open part, and says what they blocked. Also makes the card that a
+// routine ends in an issue.
 
 import { HiveError } from "./error.ts";
+import type { ReportCard } from "./routine.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { Issue, IssueName, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";
@@ -34,6 +36,8 @@ export interface Slice {
   made?: IssueName;
   /** Whether that is marked as blocked by those it needs too, so that nothing is left to do. */
   linked?: boolean;
+  /** What came of its start, once the breakdown has seen to that: it has a card, or it was left, to the human or to a merge. Neither is tried again. */
+  start?: "started" | "left";
 }
 
 /** What became of the issue that a card came from, or of one above that, once the card had merged. */
@@ -124,6 +128,17 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
     save();
   }
   return issue;
+}
+
+/**
+ * Makes a routine's card an issue in `place`, as the repo's hive.yaml has it,
+ * with the line that says where it came from as its last. `labelled` says
+ * whether it got its label, since hive makes none that isn't there. Throws a
+ * HiveError that says what to do when it can't.
+ */
+export async function makeIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">): Promise<{ issue: IssueName; labelled: boolean }> {
+  const tracker = TRACKERS.find((tracker) => tracker.isPlace?.(place))!; // hive.yaml is refused when there is none.
+  return tracker.addIssue!(place, title, `${text}\n\n${from}`, label);
 }
 
 /** The name of the issue that a card came from, or null when it came from none, and its title. The text of one that came from an issue starts with both, and then its link, as cardOf writes it. */
@@ -267,24 +282,72 @@ function cardOf({ name, title, link, description, parent }: Issue): string {
   return `${card}\n\n## The issue this card is a part of\n\n${about}${context}`.trim();
 }
 
-/**
- * How the sub-issues of an issue stand. They are what gets built, so the issue
- * itself is only the record of the whole. What was made of the slices `before`,
- * as in breakDown, doesn't count, and is for the human to close.
- */
-export function brokenDown({ blockers, subIssues: all, ...issue }: Issue, before: Slice[] = []): string {
+/** An open sub-issue. */
+interface Part extends IssueName {
+  /** What it waits for, itself or through its parent. */
+  blockers: IssueName[];
+  /** Whether it waits only through its parent. No merge starts it then, since one that frees the parent goes no further than that. */
+  onlyByParent: boolean;
+}
+
+/** The sub-issues of an issue that are open, by how they stand, and how many there are in all. */
+interface Parts {
+  free: Part[];
+  blocked: Part[];
+  /** What was made of the slices from before the card was sent back, which is in none of the others. */
+  left: IssueName[];
+  total: number;
+}
+
+/** How the sub-issues of an issue stand. `before` is as in breakDown. */
+export function partsOf({ blockers, subIssues: all }: Issue, before: Slice[]): Parts {
   const subIssues = all.filter(({ id }) => !isMadeOf(before, id));
   const left = all.filter(({ id, closed }) => isMadeOf(before, id) && !closed);
   // Whatever blocks the issue blocks every part of it.
-  const open = subIssues.filter(({ closed }) => !closed).map((sub) => ({ ...sub, blockers: joined(sub.blockers, blockers) }));
-  const [free, blocked] = [open.filter((sub) => sub.blockers.length === 0), open.filter((sub) => sub.blockers.length > 0)];
-  const none = open.length === 0 ? ", so there is nothing left to start" : "";
-  const closed = `Closed so far: ${subIssues.length - open.length} of ${subIssues.length}${none}.`;
+  const open = subIssues.filter(({ closed }) => !closed).map((sub) => ({ ...sub, blockers: joined(sub.blockers, blockers), onlyByParent: sub.blockers.length === 0 && blockers.length > 0 }));
+  return { free: open.filter((sub) => sub.blockers.length === 0), blocked: open.filter((sub) => sub.blockers.length > 0), left, total: subIssues.length };
+}
+
+/**
+ * How the sub-issues of an issue stand, and how to start one. They are what
+ * gets built, so the issue itself is only the record of the whole. What was
+ * made of the slices `before`, as in breakDown, doesn't count, and is for the
+ * human to close. `slices` tell which of them a watch has started already.
+ */
+export function brokenDown(issue: Issue, before: Slice[] = [], slices: Slice[] = []): string {
+  const parts = partsOf(issue, before);
+  const text = listed(issue, parts, (part) => (hasStarted(slices, part) ? STARTED : ""));
+  return parts.free.length === 0 ? text : `${text}\n\nTo start one that nothing blocks, give hive its link in place of this one.`;
+}
+
+const STARTED = "\n  It has started.";
+
+function hasStarted(slices: Slice[], { id }: Part): boolean {
+  return slices.some(({ made, start }) => made?.id === id && start === "started");
+}
+
+/**
+ * The same once the watch has started what it could of `slices`: which of them
+ * have started, and which are the human's to start. `yours` is whether any is.
+ */
+export function afterStarts(issue: Issue, before: Slice[], slices: Slice[]): { stands: string; yours: boolean } {
+  const parts = partsOf(issue, before);
+  const note = (part: Part) => {
+    if (part.onlyByParent) return " No merge starts this one, so start it yourself once nothing blocks it any more.";
+    if (part.blockers.length > 0) return "";
+    return hasStarted(slices, part) ? STARTED : "\n  hive didn't start it, so start it yourself.";
+  };
+  return { stands: listed(issue, parts, note), yours: parts.free.some((part) => !hasStarted(slices, part)) || parts.blocked.some(({ onlyByParent }) => onlyByParent) };
+}
+
+/** The sub-issues of an issue in a list, each with what `note` adds to it. */
+function listed(issue: Issue, { free, blocked, left, total }: Parts, note: (part: Part) => string = () => ""): string {
+  const open = free.length + blocked.length;
+  const closed = `Closed so far: ${total - open} of ${total}${open === 0 ? ", so there is nothing left to start" : ""}.`;
   const parts = [`${title(issue)} is broken down into sub-issues, so hive runs those as cards, and never the issue itself. ${closed}`];
-  if (free.length > 0) parts.push(`Nothing blocks:\n${free.map((sub) => `- ${linked(sub)}`).join("\n")}`);
-  if (blocked.length > 0) parts.push(`Blocked:\n${blocked.map((sub) => `- ${linked(sub)}\n  It waits for ${sub.blockers.map(title).join(" and ")}.`).join("\n")}`);
+  if (free.length > 0) parts.push(`Nothing blocks:\n${free.map((sub) => `- ${linked(sub)}${note(sub)}`).join("\n")}`);
+  if (blocked.length > 0) parts.push(`Blocked:\n${blocked.map((sub) => `- ${linked(sub)}\n  It waits for ${sub.blockers.map(title).join(" and ")}.${note(sub)}`).join("\n")}`);
   if (left.length > 0) parts.push(`Left from before the card was sent back, and still open. Close each one, or it looks like a card to start:\n${left.map((sub) => `- ${linked(sub)}`).join("\n")}`);
-  if (free.length > 0) parts.push("To start one that nothing blocks, give hive its link in place of this one.");
   return parts.join("\n\n");
 }
 

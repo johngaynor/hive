@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { breakDown, brokenDown, closeIssue, readCard } from "../src/card.ts";
+import { breakDown, brokenDown, closeIssue, makeIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
@@ -341,6 +341,40 @@ test("a breakdown goes on where it stopped when Linear gives the issue's sub-iss
   );
   assert.equal(issue.subIssues.length, old.length + 3);
 });
+
+/** A label as Linear tells of it. It is the whole workspace's when `team` is null, and in no group when `group` is. */
+const labelled = (id: string, group: string | null, team: string | null, name = "research") => ({ id, name, parent: group && { name: group }, team: team && { id: team } });
+const ELSEWHERE = labelled("other-team", "Flow", "web");
+
+/** Each row is the labels that Linear has of the name that a routine's card asks for, and the ids of those that its issue gets. */
+const PICKED: [what: string, label: string, has: object[], gets: string[]][] = [
+  ["has the label in the team", "Flow/research", [ELSEWHERE, labelled("own", "Flow", "home")], ["own"]],
+  ["has the label in the whole workspace", "Flow/research", [ELSEWHERE, labelled("all", "Flow", null)], ["all"]],
+  ["has no such label", "Flow/research", [], []],
+  ["has the label only in another team", "Flow/research", [ELSEWHERE], []],
+  ["has one of that name in another group, and one in none", "Flow/research", [labelled("type", "Type", "home"), labelled("alone", null, "home")], []],
+  ["has the label, which is in no group", "research", [labelled("flow", "Flow", "home"), labelled("alone", null, "home")], ["alone"]],
+];
+
+for (const [what, label, has, gets] of PICKED) {
+  test(`a routine's card becomes a Linear issue that is part of no other, ${gets.length > 0 ? "with" : "without"} its label, when Linear ${what}`, async (t) => {
+    const requests = fakeLinear(t, (query: string) => ({
+      data: /teams\(/.test(query) ? { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } }
+        : /issueLabels\(/.test(query) ? { issueLabels: { nodes: has } }
+        : { issueCreate: { issue: linearIssue({ number: 12, title: "Fix the timer" }) } },
+    }));
+    const made = await makeIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label, from: "Made by a routine." });
+    assert.deepEqual(made, { issue: { id: "id-12", name: "LAB-12", title: "Fix the timer", link: "https://linear.app/acme/issue/LAB-12" }, labelled: gets.length > 0 });
+
+    const asked = requests.map(({ init }) => JSON.parse(init.body as string));
+    assert.deepEqual(asked.slice(0, -1).map(({ variables }) => variables), [{ key: "LAB" }, { name: "research" }]);
+    assert.match(asked[1].query, /nodes \{ id name parent \{ name \} team \{ id \} \}/, "it is asked for them, which the stand-in gives unasked");
+    // All that it changes is the new issue, so it makes no label.
+    const changes = asked.filter(({ query }) => query.startsWith("mutation")).map(({ query, variables }) => inputOf(query, variables));
+    assert.deepEqual(changes, [{ teamId: "home", title: "Fix the timer", description: "It failed in 3 of 10 runs.\n\nMade by a routine.", labelIds: gets }]);
+    assert.equal(asked.at(-1).query.match(/\w+Create/g)?.join(), "issueCreate");
+  });
+}
 
 test("an issue in a repo that isn't yours to change is never broken down",async (t) => {
   fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }));

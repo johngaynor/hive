@@ -19,7 +19,7 @@ import type { Ended } from "./runs.ts";
 import { routinePrompt } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { ignoreFolder, noteRoutine, sharedFile, testerIn } from "./store.ts";
-import { makeThrowaway, removeThrowaway, throwawayOf } from "./worktree.ts";
+import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "./worktree.ts";
 
 const ROUTINES = path.join(import.meta.dirname, "../routines");
 
@@ -51,10 +51,24 @@ export interface Report {
   runs: number;
   /** Why it has only hive's own counts, when its agent gave no answer. */
   problem: string | null;
+  /** The card for what is to be done about what it found, or null when there is nothing to do. Not there when the routine gives no card, or its agent no answer. */
+  card?: ReportCard | null;
+}
+
+/** A card that a routine's agent wrote, for whoever runs the routine to make. */
+export interface ReportCard {
+  title: string;
+  text: string;
+  /** The label to give it. */
+  label: string;
+  /** Where the repo's hive.yaml says to make it an issue, or null when it doesn't. */
+  place: string | null;
+  /** The line that says which routine it came from, and of which repo, for its issue to have. It is plain text, since a tracker may rewrite Markdown. */
+  from: string;
 }
 
 /** What the agent wrote, or why it gave no answer. */
-type Answer = { text: string } | { problem: string };
+type Answer = { text: string; card?: Pick<ReportCard, "title" | "text" | "label"> | null } | { problem: string };
 
 /**
  * Does the routine in `folder` on the repo that `checkout` is of, at the newest
@@ -76,7 +90,8 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
   try {
     const latest = latestOf(checkout);
     const { commit } = latest;
-    const { settings } = readRepo(checkout, latest); // First, since no agent could start with what hive can't take.
+    const { settings, issues } = readRepo(checkout, latest); // First, since no agent could start with what hive can't take.
+    const about = { place: issues, from: `Made by hive's routine ${routine.name}, in the repo ${path.basename(worktreesOf(checkout).repo)}.` };
     made = throwawayOf(checkout, `${routine.name}-${process.pid}`);
     makeThrowaway(checkout, made, commit);
     kept = sharedFile(checkout, `hive-reports/${routine.name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
@@ -89,7 +104,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     if (stop.signal.aborted) return null;
     const { ended, problem } = readRuns(made);
     if (ended.length === 0 && problem !== null) throw new HiveError(`The tests couldn't be run: ${problem}`);
-    report = saveReport(kept, commit, ended, answer);
+    report = saveReport(kept, commit, ended, answer, about);
     return report;
   } catch (error) {
     await hearInterrupt(); // It may be why this failed.
@@ -104,8 +119,17 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
   }
 }
 
-/** The agent's whole answer. */
-const ANSWER = { type: "object", properties: { report: { type: "string", pattern: "\\S" } }, required: ["report"], additionalProperties: false };
+/** The most characters in a card's title, since GitHub takes titles of up to 256. */
+const MOST_TITLE = 200;
+
+/** The agent's whole answer: its report, and with a label for one, its card. */
+function answerShape({ card: label }: Step): object {
+  const text = { type: "string", pattern: "\\S" };
+  const card = { title: { type: "string", pattern: "^.*\\S.*$", maxLength: MOST_TITLE }, text };
+  const shape = { type: "object", properties: card, required: Object.keys(card), additionalProperties: false };
+  const properties = label === "" ? { report: text } : { report: text, card: { anyOf: [shape, { type: "null" }] } };
+  return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
+}
 
 /** Has the routine's agent do its step in `folder`, the routine's checkout. When it ends, so have any tests that it ran. */
 async function ask(routine: Routine, folder: string, commit: string, settings: Settings, stop: AbortSignal, on: Told): Promise<Answer> {
@@ -117,7 +141,7 @@ async function ask(routine: Routine, folder: string, commit: string, settings: S
       model: step.model,
       prompt: routinePrompt(agent, folder),
       message: messageOf(step, commit),
-      answer: ANSWER,
+      answer: answerShape(step),
       may: "test",
       web: false,
       commands: [], // Those in the repo's hive.yaml are for the agents of its cards.
@@ -125,7 +149,10 @@ async function ask(routine: Routine, folder: string, commit: string, settings: S
       doing: on.doing,
       stop,
     });
-    return { text: (answer as { report: string }).report.trim() };
+    const { report, card } = answer as { report: string; card?: { title: string; text: string } | null };
+    const text = report.trim();
+    if (step.card === "") return { text };
+    return { text, card: card ? { title: card.title.trim(), text: card.text.trim(), label: step.card } : null };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     await hearInterrupt(); // It may be why this failed.
@@ -135,7 +162,13 @@ async function ask(routine: Routine, folder: string, commit: string, settings: S
   }
 }
 
-function messageOf({ prompt, inputs, outputs }: Step, commit: string): string {
+/** What an agent is told when it is to give a card beside its report. */
+const CARD = `That text is \`report\` in your answer. Beside it goes \`card\`: one card for all that is to be done about what you found, or null when there is nothing to do. hive makes an issue of it as it is, or shows it to the human below the report, for them to make one. It has:
+
+- **title:** a short name for what is to be done, on one line of at most ${MOST_TITLE} characters.
+- **text:** its description, in Markdown. Whoever works on the card sees neither your report nor the output of your runs, so it has to be enough by itself. hive adds a line to its end that says where the report is kept, so don't say that yourself.`;
+
+function messageOf({ prompt, inputs, outputs, card }: Step, commit: string): string {
   return [
     `# Where you are
 
@@ -147,6 +180,7 @@ When you run \`${TESTS}\` here, it prints one line once the tests have ended, wh
     `# How it ends
 
 Your answer is the text of the report, in Markdown.${outputs === "" ? "" : ` It has: ${outputs}`} hive saves it and shows it to the human, below its own count of your runs of the tests, which says how each one ended, so don't repeat that. It is all that they see of your work.`,
+    ...(card === "" ? [] : [CARD]),
   ].join("\n\n");
 }
 
@@ -179,13 +213,22 @@ function countsOf(commit: string, runs: Ended[]): string {
   return `${count(runs.length, "run")} on ${on}: ${passed} passed, ${failed} failed.\n\n${means}\n\n${lines.join("\n")}\n`;
 }
 
-/** Saves what hive counted, with what the agent wrote below it. */
-function saveReport(folder: string, commit: string, runs: Ended[], answer: Answer): Report {
+/** Saves what hive counted, with what the agent wrote below it. `about` is what hive itself says of a card. */
+function saveReport(folder: string, commit: string, runs: Ended[], answer: Answer, about: Pick<ReportCard, "place" | "from">): Report {
   const problem = "problem" in answer ? `The agent gave no report: ${answer.problem}` : null;
   const text = `${countsOf(commit, runs)}\n${"text" in answer ? answer.text : problem}\n`;
   const file = path.join(folder, "report.md");
   writeFileSync(file, text);
-  return { text, file, runs: runs.length, problem };
+  const report = { text, file, runs: runs.length, problem };
+  if ("problem" in answer || answer.card === undefined) return report;
+  const { card } = answer;
+  return { ...report, card: card && { ...card, ...about, text: `${card.text}\n\n${whereKept(folder, runs.length)}` } };
+}
+
+/** The line of a card that says where the report is. It has no full path, since that has a user name in it, and the card's issue can be public. */
+function whereKept(folder: string, runs: number): string {
+  const what = runs === 0 ? "The report is" : "The report and the full output of each run are";
+  return `${what} in \`${path.basename(path.dirname(folder))}/${path.basename(folder)}\`, in git's own folder of the repo, on the machine that the routine ran on.`;
 }
 
 /** Removes what was kept for a report that never came, and the folder of all reports when it has no other. */
