@@ -25,8 +25,8 @@
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { allMade, leaveRest, makeSlices } from "./breakdown.ts";
-import { NotACard, afterStarts, closeIssue, closedBefore, headOf, partsOf, readCard, sourceOf } from "./card.ts";
+import { hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
+import { NotACard, closeIssue, closedBefore, headOf, readCard } from "./card.ts";
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { COMMANDS_FILE, readAutomerge } from "./commands.ts";
 import type { Automerge } from "./commands.ts";
@@ -48,7 +48,7 @@ import type { Merged, Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import type { Machine } from "./tests.ts";
 import type { IssueName } from "./trackers/tracker.ts";
-import { cardName, cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
+import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests. */
@@ -605,17 +605,9 @@ async function makeSubIssues(watch: Watch, run: Run, hold: ReturnType<typeof hol
   if (made !== null) {
     const cause = { since: `${name} was broken down`, after: `after ${name} was broken down`, free: "nothing blocks it" };
     const halted = async () => (stop !== undefined && (await isStopped(stop))) || watch.restarting || hold.isOn();
-    for (const issue of partsOf(made.issue, made.before).free) {
-      const slice = slices.find((slice) => slice.made?.id === issue.id);
-      if (slice === undefined || slice.start !== undefined) continue; // A human made it, or it was tried before.
-      const became = await startIssue(watch, run.factory, issue, cause, halted, stop);
-      if (became === "halted") return;
-      slice.start = became;
-      saveRun(run);
-    }
-    leaveRest(run);
+    if (!(await startFree(run, made, (issue) => startIssue(watch, run.factory, issue, cause, halted, stop)))) return;
   }
-  const { stands, yours } = made === null ? { stands: allMade(run), yours: false } : afterStarts(made.issue, made.before, slices);
+  const { stands, yours } = howStand(run, made);
   const kept = dropWorktree(run.folder);
   if (kept !== null) watch.stuck.set(run.folder, kept);
   const { length } = slices;
@@ -860,17 +852,6 @@ function leaveIssue(watch: Watch, { name, link }: IssueName, { after }: Cause, r
 function tell(watch: Watch, name: string, did: string, line: string): void {
   watch.on.chained?.(line);
   noteDid(watch.repo, { name, text: did });
-}
-
-/** Whether the repo has a card that came from the issue called `name`, whatever the issue's title was then. With no run that says so, a card goes by its folder. */
-function hasCard(repo: string, name: string): boolean {
-  return worktreesOf(repo).worktrees.some(({ folder }) => {
-    let card: unknown;
-    try {
-      card = readRun(folder)?.card;
-    } catch {} // Its run is damaged.
-    return typeof card === "string" ? sourceOf(card)?.name === name : `${path.basename(folder)}-`.startsWith(`${cardName(name)}-`);
-  });
 }
 
 function running({ folder }: Worktree | OffBranch): string {
