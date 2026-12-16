@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { breakDown, brokenDown, closeIssue, readCard } from "../src/card.ts";
+import { afterStarts, breakDown, closeIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
@@ -300,7 +300,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
       const before = slices(1).slice(0, 1);
       const issue = await breakDown(link(10), slices().slice(0, 2), before, () => {});
       assert.deepEqual(asked(), [make("Download a CSV", "A button."), make("Keep the filters", "The ones on screen."), block("id-12", "id-14")]);
-      const [now, left] = brokenDown(issue, before).split("Left from before");
+      const [now, left] = afterStarts(issue, before, []).stands.split("Left from before");
       assert.match(now!, /Closed so far: 0 of 2\./);
       assert.deepEqual([now!.includes(link(14)), now!.includes(link(12)), now!.includes(link(11))], [true, true, false]);
       assert.equal(left?.includes(link(11)) ?? false, !closed, "only one that is still open is named");

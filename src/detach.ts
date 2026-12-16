@@ -1,67 +1,98 @@
-// Has a card that a chat in Herdr starts outlive that chat. All that a chat
-// started is killed when it is closed, so hive starts itself again there, in a
-// session and a process group of its own. That second hive does all of the work,
-// from reading the card on, so that the card has one hive throughout. The first
-// one only waits until the card is under way, and says what the second one said.
+// Has a card outlive the hive that starts it, in two cases. All that a chat in
+// Herdr started is killed when the chat is closed, so there hive starts itself
+// again, and that second hive does all of the work, from reading the card on, so
+// that the card has one hive throughout. And once a card is broken down, each
+// sub-issue that nothing blocks gets a hive of its own, which runs on when the
+// one that broke the card down has ended, and when its terminal is closed.
+//
+// Either way, the new hive has a session and a process group of its own. The one
+// that started it only waits until the card is under way, and says what the new
+// one said.
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
+import path from "node:path";
 import { outputOf, sharedFile } from "./store.ts";
+import type { Run } from "./store.ts";
 
 /** Set in the environment of a chat by claudeWith, in herdr/mods/hive/chats.js. */
 const CHAT = "HIVE_CHAT";
-/** Tells the second hive which file its output goes to. */
+/** Tells the new hive which file its output goes to. */
 const OUTPUT = "HIVE_OUTPUT";
 
-/** The file that this hive's output goes to, when it is a second one whose card isn't under way yet. */
+/** The file that this hive's output goes to, when another one started it and its card isn't under way yet. */
 let output = process.env[OUTPUT];
 delete process.env[OUTPUT]; // Or the agents would have it, and the tests that they run.
+
+/** Whether this hive's output is kept with the worktree of its card. */
+let isKept = false;
 
 /** Whether a chat started this hive. */
 export function isInChat(): boolean {
   return Boolean(process.env[CHAT]);
 }
 
+/** Where the output of a hive is kept once its card is under way. */
+export interface Kept {
+  file: string;
+  /** Where that file goes if the card is broken down, when it can be. */
+  after?: string;
+}
+
+/** What a hive that was started apart had said by the time that its card was under way, with where its output is kept, or by the time that it had ended, with its exit code. */
+export type Apart = { said: string } & ({ kept: Kept } | { code: number });
+
 /**
- * Starts this hive again with the same arguments, apart from the chat that
- * started it. Waits until its card is under way, or it has ended before that.
- * Prints what it has said by then, and gives back the exit code for this one.
+ * Starts another hive in `folder`, with `args`, that goes on once this one has
+ * ended, also when what started this one is closed. Waits until its card is
+ * under way, or it has ended before that. Call it for one after the other.
  */
-export async function startApart(checkout: string): Promise<number> {
+export async function startApart(folder: string, args: string[]): Promise<Apart> {
   // A file, since a pipe would break once this hive has ended. The card may have no worktree yet to keep it with.
-  const file = sharedFile(checkout, `hive-output-${process.pid}.txt`);
+  const file = sharedFile(folder, `hive-output-${process.pid}.txt`);
   const { [CHAT]: _, ...env } = process.env;
   const to = openSync(file, "w");
-  const said = openSync(file, "r"); // It is moved meanwhile, and goes with the worktree.
-  const hive = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { env: { ...env, [OUTPUT]: file }, stdio: ["ignore", to, to, "ipc"], detached: true });
+  const from = openSync(file, "r"); // It is moved meanwhile, and goes with the worktree.
+  const hive = spawn(process.execPath, [...process.execArgv, process.argv[1]!, ...args], { cwd: folder, env: { ...env, [OUTPUT]: file }, stdio: ["ignore", to, to, "ipc"], detached: true });
   closeSync(to);
-  let moved: string | undefined;
-  hive.on("message", (file) => (moved = file as string));
+  let kept: Kept | undefined;
+  hive.on("message", (told) => (kept = told as Kept));
   const ended = once(hive, "exit") as Promise<[number | null]>;
   ended.catch(() => {}); // When it can't be started, the wait below fails with the same error.
   try {
     await once(hive, "disconnect"); // It may exit before its message is read, and this comes after both.
-    if (moved !== undefined) {
+    if (kept !== undefined) {
       hive.unref();
-      process.stdout.write(`${readFileSync(said, "utf8")}\nThe card runs on by itself from here, also once this chat is closed. What it prints is kept in ${moved}\n`);
-      return 0;
+      return { said: readFileSync(from, "utf8"), kept };
     }
     const code = (await ended)[0] ?? 1; // It has none when a signal ended it.
-    (code === 0 ? process.stdout : process.stderr).write(readFileSync(said, "utf8"));
-    return code;
+    return { said: readFileSync(from, "utf8"), code };
   } finally {
-    closeSync(said);
+    closeSync(from);
     rmSync(file, { force: true });
   }
 }
 
-/** Tells the hive that waits in the chat, if one does, that the card in `folder` is under way. What this one prints is kept with that worktree from then on. Call it only with the run locked, since it takes the place of what an earlier hive printed. */
-export function underWay(folder: string): void {
+/** Tells the hive that started this one, if one did, that the card of `run` is under way. What this one prints is kept with that worktree from then on. Call it only with the run locked, since it takes the place of what an earlier hive printed. */
+export function underWay({ folder, issue }: Run): void {
   if (output === undefined) return;
   const file = outputOf(folder);
   renameSync(output, file);
   output = undefined;
-  // The chat may have been closed already. That is no fault here, so whether it got this isn't looked at.
-  if (process.connected) process.send!(file, () => process.connected && process.disconnect!());
+  isKept = true;
+  const kept: Kept = { file, ...(issue === undefined ? {} : { after: outputAfter(folder) }) };
+  // What started this may have been closed already. That is no fault here, so whether it got this isn't looked at.
+  if (process.connected) process.send!(kept, () => process.connected && process.disconnect!());
+}
+
+/** Keeps what this hive prints when it is in the worktree in `folder`, which is about to go since its card was broken down. Nowhere else does it say what became of the sub-issues. */
+export function keepOutput(folder: string): void {
+  if (isKept) renameSync(outputOf(folder), outputAfter(folder));
+  isKept = false;
+}
+
+/** Where what a hive printed is kept once its card, in `folder`, was broken down. */
+function outputAfter(folder: string): string {
+  return sharedFile(folder, `hive-output-${path.basename(folder)}.txt`);
 }

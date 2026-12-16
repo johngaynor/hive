@@ -1,13 +1,16 @@
-// Breaks a run's card down into the slices that its last step gave, for `hive
-// run` and the like, and for the watch. Starting the sub-issues is the watch's,
-// and the worktree is the caller's to remove.
+// Breaks a run's card down into the slices that its last step gave, and sees to
+// the start of those that nothing blocks, for `hive run` and the like, and for
+// the watch. How one is started is the caller's, and so is removing the
+// worktree.
 
-import { breakDown, brokenDown, linked } from "./card.ts";
+import path from "node:path";
+import { afterStarts, breakDown, linked, partsOf, sourceOf } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { isFinished } from "./run.ts";
-import { saveRun } from "./store.ts";
+import { readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
-import type { Issue } from "./trackers/tracker.ts";
+import type { Issue, IssueName } from "./trackers/tracker.ts";
+import { cardName, worktreesOf } from "./worktree.ts";
 
 /** A run's card once each of its `slices` is a sub-issue of `issue`. `before` are the slices from before it was sent back, as in breakDown. */
 interface Made {
@@ -29,26 +32,44 @@ export async function makeSlices(run: Run): Promise<Made | null> {
   return { issue: await breakDown(run.issue!, slices, before, () => saveRun(run)), slices, before };
 }
 
-/** Does the same for a human at the command line, says how the sub-issues stand, and leaves each that has no card yet for them to start. */
-export async function listSlices(run: Run): Promise<string> {
-  const made = await makeSlices(run);
-  if (made === null) return allMade(run);
-  leaveRest(run);
-  return brokenDown(made.issue, made.before, made.slices);
-}
-
-/** Notes that the start of each slice was seen to, where that isn't noted yet. */
-export function leaveRest(run: Run): void {
-  for (const slice of run.handoffs.at(-1)!.slices!) slice.start ??= "left";
+/**
+ * Calls `start` for each slice that nothing blocks, one after the other, which
+ * gives back what is to be noted of it. Each slice keeps that its start was
+ * tried, so that the next hive does the rest when this one is stopped
+ * meanwhile. Gives back false when `start` said "halted", with that one and the
+ * rest left to the next hive.
+ */
+export async function startFree(run: Run, { issue, slices, before }: Made, start: (issue: IssueName) => Promise<"started" | "left" | "halted">): Promise<boolean> {
+  for (const free of partsOf(issue, before).free) {
+    const slice = slices.find((slice) => slice.made?.id === free.id);
+    if (slice === undefined || slice.start !== undefined) continue; // A human made it, or it was tried before.
+    const became = await start(free);
+    if (became === "halted") return false;
+    slice.start = became;
+    saveRun(run);
+  }
+  for (const slice of slices) slice.start ??= "left";
   saveRun(run);
+  return true;
 }
 
-/** Lists the sub-issues when makeSlices had nothing left to do. */
-export function allMade(run: Run): string {
-  return `Every sub-issue is made:${madeSoFar(run)}`;
+/** How the sub-issues stand once startFree is done, and whether any is the human's to start. With null, makeSlices had nothing left to do, and an earlier hive has said which are. */
+export function howStand(run: Run, made: Made | null): { stands: string; yours: boolean } {
+  return made === null ? { stands: `Every sub-issue is made:${madeSoFar(run)}`, yours: false } : afterStarts(made.issue, made.before, made.slices);
 }
 
 /** A line for each sub-issue that was made of the run's slices, each after a line break. It is empty when there is none. */
 export function madeSoFar({ handoffs }: Run): string {
   return handoffs.at(-1)!.slices!.flatMap(({ made }) => (made === undefined ? [] : [`\n- ${linked(made)}`])).join("");
+}
+
+/** Whether the repo has a card that came from the issue called `name`, whatever the issue's title was then. With no run that says so, a card goes by its folder. */
+export function hasCard(repo: string, name: string): boolean {
+  return worktreesOf(repo).worktrees.some(({ folder }) => {
+    let card: unknown;
+    try {
+      card = readRun(folder)?.card;
+    } catch {} // Its run is damaged.
+    return typeof card === "string" ? sourceOf(card)?.name === name : `${path.basename(folder)}-`.startsWith(`${cardName(name)}-`);
+  });
 }

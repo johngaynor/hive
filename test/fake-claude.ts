@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import type { Slice } from "../src/card.ts";
 import { readDid } from "../src/log.ts";
 import { git } from "../src/store.ts";
@@ -154,6 +155,28 @@ export function fakeLinear(t: TestContext, body: unknown, status = 200, key: str
     return new Response(typeof answer === "string" ? answer : JSON.stringify(answer), { status });
   });
   return requests;
+}
+
+/** Stands in for Linear in each hive that the test starts, where fakeLinear can't. It answers each request with the next of `answers` as its data, whichever hive it comes from. Gives back what they asked. */
+export function linearInTurn(t: TestContext, answers: object[]): () => { query: string; variables: object }[] {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const log = path.join(folder, "asked.jsonl");
+  const module = path.join(folder, "linear.mjs");
+  writeFileSync(
+    module,
+    `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+const [log, answers] = ${JSON.stringify([log, answers])};
+globalThis.fetch = async (_, { body }) => {
+  const before = existsSync(log) ? readFileSync(log, "utf8").trim().split("\\n").length : 0;
+  appendFileSync(log, body.replaceAll("\\n", " ") + "\\n");
+  return new Response(JSON.stringify(before < answers.length ? { data: answers[before] } : { errors: [{ message: "It wasn't to be asked again." }] }));
+};
+`,
+  );
+  setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(module)}`);
+  setEnv(t, "LINEAR_API_KEY", KEY);
+  return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
 }
 
 /** The states that a team has of each type, each type with two, given out of order. */

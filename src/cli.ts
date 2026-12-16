@@ -4,19 +4,20 @@
 
 import path from "node:path";
 import { inspect, styleText } from "node:util";
-import { listSlices, madeSoFar } from "./breakdown.ts";
-import { readCard } from "./card.ts";
+import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
+import { headOf, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
-import { isInChat, startApart, underWay } from "./detach.ts";
+import { isInChat, keepOutput, startApart, underWay } from "./detach.ts";
+import type { Kept } from "./detach.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
 import { routines, runRoutine } from "./routine.ts";
-import { MOST_TIMES, answerGate, position, resumeRun, runCard } from "./run.ts";
+import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { checkoutOf, holdOf, lockWatch, readRun } from "./store.ts";
 import type { Run } from "./store.ts";
@@ -26,7 +27,8 @@ import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
-import { dropWorktree, worktreesOf } from "./worktree.ts";
+import type { IssueName } from "./trackers/tracker.ts";
+import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -108,8 +110,20 @@ function show(factory: Factory): string {
 
 /** Does `work` on a card here, or in a chat, has a hive do it that goes on when the chat is closed. */
 async function outliving(work: () => Promise<void>): Promise<void> {
-  if (isInChat()) process.exitCode = await startApart(checkout());
-  else await work();
+  if (!isInChat()) return work();
+  checkout(); // Or it fails here, and says so.
+  const apart = await startApart(process.cwd(), process.argv.slice(2));
+  if ("kept" in apart) say(`${apart.said}\n${runsOn(apart.kept)}`);
+  else {
+    (apart.code === 0 ? process.stdout : process.stderr).write(apart.said);
+    process.exitCode = apart.code;
+  }
+}
+
+/** Says that a card that was started apart goes on, and where to read how. */
+function runsOn({ file, after }: Kept): string {
+  const moves = after === undefined ? "" : `\nIf the card is broken down, its worktree goes, and the file is then ${after}`;
+  return `The card runs on by itself from here, also once this terminal or chat is closed. What it prints is kept in ${file}${moves}`;
 }
 
 async function start(folder: string, text: string): Promise<void> {
@@ -299,7 +313,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     stop = await runCard(factory, run, {
       start: ({ name, agent }) => {
         say(`Running ${name}, with ${agent}. This can take a few minutes.`);
-        underWay(run.folder);
+        underWay(run);
       },
       doing: showDoing,
       handoff: (handoff) => printHandoff(handoff),
@@ -324,14 +338,18 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
   else fail(`\nThe run stops here. To run ${next} again, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
 }
 
-/** Breaks the run's card down into the slices its last step gave. The card itself is then never built, so its worktree goes. */
+/** Breaks the run's card down into the slices its last step gave, and starts each that nothing blocks. The card itself is then never built, so its worktree goes. That goes last, so that resume there does the rest when hive is stopped meanwhile. */
 async function makeSubIssues(run: Run): Promise<void> {
   const { folder } = run;
+  let sliced: Awaited<ReturnType<typeof makeSlices>>;
   try {
-    say(`\n${await listSlices(run)}\n`);
+    sliced = await makeSlices(run);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     const made = madeSoFar(run);
+    if (isFinished(run.handoffs.at(-1)!.slices!)) {
+      return fail(`${error.message}\n\nThe sub-issues are made, but couldn't be read, so no more of them were started:${made}\n\nOnce that is put right, resume starts the rest:\n${commands(folder, "resume")}`);
+    }
     return fail(`${error.message}
 
 The breakdown isn't finished.${made === "" ? "" : ` Made so far:${made}\n`}
@@ -340,7 +358,38 @@ ${commands(folder, "resume", 'answer "<what to do instead>"')}`);
   }
   const { repo } = worktreesOf(folder);
   process.chdir(repo); // This may be in the folder that goes.
-  say(afterwards(run, repo, dropWorktree(folder), "the others"));
+  if (sliced !== null) await startFree(run, sliced, (issue) => startSubIssue(repo, run, issue));
+  const { stands, yours } = howStand(run, sliced);
+  say(`\n${stands}\n`);
+  keepOutput(folder);
+  say(afterwards(run, repo, dropWorktree(folder), yours ? "what is yours" : null));
+}
+
+/** Starts a sub-issue of the run's card, in the same factory, with a hive of its own that goes on once this one has ended. Says what became of it, also when it can't be started, and gives back whether it has a card then. */
+async function startSubIssue(repo: string, run: Run, { name, link }: IssueName): Promise<"started" | "left"> {
+  const parent = headOf(run.card).id;
+  const hadCard = `\nhive didn't start ${name} after ${parent} was broken down, since it has a card already: ${link}`;
+  let why: string;
+  try {
+    if (hasCard(repo, name)) {
+      say(hadCard);
+      return "started";
+    }
+    const apart = await startApart(repo, ["run", run.factory, link]);
+    if ("kept" in apart) {
+      say(`\n${name} has started, since ${parent} was broken down and nothing blocks it.\n${apart.said}\n${runsOn(apart.kept)}`);
+      return "started";
+    }
+    why = apart.said.trimEnd();
+    if (hasCard(repo, name)) {
+      say(`${hadCard}\n${why}`); // Such as by a hive that one started which was stopped since.
+      return "started";
+    }
+  } catch (error) {
+    why = wrongWith(error);
+  }
+  say(`\nhive couldn't start ${name} after ${parent} was broken down: ${link}\n${why}`);
+  return "left";
 }
 
 /** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start. */
