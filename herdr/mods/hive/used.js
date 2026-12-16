@@ -12,7 +12,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 /**
  * The machines in the order that the tab has them, each with its names and its
- * colour: this Mac, whose `on` is null, the `others` that HIVE_TESTS_ON names,
+ * colour: this Mac, whose `on` is null, the `others` that tests.js names,
  * and those in `ran` that are neither. One that has run nothing is there too, so
  * that its first run doesn't change the colours of those after it.
  *
@@ -25,7 +25,7 @@ export function machinesOf(others, ran) {
   });
 }
 
-/** The words and the rows of the tab. `usage` is what runs.ts prints, with at least one run, and `others` the machines that HIVE_TESTS_ON names. */
+/** The words and the rows of the tab. `usage` is what runs.ts prints, with at least one run, and `others` the other machines as tests.js names them. */
 export function usedOf({ since, hours, runs, waited, rent, machines, last }, others) {
   const most = Math.max(...machines.map(({ hours }) => hours));
   const all = machinesOf(others, machines.map(({ on }) => on));

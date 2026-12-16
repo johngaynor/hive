@@ -95,10 +95,11 @@ function cellOf(row, gauge, agents, problem, now) {
   };
 }
 
-/** What the machine does: the card whose tests it runs and for how long, or that it is idle, or that agents work on it, or that it can't be reached. */
+/** What the machine does: the card whose tests it runs and for how long, or that it is idle, or that agents work on it, or that it can't be reached, with why when a dispatcher has it so. */
 function tipOf(row, agents, gave, now) {
   const since = age(row.since, now);
   const and = (what) => (since === "" ? what : `${what} · ${since}`);
+  if (row.state === "unreachable" && row.worker) return `${and("unreachable")}. ${row.more}`;
   if (row.state === "unreachable") return gave ? "unreachable, with the last readings it gave" : "unreachable";
   if (row.state === "busy") return and(row.id ?? row.text);
   if (agents > 0) return `${agents} ${agents === 1 ? "agent" : "agents"}`;

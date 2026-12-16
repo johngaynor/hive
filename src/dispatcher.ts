@@ -10,6 +10,9 @@
 // The dispatcher can stop at any moment, also by being killed, and the next one
 // goes on with its runs, from the queue and from what is kept of each. Each hive
 // test and each worker comes back by itself then, and says how far it got.
+//
+// It tells each hive test that waits its place in line, and whoever asks on this
+// computer how the workers stand. One that has gone is told of until it is back.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -27,7 +30,7 @@ import { everyTick } from "./lease.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
 import { DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, dispatcherFile, isName, linesFrom, tokenHere } from "./reach.ts";
-import type { Line } from "./reach.ts";
+import type { Line, State, WorkerState } from "./reach.ts";
 import { lock, save } from "./store.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
@@ -85,12 +88,16 @@ interface Run {
   news: EventEmitter;
   /** The workers that couldn't start it, which don't get it again, each with why. */
   notBy: Map<string, string>;
+  /** How many runs go out before it, as its hive test was last told, or null while it runs or none was told. */
+  place: number | null;
 }
 
 /** A run that a worker has. Each time that one is given out, it is another one of these, so that what comes late from an earlier time isn't taken for this one's. */
 interface Take {
   run: number;
   worker: string;
+  /** When the worker got it, in milliseconds since 1970. */
+  since: number;
   /** The request that the worker sends the output in, the last one if there were more. */
   output: ServerResponse | null;
   /** The worker was heard since this dispatcher started. */
@@ -108,8 +115,10 @@ interface Standing {
   /** When it was last heard from, in milliseconds since 1970. */
   heard: number;
   isGone: boolean;
-  /** Why it can't do any runs, or null when it can. */
+  /** Why it can't do any runs, or how it has gone, or null when it can. */
   why: string | null;
+  /** Since when it stands so with no run, in milliseconds since 1970. */
+  since: number;
 }
 
 /** The port that HIVE_DISPATCHER_PORT names, where 0 is any that is free. */
@@ -201,10 +210,12 @@ interface Desk {
   heartbeat: (to: ServerResponse, take: string, query: URLSearchParams) => void;
   /** A worker was stopped by whoever runs it. */
   leave: (to: ServerResponse, query: URLSearchParams) => void;
+  /** Says how the workers stand, and which runs wait. */
+  tellState: (to: ServerResponse) => void;
   /** Something that calls itself by the name of a worker has no token, or a wrong one. */
   refused: (name: string, hasToken: boolean) => void;
-  /** The worker that this dispatcher started has died. */
-  lost: (why: string) => void;
+  /** The worker that this dispatcher started has died, which `how` says after its name. */
+  lost: (how: string) => void;
   /** Ends each run that a worker has had for too long, as timed out. */
   endLong: () => void;
   /** Does nothing more, and leaves every run as it is. */
@@ -230,6 +241,7 @@ function serve(token: string, desk: Desk): Server {
     else if (!Number.isNaN(run)) request.method === "GET" ? desk.goOn(to, run, searchParams) : desk.drop(to, run);
     else if (route === "GET /work") desk.giveWork(to, searchParams);
     else if (route === "POST /leave") desk.leave(to, searchParams);
+    else if (route === "GET /state") desk.tellState(to);
     else if (what === "output") await desk.takeOutput(request, to, take!, searchParams);
     else if (what === "heartbeat") desk.heartbeat(to, take!, searchParams);
     else refuse(to, 404);
@@ -266,8 +278,14 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
   const says = (text: string) => on.says?.(text);
   const takeOf = (run: number) => [...takes].find(([, take]) => take.run === run);
   const isWaiting = (run: number) => takeOf(run) === undefined;
+  /** The worker no longer has the run. */
+  const drop = (number: string) => {
+    const standing = workers.get(takes.get(number)!.worker);
+    if (standing !== undefined) standing.since = Date.now();
+    takes.delete(number);
+  };
 
-  const newRun = (checkout: string, kept: Kept): Run => ({ checkout, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map() });
+  const newRun = (checkout: string, kept: Kept): Run => ({ checkout, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), place: null });
 
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
@@ -275,7 +293,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     runs.delete(id);
     missing.delete(id);
     const [number] = takeOf(id) ?? [];
-    if (number !== undefined) takes.delete(number);
+    if (number !== undefined) drop(number);
     if (last === undefined) run.kept.remove();
     else {
       run.kept.finish(last);
@@ -336,7 +354,9 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       const id = queue.next(worker, not, workers.get(worker)!.id, number);
       if (id === null) continue;
       queue.renew(id, Date.now() + lease);
-      const { checkout, kept } = runs.get(id)!;
+      const run = runs.get(id)!;
+      const { checkout, kept } = run;
+      run.place = null;
       let files: Buffer;
       try {
         files = kept.files();
@@ -344,7 +364,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
         end(id, "failed", { failed: `The checkout that was kept for the tests can't be read: ${(error as Error).message}` });
         continue;
       }
-      takes.set(number, { run: id, worker, output: null, isBack: true, isOver: false, stop: () => to.destroy() });
+      takes.set(number, { run: id, worker, since: Date.now(), output: null, isBack: true, isOver: false, stop: () => to.destroy() });
       done();
       to.on("close", () => {
         if (!to.writableFinished && takes.has(number)) broke(worker);
@@ -368,17 +388,29 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     }
   };
 
+  /** Tells each run that waits how many go out before it, when that has changed. */
+  const tellPlaces = () => {
+    if (closed) return;
+    for (const [place, id] of queue.order().entries()) {
+      const run = runs.get(id);
+      if (run === undefined || run.place === place) continue;
+      run.place = place;
+      tell(id, { place }); // By way of the log, so that a hive test that comes back hears it too.
+    }
+  };
+
   const settle = () => {
     if (closed) return;
     giveOut();
     giveUp();
+    tellPlaces();
   };
 
   /** Takes back the run that the worker has, if any. */
   const takeBack = (worker: string, why: string) => {
     for (const [number, take] of takes) {
       if (take.worker !== worker) continue;
-      takes.delete(number);
+      drop(number);
       queue.putBack(take.run);
       tell(take.run, { back: `${why}, so the run goes back in the queue.` });
       take.stop();
@@ -391,10 +423,11 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       refuse(one.to, 204);
     }
   };
-  const vanish = (worker: string, why: string) => {
+  /** The worker has gone. `why` is for the dispatcher's terminal and its run, and `its` is the same for where the machine is named already. */
+  const vanish = (worker: string, why: string, its: string) => {
     const standing = workers.get(worker);
     if (standing === undefined || standing.isGone || closed) return;
-    standing.isGone = true;
+    Object.assign(standing, { isGone: true, why: its, since: Date.now() });
     says(`${why}.`);
     dismiss(worker);
     takeBack(worker, why);
@@ -402,8 +435,10 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
   };
   /** A connection to the worker closed partway. The worker beside this process asks again by itself, or has died, and then `lost` says why. */
   const broke = (worker: string) => {
-    if (worker !== OWN) vanish(worker, `The connection to the worker on ${worker} broke`);
+    if (worker !== OWN) vanish(worker, `The connection to the worker on ${worker} broke`, "the connection to its worker broke");
   };
+  /** `how` comes after its name. */
+  const lost = (worker: string, how: string) => vanish(worker, `The worker on ${worker} ${how}`, `its worker ${how}`);
 
   const refuseOnce = (name: string, why: string) => {
     if (refusals.get(name) === why || (refusals.size >= MOST_REFUSED && !refusals.has(name))) return;
@@ -414,8 +449,10 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
   /** Notes how the worker stands that sent this. */
   const note = (name: string, id: string, why: string | null) => {
     const before = workers.get(name);
-    workers.set(name, { id, heard: Date.now(), isGone: false, why });
-    if (before !== undefined && !before.isGone && before.why === why) return;
+    const now = Date.now();
+    const isSame = before !== undefined && !before.isGone && before.why === why;
+    workers.set(name, { id, heard: now, isGone: false, why, since: isSame ? before.since : now });
+    if (isSame) return;
     refusals.delete(name);
     says(why === null ? `${name}: takes runs.` : `${name}: can't run the tests: ${why}`);
   };
@@ -437,7 +474,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     const silent = [...takes.values()].filter(({ run }) => lapsed.has(run)).map(({ worker }) => worker);
     const busy = new Set([...takes.values(), ...free].map(({ worker }) => worker));
     for (const [name, { heard, isGone }] of workers) if (!isGone && !busy.has(name) && now - heard > lease) silent.push(name);
-    for (const name of silent) vanish(name, `The worker on ${name} hasn't been heard from for ${lease / 1000} seconds`);
+    for (const name of silent) lost(name, `hasn't been heard from for ${lease / 1000} seconds`);
     if (runs.size > 0) settle(); // It may have been too soon before.
   });
   /** Removes what is kept of a run that has ended. */
@@ -466,8 +503,8 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       missing.add(id);
       tell(id, { back: by.worker === OWN ? RESTARTED : UPDATED });
     } else {
-      takes.set(by.take, { run: id, worker: by.worker, output: null, isBack: false, isOver: false, stop: () => {} });
-      workers.set(by.worker, { id: by.process, heard: Date.now(), isGone: false, why: null }); // So that no other one gets its name meanwhile.
+      takes.set(by.take, { run: id, worker: by.worker, since: Date.now(), output: null, isBack: false, isOver: false, stop: () => {} });
+      workers.set(by.worker, { id: by.process, heard: Date.now(), isGone: false, why: null, since: Date.now() }); // So that no other one gets its name meanwhile.
       queue.renew(id, Date.now() + lease);
     }
   }
@@ -484,6 +521,12 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     missing.clear();
     settle();
   }, BACK);
+
+  const stateOf = (name: string, { isGone, why, since }: Standing): WorkerState => {
+    const take = [...takes.values()].find(({ worker }) => worker === name);
+    if (take !== undefined) return { name, state: "busy", why: null, since: take.since, checkout: runs.get(take.run)?.checkout ?? null };
+    return { name, state: isGone || why !== null ? "unreachable" : "idle", why, since, checkout: null };
+  };
 
   return {
     handIn: async (request, to, query) => {
@@ -579,7 +622,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
           else if ("failed" in line) end(id, "failed", line);
           else if ("unstarted" in line) {
             run.notBy.set(worker, line.unstarted);
-            takes.delete(number);
+            drop(number);
             says(`${worker}: couldn't start a run: ${line.unstarted}`);
             queue.putBack(id);
             giveUp();
@@ -616,10 +659,14 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       }
       refuse(to, 204);
     },
+    tellState: (to) => {
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []) };
+      to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
+    },
     refused: (name, hasToken) => {
       if (isName(name)) refuseOnce(name, hasToken ? "its token isn't this dispatcher's." : "it has no token.");
     },
-    lost: (why) => vanish(OWN, why),
+    lost: (how) => lost(OWN, how),
     endLong: () => {
       if (closed) return;
       for (const id of queue.runningSince(Date.now() - LIMIT)) {
@@ -649,7 +696,7 @@ async function drained(to: ServerResponse): Promise<void> {
   await Promise.race([once(to, "drain", { signal }), once(to, "close", { signal })]).finally(() => done.abort());
 }
 
-/** Keeps a worker running beside this process, and calls `lost` with why when one has died. */
+/** Keeps a worker running beside this process, and calls `lost` with how when one has died. */
 function keepWorker(lost: Desk["lost"]): { stop: () => Promise<void> } {
   let worker: ChildProcess;
   let again: NodeJS.Timeout | undefined;
@@ -659,7 +706,7 @@ function keepWorker(lost: Desk["lost"]): { stop: () => Promise<void> } {
     worker = spawn(process.execPath, [OWN_WORKER], { stdio: ["ignore", "inherit", "inherit", "ipc"], detached: true });
     worker.on("exit", (code, signal) => {
       if (stopping) return;
-      lost(`The worker on ${OWN} has died: ${signal === null ? `it exited with ${code}` : `${signal} ended it`}`);
+      lost(`has died: ${signal === null ? `it exited with ${code}` : `${signal} ended it`}`);
       again = setTimeout(start, START_AGAIN);
     });
   };

@@ -54,7 +54,7 @@ const MEMINFO = "MemTotal:       16000000 kB\nMemFree:          100000 kB\nMemAv
 const linux = (second = "cpu  1300 0 600 8600 500 0 0 0 0 0", meminfo = MEMINFO) =>
   ["@@ linux", "@@ stat", "cpu  1000 0 500 8000 500 0 0 0 0 0", "@@ stat", second, "@@ meminfo", meminfo].join("\n");
 
-/** Each row is what another machine printed after how it stands, and the reading that comes of it, or null for none. */
+/** Each row is what another machine printed, and the reading that comes of it, or null for none. */
 const SAID: [what: string, said: string, reading: Reading | null][] = [
   ["a Mac", DARWIN, { cpu: 13, memory: (100 * 20 * GB) / (36 * GB), pressure: "warning" }],
   ["a Mac with no vm_stat", DARWIN.replace(/@@ vm_stat[^@]*/, ""), null],

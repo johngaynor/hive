@@ -68,7 +68,7 @@ export function counts([where, set]: Where): void {
     t.after(lockRun(card.folder)!);
     const report = path.join(checkout, ".git/worktrees/a-card/hive-tests-report.txt");
     const watch = newWatch(checkout);
-    const stands = async () => (await pass(watch))[0]!.text.replace(/ on mini|, since \d\d:\d\d/g, "");
+    const stands = async () => (await pass(watch))[0]!.text.replace(/ on (mini|this Mac)|, since \d\d:\d\d/g, "");
 
     /** A run of some areas, which only runs here can have. It says nothing of how many tests the others have, nor they of it. */
     const ofAreas: [code: string, totals: string, says: string, ...areas: string[]][] = where === "here" ? [["0", "", "3 so far, 1 failed", "one", "two"]] : [];
