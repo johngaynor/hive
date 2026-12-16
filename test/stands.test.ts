@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -8,12 +9,13 @@ import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { promisify } from "node:util";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../src/in-use.ts";
 import { DISPATCHING, HOST, OWN, dispatcherFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
 import { standsHere, standsIn } from "../src/stands.ts";
-import { lock, noteRoutine, reportTests } from "../src/store.ts";
+import { lock, noteRoutine, readLook, reportTests } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { clonedRepo, didOf, fakeGh, setEnv } from "./fake-claude.ts";
 
@@ -22,17 +24,20 @@ const busy = (name: string): WorkerState => ({ ...idle(name), state: "busy", che
 const gone = (name: string): WorkerState => ({ ...idle(name), state: "unreachable", why: "it has gone" });
 
 /** Each row is the workers as the dispatcher has them, on a computer whose hostname is Studio.local, and how the machines stand then, each with the checkout that it runs the tests of. */
-const MACHINES: [what: string, workers: WorkerState[], machines: [name: string, state: string, checkout: string | null][]][] = [
+const MACHINES: [what: string, workers: WorkerState[], machines: [name: string, state: string, checkout: string | null][], name?: string][] = [
   ["none has asked yet", [], [[OWN, "idle", null]]],
   ["two others are there", [busy("mini-2"), idle(OWN), gone("mini-1")], [[OWN, "idle", null], ["mini-1", "unreachable", null], ["mini-2", "busy", "/code/mini-2"]]],
   ["another worker on this computer has its hostname and a run", [idle(OWN), busy("studio.local")], [[OWN, "busy", "/code/studio.local"]]],
   ["that one has another user in front, and both have a run", [busy(OWN), busy("you@studio")], [[OWN, "busy", `/code/${OWN}`]]],
   ["that one has gone", [idle(OWN), gone("Studio")], [[OWN, "idle", null]]],
+  ["it has a name, and none has asked yet", [], [["john", "idle", null]], "john"],
+  ["it has a name, and its own worker can't run the tests", [busy("a-mini"), gone(OWN)], [["john", "unreachable", null], ["a-mini", "busy", "/code/a-mini"]], "john"],
+  ["it has a name, and another worker on it has a run", [idle(OWN), busy("studio.local")], [["john", "busy", "/code/studio.local"]], "john"],
 ];
 
-for (const [what, workers, machines] of MACHINES) {
+for (const [what, workers, machines, name = OWN] of MACHINES) {
   test(`this computer is the first machine, and only once, when ${what}`, () => {
-    const stands = standsIn({ workers, waiting: ["/code/a", "/code/b"] }, "Studio.local");
+    const stands = standsIn({ workers, waiting: ["/code/a", "/code/b"] }, "Studio.local", name);
     assert.deepEqual([stands.waiting, stands.machines.map(({ name, state, checkout }) => [name, state, checkout])], [2, machines]);
   });
 }
@@ -53,6 +58,25 @@ async function fakeDispatcher(t: TestContext, answer: (to: ServerResponse) => vo
   writeFileSync(dispatcherFile("token"), "a token");
   writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
 }
+
+/** Names this computer, in the home folder that fakeDispatcher made. */
+const nameIt = (name: string) => writeFileSync(path.join(process.env.HOME!, ".hive/name"), `${name}\n`);
+
+test("the watch has the name of this computer when it can't run the tests, also for the Dashboard", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [gone(OWN)], waiting: [] })));
+  nameIt("john-ms-m5m");
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  assert.deepEqual((await pass(newWatch(checkout))).map(({ card, text }) => [card, text]), [["john-ms-m5m", "can't run the tests: it has gone"]]);
+  assert.deepEqual(readLook(checkout)!.needs, [{ kind: "machine", name: "john-ms-m5m", text: "it has gone" }]);
+});
+
+test("the panel gets the name of this computer also when the dispatcher can't say how its machines stand", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(401).end());
+  nameIt("john-ms-m5m");
+  const { stdout } = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/tests.ts")]);
+  assert.deepEqual(JSON.parse(stdout), { name: "john-ms-m5m", problem: "The dispatcher didn't say how its machines stand. It answered with 401." });
+});
 
 /** Each row is how what listens on the dispatcher's port answers, or null when it doesn't, and what is said then. */
 const ANSWERS: [what: string, answer: { status: number; body?: string } | null, says: RegExp][] = [
@@ -110,6 +134,9 @@ test("while the dispatcher's own worker is idle, this computer's row is busy wit
   const shows = async () => (await lineNow()).rows.map(({ name, state, more, since }) => [name, state, more, since === 5]);
   const free = noteInUse(checkout)!;
   assert.deepEqual(await shows(), [[OWN, "busy", `${path.basename(checkout)}, in ${checkout}`, false]]);
+  nameIt("john-ms-m5m");
+  assert.deepEqual(await shows(), [["john-ms-m5m", "busy", `${path.basename(checkout)}, in ${checkout}`, false]]);
+  rmSync(path.join(process.env.HOME!, ".hive/name"));
   free();
   assert.deepEqual(await shows(), [[OWN, "idle", null, true]]);
 });

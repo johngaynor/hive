@@ -26,18 +26,21 @@ for (const [what, at, narrow] of STATES) {
 
 /** The states of the Dispatcher section, which knows of no repo, and what hovering its status says in each. */
 const UNTIL = "hive test runs the tests at once on this Mac until it runs.";
-const DISPATCHER: [what: string, at: object | null, tip: string][] = [
+const UNTIL_NAMED = "hive test runs the tests at once on john-ms-m5m until it runs.";
+const DISPATCHER: [what: string, at: object | null, tip: string, name?: string][] = [
   ["is not known yet", null, ""],
   ["is unknown", { problem: "node ended with 1" }, "node ended with 1"],
   ["is off", { running: null }, UNTIL],
   ["is starting", { running: null, starting: true }, UNTIL],
   ["runs in a tab", { running, tab: "t1" }, "Since 14:02"],
   ["runs outside Herdr", { running, tab: null }, "Since 14:02, outside Herdr"],
+  ["is off, on a computer with a name", { running: null }, UNTIL_NAMED, "john-ms-m5m"],
+  ["is starting, on a computer with a name", { running: null, starting: true }, UNTIL_NAMED, "john-ms-m5m"],
 ];
-for (const [what, at, tip] of DISPATCHER) {
+for (const [what, at, tip, name] of DISPATCHER) {
   test(`the Dispatcher section is 36px high and says "${tip}" on hover while the dispatcher ${what}`, () => {
     assert.deepEqual([heightOf(at, false), heightOf(at, true)], [36, 36]);
-    assert.equal(dispatcherTip(at), tip);
+    assert.equal(dispatcherTip(at, name), tip);
   });
 }
 

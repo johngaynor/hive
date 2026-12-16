@@ -3,7 +3,7 @@
 // high the section is. It imports nothing of Herdr's, so that the tests can
 // run it. machines.js draws what this gives.
 
-/** The name of this computer's row, as tests.ts has it. */
+/** The name of this computer's row, as tests.ts has it, while the user has given it none. */
 export const HERE = "this Mac";
 /** How many readings are kept of each machine, which is more than a cell has room for at its widest. */
 export const KEPT = 80;
@@ -56,7 +56,7 @@ export function keepReadings(before, macs) {
 /**
  * A cell for each machine, this one first. `rows` are the machines as the Tests
  * section has them, and none says that how they stand isn't known, so there is
- * this one. `gauges` have the readings of each, by name: the history, and the
+ * this one, by the `name` it was given, if any. `gauges` have the readings of each, by name: the history, and the
  * reading now, which is null when it couldn't be read. `agents` is how many
  * cards work on this computer, and `problem` why it couldn't be read.
  *
@@ -66,10 +66,11 @@ export function keepReadings(before, macs) {
  * @param {number} [agents]
  * @param {string | null} [problem]
  * @param {number} [now]
+ * @param {string | null} [name]
  * @returns {Cell[]}
  */
-export function cellsOf(rows, gauges, agents = 0, problem = null, now = Date.now()) {
-  const named = rows.length === 0 ? [{ name: HERE, state: "idle", text: "idle", since: null }] : rows;
+export function cellsOf(rows, gauges, agents = 0, problem = null, now = Date.now(), name = null) {
+  const named = rows.length === 0 ? [{ name: name ?? HERE, state: "idle", text: "idle", since: null }] : rows;
   return named.map((row, i) => cellOf(row, gauges[row.name], i === 0 ? agents : 0, i === 0 ? problem : null, now));
 }
 

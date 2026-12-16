@@ -74,11 +74,11 @@ export function tipOf(at) {
   return `The pull requests of ${name} wait until it runs.`;
 }
 
-/** What hovering the Dispatcher section's status says: since when it runs, or what `hive test` does while it doesn't, or why that isn't known. Empty before the first look. */
-export function dispatcherTip(at) {
+/** What hovering the Dispatcher section's status says: since when it runs, or what `hive test` does while it doesn't, or why that isn't known. `name` is the one that this computer was given, if any. Empty before the first look. */
+export function dispatcherTip(at, name) {
   if (at === null) return "";
   if (at.problem) return at.problem;
-  return at.running ? `Since ${startOf(at)}` : "hive test runs the tests at once on this Mac until it runs.";
+  return at.running ? `Since ${startOf(at)}` : `hive test runs the tests at once on ${name ?? "this Mac"} until it runs.`;
 }
 
 /** When what runs was started, such as 14:02, and whether that was outside Herdr. */

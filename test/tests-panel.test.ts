@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,6 +10,23 @@ import { startTest, uses } from "./dispatching.ts";
 import type { Started } from "./dispatching.ts";
 import { commands, fakeGh, setEnv, until } from "./fake-claude.ts";
 import "./leftovers.ts";
+
+/** Each row is what ~/.hive/name has, or null when it isn't there, and the name that the panel then gets, with the one on the row. */
+const NAMES: [text: string | null, name: string | null, onRow: string][] = [
+  [null, null, "this Mac"],
+  ["john-ms-m5m\n", "john-ms-m5m", "john-ms-m5m"],
+  ["john ms\n", null, "this Mac"],
+];
+for (const [text, name, onRow] of NAMES) {
+  test(`with no dispatcher, the panel gets ${onRow} on the row of this computer when ~/.hive/name ${text === null ? "isn't there" : `has ${JSON.stringify(text)}`}`, (t) => {
+    const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
+    t.after(() => rmSync(home, { recursive: true }));
+    mkdirSync(path.join(home, ".hive"));
+    if (text !== null) writeFileSync(path.join(home, ".hive/name"), text);
+    const said = JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/tests.ts")], { env: { ...process.env, HOME: home }, encoding: "utf8" }));
+    assert.deepEqual(said, { name, waiting: 0, rows: [{ name: onRow, state: "idle", text: "idle", more: null, since: null, tests: null }], dispatcher: false });
+  });
+}
 
 test("with no dispatcher, the panel has this computer alone, in use while tests run here, the watch lists no machine, and the runs go at once", async (t) => {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));

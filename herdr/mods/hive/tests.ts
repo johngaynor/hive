@@ -1,7 +1,8 @@
 // Prints how the runs of the tests stand, as JSON, for the panel to draw: what
 // each machine does, how far its run is, and how many runs wait. While a
 // dispatcher runs on this computer, that says so. Without one, there is only this
-// computer, by its note of the run that it is in use by. All of it is on this
+// computer, by its note of the run that it is in use by. It always says the name
+// that the user gave this computer, or null for none. All of it is on this
 // computer, so the panel can run this often. It asks no other machine anything.
 
 import path from "node:path";
@@ -10,7 +11,7 @@ import { HiveError } from "../../../src/error.ts";
 import { readFactory } from "../../../src/factory.ts";
 import { useNow } from "../../../src/in-use.ts";
 import { countOf } from "../../../src/progress.ts";
-import { OWN } from "../../../src/reach.ts";
+import { ownName, ownNameOrOwn } from "../../../src/reach.ts";
 import { position } from "../../../src/run.ts";
 import { standsHere } from "../../../src/stands.ts";
 import type { Stand } from "../../../src/stands.ts";
@@ -50,16 +51,16 @@ function rowIn({ name, state, why, since, checkout, isOwn }: Stand): Row {
   if (checkout !== null) return { name, state, since, ...runIn(checkout, isOwn) };
   if (state === "unreachable") return { name, state, text: "unreachable", more: `can't run the tests: ${why}`, since, tests: null };
   // The tests of a routine that began before the dispatcher did run here without it.
-  const here = name === OWN ? rowHere() : null;
+  const here = isOwn ? rowHere(name) : null;
   return here?.state === "busy" ? here : { name, state, text: "idle", more: null, since, tests: null };
 }
 
 /** The row of this computer, by its own note. */
-function rowHere(): Row {
+function rowHere(name = ownNameOrOwn()): Row {
   const { taken, since: used, checkout } = useNow();
   const since = used?.getTime() ?? null;
-  if (!taken) return { name: OWN, state: "idle", text: "idle", more: null, since, tests: null };
-  return { name: OWN, state: "busy", since, ...(checkout === null ? { text: "running tests", more: null, tests: null } : runIn(checkout)) };
+  if (!taken) return { name, state: "idle", text: "idle", more: null, since, tests: null };
+  return { name, state: "busy", since, ...(checkout === null ? { text: "running tests", more: null, tests: null } : runIn(checkout)) };
 }
 
 /** What the run of the tests of `checkout` is for, and how far it is. A run by hand has no step. `isOwn` is false for a run of a worker that was started with hive worker. */
@@ -83,5 +84,5 @@ if (import.meta.main) {
     if (error instanceof HiveError) return { problem: error.message };
     throw error;
   });
-  console.log(JSON.stringify(line));
+  console.log(JSON.stringify({ name: ownName(), ...line })); // The panel names this computer also where it has no rows.
 }

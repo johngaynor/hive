@@ -71,6 +71,14 @@ test("the dispatcher can't be started when every space is on another computer, a
   assert.equal(draw().ids.get("dispatcher-start").tip, "Open a space on this computer to start it in.");
 });
 
+test("hovering the status of a dispatcher that is off says where the tests run, by the name that this computer has now", async () => {
+  const { draw } = await section("dispatcher", { repo: null, dispatcher: dispatcher(null) });
+  for (const [name, where] of [[undefined, "this Mac"], ["john-ms-m5m", "john-ms-m5m"], [null, "this Mac"]] as const) {
+    world.kept["hive-name"] = name;
+    assert.equal(draw().ids.get("dispatcher-status").tip, `hive test runs the tests at once on ${where} until it runs.`);
+  }
+});
+
 const IN_TAB = { panes: [{ tab: "t1", terminal: "a1" }], terminals: [{ address: "a1", foreground: { pid: 7 } }] };
 /** The same process id in a terminal of another computer, which is another process there. */
 const ELSEWHERE = { panes: [{ tab: "t1", terminal: "mini/a1" }], terminals: [{ address: "mini/a1", foreground: { pid: 7 } }] };

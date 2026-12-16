@@ -23,7 +23,7 @@ import { noteInUse } from "./in-use.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
-import { AREAS, NOT_RUN, OWN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
+import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
@@ -253,7 +253,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     } else if ("running" in line) {
       began = Date.now();
       on = line.on;
-      doing = `running the tests on ${on ?? OWN}`;
+      doing = `running the tests on ${on ?? ownNameOrOwn()}`;
       if (out === undefined) noteTests(folder, doing, areas);
       else if (on === undefined) noteIfPossible(folder, doing);
       say(`Running the tests ${on === undefined ? "here" : `on ${on}`}.`);

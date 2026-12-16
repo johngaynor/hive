@@ -61,6 +61,11 @@ for (const [count, cells, height] of GRID) {
   });
 }
 
+test("with no machines named, the one cell has the name that this computer was given, with its readings and agents", () => {
+  const made = cellsOf([], { "john-ms-m5m": gauge([reading(7)]), "this Mac": gauge([reading(99)]) }, 2, null, NOW, "john-ms-m5m");
+  assert.deepEqual(made.map(({ name, cpu, tip }) => [name, cpu, tip]), [["john-ms-m5m", "7%", "2 agents"]]);
+});
+
 test("the section is as high as the layout has it for one row, and has no height while its width isn't known", () => {
   const find = (block: { id: string; children?: unknown[]; size?: { px: number } }, id: string): typeof block | undefined =>
     block.id === id ? block : block.children?.map((child) => find(child as typeof block, id)).find(Boolean);
