@@ -18,7 +18,7 @@ import { lockRun, readTests, save, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "./dispatching.ts";
-import { commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
+import { TAKES_AREAS, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 
 /** Ends the run that otherMachines has going on this machine. */
 export const freeHere = () => rmSync(path.join(process.env.HOME!, ".hive/tests/machines/this one"));
@@ -53,7 +53,7 @@ export const otherMachine = (t: TestContext, just: string, ssh?: string) => othe
 /** Where the tests run, and what puts them there. It gives back the PATH's folder or the machine's home, where `just` reads a file "totals" and waits for a file "go". */
 export type Where = [where: string, set: (t: TestContext, just: string) => string | Promise<string>];
 
-export const HERE: Where = ["here", (t, just) => commands(t, { just: `HOME=$(dirname "$0"); ${just}` })];
+export const HERE: Where = ["here", (t, just) => commands(t, { just: `${TAKES_AREAS}HOME=$(dirname "$0"); ${just}` })];
 export const ON_ANOTHER: Where = ["on another machine", otherMachine];
 export const DISPATCHED: Where = ["through a dispatcher", async (t, just) => (await startDispatcher(t, just)).home];
 
@@ -70,12 +70,14 @@ export function counts([where, set]: Where): void {
     const watch = newWatch(checkout);
     const stands = async () => (await pass(watch))[0]!.text.replace(/ on (mini|this Mac)|, since \d\d:\d\d/g, "");
 
+    /** A run of some areas, which only runs here can have. It says nothing of how many tests the others have, nor they of it. */
+    const ofAreas: [code: string, totals: string, says: string, ...areas: string[]][] = where === "here" ? [["0", "", "3 so far, 1 failed", "one", "two"]] : [];
     // The run that failed doesn't count, since it may have ended early.
-    const runs = [["0", "", "3 so far, 1 failed"], ["1", "", "3 of about 4, 1 failed"], ["0", "", "3 of about 4, 1 failed"], ["0", "total 5\ntotal 2\n", "3 of 7, 1 failed"], ["0", "total 2\n", "3 so far, 1 failed"]] as const;
-    for (const [code, totals, says] of runs) {
+    const runs: typeof ofAreas = [...ofAreas, ["0", "", "3 so far, 1 failed"], ["1", "", "3 of about 4, 1 failed"], ...ofAreas, ["0", "", "3 of about 4, 1 failed"], ["0", "total 5\ntotal 2\n", "3 of 7, 1 failed"], ["0", "total 2\n", "3 so far, 1 failed"]];
+    for (const [code, totals, says, ...areas] of runs) {
       rmSync(path.join(home, "go"), { force: true });
       writeFileSync(path.join(home, "totals"), totals);
-      const tests = spawn(process.execPath, [CLI, "test"], { cwd: card.folder, stdio: "ignore" });
+      const tests = spawn(process.execPath, [CLI, "test", ...areas], { cwd: card.folder, stdio: "ignore" });
       const ended = once(tests, "close");
       await until("three have ended", () => existsSync(report) && readFileSync(report, "utf8").match(/^(passed|failed)/gm)?.length === 3);
       assert.equal(await stands(), `plan is running the tests: ${says}`);
@@ -85,7 +87,7 @@ export function counts([where, set]: Where): void {
       assert.equal((await ended)[0], Number(code));
     }
     assert.equal(await stands(), "plan is running");
-    assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), ["passed", "failed", "passed", "passed", "passed"].flatMap((event) => [["started", undefined], [event, 4]]));
+    assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), runs.flatMap(([code]) => [["started", undefined], [code === "0" ? "passed" : "failed", 4]]));
   });
 }
 

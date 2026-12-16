@@ -45,6 +45,8 @@ export interface Entry {
   commit?: string;
   /** Whether the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. With none, the line doesn't say. */
   uncommitted?: true | undefined;
+  /** The areas of the tests that ran, when that wasn't all of them. */
+  areas?: string[] | undefined;
 }
 
 /** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
@@ -88,9 +90,9 @@ export interface Tested {
   cpu?: number | undefined;
 }
 
-/** Does `work`, which runs the tests in `checkout`, and logs when it starts and how it ends. They are run by `name`, which is a step of the card in `run`, or a routine when that is null. */
-export async function logTests(checkout: string, run: Run | null, name: string, work: () => Promise<Tested>): Promise<Tested> {
-  const { write, seconds } = begin(checkout, run, `${name}/tests`, codeIn(checkout));
+/** Does `work`, which runs the tests in `checkout`, and logs when it starts and how it ends. They are run by `name`, which is a step of the card in `run`, or a routine when that is null. `areas` has those that run, when that isn't all of them. */
+export async function logTests(checkout: string, run: Run | null, name: string, work: () => Promise<Tested>, areas?: string[]): Promise<Tested> {
+  const { write, seconds } = begin(checkout, run, `${name}/tests`, { ...codeIn(checkout), areas });
   const tested = await work();
   if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on, tests: endedIn(checkout, tested) });
   return tested;
@@ -107,9 +109,9 @@ function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted"> {
   return { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: changes !== "" || undefined };
 }
 
-/** How many tests the last run of them that passed had, for any card of the repo that `checkout` is of, or undefined when the log doesn't say. One that failed may have ended early, and a routine's don't count. */
+/** How many tests the last run of them that passed had, for any card of the repo that `checkout` is of, or undefined when the log doesn't say. One that failed may have ended early, one of some areas had only theirs, and a routine's don't count. */
 export function testsBefore(checkout: string): number | undefined {
-  return readLog(logOf(checkout)).findLast(({ card, event, tests }) => card !== undefined && event === "passed" && tests !== undefined)?.tests;
+  return readLog(logOf(checkout)).findLast(({ card, event, tests, areas }) => card !== undefined && event === "passed" && tests !== undefined && areas === undefined)?.tests;
 }
 
 /** The log of the repo that `checkout` is of. */
