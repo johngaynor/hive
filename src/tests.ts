@@ -6,7 +6,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, ftruncateSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -27,7 +27,7 @@ import { NOT_RUN, OWN, ask as askDispatcher, dispatcherHere, linesFrom } from ".
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
-import { fileOf, isLocked, lockTests, noteTester, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
+import { countTests, fileOf, isLocked, lockTests, noteTester, noteTests, readReport, readRun, reportTests, routineIn, testsReport } from "./store.ts";
 import type { RoutineNote } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -44,12 +44,18 @@ const WAITING = "Waiting for this run's turn.";
 /** The file in git's own folder that has what the tests print while an agent's run goes on. */
 const OUTPUT = "hive-tests-output.txt";
 
-/** What worker.sh puts in the output of the tests: a count of those that have passed and failed, and of all there are, or at the end the processor time they took, as a shell says it. The other is one that has come only in part. */
-const MARK = /\x1e(?:(\d+) (\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s))\x1e/g;
-const MARK_IN_PART = /\x1e[\dms., ]*$/;
+/**
+ * What worker.sh puts in the output of the tests: a count of those that have
+ * passed and failed, and of all there are, or at the end the processor time they
+ * took, as a shell says it, and the lines of their report on those that failed.
+ * The other is one that has come only in part. Neither takes more than it has to,
+ * since the tests can print the same character.
+ */
+const MARK = /\x1e(?:(\d+) (\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s)|failed\n((?:failed[^\n\x1e]*\n(?:  [^\n\x1e]*\n)*)+))\x1e/g;
+const MARK_IN_PART = /\x1e(?:[\dms., ]*|[failed]{1,6}|failed\n(?:(?:f|  )[^\n\x1e]*\n)*(?:[f ][^\n\x1e]*)?)$/;
 
 /**
- * Runs just test, then says on 3 how much processor time that took, which only
+ * Runs just test with the areas it is given, then says on 3 how much processor time that took, which only
  * the process that waited for it can ask. It stays when Ctrl-C reaches it and
  * the tests, until they have ended, and starts none after that. With no just,
  * it says nothing.
@@ -57,7 +63,7 @@ const MARK_IN_PART = /\x1e[\dms., ]*$/;
 const MEASURED = `stopped=
 trap stopped=yes INT TERM HUP
 command -v just > /dev/null || exit 127
-[ -n "$stopped" ] || just test 3>&-
+[ -n "$stopped" ] || just test "$@" 3>&-
 code=$?
 times >&3
 exit $code`;
@@ -75,10 +81,16 @@ exit $code`;
  * stops it. While a step of a card is running there, the run is logged as that
  * step's. Every run counts in hive compute, with the card when it was a step's,
  * but for one that someone stopped or that the dispatcher ended. The checkout of
- * a routine is for testForRoutine.
+ * a routine is for testForRoutine. With `areas`, it runs only those, or throws
+ * why it can't, before it runs anything.
  */
-export async function runTests(checkout: string): Promise<number> {
+export async function runTests(checkout: string, areas: string[] = []): Promise<number> {
   const routine = routineIn(checkout);
+  const dispatcher = dispatcherHere(); // Asked only once, so that areas never go to one that starts just now.
+  if (areas.length > 0) {
+    const why = whyNoAreas(checkout, areas, { routine, dispatcher });
+    if (why !== null) throw new HiveError(why);
+  }
   if (routine !== null) return testForRoutine(checkout, routine);
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
@@ -86,20 +98,47 @@ export async function runTests(checkout: string): Promise<number> {
     const run = readRun(checkout);
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
-    const dispatcher = dispatcherHere();
+    const some = areas.length > 0 ? areas : undefined;
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (dispatcher === null) sayNone();
     const test = async () => {
       const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`);
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
-      return counted(checkout, through ?? (await testNoted(checkout)), card);
+      return counted(checkout, through ?? (await testNoted(checkout, { areas })), { card, areas: some });
     };
-    const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test) : test());
+    const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test, some) : test());
     return code;
   } finally {
     free();
   }
 }
+
+/** What the name of an area can be. It reaches a shell through the repo's justfile, so it has nothing in it that means something there, and can't be taken for an option. */
+const AREA = /^[\w./][\w./-]*$/;
+
+/** Why the tests of `checkout` can't be run by area, or null when they can. just is asked last, so that it runs only when nothing else is in the way. */
+function whyNoAreas(checkout: string, areas: string[], { routine, dispatcher }: { routine: RoutineNote | null; dispatcher: Dispatcher | null }): string | null {
+  const odd = areas.find((area) => !AREA.test(area));
+  if (odd !== undefined) return `${JSON.stringify(odd)} can't be the name of a test area. It can have only letters, digits, _, -, . and /, with no - at its start.`;
+  if (routine !== null) return "The tests of a routine can't be run by area. Run hive test with no areas.";
+  if (dispatcher !== null) return "The dispatcher can't run the tests by area yet. Run hive test with no areas, or stop the dispatcher first.";
+  if (!takesAreas(checkout)) return "This repo's just test takes no areas. Run hive test with none, which runs all the tests.";
+  return null;
+}
+
+/** Whether the test recipe in the justfile of `checkout` takes any number of arguments. */
+function takesAreas(checkout: string): boolean {
+  let dump: string;
+  try {
+    dump = execFileSync("just", ["--dump", "--dump-format", "json"], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
+  } catch (error) {
+    throw new HiveError((error as NodeJS.ErrnoException).code === "ENOENT" ? NO_JUST : `just can't say whether this repo's just test takes areas: ${saidBy(error)}`);
+  }
+  const { recipes } = JSON.parse(dump) as { recipes: Record<string, { parameters: { kind: string }[] }> };
+  return recipes.test?.parameters.some(({ kind }) => kind === "star" || kind === "plus") ?? false;
+}
+
+const NO_JUST = "just isn't installed, or isn't on your PATH";
 
 /**
  * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
@@ -123,7 +162,7 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, out));
+            return counted(checkout, await testNoted(checkout, { out }));
           } finally {
             if (free === null) own?.();
           }
@@ -139,10 +178,10 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
   }
 }
 
-/** Counts a run in hive compute, unless it was stopped, and gives it back. */
-function counted(checkout: string, tested: Tested, card?: Use["card"]): Tested {
+/** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. */
+function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas"> = {}): Tested {
   const { code, stopped, on, waited, seconds, cpu } = tested;
-  if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), card });
+  if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), ...of });
   return tested;
 }
 
@@ -159,6 +198,11 @@ function counted(checkout: string, tested: Tested, card?: Use["card"]): Tested {
  * the Herdr panel.
  */
 async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, out?: number): Promise<Tested | null> {
+  return printing(folder, out, (output) => handIn(dispatcher, folder, queue, out, output));
+}
+
+/** Does what testThrough says, with what the tests print going to `output`. */
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, out: number | undefined, output: Output): Promise<Ran | null> {
   const since = Date.now();
   if (out === undefined) noteTests(folder, TO_RUN);
   let files: Buffer;
@@ -174,6 +218,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
   for (const name of STOPS) process.on(name, onStop);
   let cpu: number | undefined;
   let tests = 0;
+  let report = "";
   let on: string | undefined;
   let counts: Counts = { passed: 0, failed: 0, total: 0 };
   const count = (now: Counts) => {
@@ -183,14 +228,14 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
   };
   /** Shows what is written to what it gives back. Each start of the tests has its own, since a mark of the one before may have come only in part. */
   const shown = () => {
-    const output = new PassThrough();
-    show(output, (times) => (cpu = cpuIn(times)), count, out);
-    return output;
+    const written = new PassThrough();
+    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines) }, output);
+    return written;
   };
   let printed = shown();
   let began = since;
   let code = null as number | null; // Or TypeScript takes it for null for good, as it doesn't see that follow sets it.
-  const tested = (code: number) => ({ code, stopped: signal.aborted, on, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu, tests });
+  const tested = (code: number) => ({ code, stopped: signal.aborted, on, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu, tests, report, failed: counts.failed }); // Not counted in the checkout's own report, which other runs of a routine share.
   /** Says it on stderr, or in the run's file. */
   const say = (text: string) => {
     if (out === undefined) console.error(plain(text));
@@ -215,8 +260,9 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
     } else if ("back" in line) {
       printed.end();
       await finished(printed, { signal });
+      output.startAnew();
       printed = shown();
-      [cpu, tests] = [undefined, 0]; // Of the run that was lost.
+      [cpu, tests, report] = [undefined, 0, ""]; // Of the run that was lost.
       doing = TO_RUN;
       if (out === undefined) noteTests(folder, doing);
       say(line.back);
@@ -224,7 +270,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
       if (!printed.write(Buffer.from(line.out, "base64"))) await once(printed, "drain", { signal });
     } else if ("err" in line) {
       const said = Buffer.from(line.err, "base64");
-      if (out !== undefined) writeSync(out, said);
+      if (output.file !== undefined) writeSync(output.file, said);
       else if (!process.stderr.write(said)) await once(process.stderr, "drain", { signal });
     } else if ("failed" in line) throw new HiveError(out !== undefined && line.why ? line.why.join("\n") : line.failed); // The file of a run that has no result isn't kept, so no one sees there what its workers said.
     else if ("code" in line) code = line.code;
@@ -273,7 +319,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
   } finally {
     for (const name of STOPS) process.off(name, onStop);
     printed.end();
-    if (!signal.aborted) await finished(printed);
+    if (!signal.aborted || output.file !== undefined) await finished(printed); // A file holds nothing up, as whoever reads the output may, and is closed after this.
   }
   if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
   return tested(code);
@@ -335,9 +381,15 @@ function noteIfPossible(folder: string, doing: string): void {
   }
 }
 
-/** Runs them here at once, with no dispatcher to wait for. `out` is as in testHere. */
-async function testNoted(folder: string, out?: number): Promise<Tested> {
-  return { ...(await noting(folder, () => testHere(folder, out))), waited: 0 };
+/** What a run here can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
+interface Here {
+  out?: number | undefined;
+  areas?: string[];
+}
+
+/** Runs them here at once, with no dispatcher to wait for. */
+async function testNoted(folder: string, here: Here): Promise<Tested> {
+  return { ...(await noting(folder, () => testHere(folder, here))), waited: 0 };
 }
 
 /**
@@ -371,45 +423,73 @@ export async function noting<T>(folder: string, work: () => Promise<T>): Promise
   }
 }
 
+/** Where what the tests print goes. */
+interface Output {
+  /** The open file for it. With none, it goes out as it comes. */
+  file: number | undefined;
+  /** For when the tests start again. Drops what they have printed, when that is kept until the run ends. */
+  startAnew: () => void;
+}
+
+/** How a run ended, with the report of its tests, or the part of it on those that failed, and how many did. */
+interface Ran extends Tested {
+  report: string;
+  failed: number;
+}
+
 /**
- * Runs them here. All that they print goes to the open file `out`, when there
- * is one. After a run that failed, the tests that did come last. With
- * HIVE_FOR_AGENT, an agent reads what this prints, and Claude Code shows it
- * only some of a long run that failed. So the output is then kept until the run
- * ends, and the middle of it left out when it is too long.
+ * Does `run`, wherever that has the tests run, and sees to it that all they print
+ * goes to the open file `out`, when there is one. After a run that failed, the
+ * tests that did come last. With HIVE_FOR_AGENT, an agent reads what this prints,
+ * and Claude Code shows it only some of a long run that failed. So the output is
+ * then kept until the run ends, however it does, and the middle of it left out
+ * when it is too long. None of it is shown when `run` gives back null, since the
+ * tests then didn't run to their end and start again elsewhere.
  */
-async function testHere(folder: string, out?: number): Promise<Tested> {
+async function printing<R extends Ran | null>(folder: string, out: number | undefined, run: (output: Output) => Promise<R>): Promise<R> {
+  const partOf = (ran: Ran | null) => (ran === null || ran.code === 0 ? "" : failedPart(ran.report, ran.failed));
   if (out !== undefined || process.env.HIVE_FOR_AGENT !== "yes") {
-    const tested = await testInto(folder, out ?? "inherit");
-    const part = tested.code === 0 ? "" : failedPart(folder);
-    if (out === undefined) process.stdout.write(part);
-    else writeSync(out, part);
-    return tested;
+    const ran = await run({ file: out, startAnew: () => {} });
+    if (out === undefined) process.stdout.write(partOf(ran));
+    else writeSync(out, partOf(ran));
+    return ran;
   }
-  const file = fileOf(folder, OUTPUT);
-  const kept = openSync(file, "w"); // One file for all of it, as in keepRun.
+  const name = fileOf(folder, OUTPUT);
+  rmSync(name, { force: true }); // A hive that was killed may have left it.
+  const file = openSync(name, "a"); // One file for all of it, as in keepRun. Each write goes to its end, also after it was emptied.
   try {
-    const tested = await testInto(folder, kept);
-    process.stdout.write(tested.code === 0 ? readFileSync(file) : forAgent(readFileSync(file, "utf8"), failedPart(folder)));
-    return tested;
+    const ran = await run({ file, startAnew: () => ftruncateSync(file) }).catch((error: unknown) => {
+      process.stdout.write(forAgent(readFileSync(name), "")); // It may say why.
+      throw error;
+    });
+    if (ran !== null) process.stdout.write(ran.code === 0 ? readFileSync(name) : forAgent(readFileSync(name), partOf(ran)));
+    return ran;
   } finally {
-    closeSync(kept);
-    rmSync(file, { force: true });
+    closeSync(file);
+    rmSync(name, { force: true });
   }
 }
 
+/** Runs them here. `out` is as in printing, and `areas` as in Here. */
+async function testHere(folder: string, { out, areas = [] }: Here = {}): Promise<Tested> {
+  return printing(folder, out, async ({ file }) => {
+    const tested = await testInto(folder, file ?? "inherit", areas);
+    return { ...tested, report: readReport(folder), failed: countTests(folder).failed };
+  });
+}
+
 /** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. */
-async function testInto(folder: string, out: number | "inherit"): Promise<Tested> {
-  noteTests(folder, "running the tests");
+async function testInto(folder: string, out: number | "inherit", areas: string[]): Promise<Tested> {
+  noteTests(folder, "running the tests", areas);
   const report = testsReport(folder);
   const watch = await watchRun(report, out);
-  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
+  const tests = spawn("/bin/sh", ["-c", MEASURED, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
   watch.begin(tests);
   let times = "";
   tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
   const tested = await end(tests, (signal) => stopUnder(tests, signal));
   const overdue = await watch.end();
-  if (tested.code === 127 && times === "") throw new HiveError("just isn't installed, or isn't on your PATH");
+  if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
   return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
 }
 
@@ -471,19 +551,28 @@ interface Counts {
   total: number;
 }
 
-/** Shows what tests print elsewhere, as it comes, or puts it in the open file `out`, and takes out the marks: the counts go to `count`, and the processor time to `took`. */
-function show(output: Readable, took: (times: string) => void, count: (counts: Counts) => void, out?: number): void {
+/** Who is told what each of the marks says. */
+interface Marks {
+  took: (times: string) => void;
+  count: (counts: Counts) => void;
+  /** The lines of the report on the tests that failed. */
+  failed: (lines: string) => void;
+}
+
+/** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks. */
+function show(output: Readable, marks: Marks, to: Output): void {
   const print = (text: string) => {
-    if (out === undefined) return process.stdout.write(text, "latin1");
-    writeSync(out, text, null, "latin1");
+    if (to.file === undefined) return process.stdout.write(text, "latin1");
+    writeSync(to.file, text, null, "latin1");
     return true;
   };
   let part = "";
   output.on("data", (chunk: Buffer) => {
-    const text = (part + chunk.toString("latin1")).replaceAll(MARK, (_, passed, failed, total, times) => { // latin1 keeps each byte as it is.
+    const text = (part + chunk.toString("latin1")).replaceAll(MARK, (_, passed, failed, total, times, lines) => { // latin1 keeps each byte as it is.
       try {
-        if (times !== undefined) took(times);
-        else count({ passed: Number(passed), failed: Number(failed), total: Number(total) });
+        if (lines !== undefined) marks.failed(Buffer.from(lines, "latin1").toString());
+        else if (times !== undefined) marks.took(times);
+        else marks.count({ passed: Number(passed), failed: Number(failed), total: Number(total) });
       } catch {
         // Such as a disk that is full. The tests count for more than how far they are.
       }

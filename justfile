@@ -2,10 +2,10 @@
 setup:
     npm ci
 
-# Check the types and run every test. It works in a fresh checkout, since it sets up first.
-test: setup
+# Check the types and run every test, or those of the areas you name, such as step for test/step.test.ts. It works in a fresh checkout, since it sets up first.
+test *areas: setup
     npm run typecheck
-    npm test
+    npm test -- {{areas}}
 
 # Show your cards in Herdr: link the hive panel and layout into its folder.
 herdr home=(home_directory() / ".config/herdr-app"):

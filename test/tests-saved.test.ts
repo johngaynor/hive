@@ -8,16 +8,16 @@ import { test } from "node:test";
 import { lockRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, RUNS_HERE, hiveTest, repoWithFile, startDispatcher, uses } from "./dispatching.ts";
-import { clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
+import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "./dispatching.ts";
+import { TAKES_AREAS, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 test("what the tests print through a dispatcher comes back byte for byte, without the counts", async (t) => {
-  // It prints for long enough that counts come in between, with a byte that is no text and marks like those of a count.
-  await startDispatcher(t, 'for n in 1 2 3 4 5 6; do echo passed >> "$HIVE_TESTS_REPORT"; printf "%s\\377\\036 7 \\0363" $n; sleep 0.4; done; printf "\\0369"');
+  // It prints for long enough that counts come in between, with a byte that is no text and marks like those of a count and of the tests that failed, the last of which is cut off.
+  await startDispatcher(t, 'for n in 1 2 3 4 5 6; do echo passed >> "$HIVE_TESTS_REPORT"; printf "%s\\377\\036 7 \\036failed one\\036failed\\nno\\0363" $n; sleep 0.4; done; printf "\\0369\\036failed"');
   const { checkout } = repoWithFile(t);
   const { stdout } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "latin1" });
-  assert.equal(stdout, `${[1, 2, 3, 4, 5, 6].map((n) => `${n}\xff\x1e 7 \x1e3`).join("")}\x1e9`);
+  assert.equal(stdout, `${[1, 2, 3, 4, 5, 6].map((n) => `${n}\xff\x1e 7 \x1efailed one\x1efailed\nno\x1e3`).join("")}\x1e9\x1efailed`);
   assert.equal(readFileSync(path.join(checkout, ".git/hive-tests-report.txt"), "utf8"), "passed\n".repeat(6));
 });
 
@@ -75,6 +75,17 @@ test("hive counts the processor time of each run, with all that it started, how 
     assert.ok(cpu > 0.45, `${cpu} seconds of processor time`); // Linux's sh rounds down, which can make it less than the half a second.
     assert.ok(seconds > cpu, `${seconds} seconds, for ${cpu} of processor time`);
   }
+});
+
+test("the log and the count of use have the areas of a run that had some, each once, and none for a run of all the tests", (t) => {
+  commands(t, { just: `${TAKES_AREAS}echo passed >> "$HIVE_TESTS_REPORT"` });
+  const { repo, folder } = cardAt(t, "a");
+  const before = uses().length;
+  assert.equal(hiveTest(folder, "tests", "step", "tests").status, 0);
+  assert.equal(hiveTest(folder).status, 0);
+  const areas = ["tests", "step"];
+  assert.deepEqual(logOf(repo).map((line) => [line.event, line.areas]), [["started", areas], ["passed", areas], ["started", undefined], ["passed", undefined]]);
+  assert.deepEqual(uses().slice(before).map((use) => [use.tests, use.areas]), [[1, areas], [1, undefined]]);
 });
 
 /** Each row is what hive can't save in its folder, and what is in the way of it there. */

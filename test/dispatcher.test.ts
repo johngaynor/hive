@@ -13,9 +13,10 @@ import { dispatch } from "../src/dispatcher.ts";
 import { openQueue } from "../src/queue.ts";
 import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../src/reach.ts";
 import { lock, noteRoutine } from "../src/store.ts";
-import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Named } from "./dispatching.ts";
 import { KEY, commitAll, setEnv, until } from "./fake-claude.ts";
+import { HEADING } from "./last-part.ts";
 import { remember } from "./leftovers.ts";
 
 /** A test that fails when it isn't done in time. Each one here waits for other processes, and one that never did what it waits for would hold up the whole run. */
@@ -189,17 +190,19 @@ test("a run that a worker has had for 1 hour is ended as timed out, with all tha
   await running;
 });
 
-/** Each row is how hive test ends early, and where its run is then. */
-const CUT_SHORT: ["SIGTERM" | "SIGKILL", which: "waits" | "runs"][] = [
-  ["SIGTERM", "waits"],
-  ["SIGKILL", "waits"],
-  ["SIGTERM", "runs"],
-  ["SIGKILL", "runs"],
+/** Each row is how hive test ends early, where its run is then, and whose that is. */
+const CUT_SHORT: ["SIGTERM" | "SIGKILL", which: "waits" | "runs", whose: "by hand" | "for an agent"][] = [
+  ["SIGTERM", "waits", "by hand"],
+  ["SIGKILL", "waits", "by hand"],
+  ["SIGTERM", "runs", "by hand"],
+  ["SIGTERM", "runs", "for an agent"],
+  ["SIGKILL", "runs", "by hand"],
 ];
 
-for (const [signal, which] of CUT_SHORT) {
-  test(`${signal} for a hive test that ${which} cancels its run, and the worker goes on to the next one`, async (t) => {
+for (const [signal, which, whose] of CUT_SHORT) {
+  test(`${signal} for a hive test ${whose} that ${which} cancels its run, and the worker goes on to the next one`, async (t) => {
     const home = ownHome(t, NAMED);
+    setEnv(t, "HIVE_FOR_AGENT", whose === "for an agent" ? "yes" : undefined);
     await dispatchHere(t, signal === "SIGKILL" ? { alone: 2000 } : {}); // One that is stopped says so, and needs no such time.
     const [a, b, c] = (await startAll(t, home, ["a", "b", "c"])) as [Named, Named, Named];
     const [own, others] = which === "runs" ? [a, [b, c]] : [b, [a, c]];
@@ -309,24 +312,56 @@ test("a worker that is stopped while it is still being sent a run ends with no e
   assert.deepEqual([how, said], [[0, null], ""]);
 });
 
-test("when the dispatcher's own worker dies, its run goes back with why, and starts again with another worker before the next one", async (t) => {
-  const { home, said, worker } = await startDispatcher(t, NAMED);
-  const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
-  const [first, began] = [worker(), startedBy(home, "a")];
-  remember();
-  process.kill(first, "SIGKILL");
-  const why = "The worker on this Mac has died: SIGKILL ended it";
-  await until("a runs again", () => startedBy(home, "a") !== began, 30);
-  assert.ok(a.said().endsWith(`${HERE}${why}, so the run goes back in the queue.\n${HERE}`), a.said());
-  assert.ok(said().includes(`${why}.\n`), said());
-  assert.ok(!isGoing(began), "one run at a time, also then");
-  assert.equal(b.said(), WAITS);
-  for (const { name, ended } of [a, b]) {
-    letEnd(home, name);
-    assert.equal(await ended, 0);
-  }
-  assert.notEqual(worker(), first);
-  assert.deepEqual(rowsIn(home).map(([, status]) => status), ["passed", "passed"]);
+/** Each row is whose run it is, what hive test is given for that, and how many starts of the tests it shows the output of. */
+const DIES: [whose: string, forAgent: string | undefined, shows: number][] = [
+  ["by hand", undefined, 2],
+  ["of an agent's", "yes", 1],
+];
+
+for (const [whose, forAgent, shows] of DIES) {
+  test(`when the dispatcher's own worker dies, its run ${whose} goes back with why, and starts again with another worker before the next one`, async (t) => {
+    const { home, said, worker } = await startDispatcher(t, `echo "$(cat name) begins"; ${NAMED}`);
+    setEnv(t, "HIVE_FOR_AGENT", forAgent);
+    const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
+    const begins = "a begins\n";
+    if (forAgent === undefined) await until("a's output shows", () => a.said().includes(begins));
+    const [first, began] = [worker(), startedBy(home, "a")];
+    remember();
+    process.kill(first, "SIGKILL");
+    const why = "The worker on this Mac has died: SIGKILL ended it";
+    await until("a runs again", () => startedBy(home, "a") !== began, 30);
+    assert.ok(a.said().replaceAll(begins, "").endsWith(`${HERE}${why}, so the run goes back in the queue.\n${HERE}`), a.said());
+    assert.ok(said().includes(`${why}.\n`), said());
+    assert.ok(!isGoing(began), "one run at a time, also then");
+    assert.equal(b.said(), WAITS);
+    for (const { name, ended } of [a, b]) {
+      letEnd(home, name);
+      assert.equal(await ended, 0);
+    }
+    assert.ok(a.said().endsWith(`${begins}a is done\n`), a.said());
+    assert.equal(a.said().split(begins).length - 1, shows, a.said());
+    assert.notEqual(worker(), first);
+    assert.deepEqual(rowsIn(home).map(([, status]) => status), ["passed", "passed"]);
+  });
+}
+
+test("two failed runs that a routine has at once from its one checkout each end with their own failed test", async (t) => {
+  const { home, said } = await startDispatcher(t, `${NAMED}; printf "failed on %s\\n  a.test.ts:1\\n" "$(basename "$HOME")" >> "$HIVE_TESTS_REPORT"; exit 1`);
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, portOf(home), "mini");
+  await until("it takes runs", () => said().includes("mini: takes runs.\n"));
+  const { checkout } = repoWithFile(t);
+  writeFileSync(path.join(checkout, "name"), "r");
+  ofRoutine(home, checkout);
+  setEnv(t, "HIVE_FOR_AGENT", "yes"); // As a routine's agent has it.
+  const runs = [1, 2].map(() => startTest(t, checkout));
+  const homes = [home, mini.home];
+  await until("both workers have a run", () => homes.every((one) => hasBegun(one, "r")));
+  for (const one of homes) letEnd(one, "r");
+  for (const { ended, said } of runs) assert.equal(await ended, 1, said());
+  const printed = [1, 2].map((n) => readFileSync(path.join(home, `kept/run-${n}.txt`), "utf8").replace(WAITS, ""));
+  const expected = [HERE, runsOn("mini")].map((on, i) => `${on}r is done\n${HEADING}  on ${path.basename(homes[i]!)}\n    a.test.ts:1\n`);
+  assert.deepEqual(printed.sort(), expected.sort());
 });
 
 test("a process that the tests leave with their output open keeps no other run waiting", async (t) => {

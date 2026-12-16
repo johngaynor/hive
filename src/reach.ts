@@ -21,16 +21,17 @@ export const PORT = 4483;
 
 /**
  * Which way the dispatcher and a worker talk to each other. Make it one higher
- * with each change to that: a route, a header, or a line of a run. A worker whose
- * number is another gets no runs. For it to hear why, `GET /work` with `worker`,
- * `id` and `version` is never to change, nor are the dispatcher's answers to it:
- * 204, 401 for the token, and 409 with why as its text.
+ * with each change to that: a route, a header, or a line of a run, with what
+ * worker.sh puts in the output. A worker whose number is another gets no runs.
+ * For it to hear why, `GET /work` with `worker`, `id` and `version` is never to
+ * change, nor are the dispatcher's answers to it: 204, 401 for the token, and 409
+ * with why as its text.
  *
  * hive test has no such number, and one may wait while hive is updated. So `GET`
  * and `DELETE /runs/<id>` are never to change either, nor is what it is told of a
  * run in any way that an older one can't read.
  */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 /** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
 export const LIMIT = 60 * 60_000;

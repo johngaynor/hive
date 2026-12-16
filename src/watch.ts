@@ -1,6 +1,7 @@
 // Watches every card of a repo at once. On each pass it reads where each card
 // has got to and what GitHub says of its pull request, sends a card back to
-// its last step when something went wrong there, closes the issue of what has
+// its last step when something went wrong there, or first has GitHub update its
+// branch when a check failed and that is behind, closes the issue of what has
 // merged, and each issue above that when the one below was its last open part,
 // starts the issues that any of them was the last blocker of, clears the merged
 // card away, makes the sub-issues of a card that a step it ran breaks down and
@@ -32,7 +33,7 @@ import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
 import { END, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { readPull, turnOffAutoMerge, turnOnAutoMerge } from "./github.ts";
+import { isBehind, readPull, turnOffAutoMerge, turnOnAutoMerge, updateBranch } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { keepUnmerged } from "./hold.ts";
 import { linesOf, noteDid, stepsLogged } from "./log.ts";
@@ -44,7 +45,7 @@ import { standsHere } from "./stands.ts";
 import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
 import { carriedIn, checkoutOf, git, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
-import type { Merged, Need, Run, Seen } from "./store.ts";
+import type { Merged, Need, Run, Seen, Updated } from "./store.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
@@ -123,7 +124,7 @@ export function isOutOfDate({ code }: Watch): boolean {
 }
 
 const MINUTE = 60_000;
-/** How long after a step GitHub may take to start the checks on what it pushed. Until then, having none means nothing. */
+/** How long after a step GitHub may take to start the checks on what it pushed. Until then, having none means nothing. An update of a branch gets as long to show. */
 const CHECKS_START = 3 * MINUTE;
 
 /**
@@ -391,22 +392,29 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : stuck(failed);
 
   if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
-  if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}`);
+  noteUpdated(card, run, pull);
+  const updated = sayUpdated(run, pull);
+  if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}${updated}`);
   settle(card, run, pull);
   const note = problemOf(pull);
   if (note !== null) {
+    const update = pull.conflicts ? {} : await seeToUpdate(watch, card, run, pull, stop);
+    if (update.stands !== undefined) return inHand(update.stands);
+    const { why: notUpdated } = update;
+    const also = notUpdated === undefined ? "" : `, and ${firstLine(notUpdated)}`;
     const before = run.handoffs.some(
       ({ note: earlier }, i) => earlier?.problem === note.problem && earlier.commit === note.commit && !run.handoffs.slice(i + 1).some(({ settled }) => settled),
     );
-    if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
-    if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}, and ${MOST_TIMES} tries haven't put it right`);
+    if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}${also}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
+    if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}${also}, and ${MOST_TIMES} tries haven't put it right`);
     try {
       // First, or GitHub could merge what the step pushes before its files are read.
       if (pull.autoMerge) await turnOffAutoMerge(card, pull);
     } catch (error) {
-      return needsYou(`its pull request ${note.problem}, ${pull.url}, and the card isn't sent back, since ${wrongWith(error)}`);
+      return needsYou(`its pull request ${note.problem}, ${pull.url}${also}, and the card isn't sent back, since ${wrongWith(error)}`);
     }
-    return inHand(sendBack(watch, card, run, stop, { note, pull }));
+    if (notUpdated !== undefined) note.text += ` The watch tried to bring the branch up to date with ${pull.base} first, but ${notUpdated}.`;
+    return inHand(sendBack(watch, card, run, stop, { note, pull, also }));
   }
 
   const auto = await seeToAutoMerge(watch, card, pull, failed, asks());
@@ -414,10 +422,10 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   const starting = pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
   const checking = starting || pull.checks === "running";
   if (auto.on) {
-    if (checking || pull.held === null) return inHand(`GitHub merges it once its required checks pass, ${pull.url}`);
+    if (checking || pull.held === null) return inHand(`GitHub merges it once its required checks pass, ${pull.url}${updated}`);
     return needsYou(`auto-merge is on, but GitHub says that the pull request is ${pull.held === "behind" ? `behind ${pull.base}` : "blocked, such as by a review that it needs"}, ${pull.url}`);
   }
-  if (checking) return inHand(`waits for ${starting ? "checks to start" : "the checks"} on ${pull.url}`);
+  if (checking) return inHand(`waits for ${starting ? "checks to start" : "the checks"} on ${pull.url}${updated}`);
   const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
 }
@@ -497,15 +505,82 @@ function settle(card: Worktree, run: Run, { conflicts, checks }: Pull): void {
   const last = run.handoffs.at(-1)!;
   const putRight = note?.problem === FAILED_CHECK ? checks === "passed" : !conflicts;
   if (note === undefined || last.settled || !putRight) return;
+  changeRun(card, run, () => (last.settled = true));
+}
+
+/** Has `change` made to the run, and saves it, unless another hive has it or ran it meanwhile. */
+function changeRun(card: Worktree, run: Run, change: () => void): void {
   const free = lockRun(card.folder);
   if (free === null) return;
   try {
-    if (!isDeepStrictEqual(readRun(card.folder), run)) return; // Another hive ran it meanwhile.
-    last.settled = true;
+    if (!isDeepStrictEqual(readRun(card.folder), run)) return;
+    change();
     saveRun(run);
   } finally {
     free();
   }
+}
+
+/**
+ * Has GitHub bring the branch of a pull request with a failed check up to date
+ * when it is behind its base, since the fix may have merged there. It does so
+ * once for each commit, and not for the commit that came of it. Gives back how
+ * the card stands while that is under way. With no `stands`, the card is to go
+ * back, and `why` is what kept the branch from being updated, if anything did.
+ * Auto-merge stays as it is: the files that the pull request changes are the
+ * same after it.
+ */
+async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal): Promise<{ stands?: string; why?: string }> {
+  const { url, base, commit, failed } = pull;
+  const waits = () => ({ stands: `waits for the new checks on ${url}${sayUpdated(run, pull)}` });
+  const before = run.updated;
+  if (before?.became === commit) return {};
+  if (before?.commit === commit) {
+    if (before.why !== undefined) return { why: before.why };
+    if (Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return waits();
+    const why = `its branch got no new commit in the ${CHECKS_START / MINUTE} minutes after the watch asked GitHub to update it with ${base}`;
+    changeRun(card, run, () => (before.why = why));
+    return { why };
+  }
+
+  const halted = async () => stop !== undefined && (await isStopped(stop)); // That ends a gh too, and the next watch sees to the card.
+  try {
+    if (!(await isBehind(card, pull))) return {};
+  } catch (error) {
+    return (await halted()) ? { stands: `its pull request ${FAILED_CHECK}, ${url}` } : { why: wrongWith(error) };
+  }
+  const free = takeRun(card, run);
+  if (typeof free === "string") return { stands: free };
+  try {
+    const update: Updated = { commit, failed, after: run.handoffs.length };
+    run.updated = update;
+    saveRun(run);
+    try {
+      await updateBranch(card, pull);
+    } catch (error) {
+      if (await halted()) return waits(); // GitHub may have done it all the same.
+      update.why = wrongWith(error);
+      saveRun(run);
+      return { why: update.why };
+    }
+    noteDid(watch.repo, { name: issueOf(run), text: `Updated ${numberOf(pull)} with ${base}, since a check failed on it: ${failed.join(", ")}`, pull: numberOf(pull) });
+    return waits();
+  } finally {
+    free();
+  }
+}
+
+/** Notes which commit came of the last update of the pull request's branch, once GitHub shows it. */
+function noteUpdated(card: Worktree, run: Run, { commit }: Pull): void {
+  const { updated } = run;
+  if (updated === undefined || updated.commit === commit || updated.became !== undefined || updated.why !== undefined || updated.after !== run.handoffs.length) return;
+  changeRun(card, run, () => (updated.became = commit));
+}
+
+/** What to add to how a card stands while its pull request waits for an update by the watch, or for the checks on what came of it, or an empty text. */
+function sayUpdated({ updated }: Run, { base, commit, checks }: Pull): string {
+  if (updated === undefined || updated.why !== undefined || checks === "passed" || (commit !== updated.commit && commit !== updated.became)) return "";
+  return ` (the watch updated its branch with ${base}, since a check failed: ${updated.failed.join(", ")})`;
 }
 
 /** What is wrong with an open pull request that its card's agent may put right. A conflict comes first, since GitHub runs no new checks until it is settled. */
@@ -523,27 +598,33 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
 /** How a card stands that the human stopped after this pass had seen that it wasn't. The next pass lists it as stopped. */
 const JUST_STOPPED = "you have just stopped it";
 
-/** Runs the card on, from its last step with the note of `back` for it when there is a new one, which is on that pull request. Gives back how the card stands then, and doesn't wait for it. */
-function sendBack(watch: Watch, card: Worktree, seen: Run, stop?: AbortSignal, back?: { note: Note; pull: Pull }): string {
+/** Keeps the run that this pass has seen to this process, until the function it gives back is called, or gives back how the card stands when that can't be. */
+function takeRun(card: Worktree, seen: Run): (() => void) | string {
   const free = lockRun(card.folder);
   if (free === null) return running(card);
   if (holdOf(card.folder).isOn()) {
     free();
     return JUST_STOPPED; // Looked at under the lock, since hive stop looks for that once the hold is on.
   }
-  const run = readRun(card.folder)!;
-  if (!isDeepStrictEqual(run, seen)) {
+  if (!isDeepStrictEqual(readRun(card.folder), seen)) {
     free();
     return "has just moved on"; // Another hive ran it meanwhile. The next pass sees where it is now.
   }
+  return free;
+}
+
+/** Runs the card on, from its last step with the note of `back` for it when there is a new one, which is on that pull request. `also` is what to add to why. Gives back how the card stands then, and doesn't wait for it. */
+function sendBack(watch: Watch, card: Worktree, run: Run, stop?: AbortSignal, back?: { note: Note; pull: Pull; also: string }): string {
+  const free = takeRun(card, run);
+  if (typeof free === "string") return free;
   if (back !== undefined) {
     const last = run.handoffs.at(-1)!;
     last.note = back.note;
     saveRun(run);
-    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${last.step}, since ${whyBack(back.pull)}`, pull: numberOf(back.pull) });
+    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${last.step}, since ${whyBack(back.pull)}${back.also}`, pull: numberOf(back.pull) });
   }
   carryOn(watch, run, free, stop);
-  return running(card);
+  return `${running(card)}${back?.also ?? ""}`;
 }
 
 /** A card's hold, which has to be asked for while its worktree is there. */

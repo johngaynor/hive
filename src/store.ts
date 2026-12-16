@@ -31,6 +31,22 @@ export interface Run {
   handoffs: Handoff[];
   /** What the human said to do differently each time it was stuck. It isn't kept with a hand-off, since a step that crashed has none. */
   told?: Told[];
+  /** The last time that a watch had GitHub bring the branch of its pull request up to date. */
+  updated?: Updated;
+}
+
+/** An update of a pull request's branch for a failed check, with its base merged in. It is saved before GitHub is asked, so that no commit gets a second one. */
+export interface Updated {
+  /** The pull request's newest commit when the check failed. */
+  commit: string;
+  /** The names of the checks that failed. */
+  failed: string[];
+  /** How many hand-offs there were then. With more, a new commit may be a step's. */
+  after: number;
+  /** The commit that came of it, once a watch has seen that. */
+  became?: string;
+  /** Why it failed, if it did. */
+  why?: string;
 }
 
 /** What the human said to do differently to a step that the card was stuck at. */
@@ -204,18 +220,20 @@ export function lockKeeping(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, KEEPING_LOCK), "a run of the tests is being kept in this checkout");
 }
 
-/** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`. None have ended yet. */
-export function noteTests(checkout: string, doing: string): void {
+/** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`, and which areas of them run, or none when they all do. None have ended yet. */
+export function noteTests(checkout: string, doing: string, areas: string[] = []): void {
   reportTests(checkout, { passed: 0, failed: 0 });
-  save(fileOf(checkout, TESTS_NOTE), doing);
+  save(fileOf(checkout, TESTS_NOTE), [doing, ...areas].join("\n"));
 }
 
-/** What hive does with the tests in `checkout`, and since when, or null when it isn't at them. */
-export function readTests(checkout: string): { doing: string; since: Date } | null {
+/** What hive does with the tests in `checkout`, which areas of them run, as in noteTests, and since when, or null when it isn't at them. */
+export function readTests(checkout: string): { doing: string; areas: string[]; since: Date } | null {
   if (!isHeld(fileOf(checkout, TESTS_LOCK), TESTING)) return null;
   const file = fileOf(checkout, TESTS_NOTE);
   const since = statSync(file, { throwIfNoEntry: false })?.mtime;
-  return since === undefined ? null : { doing: readFileSync(file, "utf8"), since };
+  if (since === undefined) return null;
+  const [doing = "", ...areas] = readFileSync(file, "utf8").split("\n");
+  return { doing, areas, since };
 }
 
 /** The file where the tests that run in `checkout` can add a line such as `total 185` before the first one ends, and one as each ends, which starts with `passed` or `failed`. Below `failed <name>`, lines indented by two spaces can say more of that test: its file, then its error. They can also add `started <file>` and `ended <file>` as each test file does so, which only overdue.sh reads. */
@@ -239,11 +257,16 @@ export function countTests(checkout: string): { ended: number; failed: number; l
   return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
 }
 
-/** The tests that failed in `checkout` by their report, in the order they ended, each with what the lines below it say, which may be nothing. One that it doesn't name is left out. */
-export function failedTests(checkout: string): { name: string; about: string }[] {
+/** The report of the tests in `checkout`, or nothing when there is none. */
+export function readReport(checkout: string): string {
+  return read(testsReport(checkout)) ?? "";
+}
+
+/** The tests that failed by the text of their report, in the order they ended, each with what the lines below it say, which may be nothing. One that it doesn't name is left out. */
+export function failedTests(report: string): { name: string; about: string }[] {
   const failed: { name: string; about: string[] }[] = [];
   let last: string[] | undefined; // What is said of the test that the line above is of, when that one is in `failed`.
-  for (const line of (read(testsReport(checkout)) ?? "").split("\n")) {
+  for (const line of report.split("\n")) {
     if (line.startsWith("  ")) last?.push(line.slice(2));
     else {
       const name = line.startsWith("failed ") ? line.slice("failed ".length).trim() : "";

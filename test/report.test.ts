@@ -5,6 +5,36 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+const { NODE_TEST_CONTEXT: _, ...env } = process.env; // With it, node takes what is run here for a test file of the run that it is in.
+
+/** The tests in each file of a folder where run.sh runs them. */
+const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/two.test.ts": ["c"], "test/more/three.test.ts": ["d"] };
+
+/** Each row is the areas that run.sh is given, the tests that it then runs, and what it says when it runs none. */
+const RUN: [what: string, areas: string[], ran: string[], says: string][] = [
+  ["the files of the areas it is given", ["one", "more/three"], ["a", "b", "d"], ""],
+  ["every file with no areas", [], ["a", "b", "c", "d"], ""],
+  ["nothing when an area has no file", ["one", "nope", "three"], [], "There is no area nope, since there is no file test/nope.test.ts.\nThere is no area three, since there is no file test/three.test.ts.\n"],
+];
+
+for (const [what, areas, ran, says] of RUN) {
+  test(`hive's own tests run ${what}, and report how many tests those have`, (t) => {
+    const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(folder, { recursive: true }));
+    mkdirSync(path.join(folder, "test/more"), { recursive: true });
+    for (const [file, names] of Object.entries(AREAS)) writeFileSync(path.join(folder, file), `import { test } from "node:test";\n${names.map((name) => `test("${name}", () => {});\n`).join("")}`);
+    const report = path.join(folder, "report.txt");
+    writeFileSync(report, "");
+    const { status, stdout, stderr } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh"), ...areas], { cwd: folder, env: { ...env, HIVE_TESTS_REPORT: report }, encoding: "utf8" });
+    assert.deepEqual([status, stderr], [says === "" ? 0 : 1, says]);
+    const lines = readFileSync(report, "utf8").split("\n");
+    assert.deepEqual(lines.filter((line) => line.startsWith("passed ")).sort(), ran.map((name) => `passed ${name}`));
+    assert.deepEqual(lines.filter((line) => line.startsWith("total ")), ran.length === 0 ? [] : [`total ${ran.length}`]);
+    if (ran.length === 0) assert.equal(stdout, "");
+    else assert.match(stdout, new RegExp(`^ℹ tests ${ran.length}$`, "m"), "it prints them too");
+  });
+}
+
 /** Passes once the report says that the second file has started and the third has ended, and fails when it doesn't within 10 seconds. */
 const WAITS = `import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -37,10 +67,9 @@ test("hive's own tests report how many there are, then each one that has ended, 
   mkdirSync(path.join(folder, "test"));
   const report = path.join(folder, "report.txt");
   writeFileSync(report, "passed before\n");
-  const { NODE_TEST_CONTEXT: _, ...env } = process.env; // With it, node takes this for a test file of the run that it is in.
   for (const [name, text] of FILES) writeFileSync(path.join(folder, "test", name), text);
   const node = (...args: string[]) => spawnSync(process.execPath, args, { cwd: folder, env: { ...env, HIVE_TESTS_REPORT: report }, encoding: "utf8" });
-  const { status, stdout, stderr } = node(path.join(import.meta.dirname, "count.ts"));
+  const { status, stdout, stderr } = node(path.join(import.meta.dirname, "count.ts"), "test/**/*.test.ts");
   assert.deepEqual([status, stdout, stderr], [0, "", ""]);
   const tests = FILES.flatMap(([, , reports]) => reports);
   const before = `passed before\ntotal ${tests.length}\n`;
