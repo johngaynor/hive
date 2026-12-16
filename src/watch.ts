@@ -1,14 +1,14 @@
 // Watches every card of a repo at once. On each pass it reads where each card
 // has got to and what GitHub says of its pull request, sends a card back to
 // its last step when something went wrong there, closes the issue of what has
-// merged, and that issue's parent when it was the last open part of it, starts
-// the issues that either was the last blocker of, clears the merged card away,
-// and says how each card stands. It also keeps the default branch in the repo's main
-// folder up to date, and says when another machine can't run the tests. It
-// merges no pull request itself, but has GitHub do it once the checks pass, when
-// the repo's hive.yaml asks for that and the pull request leaves alone what only
-// a human may change. It runs no card that the human has stopped, and keeps
-// GitHub from merging it, until they go on with it.
+// merged, and each issue above that when the one below was its last open part,
+// starts the issues that any of them was the last blocker of, clears the merged
+// card away, and says how each card stands. It also keeps the default branch in
+// the repo's main folder up to date, and says when another machine can't run
+// the tests. It merges no pull request itself, but has GitHub do it once the
+// checks pass, when the repo's hive.yaml asks for that and the pull request
+// leaves alone what only a human may change. It runs no card that the human has
+// stopped, and keeps GitHub from merging it, until they go on with it.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
 // time, and the next one goes on from there. That is also how it goes on when a
@@ -74,7 +74,7 @@ export interface Watch {
   restarting: boolean;
   /** Once it is restarting, the name of the issue of each card that it waits for, by folder, or the card's own name when it came from none. */
   waits: Map<string, string>;
-  /** Ends once each parent that a pass has come to so far is seen to. They are seen to one at a time, since two that merge by the same look may be the last open parts of one parent. It never fails. */
+  /** Ends once all that is above each card that a pass has come to so far is seen to. That is done for one card at a time, all the way up, since two that merge by the same look may be the last open parts of one parent. It never fails. */
   parents: Promise<unknown>;
   /** What this pass has found became of each parent, by its link, so that nothing of it is said twice, and what it blocked is seen to once. */
   foundParents: Map<string, Closing["closed"]>;
@@ -82,9 +82,9 @@ export interface Watch {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
     merged?: (card: string, pull: Pull, closing: Closing | null) => void;
-    /** What became of the issues that a merged card's issue blocked, or that issue's parent once it is closed: a line or more for each, as it was started, moved or left alone. */
+    /** What became of the issues that a merged card's issue blocked, or one above that once it is closed: a line or more for each, as it was started, moved or left alone. */
     chained?: (text: string) => void;
-    /** What became of the parent of a merged card's issue, when that was its last open sub-issue, or when the parent couldn't be read. */
+    /** What became of an issue above a merged card's, when its last open sub-issue was closed, or when it couldn't be read. */
     parent?: (text: string) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
@@ -223,16 +223,16 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
   return [...stands, updated, ...down].filter((status) => status !== null);
 }
 
-/** Starts what the cards blocked that a watch cleared away while it waited to start again, and what their parents did. Gives back those that something went wrong with, which stay for the next pass. */
+/** Starts what the cards blocked that a watch cleared away while it waited to start again, and what the issues above them did. Gives back those that something went wrong with, which stay for the next pass. */
 async function startLeft(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
   const wrong: Status[] = [];
   for (const { name, read, drop } of mergedIn(watch.repo)) {
     try {
       const merged = read();
-      const closed = closedBefore(merged.card, merged.parent);
+      const closed = closedBefore(merged.card, merged.parents);
       if (closed !== null) {
-        const parent = closed.parent !== null && isNewlyFound(watch, closed.parent.closing) ? closed.parent : null;
-        if (!(await startNext(watch, merged, closed.issue, parent, stop))) break;
+        const parents = closed.parents.filter(({ closing }) => isNewlyFound(watch, closing));
+        if (!(await startNext(watch, merged, closed.issue, parents, stop))) break;
       }
       drop();
     } catch (error) {
@@ -577,8 +577,8 @@ function howEnded(factory: Factory, run: Run): string {
 }
 
 /**
- * Closes the issue of a card that has merged, and its parent once no other part
- * of that is open, starts those that either blocked, and removes the card's
+ * Closes the issue of a card that has merged, and each one above it that has no
+ * other open part, starts those that any of them blocked, and removes the card's
  * worktree and its branch, or gives back why those are kept, with what became of
  * the issue. The worktree goes last, since a card whose worktree is gone isn't
  * looked at again. A watch that is to start again saves the card in place of
@@ -590,20 +590,20 @@ async function clearAway(watch: Watch, card: Worktree, pull: Pull, stop?: AbortS
   try {
     const run = readRun(card.folder)!;
     const closed = run.closing === undefined ? await closeIssue(run.card) : null;
-    // Before anything is started, since an issue that both blocked is free only then. Also, the card is kept when the watch is stopped here, and the next one would see to all of that again.
-    const parent = closed === null ? null : await seeToParent(watch, closed, stop);
-    if (parent === "stopped") return "the watch was stopped";
-    const closedParent = parent === null || parent.closing.closed === null ? null : parent;
+    // Before anything is started, since an issue that several of them blocked is free only then. Also, the card is kept when the watch is stopped here, and the next one would see to all of that again.
+    const above: Above | "stopped" = closed === null ? { parents: [] } : await seeToParents(watch, closed, stop);
+    if (above === "stopped") return "the watch was stopped";
+    const { parents, failed } = above;
     if (watch.restarting && closed?.dependents !== undefined) {
       try {
-        saveMerged(watch.repo, run, closedParent?.closing);
+        saveMerged(watch.repo, run, parents.map(({ closing }) => closing));
       } catch (error) {
         return `what ${closed.closing.name} blocks can't be saved for the watch to start once it has started again: ${firstLine(saidBy(error))}`;
       }
-    } else if (closed !== null && !(await startNext(watch, run, closed, closedParent, stop))) return "the watch was stopped";
+    } else if (closed !== null && !(await startNext(watch, run, closed, parents, stop))) return "the watch was stopped";
     const closing = run.closing ?? closed?.closing ?? null;
-    // Only now, since a card that was kept until here has its parent tried again by the next look.
-    if (parent?.closing.closed === null) tellParent(watch, parent.closing, closing!.name);
+    // Only now, since a card that was kept until here has what is above it tried again by the next look.
+    if (failed !== undefined) tellParent(watch, failed.closing, failed.part);
     const kept = removeWorktree(card, pull.commit);
     if (kept === null) {
       const told = run.closing?.closed === null; // By how the card stood until now.
@@ -620,24 +620,56 @@ async function clearAway(watch: Watch, card: Worktree, pull: Pull, stop?: AbortS
   }
 }
 
+/** An issue that a merge closed, by its name, and what the watch's lines say became of it, after `since` and after `after`. */
+interface Part {
+  name: string;
+  since: string;
+  after: string;
+}
+
+/** The issue of a merged card, and one above that, as a Part. */
+const asMerged = ({ closing: { name } }: Closed): Part => ({ name, since: "has merged", after: "merged" });
+const asParent = ({ closing: { name } }: Closed): Part => ({ name, since: "is closed", after: "was closed" });
+
+/** What became of the issues above a merged card's: those that are closed, the lowest first, without any that this pass had found closed already, and the one that couldn't be read or closed, with the part of it that was closed. */
+interface Above {
+  parents: Closed[];
+  failed?: { closing: Closing; part: Part };
+}
+
+/**
+ * Does what closeParents says once that is done for each card that came before,
+ * and only then lets the next one go.
+ */
+function seeToParents(watch: Watch, issue: Closed, stop?: AbortSignal): Promise<Above | "stopped"> {
+  const seen = watch.parents.then(() => closeParents(watch, issue, stop));
+  watch.parents = seen.catch(() => {}); // What goes wrong is for this card alone.
+  return seen;
+}
+
 /**
  * Closes the parent of a merged card's issue when no other part of it is open,
- * and says so at once, since the next look finds it closed. Gives back what
- * became of it, for the caller to start what it blocked, or to say when it
- * couldn't be closed. Gives null when there is nothing to do or say, as when
- * this pass has found it closed for another part already. When the watch was
- * stopped meanwhile, that may be all that was wrong, so the parent is left to
- * the next one.
+ * then that one's own parent, and so on upwards, until one has to stay open or
+ * can't be read or closed. Says at once that one was closed, since the next look
+ * finds it closed, and goes on past one that is closed already, which a watch
+ * that was stopped partway may have left. The rest is for the caller: to start
+ * what they blocked, and to say which couldn't be closed. When the watch was
+ * stopped meanwhile, that may be all that was wrong, so the next one does this
+ * again.
  */
-async function seeToParent(watch: Watch, { closing, closeParent }: NonNullable<Awaited<ReturnType<typeof closeIssue>>>, stop?: AbortSignal): Promise<Closed | "stopped" | null> {
-  if (closeParent === undefined) return null;
-  const seen = watch.parents.then(closeParent);
-  watch.parents = seen;
-  const parent = await seen;
-  if (parent?.closing.closed === "now") tellParent(watch, parent.closing, closing.name);
-  else if (stop !== undefined && (await isStopped(stop))) return "stopped";
-  else if (parent?.closing.closed === "before" && !isNewlyFound(watch, parent.closing)) return null;
-  return parent;
+async function closeParents(watch: Watch, issue: Closed, stop?: AbortSignal): Promise<Above | "stopped"> {
+  const parents: Closed[] = [];
+  for (let below = issue; below.closeParent !== undefined; ) {
+    const part = below === issue ? asMerged(below) : asParent(below);
+    const parent = await below.closeParent();
+    if (parent?.closing.closed === "now") tellParent(watch, parent.closing, part);
+    else if (stop !== undefined && (await isStopped(stop))) return "stopped";
+    if (parent === null) break;
+    if (parent.closing.closed === null) return { parents, failed: { closing: parent.closing, part } };
+    if (parent.closing.closed === "now" || isNewlyFound(watch, parent.closing)) parents.push(parent);
+    below = parent;
+  }
+  return { parents };
 }
 
 /** Whether this pass hadn't found the parent closed yet, which it has from now on. */
@@ -647,17 +679,17 @@ function isNewlyFound({ foundParents }: Watch, { link }: Closing): boolean {
   return true;
 }
 
-/** Says that the parent of the merged issue called `part` was closed, or that it couldn't be, unless this pass has said that, or found it closed, already. One that couldn't be closed for one part, and then was for another, is said again. */
-function tellParent(watch: Watch, { name, link, closed, why = "" }: Closing, part: string): void {
+/** Says that the issue that `part` is a part of was closed, or that it couldn't be, unless this pass has said that, or found it closed, already. One that couldn't be closed for one part, and then was for another, is said again. */
+function tellParent(watch: Watch, { name, link, closed, why = "" }: Closing, part: Part): void {
   if (closed === null && watch.foundParents.has(link)) return;
   watch.foundParents.set(link, closed);
   const [line, text] =
     closed === null
       ? [
-          `hive couldn't read or close ${name}, which ${part} is a part of. Close it yourself once all its sub-issues are closed: ${link}\n${why}\nhive started nothing that ${name} blocks. Once it is closed, start that with hive run.`,
-          `Couldn't be read or closed after ${part}, a part of it, merged, so nothing that it blocks was started: ${firstLine(why)}`,
+          `hive couldn't read or close ${name}, which ${part.name} is a part of. Close it yourself once all its sub-issues are closed: ${link}\n${why}\nhive started nothing that ${name} blocks. Once it is closed, start that with hive run.`,
+          `Couldn't be read or closed after ${part.name}, a part of it, ${part.after}, so nothing that it blocks was started: ${firstLine(why)}`,
         ]
-      : [`${name} is closed, since its last open sub-issue, ${part}, has merged: ${link}`, `Closed, since its last open sub-issue, ${part}, has merged`];
+      : [`${name} is closed, since its last open sub-issue, ${part.name}, ${part.since}: ${link}`, `Closed, since its last open sub-issue, ${part.name}, ${part.since}`];
   watch.on.parent?.(line);
   noteDid(watch.repo, { name, text });
 }
@@ -668,23 +700,24 @@ export function leftOpen({ name, link, why }: Closing): string {
 }
 
 /**
- * Starts each issue that the issue of `merged` blocked, or its `parent` when
- * that is closed too, and that nothing blocks any more, in the same factory.
- * Says what became of every one, once also when both blocked it. One that can't
- * be started doesn't keep the others from it. Gives back false when the watch
- * was stopped meanwhile, so that the next watch does the rest: it goes on from
- * what has a card by then.
+ * Starts each issue that the issue of `merged` blocked, or one of `parents`, the
+ * ones above it that are closed too, and that nothing blocks any more, in the
+ * same factory. Says what became of every one, once also when several blocked
+ * it. One that can't be started doesn't keep the others from it. Gives back
+ * false when the watch was stopped meanwhile, so that the next watch does the
+ * rest: it goes on from what has a card by then.
  */
-async function startNext(watch: Watch, merged: Pick<Merged, "factory">, issue: Closed, parent: Closed | null, stop?: AbortSignal): Promise<boolean> {
+async function startNext(watch: Watch, merged: Pick<Merged, "factory">, issue: Closed, parents: Closed[], stop?: AbortSignal): Promise<boolean> {
   const seen = new Set<string>();
-  if (!(await startAfter(watch, merged, issue, { since: "has merged", after: "merged" }, seen, stop))) return false;
-  return parent === null || (await startAfter(watch, merged, parent, { since: "is closed", after: "was closed" }, seen, stop));
+  if (!(await startAfter(watch, merged, issue, asMerged(issue), seen, stop))) return false;
+  for (const parent of parents) if (!(await startAfter(watch, merged, parent, asParent(parent), seen, stop))) return false;
+  return true;
 }
 
-/** Does what startNext says for what one issue blocked, other than the issues whose ids are in `seen`, and puts the rest there. `how` is what its lines say became of it, after `since` and after `after`. */
-async function startAfter(watch: Watch, merged: Pick<Merged, "factory">, { closing, dependents }: Closed, how: { since: string; after: string }, seen: Set<string>, stop?: AbortSignal): Promise<boolean> {
-  const { name } = closing;
-  const after = `after ${name} ${how.after}`;
+/** Does what startNext says for what one issue blocked, other than the issues whose ids are in `seen`, and puts the rest there. `part` is how its lines name that one. */
+async function startAfter(watch: Watch, merged: Pick<Merged, "factory">, { closing, dependents }: Closed, part: Part, seen: Set<string>, stop?: AbortSignal): Promise<boolean> {
+  const { name, since } = part;
+  const after = `after ${name} ${part.after}`;
   const stopped = async () => stop !== undefined && (await isStopped(stop));
   const tell = (issue: string, did: string, line: string) => {
     watch.on.chained?.(line);
@@ -724,7 +757,7 @@ async function startAfter(watch: Watch, merged: Pick<Merged, "factory">, { closi
       }
       const started = startCard(watch.repo, merged.factory, card, true);
       const { folder } = started.run;
-      tell(issue.name, `Started, since ${name} ${how.since}`, `${issue.name} has started, since ${name} ${how.since} and nothing blocks it any more. It runs in ${folder}, on the branch ${started.branch}.`);
+      tell(issue.name, `Started, since ${name} ${since}`, `${issue.name} has started, since ${name} ${since} and nothing blocks it any more. It runs in ${folder}, on the branch ${started.branch}.`);
       carryOn(watch, started.run, started.free, async () => {
         if (card.begin !== undefined) watch.on.chained?.(await card.begin());
         return !(await stopped());
