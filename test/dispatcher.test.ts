@@ -34,6 +34,13 @@ async function startAll(t: TestContext, home: string, names: string[]): Promise<
 /** What it said without the lines on its turn. It may have had to wait, when the worker hadn't asked for a run yet. */
 const butTurns = (said: string) => said.replace(WAITS, "").replace(HERE, "");
 
+/** Notes that `checkout` is of the routine flaky-tests, as hive do does, whose report is in `home`. */
+function ofRoutine(home: string, checkout: string): void {
+  const kept = path.join(home, "kept");
+  mkdirSync(kept);
+  noteRoutine(checkout, { name: "flaky-tests", kept });
+}
+
 test("with a dispatcher running, hive test has its worker run the tests in a fresh folder, on the checkout as it stands, and shows, counts and logs them as ever", async (t) => {
   setEnv(t, "LINEAR_API_KEY", KEY);
   setEnv(t, "HIVE_TESTS_ON", "mini"); // Which is ignored.
@@ -95,11 +102,9 @@ test("runs that a routine starts at once from its one checkout go side by side o
   await until("it takes runs", () => said().includes("mini: takes runs.\n"));
   const { checkout } = repoWithFile(t);
   writeFileSync(path.join(checkout, "name"), "r");
-  const kept = path.join(home, "kept");
-  mkdirSync(kept);
-  noteRoutine(checkout, { name: "flaky-tests", kept });
+  ofRoutine(home, checkout);
   const runs = [1, 2, 3].map(() => startTest(t, checkout));
-  await until("both workers have a run", () => hasBegun(home, "r") && hasBegun(mini.home, "r"));
+  await until("both workers have a run, and the third is handed in too", () => hasBegun(home, "r") && hasBegun(mini.home, "r") && rowsIn(home).length === 3);
   const own = "routine flaky-tests";
   assert.deepEqual(rowsIn(home), [[own, "running"], [own, "running"], [own, "waiting"]]);
 
@@ -107,7 +112,8 @@ test("runs that a routine starts at once from its one checkout go side by side o
   await until("the card's run waits", () => card.said() === WAITS);
   letEnd(mini.home, "r"); // Which frees the worker on mini, and the card's run is next.
   await until("the card's run is on mini, before the third of the routine's", () => hasBegun(mini.home, "c"));
-  assert.deepEqual(rowsIn(home).map(([, status]) => status).sort(), ["passed", "running", "running", "waiting"]);
+  const [one, two, ...later] = rowsIn(home).map(([, status]) => status);
+  assert.deepEqual([[one, two].sort(), later], [["passed", "running"], ["waiting", "running"]]); // Either of the first two can be the one on mini.
   assert.deepEqual(logOf(card.repo).map(({ event, on }) => [event, on]), [["started", undefined]]);
   letEnd(mini.home, "c");
   letEnd(home, "r");
@@ -335,6 +341,24 @@ test("when no worker can run the tests, hive test says why and fails, with no co
   assert.deepEqual([found.status, found.stderr.replace(WAITS, "")], [1, `${HERE}this Mac: ${why}The tests couldn't be run.\n`]);
   await until("the worker has looked again", () => said().includes(`this Mac: can't run the tests: ${why}`));
   assert.deepEqual(hiveTest(checkout), { status: 1, stdout: "", stderr: `The tests couldn't be run.\nthis Mac: ${why}` });
+  assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed", "failed"]]);
+});
+
+test("when no worker can run a routine's tests, hive test says why for each machine, also for one that the run came back from", async (t) => {
+  const { home, said } = await startDispatcher(t, "exit 0");
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, portOf(home), "mini");
+  const names = ["mini", "this Mac"];
+  await until("both workers have looked", () => names.every((name) => said().includes(`${name}: takes runs.\n`)));
+  writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n"); // Which both computers have.
+  const { checkout } = repoWithFile(t);
+  ofRoutine(home, checkout);
+  const why = "just isn't installed, or isn't on the PATH of a login shell";
+  for (const when of ["only found with its run", "known already"]) {
+    const { status, stdout, stderr } = hiveTest(checkout);
+    assert.deepEqual([status, stdout, stderr.trim().split("\n").sort()], [1, "", names.map((name) => `${name}: ${why}`)], when);
+    await until("both workers have looked again", () => names.every((name) => said().includes(`${name}: can't run the tests: ${why}\n`)));
+  }
   assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed", "failed"]]);
 });
 

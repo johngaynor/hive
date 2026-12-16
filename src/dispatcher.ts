@@ -65,8 +65,8 @@ interface Run {
   files: Buffer;
   /** The hive test that waits for it. */
   to: ServerResponse;
-  /** The workers that couldn't start it, which don't get it again. */
-  notBy: Set<string>;
+  /** The workers that couldn't start it, which don't get it again, each with why. */
+  notBy: Map<string, string>;
 }
 
 /** A run that a worker has. Each time that one is given out, it is another one of these, so that what comes late from an earlier time isn't taken for this one's. */
@@ -271,8 +271,9 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number): Desk {
     const there = [...workers].filter(([, { isGone }]) => !isGone);
     for (const [id, { notBy }] of [...runs]) {
       if (!isWaiting(id) || !there.every(([name, { why }]) => why !== null || notBy.has(name))) continue;
-      const unable = there.flatMap(([name, { why }]) => (why === null || notBy.has(name) ? [] : [`\n${name}: ${why}`])); // The others have said why already.
-      end(id, "failed", { failed: `The tests couldn't be run.${unable.join("")}` });
+      const unable = there.flatMap(([name, { why }]) => (why === null || notBy.has(name) ? [] : [`${name}: ${why}`]));
+      const tried = [...notBy].map(([name, why]) => `${name}: ${why}`); // They have said so in the run's output already.
+      end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
     }
   };
 
@@ -349,7 +350,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number): Desk {
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
       const id = queue.add(agent);
-      runs.set(id, { checkout, files, to, notBy: new Set() });
+      runs.set(id, { checkout, files, to, notBy: new Map() });
       to.on("close", () => {
         if (runs.has(id)) cancel(id);
       });
@@ -404,7 +405,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number): Desk {
           if ("code" in line) end(id, line.code === 0 ? "passed" : "failed", line);
           else if ("failed" in line) end(id, "failed", line);
           else if ("unstarted" in line) {
-            run.notBy.add(worker);
+            run.notBy.set(worker, line.unstarted);
             takes.delete(number);
             says(`${worker}: couldn't start a run: ${line.unstarted}`);
             queue.putBack(id);

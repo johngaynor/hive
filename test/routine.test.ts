@@ -111,8 +111,12 @@ const atOnce = (times: number) => `here=$(dirname "$0"); i=0; while [ $i -lt ${t
 until [ -e .hive-runs/run-${times}.txt ]; do sleep 0.05; done; wait; cp -R .hive-runs "$here/given"`;
 
 test("with a dispatcher running, the runs that a routine's agent starts at once go to the free workers, and each is kept, logged and counted as its own, with its machine", { timeout: LIMIT }, async (t) => {
-  const { home, said: dispatcherSaid } = await startDispatcher(t, 'sleep 1; echo "run $$"; printf "passed\\npassed\\n" >> "$HIVE_TESTS_REPORT"');
+  // The first run on each computer goes on until the other has one too, so that both are sure to have some.
+  const both = (other: string) => `touch "$HOME/begun"; until [ -e "${other}/begun" ]; do sleep 0.05; done`;
+  const { home, said: dispatcherSaid } = await startDispatcher(t, `${both('$(cat "$HOME/other")')}; echo "run $$"; printf "passed\\npassed\\n" >> "$HIVE_TESTS_REPORT"`);
   const computer = otherComputer(t, tokenOf(home));
+  writeFileSync(path.join(home, "other"), computer.home);
+  computer.put("just", `${both(home)}; echo "from mini $$"; printf "passed\\npassed\\npassed\\n" >> "$HIVE_TESTS_REPORT"`);
   startWorker(computer, portOf(home), "mini");
   await until("mini takes runs", () => dispatcherSaid().includes("mini: takes runs.\n"));
   const folder = commands(t, { claude: `${atOnce(4)}; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
@@ -133,17 +137,18 @@ test("with a dispatcher running, the runs that a routine's agent starts at once 
     const output = readFileSync(path.join(kept, `run-${i + 1}.txt`), "utf8");
     assert.equal(readFileSync(path.join(given, `run-${i + 1}.txt`), "utf8"), output);
     const own = output.replace(/^(Waiting|Running the tests).*\n/gm, "");
-    assert.match(own, /^run \d+\n$/, machine);
+    assert.match(own, machine === "mini" ? /^from mini \d+\n$/ : /^run \d+\n$/);
     return own;
   });
   assert.equal(new Set(outputs).size, 4, "each output is of a run of its own");
 
+  /** The machine of each run with its number of tests, which is another one on mini. */
+  const byMachine = (all: { on?: string | undefined; tests?: number | undefined }[]) => all.map(({ on = "this Mac", tests }) => `${tests} on ${on}`).sort();
+  const counts = machines.map((machine) => `${machine === "mini" ? 3 : 2} on ${machine}`).sort();
   const log = logOf(checkout);
   assert.deepEqual([log.length, new Set(log.map(({ step }) => step))], [8, new Set(["flaky-tests/tests"])]);
-  const passed = log.filter(({ event }) => event === "passed");
-  assert.deepEqual(passed.map(({ tests }) => tests), [2, 2, 2, 2]);
-  assert.deepEqual(passed.map(({ on }) => on === undefined ? "this Mac" : on).sort(), [...machines].sort());
-  assert.deepEqual(uses().map(({ tests }) => tests), [2, 2, 2, 2]);
+  assert.deepEqual(byMachine(log.filter(({ event }) => event === "passed")), counts);
+  assert.deepEqual(byMachine(uses()), counts);
   assert.deepEqual(rowsIn(home), Array.from({ length: 4 }, () => ["routine flaky-tests", "passed"]));
 });
 

@@ -51,9 +51,6 @@ export const CHECK_LIMIT = 30_000;
 /** What is said of a run that the dispatcher has no worker free for. */
 const WAITING = "Waiting for this run's turn.";
 
-/** How much is kept of what the worker of a routine's run complained of, in characters. Why the tests couldn't be run is far shorter. */
-const MOST_COMPLAINT = 1000;
-
 /** The file in git's own folder that has what the tests print while an agent's run goes on. */
 const OUTPUT = "hive-tests-output.txt";
 
@@ -213,7 +210,6 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
   let cpu: number | undefined;
   let tests = 0;
   let on: string | undefined;
-  let complaint = ""; // The end of what came on stderr, which says why the tests couldn't be run.
   const count = (counts: Counts) => {
     tests = counts.passed + counts.failed;
     if (out === undefined || on === undefined) reportTests(folder, counts);
@@ -252,19 +248,16 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
         printed.end();
         await finished(printed, { signal });
         printed = shown();
-        cpu = undefined;
-        [tests, complaint] = [0, ""]; // Of the run that was lost.
+        [cpu, tests] = [undefined, 0]; // Of the run that was lost.
         if (out === undefined) noteTests(folder, "waiting to run the tests");
         say(line.back);
       } else if ("out" in line) {
         if (!printed.write(Buffer.from(line.out, "base64"))) await once(printed, "drain", { signal });
       } else if ("err" in line) {
         const said = Buffer.from(line.err, "base64");
-        if (out !== undefined) {
-          writeSync(out, said);
-          complaint = (complaint + said.toString()).slice(-MOST_COMPLAINT);
-        } else if (!process.stderr.write(said)) await once(process.stderr, "drain", { signal });
-      } else if ("failed" in line) throw new HiveError(line.failed);
+        if (out !== undefined) writeSync(out, said);
+        else if (!process.stderr.write(said)) await once(process.stderr, "drain", { signal });
+      } else if ("failed" in line) throw new HiveError(out !== undefined && line.why ? line.why.join("\n") : line.failed); // The file of a run that has no result isn't kept, so no one sees there what its workers said.
       else if ("code" in line) code = line.code;
     }
   } catch (error) {
@@ -277,7 +270,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
     if (!signal.aborted) await finished(printed);
   }
   if (code === null) throw new HiveError("The dispatcher has ended, and so the tests were stopped. Run them again.");
-  if (code === NOT_RUN) throw new HiveError(complaint.trim() || "The tests couldn't be run."); // Without `out`, why is printed already.
+  if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
   return tested(code);
 }
 
