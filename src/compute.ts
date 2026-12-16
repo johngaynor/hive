@@ -74,7 +74,7 @@ export function compute(now = new Date()): string {
   };
   const rows = [
     ["", ...PERIODS.map(([name]) => name)],
-    ...by(({ on }) => (on === undefined || isOwnName(on, own) ? own ?? "here" : on)),
+    ...by(({ on }) => otherThan(own, on) ?? own ?? "here"),
     [],
     ...by(({ repo }) => repo),
     [],
@@ -101,6 +101,8 @@ export interface Usage {
   waited: number;
   /** What as much would cost to rent, in US dollars. */
   rent: number;
+  /** The name that the user gave this computer, or null when it has none. */
+  name: string | null;
   /** Those that have run tests, in the order of their first run. */
   machines: MachineUsage[];
   /** The runs that ended last, the newest first. */
@@ -144,7 +146,8 @@ export interface MachineUsage {
 
 /** Sums up every run that was counted, by machine, and gives the last ones. It throws when they can't be read, so that this isn't taken for no runs. */
 export function usage(now = new Date()): Usage {
-  const uses = readUses().sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  const name = ownName();
+  const uses = readUses().map((use) => ({ ...use, on: otherThan(name, use.on) })).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
   const inLast = (days: number) => uses.filter(({ time }) => now.getTime() - Date.parse(time) < days * 24 * HOUR * 1000);
   const day = inLast(1);
   const machines = [...new Set(uses.map(({ on }) => on ?? null))].map((on) => {
@@ -157,7 +160,12 @@ export function usage(now = new Date()): Usage {
     return { time, repo, on, waited, waitedLong: waitedLong(use), seconds, cpu, passed, tests, card };
   });
   const ran = inLast(5).map(({ on = null, time, seconds }) => ({ on, ended: time, seconds }));
-  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, waited: uses.filter(waitedLong).length, rent: hours(uses) * RENT, machines, last, ran };
+  return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, waited: uses.filter(waitedLong).length, rent: hours(uses) * RENT, name, machines, last, ran };
+}
+
+/** The machine that a run was on, as in Use, or nothing when that is this computer, also when the run is stored under the name that it has now, which is `own`. */
+function otherThan(own: string | null, on: string | undefined): string | undefined {
+  return on === undefined || isOwnName(on, own) ? undefined : on;
 }
 
 function waitedLong({ waited = 0 }: Use): boolean {
