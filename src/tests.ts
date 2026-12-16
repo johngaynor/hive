@@ -70,19 +70,19 @@ exit $code`;
 
 /**
  * Runs all the tests of `checkout`, with their output as it comes, or once they
- * have ended when an agent runs them here, and gives back the exit code. After
- * a run here that failed, the tests that did come last. While a dispatcher runs
- * on this computer, they go through that. Otherwise they run here at once.
- * However long a run takes, it goes on while its tests report, since a busy
- * machine can make any run a long one. It is ended, as failed, when no test has
- * reported for 10 minutes, or when it hasn't ended a minute after its last test
- * did. The dispatcher also ends one, as failed, once its worker has had it for
- * 1 hour. With no dispatcher, one that reports nothing goes on until someone
- * stops it. While a step of a card is running there, the run is logged as that
- * step's. Every run counts in hive compute, with the card when it was a step's,
- * but for one that someone stopped or that the dispatcher ended. The checkout of
- * a routine is for testForRoutine. With `areas`, it runs only those, or throws
- * why it can't, before it runs anything.
+ * have ended when an agent runs them, and gives back the exit code. After a run
+ * that failed, the tests that did come last. While a dispatcher runs on this
+ * computer, they go through that. Otherwise they run here at once. However long
+ * a run takes, it goes on while its tests report, since a busy machine can make
+ * any run a long one. It is ended, as failed, when no test has reported for 10
+ * minutes, or when it hasn't ended a minute after its last test did. The
+ * dispatcher also ends one, as failed, once its worker has had it for 1 hour.
+ * With no dispatcher, one that reports nothing goes on until someone stops it.
+ * While a step of a card is running there, the run is logged as that step's.
+ * Every run counts in hive compute, with the card when it was a step's, but for
+ * one that someone stopped or that the dispatcher ended. The checkout of a
+ * routine is for testForRoutine. With `areas`, it runs only those, or throws why
+ * it can't, before it runs anything.
  */
 export async function runTests(checkout: string, areas: string[] = []): Promise<number> {
   const routine = routineIn(checkout);

@@ -15,7 +15,7 @@ import type { WorkerState } from "../src/reach.ts";
 import { standsHere, standsIn } from "../src/stands.ts";
 import { lock, noteRoutine, reportTests } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { clonedRepo, fakeGh, setEnv } from "./fake-claude.ts";
+import { clonedRepo, didOf, fakeGh, setEnv } from "./fake-claude.ts";
 
 const idle = (name: string): WorkerState => ({ name, state: "idle", why: null, since: 5, checkout: null });
 const busy = (name: string): WorkerState => ({ ...idle(name), state: "busy", checkout: `/code/${name}` });
@@ -72,6 +72,18 @@ for (const [what, answer, says] of ANSWERS) {
     assert.match(stands[0]!.text, says);
   });
 }
+
+test("the Dashboard isn't told that a machine can run the tests again when the dispatcher that had lost it has stopped, since no one knows", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), gone("mini")], waiting: [] })));
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const watch = newWatch(checkout);
+  const says = async () => (await pass(watch)).map(({ card, text }) => [card, text]);
+  assert.deepEqual(await says(), [["mini", "can't run the tests: it has gone"]]);
+  rmSync(dispatcherFile("port"));
+  assert.deepEqual(await says(), []);
+  assert.deepEqual(didOf(checkout), ["mini: Can't run the tests"]);
+});
 
 /** Each row is whose run the only busy worker has, its name, and whether its row has the count that is kept in the checkout. */
 const COUNTED: [whose: string, isRoutine: boolean, worker: string, hasCount: boolean][] = [

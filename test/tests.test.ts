@@ -49,8 +49,6 @@ test("with no dispatcher, hive test runs the tests here at once, also beside ano
 const OWN = readFileSync(path.join(import.meta.dirname, "../justfile"), "utf8");
 const SETS_UP = "npm ci\nnpm run typecheck\n";
 
-const HEADING = "\nThe tests that failed:\n";
-
 /** Each row is a justfile for the real just, the areas that hive test is given, and what the tests then print. npm says what it is given. */
 const HANDED: [what: string, justfile: string, areas: string[], prints: string][] = [
   ["two areas to hive's own tests, one of them given twice", OWN, ["tests", "step", "tests"], `${SETS_UP}npm test -- tests step\n`],
