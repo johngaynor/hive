@@ -161,7 +161,9 @@ For each card's pull request, it does what GitHub's answer calls for:
 | GitHub says | What the watch does |
 |---|---|
 | Its checks are running | Waits |
-| It conflicts, or a check failed | Sends the card back to its last step, once for each commit |
+| It conflicts | Sends the card back to its last step, once for each commit |
+| A check failed, and its branch is behind its base with no conflict | Updates the branch, as `gh pr update-branch` does, and waits for the new checks, once for each commit |
+| A check failed, and its branch isn't behind, or was just updated, or can't be | Sends the card back to its last step, once for each commit |
 | Its checks passed | Lists it as ready for you to merge, unless [GitHub merges it by itself](#merging-without-you) |
 | It was closed without merging | Lists it for you |
 | It merged | Closes the issue the card came from, and each parent above it that then has no other open sub-issue, [starts the issues](#what-a-merge-starts) that any of them was the last blocker of, and removes the card's worktree, and its branch here and on GitHub |
@@ -183,7 +185,8 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
 - **It lists a card whose start was cut off,** such as by Ctrl-C while git made the worktree, with the commands that clear it away. It doesn't run them itself. Until you do, starting the card again gives you the same commands. When they would lose work, it says so.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
-- **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict.
+- **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why.
+- **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict and no failed check.
 
 #### What a merge starts
 
@@ -237,6 +240,7 @@ Each entry is the path of a file or a folder from the repo's root, and a folder 
 
 - **Some pull requests still wait for you:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
+- **It stays as it is when the watch updates a branch** [for a failed check](#watching-the-cards), since the files that the pull request changes are the same after that. Where it is on, GitHub merges the pull request once the new checks pass.
 - **It is off for a card that you stopped.** `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true`.
 - **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
 - **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, or when the pull request needs a review or is behind its base.
@@ -303,7 +307,8 @@ Neither can be pressed again here while it is at work, wherever it was pressed.
 
 Under it is what the watch did, the newest first, each with its time, or the day too when it wasn't today, and the card, machine or repo it is about:
 
-- **A card it sent back,** and what for, which is a conflict or the checks that failed.
+- **A card it sent back,** and what for, which is a conflict or the checks that failed, with why its branch couldn't be updated first, if that was so.
+- **A pull request whose branch it updated,** and for which failed checks.
 - **A step it ran that handed off,** and whether it is done, failed or asks you something. Steps that `hive run`, `hive answer` or `hive resume` ran aren't listed.
 - **A card it broke down,** and into how many sub-issues, or why it couldn't.
 - **A sub-issue of such a card that nothing blocks,** and that it started it, or why not.
@@ -1012,7 +1017,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
-4. **pr** opens the pull request, and runs again when `hive watch` sees a check fail or a conflict. A human merges it, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
+4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](#watching-the-cards) doesn't put right. A human merges it, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 

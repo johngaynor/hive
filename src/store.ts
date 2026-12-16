@@ -31,6 +31,22 @@ export interface Run {
   handoffs: Handoff[];
   /** What the human said to do differently each time it was stuck. It isn't kept with a hand-off, since a step that crashed has none. */
   told?: Told[];
+  /** The last time that a watch had GitHub bring the branch of its pull request up to date. */
+  updated?: Updated;
+}
+
+/** An update of a pull request's branch for a failed check, with its base merged in. It is saved before GitHub is asked, so that no commit gets a second one. */
+export interface Updated {
+  /** The pull request's newest commit when the check failed. */
+  commit: string;
+  /** The names of the checks that failed. */
+  failed: string[];
+  /** How many hand-offs there were then. With more, a new commit may be a step's. */
+  after: number;
+  /** The commit that came of it, once a watch has seen that. */
+  became?: string;
+  /** Why it failed, if it did. */
+  why?: string;
 }
 
 /** What the human said to do differently to a step that the card was stuck at. */
