@@ -179,8 +179,9 @@ function changesIn(requests: { init: RequestInit }[]): object[] {
 /**
  * Stands in for Linear with all of `issues`, each asked for by its name or its
  * id. An issue blocks those that name it in their `blockers`, and once it is
- * closed, it is closed wherever it is named. The queries that `fails` finds get
- * an error. `requests` and `changes` are as in closingLinear.
+ * closed, it is closed wherever it is named. A sub-issue that it is asked to
+ * make gets the next number after theirs. The queries that `fails` finds get an
+ * error. `requests` and `changes` are as in closingLinear.
  */
 export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { requests: object[]; changes: () => object[] } {
   const done = new Set(issues.filter(({ closed }) => closed).map(({ number }) => number));
@@ -189,8 +190,11 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
     const closed = done.has(told.number) ? { closed: true, state: "completed" } : {};
     return { ...told, ...closed, blockers: blockers.map(now), subIssues: subIssues.map(now), ...(parent === undefined ? {} : { parent: now(parent) }) };
   };
+  let newest = Math.max(...issues.map(({ number }) => number));
   const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
     if (fails?.test(query)) return { errors: [{ message: "It is down." }] };
+    if (query.includes("issueCreate")) return { data: { issueCreate: { issue: linearIssue({ number: ++newest, title: variables.title! }) } } };
+    if (query.includes("issueRelationCreate")) return { data: { issueRelationCreate: { success: true } } };
     const number = Number(/\d+$/.exec(variables.issue ?? variables.id ?? "")?.[0]);
     if (variables.state === "done") done.add(number);
     const told = issues.find((issue) => issue.number === number);
@@ -216,13 +220,15 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "calls.jsonl");
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Call) : []);
+  // Only claude is given its message there. The watch leaves the stdin of its gh open, so one that read it would never end.
+  const message = name === "claude" ? 'fs.readFileSync(0, "utf8")' : '""';
   writeFileSync(
     path.join(folder, name),
     `#!${process.execPath}
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: fs.readFileSync(0, "utf8"), cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");

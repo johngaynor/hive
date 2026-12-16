@@ -195,6 +195,51 @@ Left from before the card was sent back, and still open. Close each one, or it l
   );
 });
 
+/** As twoSlices, with the card where a watch that started it was stopped, just before its sub-issues were made. `gh.answers` begin with that it has no pull request. */
+function leftSliced(t: TestContext) {
+  const two = twoSlices(t);
+  const { csv, filters, link } = two;
+  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: filters.title, text: "The ones on screen.", needs: [1] }];
+  const card = `#12 Export orders\n\nLink: ${link(12)}`;
+  const { folder } = makeWorktree(two.checkout, card);
+  saveRun({ ...newRun(card, folder), issue: link(12), byWatch: true, handoffs: [{ step: "plan", text: "It is more than one slice.", next: END, slices, session: "main", answers: [] }] });
+  return { ...two, folder, noPull: new Error("no pull requests found for branch") };
+}
+
+test("the watch prints the sub-issues that it broke a card down into, and how to start those that nothing blocks", async (t) => {
+  const { gh, checkout, folder, orders, csv, filters, link, made, noPull } = leftSliced(t);
+  gh.answers = [noPull, ghIssue(orders), made(csv), made(filters), "{}"];
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => watching.kill("SIGKILL")); // A watch that is left running would keep the tests from ending.
+  let printed = "";
+  watching.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until("the watch has broken the card down", () => printed.includes(" <link>\n"));
+  watching.kill("SIGINT");
+  await once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
+  assert.ok(printed.includes("\n12-export-orders was broken down. Start what nothing blocks yourself.\n"), printed);
+  assert.ok(printed.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.`), printed);
+  assert.ok(printed.includes(`This card's own worktree and branch are gone. Start the others from the repo:\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), printed);
+  assert.equal(existsSync(folder), false);
+});
+
+test("when the watch can't finish breaking a card down, it lists the card with why, and hive resume makes only the rest", async (t) => {
+  const { gh, checkout, folder, orders, csv, filters, made, noPull } = leftSliced(t);
+  gh.answers = [noPull, ghIssue(orders), made(csv), new Error("No access."), noPull, ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}"];
+  const watch = newWatch(checkout);
+  await pass(watch);
+  await Promise.all(watch.working.values());
+  const [status] = await pass(watch);
+  assert.match(status!.text, /^its breakdown into sub-issues isn't finished: gh couldn't make the sub-issue Keep the filters: No access\./);
+  assert.deepEqual([status!.needsYou, status!.resume, watch.working.size, gh.calls().length], [true, true, 0, 5], "it isn't tried again by itself");
+  assert.equal(didOf(checkout).at(-1), "#12: Couldn't be broken down: gh couldn't make the sub-issue Keep the filters: No access.");
+
+  const { status: code, stderr } = hive(folder, "resume");
+  assert.equal(code, 0, stderr);
+  assert.equal(existsSync(folder), false);
+  const tried = (title: string) => gh.calls().filter((call) => JSON.stringify(call).includes(`"title=${title}"`)).length;
+  assert.deepEqual([tried(csv.title), tried(filters.title)], [1, 2], "the one that was made isn't made again");
+});
+
 /** Each row is a link that no card can be read from, and the reason given. */
 const UNREADABLE: [what: string, link: string, reason: RegExp][] = [
   ["a web page", "https://example.com/orders", /can't read a card from https:\/\/example\.com\/orders/],

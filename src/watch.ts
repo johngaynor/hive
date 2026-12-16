@@ -2,12 +2,13 @@
 // has got to and what GitHub says of its pull request, sends a card back to
 // its last step when something went wrong there, closes the issue of what has
 // merged, starts the issues that it was the last blocker of, clears the merged
-// card away, and says how each card stands. It also keeps the default branch in
-// the repo's main folder up to date, and says when another machine can't run
-// the tests. It merges no pull request itself, but has GitHub do it once the
-// checks pass, when the repo's hive.yaml asks for that and the pull request
-// leaves alone what only a human may change. It runs no card that the human has
-// stopped until they go on with it.
+// card away, makes the sub-issues of a card that a step it ran breaks down, and
+// says how each card stands. It also keeps the default branch in the repo's main
+// folder up to date, and says when another machine can't run the tests. It merges
+// no pull request itself, but has GitHub do it once the checks pass, when the
+// repo's hive.yaml asks for that and the pull request leaves alone what only a
+// human may change. It runs no card that the human has stopped until they go on
+// with it.
 //
 // How far it got is kept with each card's run, so it can be stopped at any
 // time, and the next one goes on from there. That is also how it goes on when a
@@ -18,6 +19,7 @@
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { makeSlices } from "./breakdown.ts";
 import { NotACard, closeIssue, headOf, readCard, sourceOf } from "./card.ts";
 import type { Closing, Dependent } from "./card.ts";
 import { readAutomerge } from "./commands.ts";
@@ -36,7 +38,7 @@ import { checkoutOf, git, holdOf, isLocked, lockRun, readLook, readRun, savedAt,
 import type { Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
 import type { Machine } from "./tests.ts";
-import { cardName, cutOffStart, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
+import { cardName, cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests. */
@@ -62,7 +64,7 @@ export interface Watch {
   code: { folder: string; commit: string } | null;
   /** The cards this watch has started or sent back to a step, by folder, until each stops again. */
   working: Map<string, Promise<void>>;
-  /** The cards whose session ended with no answer, by folder, with why. They aren't tried again each minute. */
+  /** The cards whose session ended with no answer, or whose breakdown couldn't be finished or cleared away, by folder, with why. They aren't tried again each minute. */
   stuck: Map<string, string>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
@@ -70,6 +72,8 @@ export interface Watch {
     merged?: (card: string, pull: Pull, closing: Closing | null) => void;
     /** What became of the issues that a merged card's issue blocked: a line or more for each, as it was started, moved or left alone. */
     chained?: (text: string) => void;
+    /** A card was broken down. `stands` says how its sub-issues stand, and `kept` why its worktree is still there, or null when that is gone. */
+    sliced?: (run: Run, stands: string, kept: string | null) => void;
     /** The default branch in the repo's main folder has moved on to origin's latest. */
     updated?: (branch: string) => void;
     /** The watch's own code has changed, so it starts again once the sessions of `cards` have ended. */
@@ -249,7 +253,7 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
 /** How a card stands that is on no branch, by its run alone. The watch leaves such a card as it is, and doesn't ask for its pull request: what it did there could spoil a rebase that is stopped partway. */
 function leftOff(watch: Watch, card: OffBranch, run: Run): Status {
   const { needsYou, stuck } = standsOf(card);
-  const { waits, next, last, failed } = stopOf(card, run);
+  const { waits, next, last, failed } = stopOf(watch, card, run);
   const stopped = () => {
     const why = watch.stuck.get(card.folder);
     return stuck(why === undefined ? `stopped before ${next} was done` : `${next} stopped: ${why}`);
@@ -258,32 +262,38 @@ function leftOff(watch: Watch, card: OffBranch, run: Run): Status {
   return { ...stands, text: `${stands.text} (${offBranch(card.folder)})` };
 }
 
-/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, and `failed` is what its last step said when that failed. */
-function stopOf(card: Worktree | OffBranch, run: Run) {
+/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `breaks` is whether that is only for its breakdown to be finished, and `failed` is what its last step said when that failed. */
+function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
   const { needsResume, stuck } = standsOf(card);
   const { next, gate, slices } = position(readFactory(run.factory), run);
   const last = run.handoffs.at(-1);
+  const held = holdOf(card.folder).isOn();
   const waits = () => {
-    if (holdOf(card.folder).isOn()) return next === END ? needsResume(`stopped by you after ${last!.step} was done`) : stuck(`stopped by you before ${next} was done`);
+    if (held) return next === END ? needsResume(`stopped by you after ${last!.step} was done`) : stuck(`stopped by you before ${next} was done`);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
-    if (slices !== undefined) return needsResume(isFinished(slices) ? "broken down, but its worktree is still there" : "its breakdown into sub-issues isn't finished");
+    if (slices !== undefined) {
+      const why = watch.stuck.get(card.folder);
+      if (isFinished(slices)) return needsResume(`broken down, but its worktree is still there${why === undefined ? "" : `, since ${why}`}`);
+      return needsResume(`its breakdown into sub-issues isn't finished${why === undefined ? "" : `: ${why}`}`);
+    }
     return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
   };
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
-  return { waits: waits(), next, last, failed };
+  return { waits: waits(), breaks: !held && gate === undefined && slices !== undefined, next, last, failed };
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. Once `stop` has come, it leaves a card that was stopped partway to the next watch, since this one would wait for its session. */
 async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks, stop?: AbortSignal): Promise<Status> {
   const { inHand, needsYou, stuck } = standsOf(card);
-  const { waits, next, last, failed } = stopOf(card, run);
+  const { waits, breaks, next, last, failed } = stopOf(watch, card, run);
+  const why = watch.stuck.get(card.folder);
+  // When a watch started it or sent it back, it sees it through, from wherever a watch that was stopped left it.
+  const goesOn = why === undefined && (run.byWatch === true || sentFor(run) !== undefined) && !stop?.aborted;
+  if (breaks && goesOn) return inHand(sendBack(watch, card, run, stop));
   if (waits !== null) return waits;
   if (last === undefined || (failed === null && next !== END)) {
-    const why = watch.stuck.get(card.folder);
     if (why !== undefined) return stuck(`${next} stopped: ${why}`);
-    // When a watch started it or sent it back, it sees it through, from wherever a watch that was stopped left it.
-    const ofWatch = run.byWatch === true || sentFor(run) !== undefined;
-    return ofWatch && !stop?.aborted ? inHand(sendBack(watch, card, run)) : stuck(`stopped before ${next} was done`);
+    return goesOn ? inHand(sendBack(watch, card, run, stop)) : stuck(`stopped before ${next} was done`);
   }
   if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : stuck(failed);
 
@@ -303,7 +313,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     } catch (error) {
       return needsYou(`its pull request ${note.problem}, ${pull.url}, and the card isn't sent back, since ${wrongWith(error)}`);
     }
-    return inHand(sendBack(watch, card, run, { note, pull }));
+    return inHand(sendBack(watch, card, run, stop, { note, pull }));
   }
 
   const auto = await seeToAutoMerge(watch, card, pull, failed, asks());
@@ -413,7 +423,7 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
 }
 
 /** Runs the card on, from its last step with the note of `back` for it when there is a new one, which is on that pull request. Gives back how the card stands then, and doesn't wait for it. */
-function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; pull: Pull }): string {
+function sendBack(watch: Watch, card: Worktree, seen: Run, stop?: AbortSignal, back?: { note: Note; pull: Pull }): string {
   const free = lockRun(card.folder);
   if (free === null) return running(card);
   const run = readRun(card.folder)!;
@@ -427,12 +437,12 @@ function sendBack(watch: Watch, card: Worktree, seen: Run, back?: { note: Note; 
     saveRun(run);
     noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${last.step}, since ${whyBack(back.pull)}`, pull: numberOf(back.pull) });
   }
-  carryOn(watch, run, free);
+  carryOn(watch, run, free, stop);
   return running(card);
 }
 
-/** Runs the card on as one that this watch works on, and doesn't wait for it. `first` comes before its steps, and says whether they are to run. `free` lets go of the run, and is called once the card stops. */
-function carryOn(watch: Watch, run: Run, free: () => void, first = async () => true): void {
+/** Runs the card on as one that this watch works on, and doesn't wait for it. `first` comes before its steps, and says whether they are to run. `free` lets go of the run, and is called once the card stops. A card that ends in a breakdown is broken down, unless `stop` or the human's own stop has come by then. */
+function carryOn(watch: Watch, run: Run, free: () => void, stop?: AbortSignal, first = async () => true): void {
   const { folder } = run;
   const name = issueOf(run);
   const hold = holdOf(folder); // Asked for now, since git can't say once the card's worktree has gone.
@@ -443,7 +453,9 @@ function carryOn(watch: Watch, run: Run, free: () => void, first = async () => t
       watch.on.handoff?.(nameOf(run), handoff);
       noteDid(watch.repo, { name, text: howEnded(factory, run) });
     };
-    if (await first()) await runCard(factory, run, { handoff });
+    if (!(await first()) || (await runCard(factory, run, { handoff })) !== "sliced") return;
+    const stopped = async () => stop !== undefined && (await isStopped(stop));
+    if (!(await stopped()) && !hold.isOn()) await makeSubIssues(watch, run, stopped);
   };
   const work = go()
     .catch((error: unknown) => {
@@ -454,6 +466,24 @@ function carryOn(watch: Watch, run: Run, free: () => void, first = async () => t
       watch.working.delete(folder);
     });
   watch.working.set(folder, work);
+}
+
+/** Breaks the run's card down into the slices its last step gave, and removes its worktree, since the card itself is never built. Nothing is started. What goes wrong is told of, unless the watch was `stopped`, which may be why. */
+async function makeSubIssues(watch: Watch, run: Run, stopped: () => Promise<boolean>): Promise<void> {
+  const name = issueOf(run);
+  let stands: string;
+  try {
+    stands = await makeSlices(run);
+  } catch (error) {
+    if (!(await stopped())) noteDid(watch.repo, { name, text: `Couldn't be broken down: ${firstLine(wrongWith(error))}` });
+    throw error;
+  }
+  const kept = dropWorktree(run.folder);
+  if (kept !== null) watch.stuck.set(run.folder, kept);
+  const { length } = run.handoffs.at(-1)!.slices!;
+  const text = `Broken down into ${length} sub-issue${length === 1 ? "" : "s"}${kept === null ? ". Its worktree and branch are gone." : `, but its worktree is still there, since ${firstLine(kept)}`}`;
+  noteDid(watch.repo, { name, text });
+  watch.on.sliced?.(run, stands, kept);
 }
 
 /** What an open pull request that problemOf finds something wrong with is sent back for, in a few words. */
@@ -553,7 +583,7 @@ async function startNext(watch: Watch, merged: Run, { closing, dependents }: Awa
       const started = startCard(watch.repo, merged.factory, card, true);
       const { folder } = started.run;
       tell(issue.name, `Started, since ${name} has merged`, `${issue.name} has started, since ${name} has merged and nothing blocks it any more. It runs in ${folder}, on the branch ${started.branch}.`);
-      carryOn(watch, started.run, started.free, async () => {
+      carryOn(watch, started.run, started.free, stop, async () => {
         if (card.begin !== undefined) watch.on.chained?.(await card.begin());
         return !(await stopped());
       });

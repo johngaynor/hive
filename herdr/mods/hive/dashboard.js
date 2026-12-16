@@ -115,6 +115,7 @@ const DID = [
   ["LAB-131", "review asks you"],
   ["LAB-131", "build failed: There is no orders table."],
   ["LAB-131", "plan is done, and waits for your answer"],
+  ["LAB-130", "Broken down into 2 sub-issues. Its worktree and branch are gone."],
   ["LAB-130", "plan is done, and breaks the card down"],
   ["LAB-129", "build is done, on to review"],
   ["LAB-129", "pr is done"],
@@ -126,7 +127,7 @@ const DID = [
 ].map(([name, text, pull], i) => ({ time: new Date(NOW - i * 120_000).toISOString(), name, text, pull }));
 /** One that isn't from today, and one that has no room. */
 const OLD = [
-  { ...DID[12], time: new Date(2025, 11, 14, 9, 5).toISOString() },
+  { ...DID[13], time: new Date(2025, 11, 14, 9, 5).toISOString() },
   { ...DID[0], name: "export-orders-as-csv-with-a-header-line", text: `${DID[0].text}, ${"and one more check, ".repeat(20)}` },
 ];
 const watched = (watch, more = {}) => ({ repo: "/code/api", cards: [], ...more, watch: { running: RUNS, looked: NOW - 20_000, needs: [], start: [], ...watch } });

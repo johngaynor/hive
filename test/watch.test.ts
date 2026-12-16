@@ -380,12 +380,13 @@ const ENDED: [what: string, claude: string[], did: string[], change?: (folder: s
   ["ask", [answered("main", { status: "needs-human", handoff: "Which side?\nMore." })], ["pr asks you"]],
   ["fail", [answered("main", { status: "failed", handoff: "It can't be settled.\nMore." })], ["pr failed: It can't be settled."]],
   ["come to a gate", [fixed], ["pr is done, and waits for your answer"], gatePr],
-  ["break the card down", [answered("main", { status: "done", handoff: "Too big.", slices: [SLICE] })], ["pr is done, and breaks the card down"]],
+  ["break the card down", [answered("main", { status: "done", handoff: "Too big.", slices: [SLICE] })], ["pr is done, and breaks the card down", "Broken down into 1 sub-issue. Its worktree and branch are gone."]],
 ];
 
 for (const [what, claude, did, change = () => {}] of ENDED) {
   test(`the Dashboard is told how the steps that the watch runs end when they ${what}`, async (t) => {
     const { checkout, folder, gh, watch } = watched(t, [{ ...opened, answers: ["approve"] }], claude); // Or it would wait at the gate.
+    linearWith(t, [FIRST]);
     const factory = copyOfDefault(t);
     change(factory);
     saveRun({ ...readRun(folder)!, factory, issue: "https://linear.app/acme/issue/LAB-12" });
@@ -803,6 +804,81 @@ for (const [handoffs, step] of CARRIED_ON) {
     assert.match(status!.text, new RegExp(`^${step} is running, since \\d\\d:\\d\\d$`));
     assert.equal(status!.needsYou, false);
     assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
+  });
+}
+
+/** What a plan step answers that breaks its card down into two, the second after the first. */
+const slicing = answered("main", { status: "done", handoff: "Too big.", slices: [SLICE, { title: "Keep the filters", text: "The ones on screen.", needs: [1] }] });
+/** What Linear is asked for then, when the card came from LAB-13. */
+const SLICED = [
+  { home: "home", parent: "id-13", title: "Download a CSV", text: "A button." },
+  { home: "home", parent: "id-13", title: "Keep the filters", text: "The ones on screen." },
+  { issue: "id-15", blocker: "id-14" },
+];
+/** Those of the changes that Linear was asked for that don't move an issue to another status. */
+const madeOf = (changes: object[]) => changes.filter((change) => !("state" in change));
+
+test("a card that a merge started is broken down into its sub-issues and cleared away, and none of them is started", async (t) => {
+  const { checkout, watch, calls, changes, go } = chain(t, [NEXT], { claude: [slicing] });
+  const told: [card: string, stands: string, kept: string | null][] = [];
+  watch.on.sliced = ({ folder }, stands, kept) => told.push([path.basename(folder), stands, kept]);
+  await pass(watch);
+  await go();
+  assert.deepEqual(madeOf(changes()), SLICED);
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.deepEqual(didOf(checkout).slice(-2), ["LAB-13: plan is done, and breaks the card down", "LAB-13: Broken down into 2 sub-issues. Its worktree and branch are gone."]);
+  assert.deepEqual(told.map(([card, , kept]) => [card, kept]), [["lab-13-next-card", null]]);
+  assert.match(told[0]![1], /Nothing blocks:\n- LAB-14 Download a CSV, \S+LAB-14\n\nBlocked:\n- LAB-15 Keep the filters, \S+LAB-15\n  It waits for LAB-14 Download a CSV\./);
+
+  assert.deepEqual(await pass(watch), []);
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
+  assert.equal(calls().length, 1);
+});
+
+test("a card that the watch broke down is listed with why its worktree is still there, and nothing is made again", async (t) => {
+  const { checkout, watch, changes, go } = chain(t, [NEXT], { claude: [slicing] });
+  await pass(watch);
+  const folder = folderOf(checkout, "lab-13-next-card");
+  writeFileSync(path.join(folder, "notes.txt"), "Mine");
+  await go();
+  const [status, ...others] = await pass(watch);
+  await idle(watch);
+  const kept = "its worktree is still there, since it has changes that aren't committed";
+  assert.deepEqual([status, others], [{ card: "lab-13-next-card", folder, text: `broken down, but ${kept}`, needsYou: true, resume: true, answer: false }, []]);
+  assert.equal(didOf(checkout).at(-1), `LAB-13: Broken down into 2 sub-issues, but ${kept}`);
+
+  rmSync(path.join(folder, "notes.txt"));
+  const next = newWatch(checkout);
+  await pass(next);
+  await idle(next);
+  assert.equal(existsSync(folder), false);
+  assert.deepEqual(madeOf(changes()), SLICED);
+});
+
+/** Each row is what is stopped just as the plan step breaks its card down, how the card stands at the next watch, and whether that one makes the sub-issues. */
+const STOPPED: [what: string, stop: (watch: AbortController, folder: string) => void, text: string, made: boolean][] = [
+  ["the watch", (watch) => watch.abort(), "its sub-issues are being made", true],
+  ["the card", (_, folder) => holdOf(folder).put(), "stopped by you after plan was done", false],
+];
+
+for (const [what, stop, text, made] of STOPPED) {
+  test(`when ${what} is stopped just as a card is to be broken down, nothing is made, and the next watch ${made ? "does it" : "leaves it so"}`, async (t) => {
+    const { checkout, watch, calls, changes, go } = chain(t, [NEXT], { claude: [slicing] });
+    const folder = folderOf(checkout, "lab-13-next-card");
+    const stopping = new AbortController();
+    watch.on.handoff = () => stop(stopping, folder);
+    await pass(watch, stopping.signal);
+    await go();
+    await pass(watch, stopping.signal);
+    await idle(watch);
+    assert.deepEqual([madeOf(changes()), existsSync(folder)], [[], true]);
+
+    const next = newWatch(checkout);
+    const [status] = await pass(next);
+    await idle(next);
+    assert.deepEqual([status!.text, status!.needsYou], [text, !made]);
+    assert.deepEqual([madeOf(changes()), existsSync(folder)], [made ? SLICED : [], !made]);
+    assert.equal(calls().length, 1);
   });
 }
 
