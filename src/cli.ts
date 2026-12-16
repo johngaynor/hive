@@ -4,7 +4,7 @@
 
 import path from "node:path";
 import { inspect, styleText } from "node:util";
-import { madeSoFar, makeSlices } from "./breakdown.ts";
+import { listSlices, madeSoFar } from "./breakdown.ts";
 import { linked, makeIssue, readCard } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
@@ -219,7 +219,7 @@ async function watch(): Promise<void> {
       if (closing?.closed === null) say(leftOpen(closing));
     },
     chained: (text) => say(`\n${text}`),
-    sliced: (run, stands, kept) => say(`\n${path.basename(run.folder)} was broken down. Start what nothing blocks yourself.\n\n${stands}\n\n${afterwards(run, own.repo, kept)}`),
+    sliced: (run, stands, kept, yours) => say(`\n${path.basename(run.folder)} was broken down.\n\n${stands}\n\n${afterwards(run, own.repo, kept, yours ? "what is yours" : null)}`),
     parent: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
     outOfDate: (cards) => say(`\nhive itself has changed, so the watch ${cards.length === 0 ? "starts again" : `is restarting, and waits for ${listed(cards)}`}.`),
@@ -347,7 +347,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
 async function makeSubIssues(run: Run): Promise<void> {
   const { folder } = run;
   try {
-    say(`\n${await makeSlices(run)}\n`);
+    say(`\n${await listSlices(run)}\n`);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     const made = madeSoFar(run);
@@ -359,12 +359,11 @@ ${commands(folder, "resume", 'answer "<what to do instead>"')}`);
   }
   const { repo } = worktreesOf(folder);
   process.chdir(repo); // This may be in the folder that goes.
-  say(afterwards(run, repo, dropWorktree(folder)));
+  say(afterwards(run, repo, dropWorktree(folder), "the others"));
 }
 
-/** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start its sub-issues. */
-function afterwards({ factory }: Run, repo: string, kept: string | null): string {
-  return `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}. Start the others from the repo:
-  cd "${repo}"
-  ${HIVE} run "${factory}" <link>`;
+/** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start. */
+function afterwards({ factory }: Run, repo: string, kept: string | null, yours: string | null): string {
+  const own = `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}.`;
+  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`;
 }

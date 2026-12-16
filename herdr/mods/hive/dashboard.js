@@ -120,6 +120,7 @@ const DID = [
   ["LAB-131", "build failed: There is no orders table."],
   ["LAB-131", "plan is done, and waits for your answer"],
   ["LAB-130", "Broken down into 2 sub-issues. Its worktree and branch are gone."],
+  ["LAB-137", "Started, since LAB-130 was broken down"],
   ["LAB-130", "plan is done, and breaks the card down"],
   ["LAB-129", "build is done, on to review"],
   ["LAB-129", "pr is done"],
