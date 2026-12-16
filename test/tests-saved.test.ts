@@ -13,12 +13,12 @@ import { freeHere, otherMachine } from "./fake-machines.ts";
 import "./leftovers.ts";
 
 test("what the tests print on another machine comes back byte for byte, without the counts", (t) => {
-  // It prints for long enough that counts come in between, with a byte that is no text and marks like those of a count.
-  const just = 'for n in 1 2 3 4 5 6; do echo passed >> "$HIVE_TESTS_REPORT"; printf "%s\\377\\036 7 \\0363" $n; sleep 0.4; done; printf "\\0369"';
+  // It prints for long enough that counts come in between, with a byte that is no text and marks like those of a count and of the tests that failed, the last of which is cut off.
+  const just = 'for n in 1 2 3 4 5 6; do echo passed >> "$HIVE_TESTS_REPORT"; printf "%s\\377\\036 7 \\036failed one\\036failed\\nno\\0363" $n; sleep 0.4; done; printf "\\0369\\036failed"';
   otherMachine(t, just);
   const { checkout } = repoWithFile(t);
   const { stdout } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "latin1" });
-  assert.equal(stdout, `test on mini\n${[1, 2, 3, 4, 5, 6].map((n) => `${n}\xff\x1e 7 \x1e3`).join("")}\x1e9`);
+  assert.equal(stdout, `test on mini\n${[1, 2, 3, 4, 5, 6].map((n) => `${n}\xff\x1e 7 \x1efailed one\x1efailed\nno\x1e3`).join("")}\x1e9\x1efailed`);
   assert.equal(readFileSync(path.join(checkout, ".git/hive-tests-report.txt"), "utf8"), "passed\n".repeat(6));
 });
 
