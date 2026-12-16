@@ -60,6 +60,14 @@ ${NAME}`;
 const ADD = `mutation ($home: String!, $parent: String!, $title: String!, $text: String!) {
   issueCreate(input: { teamId: $home, parentId: $parent, title: $title, description: $text }) { issue { id identifier title url trashed state { type } } }
 }`;
+/** Makes an issue that is part of no other. */
+const ADD_ALONE = `mutation ($home: String!, $title: String!, $text: String!, $labels: [String!]!) {
+  issueCreate(input: { teamId: $home, title: $title, description: $text, labelIds: $labels }) { issue { id identifier title url trashed state { type } } }
+}`;
+/** The labels with the name `name`, in any group, and of any team or the whole workspace. */
+const LABELS = `query ($name: String!) {
+  issueLabels(first: 250, filter: { name: { eq: $name } }) { nodes { id name parent { name } team { id } } }
+}`;
 /** A relation goes from the issue that blocks to the one it blocks. */
 const BLOCK = `mutation ($issue: String!, $blocker: String!) {
   issueRelationCreate(input: { issueId: $blocker, relatedIssueId: $issue, type: blocks }) { success }
@@ -99,6 +107,17 @@ export const linear: Tracker = {
     const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the sub-issue ${title}`, canChange, ADD, { home, parent: id, title, text });
     return nameOf(issueCreate.issue);
   },
+  /** A team's key, such as LAB. */
+  isPlace(name) {
+    return /^[A-Z][A-Z\d]*$/.test(name);
+  },
+  async addIssue(place, title, text, label) {
+    const team = await teamOf(place);
+    if (team === null) throw new HiveError(`Linear has no team with the key ${place}, or the account that hive's key belongs to can't see it.`);
+    const labels = await labelsOf(team.id, label);
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the issue ${title}`, canChange, ADD_ALONE, { home: team.id, title, text, labels });
+    return { issue: nameOf(issueCreate.issue), labelled: labels.length > 0 };
+  },
   async block(issue, blocker) {
     await ask(`mark ${issue.name} as blocked by ${blocker.name}`, canChange, BLOCK, { issue: issue.id, blocker: blocker.id });
   },
@@ -129,7 +148,7 @@ const OPEN = `query ($team: String!, $after: String) {
   }
 }`;
 const TEAM = `query ($key: String!) {
-  teams(first: 1, filter: { key: { eq: $key } }) { nodes { key name } }
+  teams(first: 1, filter: { key: { eq: $key } }) { nodes { id key name } }
 }`;
 const canSeeTeam = (place: string) => `Check the team's key, and that the account the key in ${place} belongs to can see the team.`;
 
@@ -165,9 +184,17 @@ export async function openIssues(team: string): Promise<OpenIssue[]> {
 }
 
 /** The team with the key `key`, or null when Linear has none. */
-export async function teamOf(key: string): Promise<{ key: string; name: string } | null> {
-  const { teams } = await ask<{ teams: { nodes: { key: string; name: string }[] } }>(`look for the team ${key}`, canSeeTeam, TEAM, { key });
+export async function teamOf(key: string): Promise<{ id: string; key: string; name: string } | null> {
+  const { teams } = await ask<{ teams: { nodes: { id: string; key: string; name: string }[] } }>(`look for the team ${key}`, canSeeTeam, TEAM, { key });
   return teams.nodes[0] ?? null;
+}
+
+/** The id of the label `label`, written as an issue's `labels` are, that an issue of the team with the id `team` can have, or none when there is no such label. It is the team's own or the whole workspace's. */
+async function labelsOf(team: string, label: string): Promise<string[]> {
+  const name = label.slice(label.indexOf("/") + 1); // Without its group, if it has one.
+  const { issueLabels } = await ask<{ issueLabels: { nodes: (Label & { id: string; team: { id: string } | null })[] } }>(`look for the label ${label}`, canSeeTeam, LABELS, { name });
+  const found = issueLabels.nodes.find((one) => fullName(one) === label && (one.team === null || one.team.id === team));
+  return found === undefined ? [] : [found.id];
 }
 
 /** Moves `issue` to the team's first status of the type `type`, as the team has them in order, since those after it can mean more, such as that it is released. Gives back its name. */
@@ -196,10 +223,14 @@ interface Blocked extends Name {
 interface Whole extends Blocked {
   description: string | null;
   team: { id: string };
-  /** The parent of a label is the group that it is in. */
-  labels: { nodes: { name: string; parent: { name: string } | null }[] };
+  labels: { nodes: Label[] };
   parent: (Blocked & { description: string | null }) | null;
   children: Page;
+}
+interface Label {
+  name: string;
+  /** The group that it is in. */
+  parent: { name: string } | null;
 }
 interface List<T> {
   nodes: T[];
@@ -238,7 +269,7 @@ async function readIssue(id: string, workspace?: string): Promise<Issue> {
     closed: isClosed(issue),
     unstarted: ["triage", "backlog", "unstarted"].includes(issue.state.type),
     description: issue.description ?? "",
-    labels: issue.labels.nodes.map(({ name, parent: group }) => (group === null ? name : `${group.name}/${name}`)),
+    labels: issue.labels.nodes.map(fullName),
     blockers: blockersOf(issue),
     parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },
     subIssues: children
@@ -260,6 +291,11 @@ async function allChildren(id: string, first: Page): Promise<Blocked[]> {
 
 function nameOf({ id, identifier, title, url }: Name): IssueName {
   return { id, name: identifier, title, link: url };
+}
+
+/** A label as hive names it, with its group. */
+function fullName({ name, parent: group }: Label): string {
+  return group === null ? name : `${group.name}/${name}`;
 }
 
 /** Whether there is nothing left to do on an issue, as there isn't on one in the trash, whatever its state. */
@@ -288,7 +324,7 @@ async function findKey(): Promise<{ key: string; place: string }> {
 }
 
 /** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. A variable that is undefined isn't sent. */
-async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | undefined>): Promise<T & { place: string }> {
+async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | string[] | undefined>): Promise<T & { place: string }> {
   const { key, place } = await findKey();
   if (key === "") throw new HiveError(`${KEY} isn't set, and hive found no key in the macOS keychain either, in an item called ${ITEM}. It goes to Linear with one. Create a key ${newKey("either of the two")}`);
   if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`What is in ${place} isn't a key: it has spaces or other characters that no key has. Create a new one ${newKey(place)}`);
