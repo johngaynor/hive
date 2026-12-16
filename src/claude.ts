@@ -176,14 +176,14 @@ function sessionEnv(): NodeJS.ProcessEnv {
  * hook takes the limit off the tests, and leaves it on the rest, such as a git
  * that waits for a lost connection. It also keeps them in the foreground, but
  * not for a routine's agent, which can start several runs at once only in the
- * background.
+ * background. Only a card's agent can name areas, so only its rule takes them.
  */
 function unlimited(may: SessionSpec["may"]): object {
   const command = `"${process.execPath}" "${path.join(import.meta.dirname, "no-limit.ts")}"${may === "test" ? " background" : ""}`;
-  return { matcher: "Bash", hooks: [{ type: "command", if: "Bash(hive test)", command }] };
+  return { matcher: "Bash", hooks: [{ type: "command", if: `Bash(${TESTS}${may === "test" ? "" : ":*"})`, command }] };
 }
 
-/** The one command that an agent that may run the tests can run, beside those that only read. */
+/** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
 
 /**
@@ -193,10 +193,11 @@ export const TESTS = "hive test";
  * would go before a repo's own list, which may allow one.
  */
 export const ALLOWED = {
-  /** Each exactly as it is here. Tests run only through hive, which marks and logs them, and knows where to run them. Any other git branch could delete another card's. */
-  exact: [TESTS, "git branch --show-current"],
-  /** Each with any arguments. */
+  /** Each exactly as it is here. Any other git branch could delete another card's. */
+  exact: ["git branch --show-current"],
+  /** Each with any arguments. Tests run only through hive, which marks and logs them, and knows where to run them. It takes only the names of areas, and refuses one that isn't plain. */
   withAny: [
+    TESTS,
     ...["status", "log", "diff", "show", "add", "commit", "fetch", "merge", "push", "checkout", "restore", "rm", "mv"].map((command) => `git ${command}`),
     ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command}`),
   ],
