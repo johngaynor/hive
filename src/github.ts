@@ -1,5 +1,6 @@
 // Reads a card's pull request from GitHub, with the gh sign-in of whoever runs
-// hive, and turns GitHub's auto-merge on it on and off. It changes nothing else.
+// hive, turns GitHub's auto-merge on it on and off, and has GitHub bring its
+// branch up to date. It changes nothing else.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -66,6 +67,25 @@ async function merge(folder: string, way: "on" | "off", ...args: string[]): Prom
     await gh(folder, "pr", "merge", ...args);
   } catch (error) {
     throw error instanceof HiveError ? error : new HiveError(`auto-merge couldn't be turned ${way}: ${saidBy(error)}`);
+  }
+}
+
+/** Whether its base has commits that the pull request doesn't. `held` can't tell when a required check failed, since GitHub then says only that it is blocked. */
+export async function isBehind({ folder }: Worktree, { base, commit }: Pull): Promise<boolean> {
+  try {
+    // gh fills in the owner and the repo itself.
+    return Number(await gh(folder, "api", `repos/{owner}/{repo}/compare/${base}...${commit}`, "--jq", ".behind_by")) > 0;
+  } catch (error) {
+    throw error instanceof HiveError ? error : new HiveError(`GitHub couldn't say whether its branch is behind ${base}: ${saidBy(error)}`);
+  }
+}
+
+/** Has GitHub merge the base into the pull request's branch. The new commit may show only after a moment. */
+export async function updateBranch({ folder }: Worktree, { url, base }: Pull): Promise<void> {
+  try {
+    await gh(folder, "pr", "update-branch", url);
+  } catch (error) {
+    throw error instanceof HiveError ? error : new HiveError(`its branch couldn't be brought up to date with ${base}: ${saidBy(error)}`);
   }
 }
 

@@ -12,6 +12,7 @@ The human merges, or GitHub does by itself where the repo has asked hive's watch
 2. Run `git branch --show-current`. If you are on the repo's default branch, push nothing and hand off as failed, saying where you are.
 3. Run `git status`. The review step leaves nothing uncommitted, and nothing uncommitted goes into a pull request. If the worktree has changes, push nothing, and hand off as failed, naming its changed files.
 4. Run `git fetch origin`, then `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main`. If it shows nothing, there is nothing to open. Hand off as failed, saying so.
+5. When this step has pushed the branch before, run `git log --oneline HEAD..origin/<branch>`, with the card's own branch. If it lists commits, the branch is ahead on GitHub: hive's watch merges the default branch into it there when a check fails, and a human may have added to it. Take them in with `git merge origin/<branch>` before you change or push anything, or your push is refused. If files are in conflict, settle them as section 2 says for the default branch.
 
 ## 1. Read how the repo takes a pull request
 
@@ -35,7 +36,7 @@ When a resolution would change what a Done when item says, you cannot settle it.
 
 ## 3. Push the branch and open the pull request
 
-1. Push the card's branch: `git push -u origin <branch>`. It is never forced: no `--force` and no `--force-with-lease`. If the push is refused, don't force it, pull or rebase: hand off as failed, with what git said.
+1. Push the card's branch: `git push -u origin <branch>`. It is never forced: no `--force` and no `--force-with-lease`. If the push is refused though you took in what the branch had on GitHub, don't force it, pull or rebase: hand off as failed, with what git said.
 2. Write the title by the repo's rules. Where it has none, write it as the build step's commits are written, such as `feat: export orders as CSV`.
 3. Write the description, by the repo's template where it has one. It holds, in this order:
    - **What the card is**, in a line. Where the card has a link of its own, on a line that starts `Link:` under its title, give that link on the next line. Put no word such as `Closes` or `Fixes` before it, since that would close the issue when the pull request merges.
@@ -51,7 +52,7 @@ Don't wait for the checks on it. hive's watch does. It tells the human once ever
 
 ## 4. When the watch sends the card back
 
-This step runs again when the watch saw something wrong with the open pull request. What it saw is under the hand-off it came after. Do what **Before you push anything** says, then put right what the watch saw, and nothing else.
+This step runs again when the watch saw something wrong with the open pull request. What it saw is under the hand-off it came after. Before a failed check reaches you, the watch may have merged the default branch into the card's branch on GitHub, so the worktree can lack commits that the pull request has. Do what **Before you push anything** says, which takes them in, then put right what the watch saw, and nothing else.
 
 **It conflicts with the default branch.** The default branch has moved on, and GitHub can't merge the two as they are. Merge it in as section 2 says.
 
@@ -65,7 +66,7 @@ When you can't fix it, hand off as failed, with the check, the case and what you
 
 ### Back from the review step
 
-Once the review step has passed the fix, this step runs again to push it. Merge nothing more in: if the default branch has moved on again, the watch sees any conflict.
+Once the review step has passed the fix, this step runs again to push it. Do what **Before you push anything** says, and merge nothing in beyond that: if the default branch has moved on again, the watch sees any conflict.
 
 1. Push the card's branch, as section 3 says.
 2. Add a line for the fix at the end of the pull request's description, and leave its title and the rest as they are. Give the whole description, with that line in it, with `gh pr edit --body-file - <<'EOF'`, on stdin and with no file, as section 3 says. Put the heading in the first time:
