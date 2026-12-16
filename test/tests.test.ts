@@ -11,8 +11,6 @@ import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { macs } from "../herdr/mods/hive/macs.ts";
 import { lineOf } from "../herdr/mods/hive/tests.ts";
-import type { Use } from "../src/compute.ts";
-import type { Entry } from "../src/log.ts";
 import { readFactory } from "../src/factory.ts";
 import { takeMachine } from "../src/line.ts";
 import { runCard } from "../src/run.ts";
@@ -20,22 +18,12 @@ import { git, save, saveRun, lockRun, lockWatch, readTests, testsReport } from "
 import { askMachines } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
+import { CLI, NONE_RUNS, RUNS_HERE, hiveTest, logOf, repoWithFile, startDispatcher, startTest, uses } from "./dispatching.ts";
+import type { Started } from "./dispatching.ts";
 import { answered, clonedRepo, commands, didOf, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
-const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
-
-const logOf = (checkout: string) => {
-  const file = path.join(checkout, ".git/hive-log.jsonl");
-  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Entry) : [];
-};
-
-/** The runs that hive has counted for this home folder. */
-const uses = () => {
-  const file = path.join(process.env.HOME!, ".hive/compute.jsonl");
-  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Use) : [];
-};
 
 /** Prints a line, and a warning in colour. */
 const PRINTS = 'echo "$@ in $PWD"; printf "\\033[31ma warning\\033[0m\\r\\n" >&2';
@@ -53,7 +41,7 @@ for (const [what, script, expected] of ENDS) {
     const { checkout } = clonedRepo(t);
     mkdirSync(path.join(checkout, "src"));
     const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: path.join(checkout, "src"), encoding: "utf8" });
-    assert.deepEqual([status, stdout, stderr], [expected, `test in ${checkout}\n`, "\u001b[31ma warning\u001b[0m\r\n"]);
+    assert.deepEqual([status, stdout, stderr], [expected, `test in ${checkout}\n`, `${RUNS_HERE}\u001b[31ma warning\u001b[0m\r\n`]);
     assert.deepEqual(logOf(checkout), [], "a run by hand isn't a step's, so it isn't logged");
   });
 }
@@ -86,7 +74,7 @@ for (const [what, report, code, part] of PARTS) {
     commands(t, { just: `cat to-report >> "$HIVE_TESTS_REPORT"; echo "all of it"; exit ${code}` });
     const { checkout } = clonedRepo(t);
     writeFileSync(path.join(checkout, "to-report"), report);
-    assert.deepEqual(hiveTest(checkout), { status: code, stdout: `all of it\n${part}`, stderr: "" });
+    assert.deepEqual(hiveTest(checkout), { status: code, stdout: `all of it\n${part}`, stderr: RUNS_HERE });
   });
 }
 
@@ -118,8 +106,8 @@ n=0; while [ $n -lt ${lines} ]; do printf '%s' "${says("out", "$n")}"; printf '%
       assert.ok(end.endsWith(part) && all("out", "err").endsWith(end.slice(0, -part.length)), end);
       assert.ok(end.length > start.length);
       assert.equal(start.length + Number(left) + end.length - part.length, all("out", "err").length);
-    } else if (forAgent) assert.deepEqual([stdout, stderr], [all("out", "err") + part, ""], "in the order that it was printed");
-    else assert.deepEqual([stdout, stderr], [all("out") + part, all("err")]);
+    } else if (forAgent) assert.deepEqual([stdout, stderr], [all("out", "err") + part, RUNS_HERE], "in the order that it was printed");
+    else assert.deepEqual([stdout, stderr], [all("out") + part, RUNS_HERE + all("err")]);
     assert.equal(readFileSync(path.join(checkout, "given"), "utf8"), "none\n", "the tests aren't told whose run it is");
     assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => name.includes("output")), []);
   });
@@ -221,7 +209,7 @@ test("with no just, hive test says so", (t) => {
   const where = (name: string) => spawnSync("which", [name], { encoding: "utf8" }).stdout.trim();
   setEnv(t, "PATH", commands(t, Object.fromEntries(["git", "ps"].map((name) => [name, `exec "${where(name)}" "$@"`]))));
   const { status, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "utf8" });
-  assert.deepEqual([status, stderr], [1, "just isn't installed, or isn't on your PATH\n"]);
+  assert.deepEqual([status, stderr], [1, `${RUNS_HERE}just isn't installed, or isn't on your PATH\n`]);
 });
 
 /** Has a run from another computer going on the machine with that home folder, until the function it gives back is called. */
@@ -262,19 +250,6 @@ function otherMachines(t: TestContext, names: string[], just: string, ssh = ""):
 
 const otherMachine = (t: TestContext, just: string, ssh?: string) => otherMachines(t, ["mini"], just, ssh).mini!;
 
-/** A clone with a file in it, as there is in any repo with tests. */
-function repoWithFile(t: TestContext): { checkout: string } {
-  const { checkout, commitToOrigin } = clonedRepo(t);
-  commitToOrigin("justfile");
-  git(checkout, "pull", "--quiet");
-  return { checkout };
-}
-
-const hiveTest = (checkout: string) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "utf8" });
-  return { status, stdout, stderr };
-};
-
 test("with a run going here, the tests run on the machine in HIVE_TESTS_ON, on the checkout as it stands", (t) => {
   const home = otherMachine(t, "git status --porcelain; git log --format=%s; ls; cat kept 'a new file'; exit 3");
   const { checkout } = repoWithFile(t);
@@ -287,7 +262,7 @@ test("with a run going here, the tests run on the machine in HIVE_TESTS_ON, on t
   const before = git(checkout, "status", "--porcelain");
 
   const { status, stdout, stderr } = hiveTest(checkout);
-  assert.deepEqual([status, stderr], [3, "Running the tests on mini.\n"]);
+  assert.deepEqual([status, stderr], [3, `${NONE_RUNS}Running the tests on mini.\n`]);
   assert.equal(stdout, "test on mini\nThe checkout as it stood\na new file\njustfile\nkept\nkept, not committed\na new file, not committed\n");
   assert.equal(git(checkout, "status", "--porcelain"), before);
   assert.deepEqual(readdirSync(path.join(home, "hive-tests")), [], "it leaves nothing there");
@@ -325,7 +300,7 @@ for (const [why, ssh, says, fakeGit] of NOT_THERE) {
 test("a machine with no run going runs its own tests, and asks no other", (t) => {
   const home = otherMachine(t, "exit 0", 'touch "$HOME/asked"');
   freeHere();
-  assert.deepEqual(hiveTest(repoWithFile(t).checkout), { status: 4, stdout: "test on here\n", stderr: "Running the tests here.\n" });
+  assert.deepEqual(hiveTest(repoWithFile(t).checkout), { status: 4, stdout: "test on here\n", stderr: `${NONE_RUNS}Running the tests here.\n` });
   assert.deepEqual(readdirSync(home), []);
 });
 
@@ -382,7 +357,7 @@ test("a machine with a run from another computer gets none", async (t) => {
   const { said, doing, ended } = startTest(t);
   await until("it waits", () => doing() === "waiting to run the tests, next in line");
   await setTimeout(1500);
-  assert.equal(said(), "");
+  assert.equal(said(), NONE_RUNS);
   freeHere();
   assert.equal(await ended, 4);
 });
@@ -395,7 +370,7 @@ test("a run that comes to the other machine just after one from another computer
   mkdirSync(cutOff);
   writeFileSync(path.join(cutOff, "holder"), "1 at some other time\n");
   const { said, ended } = startTest(t);
-  await until("it waits there", () => said() === "Running the tests on mini.\nmini: waiting for the test runs ahead of this one: 1\n");
+  await until("it waits there", () => said() === `${NONE_RUNS}Running the tests on mini.\nmini: waiting for the test runs ahead of this one: 1\n`);
   assert.ok(!existsSync(cutOff));
   end();
   assert.equal(await ended, 0);
@@ -428,31 +403,12 @@ for (const [signal, what] of CUT_SHORT) {
   });
 }
 
-interface Started {
-  process: ChildProcess;
-  checkout: string;
-  /** What it has printed so far. */
-  said: () => string;
-  /** What hive has noted that it does. */
-  doing: () => string | undefined;
-  ended: Promise<number | null>;
-}
-
-/** A run of hive test in a repo of its own. */
-function startTest(t: TestContext): Started {
-  const { checkout } = repoWithFile(t);
-  const running = spawn(process.execPath, [CLI, "test"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
-  let said = "";
-  for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
-  return { process: running, checkout, said: () => said, doing: () => readTests(checkout)?.doing, ended: once(running, "close").then(([code]) => code as number | null) };
-}
-
 test("with several other machines free, the tests run on the least busy for the processors it has, and only there", async (t) => {
   const homes = otherMachines(t, ["mini", "studio", "pro"], "exit 0");
   for (const [name, load] of Object.entries({ mini: "3.10", studio: "0.20", pro: "12.00" })) writeFileSync(path.join(homes[name]!, "load"), load);
   const { said, ended } = startTest(t);
   assert.equal(await ended, 0);
-  assert.equal(said(), "Running the tests on studio.\ntest on studio\n");
+  assert.equal(said(), `${NONE_RUNS}Running the tests on studio.\ntest on studio\n`);
   assert.deepEqual(Object.values(homes).map((home) => existsSync(path.join(home, "hive-tests"))), [false, true, false]);
 });
 
@@ -525,14 +481,15 @@ test("the watch says where the tests run, or that they wait", async (t) => {
 });
 
 /** Each row is where the tests run, and what puts them there. It gives back the PATH's folder or the machine's home, where `just` reads a file "totals" and waits for a file "go". */
-const WHERE: [where: string, set: (t: TestContext, just: string) => string][] = [
+const WHERE: [where: string, set: (t: TestContext, just: string) => string | Promise<string>][] = [
   ["here", (t, just) => commands(t, { just: `HOME=$(dirname "$0"); ${just}` })],
   ["on another machine", otherMachine],
+  ["through a dispatcher", async (t, just) => (await startDispatcher(t, just)).home],
 ];
 
 for (const [where, set] of WHERE) {
   test(`the watch says how many tests have ended ${where}, of how many they report, or else the last run that passed had`, async (t) => {
-    const home = set(t, 'cat "$HOME/totals" >> "$HIVE_TESTS_REPORT"; printf "started a.test.ts\\npassed one\\nfailed two\\npassed three\\nended a.test.ts\\nstarted b.test.ts\\n" >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; echo passed >> "$HIVE_TESTS_REPORT"; exit "$(cat "$HOME/go")"');
+    const home = await set(t, 'cat "$HOME/totals" >> "$HIVE_TESTS_REPORT"; printf "started a.test.ts\\npassed one\\nfailed two\\npassed three\\nended a.test.ts\\nstarted b.test.ts\\n" >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; echo passed >> "$HIVE_TESTS_REPORT"; exit "$(cat "$HOME/go")"');
     fakeGh(t);
     const { checkout } = repoWithFile(t);
     const card = makeWorktree(checkout, "A card");
@@ -601,8 +558,8 @@ const OVERDUE: [what: string, reports: string, tests: number, goesOn: number, en
 
 for (const [where, set, what, reports, reported, goesOn, ends, says, files] of WHERE.flatMap((at) => OVERDUE.map((rule) => [...at, ...rule] as const))) {
   test(`a run ${where} that ${what} is stopped with all it started, and has failed`, async (t) => {
-    const home = set(t, wontEnd(reports));
-    const setAhead = clock(t);
+    const setAhead = clock(t); // First, so that a dispatcher has it too.
+    const home = await set(t, wontEnd(reports));
     const before = uses().length;
     fakeGh(t);
     const { checkout } = repoWithFile(t);
@@ -671,7 +628,7 @@ test("a run in which no test has reported for 10 minutes is ended, whatever was 
   for (const { what, process: running, said } of runs) {
     await until(`the run ends when ${what}`, () => running.exitCode !== null);
     assert.notEqual(running.exitCode, 0, what);
-    assert.ok(said().startsWith(NONE_FOR_LONG), `${what}: ${said()}`);
+    assert.ok(said().startsWith(RUNS_HERE + NONE_FOR_LONG), `${what}: ${said()}`);
     assert.ok(!said().includes(STILL_RUNNING), `${what}: ${said()}`); // They report no files.
   }
 });
@@ -696,7 +653,7 @@ test("a run whose tests report within every 10 minutes, or never, is never stopp
   for (const { what, process: running, checkout, said, ended } of runs) {
     assert.equal(running.exitCode, null, what);
     writeFileSync(path.join(checkout, "go"), "");
-    assert.deepEqual([await ended, said()], [0, ""], what);
+    assert.deepEqual([await ended, said()], [0, RUNS_HERE], what);
   }
 });
 
@@ -881,7 +838,7 @@ for (const [what, block] of UNSAVED) {
     setEnv(t, "HIVE_TESTS_ON", undefined);
     mkdirSync(path.join(home, ".hive"));
     block(path.join(home, ".hive"));
-    assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: "" });
+    assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: RUNS_HERE });
   });
 }
 
