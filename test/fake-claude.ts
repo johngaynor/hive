@@ -164,9 +164,9 @@ export function closing(told: Told): (query: string, variables?: Record<string, 
   });
 }
 
-/** Stands in for Linear as `closing` has it. `changes` is what each change it was asked for was given. */
-export function closingLinear(t: TestContext, told: Told): { requests: object[]; changes: () => object[] } {
-  const requests = fakeLinear(t, closing(told));
+/** Stands in for Linear as `closing` has it, and tells of `parent` too when it is asked for that by its name. `changes` is what each change it was asked for was given. */
+export function closingLinear(t: TestContext, told: Told, parent = told): { requests: object[]; changes: () => object[] } {
+  const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => closing(variables.id === `LAB-${parent.number}` ? parent : told)(query, variables));
   return { requests, changes: () => changesIn(requests) };
 }
 
@@ -180,8 +180,9 @@ function changesIn(requests: { init: RequestInit }[]): object[] {
  * Stands in for Linear with all of `issues`, each asked for by its name or its
  * id. An issue blocks those that name it in their `blockers`, and once it is
  * closed, it is closed wherever it is named. A sub-issue that it is asked to
- * make gets the next number after theirs. The queries that `fails` finds get an
- * error. `requests` and `changes` are as in closingLinear.
+ * make gets the next number after theirs. The queries that `fails` finds,
+ * each with its variables after it as JSON, get an error. `requests` and
+ * `changes` are as in closingLinear.
  */
 export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { requests: object[]; changes: () => object[] } {
   const done = new Set(issues.filter(({ closed }) => closed).map(({ number }) => number));
@@ -192,7 +193,7 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
   };
   let newest = Math.max(...issues.map(({ number }) => number));
   const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
-    if (fails?.test(query)) return { errors: [{ message: "It is down." }] };
+    if (fails?.test(`${query} ${JSON.stringify(variables)}`)) return { errors: [{ message: "It is down." }] };
     if (query.includes("issueCreate")) return { data: { issueCreate: { issue: linearIssue({ number: ++newest, title: variables.title! }) } } };
     if (query.includes("issueRelationCreate")) return { data: { issueRelationCreate: { success: true } } };
     const number = Number(/\d+$/.exec(variables.issue ?? variables.id ?? "")?.[0]);
@@ -430,7 +431,7 @@ export function tamperedRepo(t: TestContext, tamper: (folder: string, latest: st
 }
 
 /** What claude prints when the session `session` ends with `answer`, having cost `cost` dollars in all. */
-export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[] }, cost = 0): string {
+export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[] } | { report: string }, cost = 0): string {
   return JSON.stringify({ type: "result", session_id: session, total_cost_usd: cost, result: "", structured_output: answer });
 }
 
@@ -444,6 +445,15 @@ export function copyOfDefault(t: TestContext): string {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true }));
   cpSync(path.join(import.meta.dirname, "../factories/default"), folder, { recursive: true });
+  return folder;
+}
+
+/** A copy of the flaky-tests routine that runs the tests once. */
+export function copyOfRoutine(t: TestContext): string {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  cpSync(path.join(import.meta.dirname, "../routines/flaky-tests"), folder, { recursive: true });
+  swap(folder, "factory.yaml", "x-test-runs: 10", "x-test-runs: 1");
   return folder;
 }
 

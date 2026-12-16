@@ -17,6 +17,7 @@ import { readFactory } from "./factory.ts";
 import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
+import { plain } from "./plain.ts";
 import { position } from "./run.ts";
 import { countTests, isLocked, lockTests, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
 
@@ -79,8 +80,8 @@ export async function runTests(checkout: string): Promise<number> {
     const machines = otherMachines();
     const test = async () => {
       const tested = await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout));
-      const { code, stopped, on, seconds, cpu } = tested;
-      if (!stopped && cpu !== undefined) countUse(checkout, { on, seconds, cpu, passed: code === 0, tests: countTests(checkout).ended || undefined, card });
+      const { code, stopped, on, waited, seconds, cpu } = tested;
+      if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: countTests(checkout).ended || undefined, card });
       return tested;
     };
     const routine = inStep ? null : routineIn(checkout);
@@ -144,7 +145,7 @@ async function testNoted(folder: string): Promise<Tested> {
   note();
   const again = setInterval(note, LOOK);
   try {
-    return await testHere(folder);
+    return { ...(await testHere(folder)), waited: 0 };
   } finally {
     clearInterval(again);
     try {
@@ -213,11 +214,11 @@ async function testInTurn(folder: string, machines: string[]): Promise<Tested> {
   const since = Date.now();
   for (let left = machines; ; ) {
     const { machine, free } = await waitForMachine(folder, since, left);
+    const waited = Math.floor((Date.now() - since) / 1000); // With the time on a machine that didn't run them to their end.
     try {
       console.error(`Running the tests ${machine === null ? "here" : `on ${machine}`}.`);
-      if (machine === null) return await testHere(folder);
-      const tested = await testOn(machine, folder);
-      if (tested !== null) return tested;
+      const tested = await (machine === null ? testHere(folder) : testOn(machine, folder));
+      if (tested !== null) return { ...tested, waited };
       console.error(`The tests didn't run to their end on ${machine}.`);
     } finally {
       free();
@@ -261,7 +262,7 @@ async function waitForMachine(folder: string, since: number, machines: string[])
             wake();
             if (said.why === null || taken.signal.aborted || told.has(machine)) return;
             told.add(machine);
-            console.error(`${machine}: can't run the tests: ${said.why}`);
+            console.error(`${machine}: can't run the tests: ${plain(said.why)}`);
           });
         }
       }
@@ -285,7 +286,7 @@ async function testOn(machine: string, folder: string): Promise<Tested | null> {
   try {
     files = pack(folder);
   } catch (error) {
-    console.error(saidBy(error));
+    console.error(plain(saidBy(error)));
     return null;
   }
   // Detached, so that Ctrl-C doesn't reach ssh, which would end before the tests there have stopped.
@@ -345,7 +346,7 @@ function quoted(text: string): string {
 /** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */
 function pack(folder: string): Buffer {
   const options = { cwd: folder, maxBuffer: Infinity };
-  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { ...options, encoding: "utf8" });
+  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { ...options, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); // Or git's own errors would go to the terminal as they are.
   // Git lists a deleted file until that is committed, and one in conflict several times.
   const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
   // Without these two, a Mac adds files and headers of its own, which Linux doesn't know.

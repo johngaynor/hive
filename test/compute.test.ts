@@ -16,7 +16,7 @@ const HOUR = 3600;
 test("until a run is counted, hive compute says that there is none, in any folder, and the Tests tab has none", () => {
   const { status, stdout } = spawnSync(process.execPath, [CLI, "compute"], { cwd: tmpdir(), encoding: "utf8" });
   assert.deepEqual([status, stdout], [0, "No run of the tests has been counted yet. From now on, each hive test is.\n"]);
-  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, rent: 0, machines: [], last: [], ran: [] });
+  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, waited: 0, rent: 0, machines: [], last: [], ran: [] });
 });
 
 test("hive compute sums up the vCPU-hours by machine and by repo, with what they would cost to rent", () => {
@@ -58,7 +58,7 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
   const now = new Date(2026, 11, 14, 9, 0);
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * HOUR * 1000).toISOString();
   const used = (hoursAgo: number, cpu: number, on?: string, more: object = {}) => JSON.stringify({ time: at(hoursAgo), repo: "api", on, seconds: 60, cpu, ...more });
-  const ended = { passed: false, tests: 12, card: { id: "LAB-1", title: "A title" } };
+  const ended = { waited: 3, passed: false, tests: 12, card: { id: "LAB-1", title: "A title" } };
   mkdirSync(path.dirname(FILE), { recursive: true });
   writeFileSync(FILE, [
     used(40 * 24, 2 * HOUR, "you@mini-1"),
@@ -69,23 +69,25 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
     JSON.stringify({ time: at(2), repo: "api", cpu: HOUR }), // No seconds.
     used(5 * 24 + 0.1, 1.5 * HOUR), // Just over 5 days ago, so it is no run of the charts.
     used(24.1, 1 * HOUR),
-    used(23.9, 0.5 * HOUR),
+    used(23.9, 0.5 * HOUR, undefined, { waited: 2 }),
     used(1, 1 * HOUR, "you@mini-1", ended),
-    ...[{ passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }].map((damaged) => used(2, HOUR, undefined, { ...ended, ...damaged })),
+    ...[{ waited: "3" }, { waited: null }, { passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }].map((damaged) => used(2, HOUR, undefined, { ...ended, ...damaged })),
     '{"time":"2026-12-1',
   ].join("\n"));
-  const before = { passed: null, tests: null, card: null }; // A line from before hive kept these.
+  const before = { waited: null, waitedLong: false, passed: null, tests: null, card: null }; // A line from before hive kept these.
+  const kept = [{ ...ended, waitedLong: true }, { ...before, waited: 2 }];
   assert.deepEqual(usage(now), {
     since: new Date(now.getTime() - 40 * 24 * HOUR * 1000).toISOString(),
     hours: 6,
     runs: 5,
+    waited: 1,
     rent: 0.24,
     machines: [
       { on: "you@mini-1", hours: 3, day: 1, runs: 2, cpu: 1.5 * HOUR },
       { on: null, hours: 3, day: 0.5, runs: 3, cpu: 1 * HOUR },
     ],
     last: [[1, 1, "you@mini-1"], [23.9, 0.5, null], [24.1, 1, null], [5 * 24 + 0.1, 1.5, null], [40 * 24, 2, "you@mini-1"]].map(([hoursAgo, hours, on], i) => (
-      { time: at(Number(hoursAgo)), repo: "api", on, seconds: 60, cpu: Number(hours) * HOUR, ...(i === 0 ? ended : before) }
+      { time: at(Number(hoursAgo)), repo: "api", on, seconds: 60, cpu: Number(hours) * HOUR, ...(kept[i] ?? before) }
     )),
     ran: [
       { on: null, ended: at(24.1), seconds: 60 },
@@ -95,13 +97,14 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
   });
 });
 
-test("the Tests tab has the 15 runs that ended last, newest first, wherever their lines are, and counts them all", () => {
+test("the Tests tab has the 15 runs that ended last, newest first, wherever their lines are, and counts them all, and those of them all that waited 3 seconds or more", () => {
   const ended = (minute: number) => new Date(2026, 11, 14, 8, minute).toISOString();
   const minutes = [9, 3, 16, 0, 12, 7, 1, 14, 5, 10, 2, 15, 8, 4, 13, 6, 11];
   mkdirSync(path.dirname(FILE), { recursive: true });
-  writeFileSync(FILE, minutes.map((minute) => `${JSON.stringify({ time: ended(minute), repo: `repo-${minute}`, seconds: 60, cpu: 120 })}\n`).join(""));
-  const { runs, last } = usage();
-  assert.equal(runs, 17);
+  const waits: Record<number, number> = { 0: 40, 5: 3, 9: 2, 12: 0 }; // By minute. The first is too old for the list, and the runs of the other minutes are from before hive kept this.
+  writeFileSync(FILE, minutes.map((minute) => `${JSON.stringify({ time: ended(minute), repo: `repo-${minute}`, seconds: 60, waited: waits[minute], cpu: 120 })}\n`).join(""));
+  const { runs, waited, last } = usage();
+  assert.deepEqual([runs, waited], [17, 2]);
   assert.deepEqual(last.map(({ time, repo }) => [time, repo]), [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map((minute) => [ended(minute), `repo-${minute}`]));
 });
 

@@ -4,7 +4,7 @@
 // worktree is removed. A repo's watch is kept to one hive in the same way.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Closing } from "./card.ts";
 import { HiveError } from "./error.ts";
@@ -85,8 +85,7 @@ export function isLocked(checkout: string): boolean {
 
 /** The hive that has the run in `checkout`, by its process, or null when none has. */
 export function runnerOf(checkout: string): number | null {
-  const file = fileOf(checkout, RUN_LOCK);
-  return isHeld(file, RUNNING) ? parseInt(read(file) ?? "") || null : null;
+  return heldBy(fileOf(checkout, RUN_LOCK), RUNNING);
 }
 
 /** Gives a function that notes which process is the agent at work in `checkout`, since an agent goes on when its hive is killed. Get it before the agent starts, as it runs git, which Ctrl-C stops too. The function throws a HiveError when ps fails. */
@@ -97,8 +96,7 @@ export function agentNote(checkout: string): (pid: number) => void {
 
 /** The process of the agent that is at work in `checkout`, or null when there is none. */
 export function agentIn(checkout: string): number | null {
-  const file = fileOf(checkout, AGENT_LOCK);
-  return isHeld(file, RUNNING) ? parseInt(read(file) ?? "") || null : null;
+  return heldBy(fileOf(checkout, AGENT_LOCK), RUNNING);
 }
 
 /** The process of an agent that is still at work in `checkout` though its hive is gone, or null when there is none. */
@@ -127,6 +125,11 @@ export function outputOf(checkout: string): string {
 /** Keeps the tests in `checkout` to this process, as lockRun does its run. */
 export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK), TESTING);
+}
+
+/** The hive that runs the tests in `checkout`, by its process, or null when none does. */
+export function testerIn(checkout: string): number | null {
+  return heldBy(fileOf(checkout, TESTS_LOCK), TESTING);
 }
 
 /** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`. None have ended yet. */
@@ -172,6 +175,16 @@ export function noteRoutine(checkout: string, name: string): void {
 /** The name of the routine whose checkout `checkout` is, or null when it is no routine's. */
 export function routineIn(checkout: string): string | null {
   return read(fileOf(checkout, ROUTINE));
+}
+
+/** Has git leave the folder called `name` at the root of `checkout` alone, so that it shows as no change. It does so in all of the repo's worktrees from then on. */
+export function ignoreFolder(checkout: string, name: string): void {
+  const file = fileOf(checkout, "info/exclude");
+  const line = `/${name}/`;
+  const had = read(file) ?? "";
+  if (had.split("\n").includes(line)) return;
+  mkdirSync(path.dirname(file), { recursive: true }); // A git folder made from an empty template has no info folder.
+  appendFileSync(file, `${had === "" || had.endsWith("\n") ? "" : "\n"}${line}\n`);
 }
 
 /** What the watch saw when it last looked at a card, for the Herdr panel, which asks GitHub nothing itself. */
@@ -253,18 +266,27 @@ export interface Need {
   text: string;
 }
 
-/** Saves that the watch over the repo that `checkout` is of has just looked, and what it found, for the Herdr panel. */
-export function saveLook(checkout: string, needs: Need[]): void {
-  save(sharedFile(checkout, LOOK), JSON.stringify({ at: new Date(), needs }));
+/** When a watch last looked, and what it found. */
+export interface Look {
+  at: Date;
+  needs: Need[];
+  /** The names of the cards that the watch waits for before it starts again with hive's new code. Empty when it isn't restarting. */
+  waitsFor: string[];
 }
 
-/** When a watch last looked at the repo that `checkout` is of, and what it found, or null when that isn't saved or can't be read. */
-export function readLook(checkout: string): { at: Date; needs: Need[] } | null {
+/** Saves what the watch over the repo that `checkout` is of found when it looked, which is now unless `at` says when, for the Herdr panel. */
+export function saveLook(checkout: string, needs: Need[], waitsFor: string[] = [], at = new Date()): void {
+  save(sharedFile(checkout, LOOK), JSON.stringify({ at, needs, waitsFor } satisfies Look));
+}
+
+/** The last look of a watch at the repo that `checkout` is of, or null when that isn't saved or can't be read. */
+export function readLook(checkout: string): Look | null {
   try {
-    const { at: time, needs } = JSON.parse(readFileSync(sharedFile(checkout, LOOK), "utf8"));
+    const { at: time, needs, waitsFor } = JSON.parse(readFileSync(sharedFile(checkout, LOOK), "utf8"));
     const at = new Date(time);
     const whole = typeof time === "string" && !Number.isNaN(at.getTime()) && Array.isArray(needs) && needs.every(isNeed);
-    return whole ? { at, needs } : null;
+    const named = Array.isArray(waitsFor) && waitsFor.every((name) => typeof name === "string"); // An older watch saved none.
+    return whole ? { at, needs, waitsFor: named ? waitsFor : [] } : null;
   } catch {
     return null;
   }
@@ -272,6 +294,38 @@ export function readLook(checkout: string): { at: Date; needs: Need[] } | null {
 
 function isNeed(need: Partial<Need> | null): boolean {
   return (need?.kind === "machine" || need?.kind === "repo") && typeof need.name === "string" && typeof need.text === "string";
+}
+
+/** A card that merged and was cleared away while the watch waited to start again, so that what its issue blocked is still to be started. */
+export interface Merged extends Pick<Run, "factory" | "card"> {
+  /** The issues above its own that were closed too, so that what they blocked is to be started as well. */
+  parents: Pick<Closing, "name" | "link">[];
+}
+
+/** Saves what the next watch needs to start what the card of `run` blocked, and what each of `parents` did, the issues above its own that are closed too. Each card has a file of its own, so that it can be dropped on a full disk too. */
+export function saveMerged(checkout: string, { folder, factory, card }: Run, parents: Closing[]): void {
+  const merged: Merged = { factory, card, parents: parents.map(({ name, link }) => ({ name, link })) };
+  save(sharedFile(checkout, `${MERGED}${path.basename(folder)}.json`), JSON.stringify(merged));
+}
+
+/** The cards that saveMerged has saved in the repo that `checkout` is of, by name. `read` throws a HiveError when the file is damaged, and `drop` is for once all that the card blocked is seen to. */
+export function mergedIn(checkout: string): { name: string; read: () => Merged; drop: () => void }[] {
+  const shared = sharedFile(checkout, "");
+  // One that ends in .new was never saved whole.
+  const files = readdirSync(shared).filter((file) => file.startsWith(MERGED) && file.endsWith(".json"));
+  return files.map((name) => {
+    const file = path.join(shared, name);
+    const read = () => {
+      try {
+        // Before hive closed more than one parent, it saved that one as `parent`, and before that, none.
+        const { factory, card, parent, parents = parent === undefined ? [] : [parent] } = JSON.parse(readFileSync(file, "utf8")) as Pick<Merged, "factory" | "card"> & { parent?: Merged["parents"][number]; parents?: Merged["parents"] };
+        return { factory, card, parents };
+      } catch (error) {
+        throw new HiveError(`merged, but hive can't read what to start after it from ${file}. Start what its issue blocked with hive run, and what each closed issue above that one did, and delete that file. ${(error as Error).message}`);
+      }
+    };
+    return { name: name.slice(MERGED.length, -".json".length), read, drop: () => rmSync(file, { force: true }) };
+  });
 }
 
 /** What is so while each lock is held. A card whose agent is at work is running too. */
@@ -290,6 +344,8 @@ const TESTS_REPORT = "hive-tests-report.txt";
 const ROUTINE = "hive-routine.txt";
 const SEEN = "hive-pull.json";
 const LOOK = "hive-watch.json";
+/** What the name of each file that saveMerged makes starts with. */
+const MERGED = "hive-merged-";
 
 /**
  * Makes `file` name this process, until the function it gives back is called.
@@ -321,6 +377,11 @@ export function isHeld(file: string, what: string): boolean {
   const by = read(file) ?? "";
   const pid = parseInt(by);
   return pid > 0 && by === asked(`Couldn't tell whether ${what}`, pid);
+}
+
+/** The process that holds the lock, or null when none does. Throws as isHeld does. */
+function heldBy(file: string, what: string): number | null {
+  return isHeld(file, what) ? parseInt(read(file) ?? "") || null : null;
 }
 
 /** What holder gives, or a HiveError that starts with `failure`. */

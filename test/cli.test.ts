@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -11,11 +11,11 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { END } from "../src/factory.ts";
 import { readDid, readLog } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
-import { agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, outputOf, readLook, readRun, runnerOf, saveRun, watchOf } from "../src/store.ts";
+import { agentIn, agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, outputOf, readLook, readRun, runnerOf, saveRun, watchOf } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
+import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyOfDefault, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -364,6 +364,87 @@ test("a hand-off can't hide text in the terminal when the watch prints it", asyn
   assert.doesNotMatch(handoff, CONTROL);
 });
 
+test("what the watch lists, and its line on a merge, can't act on the terminal", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const [waiting, merged] = ["A card", "Merged"].map((card) => makeWorktree(checkout, card).folder) as [string, string];
+  saveRun({ ...newRun("A card", waiting), handoffs: [{ step: "plan", text: HIDES, next: null, needsHuman: true, session: "main", answers: [] }] });
+  saveRun({ ...newRun("Merged", merged), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  fakeGh(t).set({ "card/merged": ghPull({ state: "MERGED", url: "https://gh.test/1\u001b[2K", headRefOid: git(merged, "rev-parse", "HEAD") }) });
+
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
+  let printed = "";
+  watching.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
+  await until("the watch lists the card", () => printed.includes("\nNeeds you:\n"));
+  watching.kill("SIGINT");
+  await once(watching, "exit");
+  assert.ok(printed.includes(`\nNeeds you:\n- a-card: plan asks you: ${SHOWN}\n`), JSON.stringify(printed));
+  assert.ok(printed.includes("\nmerged has merged, so its worktree and branch are gone: https://gh.test/1␛[2K\n"), JSON.stringify(printed));
+  assert.doesNotMatch(printed, CONTROL);
+});
+
+/** Each row is something that others wrote and hive prints, what has it do so, where it goes, and how hive ends. `set` gives back the arguments. */
+const OTHERS_WROTE: [what: string, set: (t: TestContext) => string[], to: "stdout" | "stderr", code: number][] = [
+  [
+    "what gh said when it failed",
+    (t) => {
+      fakeGhIssue(t, "", 1, HIDES);
+      return ["run", FACTORY, "https://github.com/acme/api/issues/12"];
+    },
+    "stderr",
+    1,
+  ],
+  [
+    "the title of a sub-issue",
+    (t) => {
+      fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders", subIssues: [{ number: 13, title: HIDES }] }));
+      return ["run", FACTORY, "https://github.com/acme/api/issues/12"];
+    },
+    "stderr",
+    1,
+  ],
+  [
+    "what a session said when it failed",
+    (t) => {
+      commands(t, { claude: `cat > /dev/null; printf '%s' '${HIDES}' >&2; exit 1` });
+      return ["run", FACTORY, "A card"];
+    },
+    "stderr",
+    1,
+  ],
+  [
+    "the prompt of a gate",
+    (t) => {
+      const folder = copyOfDefault(t);
+      swap(folder, "factory.yaml", "      to: build\n", `      gates: { approve: { prompt: ${JSON.stringify(HIDES)}, outputs: A yes. } }\n      to: build\n`);
+      return ["show", folder];
+    },
+    "stdout",
+    0,
+  ],
+  [
+    "an error that hive doesn't expect",
+    (t) => {
+      const folder = path.join(copyOfDefault(t), HIDES);
+      mkdirSync(folder);
+      copyFileSync(path.join(FACTORY, "factory.yaml"), path.join(folder, "factory.yaml"));
+      writeFileSync(path.join(folder, "workers"), ""); // It should be a folder. The error names its path.
+      return ["show", folder];
+    },
+    "stderr",
+    1,
+  ],
+];
+
+for (const [what, set, to, code] of OTHERS_WROTE) {
+  test(`${what} can't act on the terminal`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const ended = hive(checkout, ...set(t));
+    assert.equal(ended.status, code, ended.stderr);
+    assert.ok(ended[to].includes(SHOWN), JSON.stringify(ended[to]));
+    assert.doesNotMatch(ended.stdout + ended.stderr, CONTROL);
+  });
+}
+
 /** Each row is a kind of line on what the agent does, an event with control characters that gives one, and how hive is to print it. */
 const ACTS: [what: string, event: string, shown: string][] = [
   ["what the agent says", event("assistant", { type: "text", text: "Drop the table.\u001b[2K\rCafé, 👩‍💻, 日本語, مرحبا" }), "Drop the table.␛[2K␍Café, 👩‍💻, 日本語, مرحبا"],
@@ -582,6 +663,71 @@ function workingClaude(t: TestContext) {
   return { started, ended, finish: () => writeFileSync(go, "") };
 }
 
+/** The lines that the log has on the steps of the card called `name`. */
+const logOf = (checkout: string, name: string) => readLog(path.join(checkout, ".git/hive-log.jsonl")).filter(({ card }) => card === name);
+
+/** Each row is a signal that ends hive, and whether its agent gets it too, or only from hive. */
+const KILLED: [how: string, signal: "SIGTERM" | "SIGHUP", both: boolean][] = [
+  ["by kill", "SIGTERM", false],
+  ["by a SIGHUP of its own", "SIGHUP", false],
+  ["with its agent, as when its terminal is closed", "SIGHUP", true],
+];
+for (const [how, signal, both] of KILLED) {
+  test(`a hive that is killed ${how} says so, its agent ends, and hive resume runs the step again`, async (t) => {
+    const { started, finish } = workingClaude(t);
+    fakeGh(t);
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(`${checkout}-worktrees`, "a-card");
+    const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: "ignore", detached: true });
+    await until("the agent is at work", () => existsSync(started));
+    remember();
+    const exited = once(running, "exit", { signal: AbortSignal.timeout(10_000) });
+    process.kill(both ? -running.pid! : running.pid!, signal);
+    assert.deepEqual(await exited, [null, signal]);
+    await until("the agent has ended", () => !isLocked(folder));
+
+    const logged = logOf(checkout, "a-card");
+    assert.deepEqual(logged.map(({ step, event }) => [step, event]), [["plan", "started"], ["plan", "killed"]]);
+    assert.equal(typeof logged[1]!.seconds, "number");
+    const stands = async () => {
+      const [card] = cardsOf([checkout]).cards;
+      const [status] = await pass(newWatch(checkout));
+      return [card!.status, card!.text, card!.resume !== null, status!.text, status!.needsYou, status!.resume];
+    };
+    assert.deepEqual(await stands(), ["Stuck", "hive was killed during plan", true, "hive was killed during plan", true, true]);
+
+    finish();
+    assert.match(hive(folder, "resume").stdout, /^Running plan,[^]*\nplan needs you\./);
+    assert.deepEqual(await stands(), ["Asking", "plan asks: Text or a number?", false, "plan asks you: Text or a number?", true, true]);
+  });
+}
+
+test("a watch that is killed says so for each step it was running, and the next one runs those again", async (t) => {
+  const { finish } = workingClaude(t);
+  fakeGh(t).set({ "card/one": ghPull({ mergeable: "CONFLICTING" }), "card/two": ghPull({ mergeable: "CONFLICTING", url: "https://gh.test/2" }) });
+  const { checkout } = clonedRepo(t);
+  const folders = ["One", "Two"].map((card) => {
+    const { folder } = makeWorktree(checkout, card);
+    saveRun({ ...newRun(card, folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+    return folder;
+  });
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: "ignore", detached: true });
+  await until("both agents are at work", () => folders.every((folder) => agentIn(folder) !== null));
+  remember();
+  const exited = once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
+  watching.kill("SIGTERM");
+  assert.deepEqual(await exited, [null, "SIGTERM"]);
+  await until("both agents have ended", () => !folders.some(isLocked));
+  for (const name of ["one", "two"]) assert.deepEqual(logOf(checkout, name).map(({ step, event }) => [step, event]), [["pr", "started"], ["pr", "killed"]]);
+  assert.deepEqual(cardsOf([checkout]).cards.map(({ status, text }) => [status, text]), Array(2).fill(["Stuck", "hive was killed during pr"]));
+
+  finish();
+  const next = newWatch(checkout);
+  for (const { text } of await pass(next)) assert.match(text, /^pr is running/);
+  await Promise.all(next.working.values());
+  for (const folder of folders) assert.equal(readRun(folder)!.handoffs.at(-1)!.text, "Text or a number?");
+});
+
 /** Has a stand-in for a chat run hive in `cwd`, and waits until that command has ended. The chat itself goes on. `printed` is what the command printed, and then its exit code. */
 async function fromChat(cwd: string, ...args: string[]) {
   const command = ["-c", '"$@" 2>&1; echo "ended with $?"; exec sleep 1000', "sh", process.execPath, CLI, ...args];
@@ -719,6 +865,15 @@ const UNSTOPPABLE: [where: string, folderOf: (checkout: string) => string, says:
     },
     /^This card isn't running, so there is nothing to stop\.\n$/,
   ],
+  [
+    "the worktree of a card that asks you something",
+    (checkout) => {
+      const { folder } = makeWorktree(checkout, "A card");
+      saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "Which one?", next: null, needsHuman: true, session: "main", answers: [] }] });
+      return folder;
+    },
+    /^This card isn't running, so there is nothing to stop\.\n$/,
+  ],
 ];
 for (const [where, folderOf, says] of UNSTOPPABLE) {
   test(`hive stop is refused in ${where}`, (t) => {
@@ -727,6 +882,59 @@ for (const [where, folderOf, says] of UNSTOPPABLE) {
     assert.match(stderr, says);
   });
 }
+
+/** A card that has been through all its steps, with what GitHub says of its pull request. */
+function ended(t: TestContext, pull: object | string) {
+  const claude = fakeClaude(t, [asks]);
+  const gh = fakeGh(t);
+  gh.set({ "card/a-card": pull });
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  return { checkout, folder, calls: claude.calls, merges: () => gh.merges().map(({ asked }) => asked) };
+}
+
+const AUTO_MERGE = { autoMergeRequest: { mergeMethod: "SQUASH" } };
+const TURN_OFF = "https://gh.test/1 --disable-auto";
+const HELD = `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n  node ${CLI} resume\n`;
+
+/** Each row is how the pull request of a card at its end stands as hive stop holds the card, what GitHub is asked to do, and why it may still merge it, if it may. */
+const HOLDS: [what: string, pull: object | string, onBranch: boolean, asked: string[], why: string | null][] = [
+  ["waits for you to merge it", ghPull(), true, [], null],
+  ["has auto-merge on", ghPull(AUTO_MERGE), true, [TURN_OFF], null],
+  ["has auto-merge on that can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), true, [TURN_OFF], "auto-merge couldn't be turned off: HTTP 502"],
+  ["can't be asked about", "error connecting to api.github.com", true, [], "GitHub couldn't be asked about its pull request: error connecting to api.github.com"],
+  ["can't be found, as its worktree is on no branch", ghPull(AUTO_MERGE), false, [], "its worktree is on no branch, and needs to go back to card/a-card"],
+];
+for (const [what, pull, onBranch, asked, why] of HOLDS) {
+  test(`hive stop holds a card whose pull request ${what}, until hive resume`, (t) => {
+    const { folder, calls, merges } = ended(t, pull);
+    if (!onBranch) git(folder, "checkout", "--quiet", "--detach");
+    const { status, stdout, stderr } = hive(folder, "stop");
+    assert.equal(stdout, HELD);
+    assert.equal(stderr, why === null ? "" : `GitHub may still merge its pull request by itself, since ${why}\nOnce that is put right, run this again:\n  node ${CLI} stop\n`);
+    assert.equal(status, why === null ? 0 : 1);
+    assert.equal(holdOf(folder).isOn(), true);
+    assert.deepEqual(merges(), asked);
+
+    assert.match(hive(folder, "resume").stdout, /^\S*The run ended after pr\./);
+    assert.equal(holdOf(folder).isOn(), false);
+    assert.equal(calls().length, 0);
+  });
+}
+
+test("hive stop holds a card at its end that the watch has for a moment, once the watch lets go of it", async (t) => {
+  const { checkout, folder, merges } = ended(t, ghPull(AUTO_MERGE));
+  // These tests stand in for the watch, which has the card's run and no agent.
+  t.after(lockWatch(checkout)!);
+  const free = lockRun(folder)!;
+  const stopping = promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
+  stopping.catch(() => {}); // What fails before it is awaited is what there is to say.
+  await until("it has begun to stop the card", holdOf(folder).isOn);
+  free();
+  assert.deepEqual(await stopping, { stdout: HELD, stderr: "" });
+  assert.deepEqual(merges(), [TURN_OFF]);
+});
 
 test("hive with no command lists hive stop", () => {
   const { status, stderr } = hive(import.meta.dirname);
@@ -841,7 +1049,7 @@ test("hive stop ends one card that the watch is running, and no watch runs it ag
     };
     return { watching, stop, printed: () => printed };
   };
-  const held = `\nNeeds you:\n- one: stopped by you before pr was done\n  cd "${one}"\n  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\nIn hand:\n- two: pr is running, `;
+  const held = `\nNeeds you:\n- one: stopped by you before pr was done, https://gh.test/1\n  cd "${one}"\n  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\nIn hand:\n- two: pr is running, `;
 
   const first = watch();
   await until("both sessions run", () => times("one", "started") === 1 && times("two", "started") === 1);
@@ -917,30 +1125,40 @@ test("a watch over hive's own repo starts itself again when a merge changes hive
   assert.equal(await ended(), 130);
 });
 
-/** A watch over hive's own repo that waits for a card's session, which goes on until `finish`, since a merge has changed hive. */
-async function waitsToStart(t: TestContext) {
+/** A watch over hive's own repo, which has its cards merge by themselves, that waits for the sessions of `cards`, since a merge has changed hive. The session of the card called `name` goes on until `finish`. */
+async function waitsToStart(t: TestContext, ...cards: string[]) {
   const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "Fixed.", next: END })]);
-  const [answers, done] = [path.join(claude.folder, "answers"), path.join(claude.folder, "done")];
+  const answers = path.join(claude.folder, "answers");
   renameSync(path.join(claude.folder, "claude"), answers);
-  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'exit 1' INT\nwhile [ ! -e "${done}" ]; do sleep 0.1; done\nexec "${answers}" "$@"\n`, { mode: 0o755 });
-  fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
+  // When they are interrupted, a-card ends at once and any other takes a moment, so that a second message that is wrong would show.
+  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ncard=$(basename "$PWD")\ntrap '[ $card = a-card ] || sleep 0.5; exit 1' INT\nwhile [ ! -e "${claude.folder}/$card.done" ]; do sleep 0.1; done\nexec "${answers}" "$@"\n`, { mode: 0o755 });
+  // A machine that is off, so that the look has something that needs you, which the names must leave as it is.
+  writeFileSync(path.join(claude.folder, "ssh"), "#!/bin/sh\necho It is off. >&2\nexit 255\n", { mode: 0o755 });
+  setEnv(t, "HIVE_TESTS_ON", "mini");
   const { checkout, commitToOrigin } = clonedHive(t);
-  const { folder } = makeWorktree(checkout, "A card");
-  saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  const made = cards.map((card) => makeWorktree(checkout, card));
+  const pulls = Object.fromEntries(made.map(({ branch }, i) => [branch, ghPull({ mergeable: "CONFLICTING", url: `https://gh.test/${i + 1}` })]));
+  const gh = fakeGh(t);
+  gh.set(pulls);
+  for (const [i, { folder }] of made.entries()) saveRun({ ...newRun(cards[i]!, folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+  commitToOrigin("hive.yaml", "automerge: true");
   commitToOrigin("src/new.ts", "");
   const watching = watchItself(checkout);
-  await until("the watch says what it waits for", () => watching.printed().includes("\nhive itself has changed, so the watch starts again once these cards have stopped: a-card.\n"));
-  assert.ok(isLocked(folder), "the session is still at work");
-  return { ...watching, checkout, finish: () => writeFileSync(done, "") };
+  /** Whom the watch has said that it waits for, each time that it said so, as it names them. */
+  const waits = () => [...watching.printed().matchAll(/\nhive itself has changed, so the watch is restarting, and waits for (.+)\.\n/g)].map(([, names]) => names!);
+  await until("the watch says what it waits for", () => waits().length > 0);
+  for (const { folder } of made) assert.ok(isLocked(folder), "the session is still at work");
+  return { ...watching, checkout, commitToOrigin, gh, pulls, waits, folders: made.map(({ folder }) => folder), finish: (name: string) => writeFileSync(path.join(claude.folder, `${name}.done`), "") };
 }
 
-/** What a watch has done by the time that it waits for the session. */
-const WAITED = ["repo: The watch started", "a-card: Sent back to pr, since #1 conflicts with main", "repo: Has the latest main", "repo: hive itself has changed, so the watch starts again"];
+/** What a watch has done by the time that it waits for the session of a-card. */
+const WAITED = ["repo: The watch started", "a-card: Sent back to pr, since #1 conflicts with main", "repo: Has the latest main", "mini: Can't run the tests", "repo: hive itself has changed, so the watch starts again"];
 
 test("a watch whose own code has changed starts again only once its sessions have ended", async (t) => {
-  const { pid, checkout, finish, printed, ended } = await waitsToStart(t);
+  const { pid, checkout, finish, printed, waits, ended } = await waitsToStart(t, "A card");
   assert.deepEqual(didOf(checkout), WAITED);
-  finish();
+  assert.deepEqual(waits(), ["a-card"]);
+  finish("a-card");
   await until("the watch has started again", () => didOf(checkout).filter((did) => did === WAITED[0]).length === 2);
   assert.deepEqual(didOf(checkout), [...WAITED, "a-card: pr is done", "repo: The watch stopped", "repo: The watch started"]);
   assert.ok(printed().includes("## a-card: pr\n\nFixed.\n"), "what the session said is still printed");
@@ -949,12 +1167,59 @@ test("a watch whose own code has changed starts again only once its sessions hav
   assert.equal(await ended(), 130);
 });
 
-test("a watch that is stopped while it waits to start again ends", async (t) => {
-  const { pid, checkout, printed, ended } = await waitsToStart(t);
+/** One card is from the issue LAB-7, and the other from none. */
+const FROM_ISSUE = "LAB-7 Fix it\n\nLink: https://linear.app/acme/issue/LAB-7";
+
+test("a watch that waits to start again says which cards it waits for by their issue or name, and again with those left as one ends", async (t) => {
+  const { pid, checkout, finish, printed, waits, ended } = await waitsToStart(t, FROM_ISSUE, "A card");
+  assert.deepEqual(waits().map((names) => names.split(" and ").sort()), [["LAB-7", "a-card"]]);
+  const look = readLook(checkout)!;
+  assert.deepEqual([...look.waitsFor].sort(), ["LAB-7", "a-card"]);
+  assert.deepEqual(look.needs, [{ kind: "machine", name: "mini", text: "It is off." }], "what the look found is kept");
+  assert.deepEqual(cardsOf([checkout]).watch!.waitsFor.sort(), ["LAB-7", "a-card"]);
+  finish("lab-7-fix-it");
+  await until("the watch says which card is left", () => waits().length === 2);
+  assert.equal(waits()[1], "a-card");
+  await until("the look names the card that is left", () => readLook(checkout)!.waitsFor.join() === "a-card");
+  assert.deepEqual(readLook(checkout)!.needs, look.needs);
+  finish("a-card");
+  await until("the watch has started again", () => didOf(checkout).filter((did) => did === "repo: The watch started").length === 2);
+  assert.equal(waits().length, 2, "with none left there is nothing to say");
+  assert.deepEqual(readLook(checkout)!.waitsFor, []);
+  assert.ok(printed().includes("## a-card: pr\n\nFixed.\n"));
   remember();
   process.kill(-pid, "SIGINT");
   assert.equal(await ended(), 130);
-  assert.deepEqual(didOf(checkout), [...WAITED, "repo: The watch stopped"]);
+});
+
+test("a watch that waits to start again looks at the cards as soon as one session ends, and starts again once the last has", async (t) => {
+  const { pid, checkout, commitToOrigin, gh, pulls, folders, finish, printed, ended } = await waitsToStart(t, "A card", "Other");
+  const commit = git(folders[0]!, "rev-parse", "HEAD");
+  gh.set({ ...pulls, "card/a-card": ghPull({ headRefOid: commit }) });
+  const latest = commitToOrigin("a.txt");
+  finish("a-card");
+  await until("it lists the card whose session ended", () => printed().includes("\n- a-card: GitHub merges it once its required checks pass, https://gh.test/1\n"));
+  assert.deepEqual(gh.merges().map(({ asked }) => asked), [`https://gh.test/1 --auto --squash --match-head-commit ${commit}`]);
+  assert.equal(git(checkout, "rev-parse", "main"), latest);
+  assert.ok(isLocked(folders[1]!), "the other session is still at work");
+  const times = (did: string) => didOf(checkout).filter((line) => line === did).length;
+  assert.equal(times("repo: The watch started"), 1);
+
+  finish("other");
+  await until("the watch has started again", () => times("repo: The watch started") === 2);
+  assert.equal(times("repo: hive itself has changed, so the watch starts again"), 1);
+  remember();
+  process.kill(-pid, "SIGINT");
+  assert.equal(await ended(), 130);
+});
+
+test("a watch that is stopped while it waits to start again ends, and no longer says that it restarts", async (t) => {
+  const { pid, checkout, waits, printed, ended } = await waitsToStart(t, "A card", "Other");
+  remember();
+  process.kill(-pid, "SIGINT");
+  assert.equal(await ended(), 130);
+  assert.deepEqual(didOf(checkout).slice(-2), ["repo: hive itself has changed, so the watch starts again", "repo: The watch stopped"]);
+  assert.equal(waits().length, 1, "a-card ends first, and the stop is no cause to say so");
   assert.equal(printed().split(STARTS).length, 2, "it started once");
   assert.equal(watchOf(checkout), null);
 });

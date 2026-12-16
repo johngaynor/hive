@@ -31,6 +31,11 @@ export function age(since, now = Date.now()) {
   return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
 }
 
+/** The names in a sentence, such as LAB-1, LAB-2 and LAB-3, as hive watch says them in its terminal. */
+function listed(names) {
+  return names.join(", ").replace(/, ([^,]*)$/, " and $1");
+}
+
 /**
  * The Dashboard's Watch row: its dot's colour in the theme, its words, its
  * button and whether that can be pressed, and what is said below it, with
@@ -47,9 +52,10 @@ export function watchLine(at, presses, now) {
   if (watch.running) {
     const stop = presses.stops[keyOf(watch.running)];
     if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };
-    const since = new Date(watch.running.since).toTimeString().slice(0, 5);
+    const waitsFor = watch.waitsFor ?? []; // An older cards.ts gives none.
+    const doing = waitsFor.length > 0 ? `restarting, waits for ${listed(waitsFor)}` : `running since ${new Date(watch.running.since).toTimeString().slice(0, 5)}`;
     const below = stop ? stop.why ?? "It hasn't stopped yet. Stop again ends it at once, without waiting for its sessions." : null;
-    return { color: "ansi2", words: `running since ${since} · ${looked ?? "hasn't looked yet"}`, button: "Stop", can: true, below, fault: Boolean(stop?.why) };
+    return { color: "ansi2", words: `${doing} · ${looked ?? "hasn't looked yet"}`, button: "Stop", can: true, below, fault: Boolean(stop?.why) };
   }
   if (now - (presses.starts[repo] ?? -Infinity) < STARTS_MS) return { color: "ansi3", words: "starting…", button: "Start", can: false, below: null, fault: false };
   return { color: "dim", words: ["off, so pull requests aren't looked at", ...(looked === null ? [] : [looked])].join(" · "), button: "Start", can: true, below: null, fault: false };

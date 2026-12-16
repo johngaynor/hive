@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -79,23 +79,41 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];
 
+test("the flaky-tests routine has one step, with a prompt for it and for its agent", () => {
+  const folder = path.join(import.meta.dirname, "../routines/flaky-tests");
+  assert.equal(readRoutine(folder).testRuns, 10);
+  const { steps, agents } = readFactory(folder);
+  assert.deepEqual(Object.values(steps).map(({ name, agent, model }) => [name, agent, model]), [["judge", "judge", "opus"]]);
+  for (const { name, prompt } of [steps.judge!, agents.judge!]) assert.notEqual(prompt, "", `${name} has a prompt`);
+});
+
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["no number of runs", "", "factory.yaml: its x-test-runs must be a whole number, 1 or more"],
   ["0 runs", "x-test-runs: 0", "factory.yaml: its x-test-runs must be a whole number, 1 or more"],
   ["1.5 runs", "x-test-runs: 1.5", "factory.yaml: its x-test-runs must be a whole number, 1 or more"],
   ["text for its number of runs", "x-test-runs: many", "factory.yaml: its x-test-runs must be a whole number, 1 or more"],
-  ["a blueprint", "x-test-runs: 2\nblueprint: { worker: one, start: { to: look }, stages: { look: { worker: one, prompt: Look., to: end } } }", "factory.yaml: it has a blueprint, and hive runs no steps in a routine"],
+  ["two steps", blueprint("to: tell }, tell: { worker: one, prompt: Tell., to: end"), "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
+  ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
+  ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
+  ["an agent that isn't there", blueprint("to: end").replaceAll("one", "two"), "factory.yaml blueprint: there is no agent two in workers/\nfactory.yaml look: there is no agent two in workers/"],
 ];
+
+/** The end of a routine's spec with a step called look, which goes on as in `rest`. */
+function blueprint(rest: string): string {
+  return `x-test-runs: 2\nblueprint: { worker: one, start: { to: look }, stages: { look: { worker: one, prompt: Look., ${rest} } } }`;
+}
 
 for (const [what, end, problem] of NO_ROUTINE) {
   test(`a routine with ${what} is refused`, (t) => {
     const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(folder, { recursive: true }));
     writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.1"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
+    mkdirSync(path.join(folder, "workers/one"), { recursive: true });
+    writeFileSync(path.join(folder, "workers/one/worker.md"), "You look.");
     assert.throws(() => readRoutine(folder), (error) => {
       assert.ok(error instanceof FactoryError);
-      assert.deepEqual(error.problems, [problem]);
+      assert.deepEqual(error.problems, problem.split("\n"));
       return true;
     });
   });

@@ -1,7 +1,8 @@
 // Gives a card's text, from what the person wrote: the text itself, or the
 // link or the name of the issue that holds it. Breaks that issue down into the
 // slices that a step gave, moves it to In Progress as the card starts, closes
-// it once the card has merged, and says what it blocked.
+// it once the card has merged, and each issue above it once the one below was
+// its last open part, and says what they blocked.
 
 import { HiveError } from "./error.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -35,7 +36,7 @@ export interface Slice {
   linked?: boolean;
 }
 
-/** What became of the issue that a card came from, once the card had merged. */
+/** What became of the issue that a card came from, or of one above that, once the card had merged. */
 export interface Closing {
   /** What its tracker calls it, such as `#12`. */
   name: string;
@@ -144,30 +145,93 @@ export function sourceOf(card: string): { name: string; link: string } | null {
 
 /** An issue that another one blocked. */
 export interface Dependent extends IssueName {
-  /** Whether it is in another team or repo than the one that blocked it. */
+  /** Whether it is in another team or repo than the issue of the card that merged. */
   elsewhere: boolean;
+}
+
+/** What became of an issue once a card had merged, how to read what it blocked, and how to go on to the one above it. */
+export interface Closed {
+  closing: Closing;
+  /** Reads what the issue blocked, and throws a HiveError when it can't. It is there only once the issue is closed, in a tracker whose issues the watch starts. */
+  dependents?: () => Promise<Dependent[]>;
+  /** Does what the function of that name says. It is there only once the issue is closed, when it is a part of another. */
+  closeParent?: () => Promise<Closed | null>;
 }
 
 /**
  * Closes the issue that a card came from, as done, unless it is closed already.
  * Gives null for a card that came from none. It never throws, since the rest of
- * what a merge calls for goes on without it. `dependents` reads what the issue
- * blocked, and throws a HiveError when it can't. It is there only once the
- * issue is closed, in a tracker whose issues the watch starts.
+ * what a merge calls for goes on without it.
  */
-export async function closeIssue(card: string): Promise<{ closing: Closing; dependents?: () => Promise<Dependent[]> } | null> {
+export async function closeIssue(card: string): Promise<Closed | null> {
   const source = sourceOf(card);
   if (source === null) return null;
   try {
     const found = await lookUp(source.link);
-    if (found === null) return null;
-    const { tracker, issue } = found;
-    if (!issue.closed) await tracker.close(issue);
-    const dependents = async () => (await tracker.dependents!(issue)).map(({ home, ...dependent }) => ({ ...dependent, elsewhere: home !== issue.home }));
-    return { closing: { ...source, closed: issue.closed ? "before" : "now" }, ...(tracker.dependents === undefined ? {} : { dependents }) };
+    return found === null ? null : await closeFound(source, found, found.issue.home);
   } catch (error) {
     return { closing: { ...source, closed: null, why: wrongWith(error) } };
   }
+}
+
+/**
+ * Closes `parent` as done, once its sub-issue `part` has been closed, unless it
+ * is closed already. Gives null when another of its sub-issues is open, and
+ * leaves it alone then. `home` is that of the merged card's issue. It never
+ * throws, as closeIssue doesn't.
+ */
+async function closeParent({ name, link }: IssueName, part: Issue, home: string): Promise<Closed | null> {
+  try {
+    const found = (await findIssue(link))!;
+    // The tracker may still have the part as open, so soon after it was closed.
+    if (found.issue.subIssues.some(({ id, closed }) => !closed && id !== part.id)) return null;
+    return await closeFound({ name, link }, found, home);
+  } catch (error) {
+    return { closing: { name, link, closed: null, why: wrongWith(error) } };
+  }
+}
+
+/** Closes the issue that was `found`, unless it is closed already. `named` is how it was named, and `home` that of the merged card's issue. Throws when it can't. */
+async function closeFound(named: Pick<Closing, "name" | "link">, found: { tracker: Tracker; issue: Issue }, home: string): Promise<Closed> {
+  const { tracker, issue } = found;
+  if (!issue.closed) await tracker.close(issue);
+  const { parent } = issue;
+  return {
+    closing: { ...named, closed: issue.closed ? "before" : "now" },
+    ...(tracker.dependents === undefined ? {} : { dependents: () => dependentsOf(found, home) }),
+    ...(parent === null ? {} : { closeParent: () => closeParent(parent, issue, home) }),
+  };
+}
+
+/**
+ * What closeIssue gives, for a card whose issue it has closed earlier, and what
+ * closeParent gave for each of `parents`, the issues above it that were closed
+ * then too. This changes nothing, also when an issue has been reopened since,
+ * and looks them up only once `dependents` is called.
+ */
+export function closedBefore(card: string, parents: Pick<Closing, "name" | "link">[]): { issue: Closed; parents: Closed[] } | null {
+  const source = sourceOf(card);
+  if (source === null) return null;
+  let looked: ReturnType<typeof lookUp> | undefined;
+  const merged = () => (looked ??= lookUp(source.link)); // Once, since what any of them blocked calls for it.
+  const ofIssue = async () => {
+    const found = await merged();
+    return found === null ? [] : dependentsOf(found, found.issue.home);
+  };
+  const ofParent = async ({ link }: Pick<Closing, "link">) => {
+    const part = await merged();
+    return part === null ? [] : dependentsOf((await findIssue(link))!, part.issue.home);
+  };
+  return {
+    issue: { closing: { ...source, closed: "before" }, dependents: ofIssue },
+    parents: parents.map((parent) => ({ closing: { ...parent, closed: "before" }, dependents: () => ofParent(parent) })),
+  };
+}
+
+/** What the issue blocks, which is nothing in a tracker whose issues the watch doesn't start. `home` is that of the merged card's issue, which the issue's own can differ from when it is above that. */
+async function dependentsOf({ tracker, issue }: { tracker: Tracker; issue: Issue }, home: string): Promise<Dependent[]> {
+  const found = (await tracker.dependents?.(issue)) ?? [];
+  return found.map(({ home: own, ...dependent }) => ({ ...dependent, elsewhere: own !== home }));
 }
 
 /** Whether the sub-issue with the id `id` is what hive made of one of `slices`. */
@@ -235,7 +299,7 @@ function whyBlocked({ blockers, parent, ...issue }: Issue, waits: IssueName[]): 
   return `${title(issue)} is blocked, so hive doesn't start it yet. It waits for:
 ${lines.join("\n")}
 
-hive watch closes an issue once the pull request of its own card has merged. Close any other yourself once its work is done. If one doesn't hold this up after all, take the blocker off the issue. Then start this again.`;
+hive watch closes an issue once the pull request of its own card has merged, and one that was broken down once that of its last open sub-issue has. Close any other yourself once its work is done. If one doesn't hold this up after all, take the blocker off the issue. Then start this again.`;
 }
 
 /** Both lists as one, with each issue once. */

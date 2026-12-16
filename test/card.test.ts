@@ -345,21 +345,21 @@ test("an issue in a repo that isn't yours to change is never broken down",async 
   assert.equal((await readCard(GITHUB)).issue, undefined);
 });
 
-/** Each tracker: what it calls an issue, the issue's link, how it is made to tell of one and then close it, and the one change it is asked for. `changes` is all those it was asked for. */
-const CLOSERS: [tracker: string, name: string, link: string, tell: (t: TestContext, told: Told) => { changes: () => object[] }, change: object][] = [
+/** Each tracker: what it calls an issue, the issue's link, how it is made to tell of one and then close it, and then the same of its parent when that is given, and the change it is asked for to close the one with the id `id`. `changes` is all those it was asked for. */
+const CLOSERS: [tracker: string, name: string, link: string, tell: (t: TestContext, told: Told, parent?: Told) => { changes: () => object[] }, change: (id: string) => object][] = [
   [
     "GitHub",
     "#12",
     GITHUB,
-    (t, told) => {
-      const gh = fakeGhIssues(t, [ghIssue(told), "{}"]);
+    (t, told, parent) => {
+      const gh = fakeGhIssues(t, [ghIssue(told), "{}", ...(parent === undefined ? [] : [ghIssue(parent), "{}"])]);
       const given = (args: string[], name: string) => args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? "";
       const changes = () => gh.calls().map(({ args }) => args).filter((args) => given(args, "query").startsWith("mutation"));
       return { changes: () => changes().map((args) => inputOf(given(args, "query"), { issue: given(args, "issue") })) };
     },
-    { issueId: "id-12", stateReason: "COMPLETED" },
+    (id) => ({ issueId: id, stateReason: "COMPLETED" }),
   ],
-  ["Linear", "LAB-12", "https://linear.app/acme/issue/LAB-12", closingLinear, { issue: "id-12", state: "done" }],
+  ["Linear", "LAB-12", "https://linear.app/acme/issue/LAB-12", closingLinear, (id) => ({ issue: id, state: "done" })],
 ];
 
 for (const [tracker, name, link, tell, change] of CLOSERS) {
@@ -370,7 +370,15 @@ for (const [tracker, name, link, tell, change] of CLOSERS) {
     const { card } = await readCard(link);
     const { changes } = tell(t, told);
     assert.deepEqual((await closeIssue(card))!.closing, { name, link, closed: "now" });
-    assert.deepEqual(changes(), [change]);
+    assert.deepEqual(changes(), [change("id-12")]);
+  });
+
+  test(`the issue that a ${tracker} one was the last open part of is closed as done, also when ${tracker} still has that one as open`, async (t) => {
+    const parent: Told = { number: 10, title: "Export orders", subIssues: [{ ...told, closed: false }, { number: 11, title: "Pick the dates", closed: true }] };
+    const { changes } = tell(t, told, parent);
+    const closed = (await closeIssue(`${name} Keep the filters\n\nLink: ${link}`))!;
+    assert.deepEqual((await closed.closeParent?.())?.closing, { name: name.replace("12", "10"), link: link.replace("12", "10"), closed: "now" });
+    assert.deepEqual(changes(), [change("id-12"), change("id-10")]);
   });
 
   test(`a ${tracker} issue that is closed already is left as it is`, async (t) => {
