@@ -1,6 +1,8 @@
-# Ends a run of the tests in which every test has reported, but which won't end by
-# itself, as when a test left a process behind that the test runner waits for.
-# There is no other time limit on a run, so one that is still reporting goes on.
+# Ends a run of the tests that won't end by itself: a minute after every test has
+# reported, as when a test left a process behind that the test runner waits for,
+# or once no test has reported for 10 minutes, as when one hangs. There is no other
+# time limit on a run, so one that is still reporting goes on, and so does one
+# that reports nothing at all.
 #
 # These are only functions. tests.ts runs watch_run beside a run on this machine,
 # and puts this file before take-tests.sh, which goes by the rest, for one on
@@ -18,6 +20,8 @@ ours=
 # What the tests had reported at the last look, and since when, in seconds.
 counted=
 since=
+# Why the run is overdue, as stop_run says it.
+why=
 
 # How many tests have passed and failed by the report $1, and how many there are
 # in all, or 0 when they don't say.
@@ -66,25 +70,32 @@ look() {
 }
 
 # Looks at the run once, whose tests have reported $1, as counts says it. It
-# succeeds when they have all ended and nothing has changed for a minute. More
-# that have ended than there are means that the total is wrong.
+# succeeds when nothing has changed for a minute and they have all ended, or for
+# 10 minutes and they haven't, and sets why. More that have ended than there are
+# means that the total is wrong, so that is no sign that they have all ended.
 is_overdue() {
   now=$(date +%s) && [ -n "$now" ] || return 1
   [ "$1" = "$counted" ] || since=$now
   counted=$1
   set -- $1
-  [ "${3:-0}" -gt 0 ] || return 1
+  [ $((${1:-0} + ${2:-0} + ${3:-0})) -gt 0 ] || return 1
   look
-  [ $(($1 + $2)) -eq "$3" ] && [ $((now - since)) -ge 60 ]
+  if [ $(($1 + $2)) -eq "$3" ]; then
+    why="Every test has reported, but a minute later the run still hadn't ended. So hive ends it as failed, and stops these processes:"
+    [ $((now - since)) -ge 60 ]
+  else
+    why="No test has reported for 10 minutes. So hive ends the run as failed, and stops these processes:"
+    [ $((now - since)) -ge 600 ]
+  fi
 }
 
-# Stops all that is the run's, and says what that is. The shell that runs just
-# test ends by itself after that. It fails when the run has just ended.
+# Stops all that is the run's, and says why and what that is. The shell that runs
+# just test ends by itself after that. It fails when the run has just ended.
 stop_run() {
   trap "" TERM # Whoever runs this stops it once the run has ended, which is now partway.
   look
   kill -0 "$shell" && [ -n "$ours" ] || return 1
-  echo "Every test has reported, but a minute later the run still hadn't ended. So hive ends it as failed, and stops these processes:" >&5
+  echo "$why" >&5
   told=none
   tries=0
   while [ -n "$ours" ] && [ "$tries" -lt 25 ]; do
