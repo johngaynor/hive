@@ -126,6 +126,11 @@ export function ownNameOrOwn(): string {
   return ownName() ?? OWN;
 }
 
+/** What the worker called `worker` is called where that is read, which differs only for the dispatcher's own. */
+export function shownName(worker: string): string {
+  return worker === OWN ? ownNameOrOwn() : worker;
+}
+
 /** Whether `name` is the one that the user gave this computer, which no worker can have. */
 export function isOwnName(name: string, own = ownName()): boolean {
   return own !== null && bare(name) === bare(own);

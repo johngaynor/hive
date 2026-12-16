@@ -29,7 +29,7 @@ import type { Kept } from "./kept.ts";
 import { everyTick } from "./lease.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownName, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
 import { lock, save } from "./store.ts";
 
@@ -388,8 +388,8 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     const there = [...workers].filter(([, { isGone }]) => !isGone);
     for (const [id, { to, notBy }] of [...runs]) {
       if (to === null || !isWaiting(id) || !there.every(([name, { why }]) => why !== null || notBy.has(name))) continue;
-      const unable = there.flatMap(([name, { why }]) => (why === null || notBy.has(name) ? [] : [`${name}: ${why}`]));
-      const tried = [...notBy].map(([name, why]) => `${name}: ${why}`); // They have said so in the run's output already.
+      const unable = there.flatMap(([name, { why }]) => (why === null || notBy.has(name) ? [] : [`${shownName(name)}: ${why}`]));
+      const tried = [...notBy].map(([name, why]) => `${shownName(name)}: ${why}`); // They have said so in the run's output already.
       end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
     }
   };
@@ -456,12 +456,12 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     if (worker !== OWN) vanish(worker, `The connection to the worker on ${worker} broke`, "the connection to its worker broke");
   };
   /** `how` comes after its name. */
-  const lost = (worker: string, how: string) => vanish(worker, `The worker on ${worker} ${how}`, `its worker ${how}`);
+  const lost = (worker: string, how: string) => vanish(worker, `The worker on ${shownName(worker)} ${how}`, `its worker ${how}`);
 
   const refuseOnce = (name: string, why: string) => {
     if (refusals.get(name) === why || (refusals.size >= MOST_REFUSED && !refusals.has(name))) return;
     refusals.set(name, why);
-    says(`${name}: can't run the tests: ${why}`);
+    says(`${shownName(name)}: can't run the tests: ${why}`);
   };
 
   /** Notes how the worker stands that sent this. */
@@ -472,7 +472,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     workers.set(name, { id, heard: now, isGone: false, why, since: isSame ? before.since : now });
     if (isSame) return;
     refusals.delete(name);
-    says(why === null ? `${name}: takes runs.` : `${name}: can't run the tests: ${why}`);
+    says(`${shownName(name)}: ${why === null ? "takes runs." : `can't run the tests: ${why}`}`);
   };
 
   const stopTicking = everyTick(lease, (slept) => {
@@ -604,7 +604,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       }
       const why = version === String(PROTOCOL) ? query.get("unable") : NO_MATCH;
       dismiss(name); // It asks anew, so its connection for an earlier request has broken.
-      takeBack(name, `The connection to the worker on ${name} broke`);
+      takeBack(name, `The connection to the worker on ${shownName(name)} broke`);
       note(name, id, why);
       if (version !== String(PROTOCOL)) refuse(to, 409, NO_MATCH);
       else if (why !== null || !query.has("ready")) refuse(to, 204);
@@ -648,10 +648,10 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
           else if ("unstarted" in line) {
             run.notBy.set(worker, line.unstarted);
             drop(number);
-            says(`${worker}: couldn't start a run: ${line.unstarted}`);
+            says(`${shownName(worker)}: couldn't start a run: ${line.unstarted}`);
             queue.putBack(id);
             giveUp();
-            if (runs.has(id)) tell(id, { back: `The tests couldn't be run on ${worker}, so the run goes back in the queue.` });
+            if (runs.has(id)) tell(id, { back: `The tests couldn't be run on ${shownName(worker)}, so the run goes back in the queue.` });
             settle();
           } else {
             tell(id, line);
@@ -677,9 +677,9 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       const name = query.get("worker") ?? "";
       if (workers.get(name)?.id === query.get("id") && !closed) {
         workers.delete(name);
-        says(`${name}: was stopped.`);
+        says(`${shownName(name)}: was stopped.`);
         dismiss(name);
-        takeBack(name, `The worker on ${name} was stopped`);
+        takeBack(name, `The worker on ${shownName(name)} was stopped`);
         settle();
       }
       refuse(to, 204);

@@ -13,7 +13,7 @@ import { dispatch } from "../src/dispatcher.ts";
 import { openQueue } from "../src/queue.ts";
 import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../src/reach.ts";
 import { lock, noteRoutine } from "../src/store.ts";
-import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Named } from "./dispatching.ts";
 import { KEY, commitAll, setEnv, until } from "./fake-claude.ts";
 import { HEADING } from "./last-part.ts";
@@ -527,6 +527,50 @@ function nameIt(home: string, text: string): void {
   mkdirSync(path.join(home, ".hive"));
   writeFileSync(path.join(home, ".hive/name"), text);
 }
+
+test("with a name for the dispatcher's own computer, hive test, the dispatcher and the log say that in place of this Mac, and the run is counted with no machine", async (t) => {
+  const home = ownHome(t, NAMED);
+  const name = "john-ms-m5m";
+  nameIt(home, `${name}\n`);
+  const { said, worker } = await dispatcherIn(home);
+  await until("its worker has looked", () => said().includes(`${name}: takes runs.\n`));
+  const a = startNamed(t, "a");
+  await until("a runs", () => hasBegun(home, "a"));
+  assert.equal(butTurns(a.said()), runsOn(name));
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, portOf(home), "mini");
+  await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
+  const b = startNamed(t, "b");
+  await until("b keeps mini busy", () => hasBegun(mini.home, "b"));
+
+  const ahead = path.join(home, "hive-tests/1000000000-1");
+  mkdirSync(ahead);
+  spawnSync("sh", ["-c", `echo "$0 $(LC_ALL=C TZ=UTC ps -o lstart= -p "$0")" > holder`, String(process.pid)], { cwd: ahead });
+  remember();
+  process.kill(worker(), "SIGKILL");
+  const died = `The worker on ${name} has died: SIGKILL ended it`;
+  await until("a waits there for the earlier run", () => a.said().endsWith(`${name}: waiting for the test runs ahead of this one: 1\n`), 30);
+  assert.ok(a.said().includes(`${died}, so the run goes back in the queue.\n${runsOn(name)}`), a.said());
+  assert.ok(said().includes(`${died}.\n`), said());
+  rmSync(ahead, { recursive: true });
+  letEnd(home, "a");
+  assert.equal(await a.ended, 0, a.said());
+  assert.deepEqual(logOf(a.repo).map(({ event, on }) => [event, on]), [["started", undefined], ["passed", name]]);
+  assert.deepEqual(uses().map(({ on }) => on), [undefined]);
+
+  writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n"); // Which both computers have.
+  const why = "just isn't installed, or isn't on the PATH of a login shell\n";
+  const c = startNamed(t, "c");
+  await until("c is back from there", () => c.said().endsWith(`${runsOn(name)}${name}: ${why}The tests couldn't be run on ${name}, so the run goes back in the queue.\n`));
+  letEnd(mini.home, "b");
+  assert.equal(await b.ended, 0, b.said());
+  assert.equal(await c.ended, 1, c.said());
+  await until("both workers have looked again", () => [name, "mini"].every((one) => said().includes(`${one}: can't run the tests: ${why}`)));
+  assert.ok(said().includes(`${name}: couldn't start a run: ${why}`), said());
+  const { status, stderr } = hiveTest(repoWithFile(t).checkout);
+  assert.deepEqual([status, stderr], [1, `The tests couldn't be run.\n${name}: ${why}mini: ${why}`]);
+  for (const text of [said(), a.said(), b.said(), c.said()]) assert.ok(!text.includes("this Mac"), text);
+});
 
 /** Each row is why hive dispatcher can't start, what makes it so, where `taken` is a port that is in use, and what it says. */
 const NO_START: [why: string, set: (t: TestContext, home: string, taken: number) => void, says: (home: string) => string | RegExp][] = [

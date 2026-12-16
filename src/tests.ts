@@ -23,7 +23,7 @@ import { noteInUse } from "./in-use.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
-import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownNameOrOwn } from "./reach.ts";
+import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
@@ -256,7 +256,8 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       doing = `running the tests on ${on ?? ownNameOrOwn()}`;
       if (out === undefined) noteTests(folder, doing, areas);
       else if (on === undefined) noteIfPossible(folder, doing);
-      say(`Running the tests ${on === undefined ? "here" : `on ${on}`}.`);
+      const machine = on ?? ownName();
+      say(`Running the tests ${machine === null ? "here" : `on ${machine}`}.`);
     } else if ("back" in line) {
       printed.end();
       await finished(printed, { signal });
