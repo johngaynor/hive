@@ -9,6 +9,7 @@ import { connect, createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import type { Use } from "../src/compute.ts";
 import { dispatch } from "../src/dispatcher.ts";
@@ -186,10 +187,15 @@ export const startedBy = (home: string, name: string) => readFileSync(path.join(
 
 export const letEnd = (home: string, name: string) => writeFileSync(path.join(home, `go-${name}`), "");
 
+/** Opens the dispatcher's table in that home folder. The dispatcher may be writing to it just then, which locks it for a moment, so this waits as long as openQueue does. */
+export function tableIn(home: string, readOnly: boolean): DatabaseSync {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  return new DatabaseSync(path.join(home, ".hive/dispatcher/runs.db"), { readOnly, timeout: 5000 });
+}
+
 /** The dispatcher's rows, as the queue of each run and how it stands. */
 export function rowsIn(home: string): string[][] {
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-  const table = new DatabaseSync(path.join(home, ".hive/dispatcher/runs.db"), { readOnly: true });
+  const table = tableIn(home, true);
   try {
     return table.prepare("SELECT agent_id, status FROM runs ORDER BY id").all().map(({ agent_id: agent, status }) => [String(agent), String(status)]);
   } finally {
