@@ -108,14 +108,34 @@ export function ask({ host, port, token }: Dispatcher, method: "GET" | "POST" | 
 
 /**
  * What is told of a run, a line of JSON at a time. The dispatcher says whether it
- * waits or runs, with the machine when that is another one, and why it goes back
- * in the queue. The worker tells the rest: what the tests print, in base64 so
- * that each byte stays as it is, and how the run ended, as its exit code or as
- * why there is none. It tells the dispatcher alone why a run couldn't start. When
- * no worker can do the run, the dispatcher says that it failed, and in `why` the
- * reason of each worker, such as `mini: just isn't installed`.
+ * waits or runs, with the machine when that is another one, how many runs go out
+ * before it each time that changes, and why it goes back in the queue. The worker
+ * tells the rest: what the tests print, in base64 so that each byte stays as it
+ * is, and how the run ended, as its exit code or as why there is none. It tells
+ * the dispatcher alone why a run couldn't start. When no worker can do the run,
+ * the dispatcher says that it failed, and in `why` the reason of each worker, such
+ * as `mini: just isn't installed`.
  */
-export type Line = { waiting: true } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number } | { failed: string; why?: string[] } | { unstarted: string };
+export type Line = { waiting: true } | { place: number } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number } | { failed: string; why?: string[] } | { unstarted: string };
+
+/** What the dispatcher answers to `GET /state`, as JSON. Only hive on the dispatcher's own computer asks for it, and no worker. */
+export interface State {
+  workers: WorkerState[];
+  /** The checkout of each run that waits, in the order in which they would go out now. */
+  waiting: string[];
+}
+
+/** A worker, with one that has gone until it asks again or the dispatcher ends. */
+export interface WorkerState {
+  name: string;
+  state: "busy" | "idle" | "unreachable";
+  /** Why it is unreachable, which is that it has gone or can't do runs, and null otherwise. It may have written that itself. */
+  why: string | null;
+  /** Since when it stands so, in milliseconds since 1970. */
+  since: number;
+  /** The checkout whose tests it runs, or null when it isn't busy. */
+  checkout: string | null;
+}
 
 export function asText(line: Line): string {
   return `${JSON.stringify(line)}\n`;

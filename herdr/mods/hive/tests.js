@@ -2,10 +2,12 @@
 // run is, and how many runs wait for one. The bar is striped while no one knows
 // how many tests there are, and dulled when the machine can't be reached.
 //
-// macs.ts asks the machines how they stand, which can take a while. tests.ts
-// puts that together with the runs of this computer, which it can read at any
-// moment, so a bar keeps moving while a machine gives no answer. This only
-// draws what they print.
+// While a dispatcher runs on this computer, tests.ts has its machines and its
+// queue, and macs.ts only reads how busy the others are. Without one, macs.ts
+// also asks the machines that HIVE_TESTS_ON names how they stand, which can take
+// a while. tests.ts puts that together with the runs of this computer, which it
+// can read at any moment, so a bar keeps moving while a machine gives no answer.
+// This only draws what they print.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
@@ -40,15 +42,21 @@ const SAMPLES = [
   },
 ];
 
-/** Keeps how the machines said they stand, or null when they couldn't be asked, and since when each has stood so. It is shared so that it outlives Herdr's window. */
-function keep(macs) {
+/**
+ * Keeps what macs.ts printed, or null when it failed: how the machines said they
+ * stand, and since when each has stood so. While a dispatcher runs it is
+ * `{ workers }`, with only how busy each is. It is shared so that it outlives
+ * Herdr's window.
+ */
+function keep(said) {
+  const macs = said?.workers === undefined ? said : [];
   const before = shared(KEY)?.macs ?? [];
   const since = (mac) => before.find(({ name, state }) => name === mac.name && state === mac.state)?.since ?? Date.now();
   // How busy each is goes to a key of its own, so that tests.ts is given only how they stand.
   const now = macs === null ? { macs: before, problem: "Couldn't ask the machines" } : { macs: macs.map(({ reading: _reading, ...mac }) => ({ ...mac, since: since(mac) })) };
   if (JSON.stringify(now) !== JSON.stringify(shared(KEY))) setShared(KEY, now); // It has every part of Herdr drawn again.
   if (macs === null) return;
-  const readings = keepReadings(shared(READINGS) ?? {}, macs);
+  const readings = keepReadings(shared(READINGS) ?? {}, said.workers ?? macs);
   if (JSON.stringify(readings) !== JSON.stringify(shared(READINGS))) setShared(READINGS, readings);
 }
 
@@ -62,13 +70,14 @@ export function readings() {
   return shared(READINGS) ?? {};
 }
 
-/** The other machines that HIVE_TESTS_ON names, each once, in its order. They stay when they can't be asked. None until they have been. */
+/** The other machines, each once: those of the dispatcher, or without one those that HIVE_TESTS_ON names, in its order. These stay when they can't be asked. None until they have been. */
 export function otherNames() {
-  return [...new Set((shared(KEY)?.macs ?? []).map(({ name }) => name))];
+  const others = machines()[0]?.worker ? machines().slice(1) : (shared(KEY)?.macs ?? []);
+  return [...new Set(others.map(({ name }) => name))];
 }
 
-/** How a machine stands, as the pixel hive, the grid and the tab have it. */
-const stands = ({ name, state, text, more, since, id = null }) => ({ name, state, text, more, since, id });
+/** How a machine stands, as the pixel hive, the grid and the tab have it. One that a dispatcher has is a `worker`. */
+const stands = ({ name, state, text, more, since, id = null, worker }) => ({ name, state, text, more, since, id, worker });
 
 function tell(rows = []) {
   const now = rows.map(stands);
@@ -152,7 +161,8 @@ export function samples(t) {
  * What the Tests section shows, and the row of this computer. tests.ts asks no
  * machine, so it is run also when none is named or they couldn't be asked, for
  * that row: this computer may run tests whatever HIVE_TESTS_ON says. The
- * section has no rows then, as before.
+ * section has no rows then, as before. While a dispatcher runs, the rows are its
+ * own, whatever came of asking the machines.
  */
 async function look() {
   const { macs, problem } = shared(KEY) ?? {};
@@ -164,7 +174,9 @@ async function look() {
     if (named.length > 0) throw error;
     line = { waiting: 0, rows: [] }; // Nothing to show of it, as before, and no row of this computer.
   }
+  if (line.problem !== undefined) return { at: { problem: line.problem } }; // The dispatcher couldn't say.
   const row = line.rows[0];
+  if (line.dispatcher) return { at: line, row };
   if (problem !== undefined) return { at: { problem }, row };
   if (macs === undefined) return { at: null, row }; // They haven't answered yet.
   if (macs.length === 0) return { at: { waiting: 0, rows: [] }, row };

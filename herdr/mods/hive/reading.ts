@@ -1,7 +1,7 @@
 // How busy a machine is, as the grid of Machines in the sidebar has it: the share
 // of its processors and of its memory in use, in percent, and what macOS says of
 // the pressure on its memory. Run as a script, it prints that for this Mac, as JSON.
-// For another machine it reads what take-tests.sh prints over SSH, which is a
+// For another machine it reads what read-load.sh prints over SSH, which is a
 // Mac's or one that has /proc. load.ts has the tools for this Mac's own readings.
 
 import { cpu, cpuBetween, memory, memoryOf } from "./load.ts";
@@ -55,10 +55,9 @@ export function memoryOfMeminfo(text: string): number {
 }
 
 /**
- * Reads what `take-tests.sh check readings` prints after its first line on
- * another machine, a Mac or one with /proc: parts that each start with a line
- * `@@ name`. Gives null when it holds no reading, such as when a tool of the
- * machine failed.
+ * Reads what read-load.sh prints on another machine, a Mac or one with /proc:
+ * parts that each start with a line `@@ name`. Gives null when it holds no
+ * reading, such as when a tool of the machine failed.
  */
 export function readingOf(said: string): Reading | null {
   const parts = new Map<string, string[]>();
