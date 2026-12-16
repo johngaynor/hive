@@ -7,6 +7,7 @@ import type { Issue, IssueName, Tracker } from "./tracker.ts";
 export const github: Tracker = {
   example: "https://github.com/acme/api/issues/12",
   keys: [],
+  place: "repo",
   read({ hostname, pathname }) {
     const [, owner, repo, number] = /^\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)\/?$/.exec(pathname) ?? [];
     if (!/^(www\.)?github\.com$/.test(hostname) || number === undefined) return null;
@@ -27,11 +28,23 @@ export const github: Tracker = {
   async close(issue) {
     gh(`close ${issue.name}`, CAN_CHANGE, ...graphql(CLOSE, { issue: issue.id }));
   },
+  async dependents({ id, name }) {
+    const found: Dependents["nodes"] = [];
+    let after: string | undefined; // The first page has no cursor.
+    do {
+      const answer = gh(`read what ${name} blocks`, CAN_SEE, ...graphql(DEPENDENTS, { id, after }));
+      const { nodes, pageInfo } = (JSON.parse(answer) as { data: { node: { blocking: Dependents } } }).data.node.blocking;
+      found.push(...nodes);
+      after = pageInfo.hasNextPage ? pageInfo.endCursor : undefined;
+    } while (after !== undefined);
+    return found.map((issue) => ({ ...nameOf(issue), home: issue.repository.id }));
+  },
 };
 
 /** The exit code gh keeps for when it needs a sign-in. */
 const SIGNED_OUT = 4;
 
+const NAME = "fragment name on Issue { id number title url state }";
 /** It reads as many sub-issues as an issue can have, and as many blockers. */
 const QUERY = `query ($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
@@ -49,8 +62,20 @@ const QUERY = `query ($owner: String!, $repo: String!, $number: Int!) {
     }
   }
 }
-fragment name on Issue { id number title url state }
+${NAME}
 fragment blockers on Issue { blockedBy(first: 50) { nodes { ...name } } }`;
+/** One page of the issues that an issue blocks: the first page, or the one after the cursor `after`. */
+const DEPENDENTS = `query ($id: ID!, $after: String) {
+  node(id: $id) {
+    ... on Issue {
+      blocking(first: 50, after: $after) {
+        nodes { ...name repository { id } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}
+${NAME}`;
 const ADD = `mutation ($home: ID!, $parent: ID!, $title: String!, $text: String!) {
   createIssue(input: { repositoryId: $home, parentIssueId: $parent, title: $title, body: $text }) { issue { id number title url state } }
 }`;
@@ -81,6 +106,11 @@ interface Whole extends Blocked {
   repository: { id: string; viewerPermission: string | null };
   parent: (Blocked & { body: string }) | null;
   subIssues: { nodes: Blocked[] };
+}
+/** One page of the issues that an issue blocks, and where the next one goes on from. */
+interface Dependents {
+  nodes: (Name & { repository: { id: string } })[];
+  pageInfo: { hasNextPage: boolean; endCursor: string };
 }
 
 /** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */
@@ -114,9 +144,9 @@ function blockersOf({ blockedBy }: Blocked): IssueName[] {
   return blockedBy.nodes.filter(({ state }) => state === "OPEN").map(nameOf);
 }
 
-/** What gh is given to ask GitHub's API `query`, with variables that are all text. */
-function graphql(query: string, variables: Record<string, string> = {}): string[] {
-  return ["api", "graphql", "--hostname=github.com", ...Object.entries({ query, ...variables }).flatMap(([name, value]) => ["-f", `${name}=${value}`])];
+/** What gh is given to ask GitHub's API `query`, with variables that are all text. One that is undefined isn't sent. */
+function graphql(query: string, variables: Record<string, string | undefined> = {}): string[] {
+  return ["api", "graphql", "--hostname=github.com", ...Object.entries({ query, ...variables }).flatMap(([name, value]) => (value === undefined ? [] : ["-f", `${name}=${value}`]))];
 }
 
 /** Runs gh to do what `what` says. When it can't, the error says so, and ends with `hint`. */

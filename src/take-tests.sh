@@ -12,8 +12,8 @@
 # how many there are in all, for hive to take out, when they report it in the
 # file that HIVE_TESTS_REPORT names.
 # Once they have ended, it puts there how much processor time they took.
-# When all have reported and the run still goes on a minute later, it ends the
-# run, which has then failed.
+# When all have reported and the run still goes on a minute later, or when none
+# has reported for 10 minutes, it ends the run, which has then failed.
 #
 # stdin stays open for as long as hive wants the run, so the run stops when
 # stdin ends. sshd tells a command in no other way that its caller has gone.

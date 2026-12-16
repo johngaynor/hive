@@ -1,17 +1,17 @@
 schemaVersion: "0.1"
 name: Flaky tests
-description: Runs the repo's tests 10 times on the latest commit of the default branch, and names each test that passes in some runs and fails in others, with its likely cause
+description: Runs the repo's tests many times on the latest commit of the default branch, and gives one card that lists each test that passes in some runs and fails in others
 repositories: []                # none, since it works in any repo
 workerDefaults:
   harness: { type: claude-code, model: "" }
-x-test-runs: 10
-blueprint:                      # what happens once the tests have run
+blueprint:
   worker: judge
   start: { to: judge }
   stages:
     judge:
       worker: judge
       x-model: opus
+      x-card: Flow/research      # its research step looks for the causes, so the routine doesn't
       prompt: { file: stages/judge.md }
-      outputs: Each flaky test, with how often it failed, its likely cause and text for a card, and each test that fails in every run.
+      outputs: Each flaky test, with how often it failed and what went wrong, and each test that fails in every run.
       to: end

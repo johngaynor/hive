@@ -13,8 +13,8 @@ import type { Handoff } from "../src/step.ts";
 import { git, holdOf, lockRun, readRun, saveRun } from "../src/store.ts";
 import { isOutOfDate, newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
-import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { answered, breakPs, clonedRepo, closing, closingLinear, commands, commitAll, copyOfDefault, cutOffGit, didOf, fakeClaude, fakeGh, fakeLinear, ghPull, linearWith, newRun, setEnv, swap } from "./fake-claude.ts";
+import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
+import { answered, breakPs, clonedRepo, closing, closingLinear, commands, commitAll, copyOfDefault, cutOffGit, didOf, fakeClaude, fakeGh, fakeLinear, ghLink, ghPull, linearWith, newRun, setEnv, swap } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 const BRANCH = "card/a-card";
@@ -300,6 +300,7 @@ const AUTOMERGE: [what: string, hiveFile: string, pull: object, turnsOn: boolean
   ["is left as it is when it is on", "automerge: true", { ...RUNS, ...ON }, false, MERGES_ITSELF, false],
   ["isn't turned on when hive.yaml doesn't ask for it", "commands: []", {}, false, `ready to merge, ${URL}`, true],
   ["isn't turned on for a pull request into another branch", "automerge: true", { baseRefName: "next" }, false, `ready to merge, ${URL}, but it goes into next and not main, so it waits for you to merge it`, true],
+  ["isn't turned on for a file that only the hive.yaml on the default branch lists", "automerge: true\nautomerge-except: [a.txt]", {}, false, `ready to merge, ${URL}, but it changes a.txt, so it waits for you to merge it`, true],
   ["can't be turned on", "automerge: true", { refuses: "Auto merge is not allowed for this repository" }, true, `ready to merge, ${URL}, but auto-merge couldn't be turned on: Auto merge is not allowed for this repository`, true],
   ["isn't turned on when hive.yaml can't be read", "automerge: maybe", {}, false, /^ready to merge, .*, but hive\.yaml on origin's default branch can't be used:\n- automerge has to be true or false/, true],
   ["is on, but the pull request is blocked", "automerge: true", { ...ON, mergeStateStatus: "BLOCKED" }, false, `auto-merge is on, but GitHub says that the pull request is blocked, such as by a review that it needs, ${URL}`, true],
@@ -332,8 +333,11 @@ test("auto-merge isn't left on for a card whose last step failed, which may run 
   assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
 });
 
-/** Each row is what a card's pull request does to the repo's files, which are hive.yaml and a script to start with, and the protected file among them, or null with none. */
-const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean][] = [
+const LISTED = "automerge: true\nautomerge-except: [infra.d/, .claude/, .github/workflows/]\n";
+const NO_LIST = "automerge: true\n";
+
+/** Each row is what a card's pull request does to the repo's files, which are a hive.yaml and a script to start with, and the protected file among them, or null with none. The hive.yaml is LISTED unless the row gives another. */
+const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean, hiveFile?: string][] = [
   ["changes hive.yaml", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml"],
   ["changes hive.yaml, with auto-merge on", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", true],
   ["deletes hive.yaml", (folder) => (rmSync(path.join(folder, "hive.yaml")), commitAll(folder)), "hive.yaml"],
@@ -341,13 +345,17 @@ const TOUCHES: [what: string, change: (folder: string) => void, file: string | n
   ["adds to .claude", (folder) => commitFiles(folder, ".claude/hooks/a.sh"), ".claude/hooks/a.sh"],
   ["makes .claude a link", (folder) => (symlinkSync("scripts", path.join(folder, ".claude")), commitAll(folder)), ".claude"],
   ["adds a workflow after 200 other files", (folder) => commitFiles(folder, ...Array.from({ length: 200 }, (_, i) => `.a/${i}.txt`), ".github/workflows/a b.yml"), ".github/workflows/a b.yml"],
-  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md"), null],
+  ["adds to a folder that the list names, with auto-merge on", (folder) => commitFiles(folder, "infra.d/a.md"), "infra.d/a.md", true],
+  ["makes a folder that the list names a link", (folder) => (symlinkSync("scripts", path.join(folder, "infra.d")), commitAll(folder)), "infra.d"],
+  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md", "infra.d-old/a.md", "infraxd/a.md", "a/infra.d/b.md"), null],
+  ["changes hive.yaml, with no list", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", false, NO_LIST],
+  ["adds to .claude and a workflow, with no list", (folder) => commitFiles(folder, ".claude/hooks/a.sh", ".github/workflows/a.yml"), null, false, NO_LIST],
 ];
 
-for (const [what, change, file, on = false] of TOUCHES) {
+for (const [what, change, file, on = false, hiveFile = LISTED] of TOUCHES) {
   test(`a pull request that ${what} ${file === null ? "merges by itself" : "is the human's to merge"}`, async (t) => {
     const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
-    commitToOrigin("hive.yaml", "automerge: true\n");
+    commitToOrigin("hive.yaml", hiveFile);
     git(folder, "pull", "--quiet", "--ff-only", "origin", "main");
     change(folder);
     const commit = git(folder, "rev-parse", "HEAD");
@@ -364,7 +372,7 @@ for (const [what, change, file, on = false] of TOUCHES) {
 
 test("a pull request with a protected file that auto-merge can't be turned off for is told of at once", async (t) => {
   const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
-  commitToOrigin("hive.yaml", "automerge: true");
+  commitToOrigin("hive.yaml", LISTED);
   gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, ".claude/a.md"), ...RUNS, ...ON, refuses: "HTTP 502" }) });
   const [status] = await pass(watch);
   assert.deepEqual([status!.text, status!.needsYou], [`it changes .claude/a.md, so it waits for you to merge it, but auto-merge couldn't be turned off: HTTP 502, ${URL}`, true]);
@@ -401,7 +409,7 @@ const FIXES: [what: string, problem: object, file: string, merges: boolean][] = 
 for (const [what, problem, file, merges] of FIXES) {
   test(`auto-merge is off while a card is sent back for ${what}, and ${merges ? "on again" : "stays off"} after a fix in ${file}`, async (t) => {
     const { folder, gh, calls, watch, commitToOrigin } = watched(t, [opened]);
-    commitToOrigin("hive.yaml", "automerge: true");
+    commitToOrigin("hive.yaml", LISTED);
     gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...ON, ...problem }) });
     await pass(watch);
     await idle(watch);
@@ -436,12 +444,13 @@ const ENDED: [what: string, claude: string[], did: string[], change?: (folder: s
   ["ask", [answered("main", { status: "needs-human", handoff: "Which side?\nMore." })], ["pr asks you"]],
   ["fail", [answered("main", { status: "failed", handoff: "It can't be settled.\nMore." })], ["pr failed: It can't be settled."]],
   ["come to a gate", [fixed], ["pr is done, and waits for your answer"], gatePr],
-  ["break the card down", [answered("main", { status: "done", handoff: "Too big.", slices: [SLICE] })], ["pr is done, and breaks the card down"]],
+  ["break the card down", [answered("main", { status: "done", handoff: "Too big.", slices: [SLICE] })], ["pr is done, and breaks the card down", "Broken down into 1 sub-issue. Its worktree and branch are gone."]],
 ];
 
 for (const [what, claude, did, change = () => {}] of ENDED) {
   test(`the Dashboard is told how the steps that the watch runs end when they ${what}`, async (t) => {
     const { checkout, folder, gh, watch } = watched(t, [{ ...opened, answers: ["approve"] }], claude); // Or it would wait at the gate.
+    linearWith(t, [FIRST]);
     const factory = copyOfDefault(t);
     change(factory);
     saveRun({ ...readRun(folder)!, factory, issue: "https://linear.app/acme/issue/LAB-12" });
@@ -616,10 +625,40 @@ test("a card that merged is cleared away, with its branch", async (t) => {
 const ISSUE = { number: 12, title: "A card", parent: { number: 10, title: "Export orders" } };
 const LAB = { name: "LAB-12", link: "https://linear.app/acme/issue/LAB-12" };
 
-/** A card from the issue LAB whose pull request is in `state`. Only its text says where it came from, as in the run of a sub-issue. `told` is what the watch says of the issue each time the card goes. */
-function fromIssue(t: TestContext, state: "MERGED" | "CLOSED", claude = [fixed], code = 0) {
+/** A tracker, as the watch goes on from one of its issues to the next. */
+interface Chained {
+  /** What it calls an issue, and the issue's link, in the place `home` when that isn't the one that most are in. */
+  name: (number: number) => string;
+  link: (number: number, home?: string) => string;
+  /** What it calls the place that an issue is in. */
+  place: string;
+  /** Stands in for it as it has `issues`, which `fails` can spoil as linearWith has it, and gives back what it was asked. */
+  tell: (t: TestContext, gh: ReturnType<typeof fakeGh>, issues: Told[], fails?: RegExp) => ReturnType<typeof linearWith>;
+  /** The change that it is asked for to move an issue to In Progress, when it has that. */
+  begins?: (number: number) => object;
+}
+
+const LINEAR: Chained = {
+  name: (number) => `LAB-${number}`,
+  link: (number) => `https://linear.app/acme/issue/LAB-${number}`,
+  place: "team",
+  tell: (t, _, issues, fails) => linearWith(t, issues, fails),
+  begins: (number) => ({ issue: `id-${number}`, state: "progress" }),
+};
+const GITHUB: Chained = {
+  name: (number) => `#${number}`,
+  link: ghLink,
+  place: "repo",
+  tell: (_, gh, issues) => {
+    gh.tell(issues);
+    return { requests: [], changes: () => gh.closes().map((issue) => ({ issue, state: "done" })) };
+  },
+};
+
+/** A card from issue 12 of `tracker` whose pull request is in `state`. Only its text says where it came from, as in the run of a sub-issue. `told` is what the watch says of the issue each time the card goes. */
+function fromIssue(t: TestContext, state: "MERGED" | "CLOSED", claude = [fixed], code = 0, tracker = LINEAR) {
   const card = watched(t, [opened], claude, code);
-  saveRun({ ...readRun(card.folder)!, card: `LAB-12 A card\n\nLink: ${LAB.link}` });
+  saveRun({ ...readRun(card.folder)!, card: `${tracker.name(12)} A card\n\nLink: ${tracker.link(12)}` });
   card.gh.set({ [BRANCH]: ghPull({ state, headRefOid: git(card.folder, "rev-parse", "HEAD") }) });
   const told: (Closing | null)[] = [];
   card.watch.on.merged = (_, __, closing) => told.push(closing);
@@ -710,12 +749,13 @@ const FIRST: Told = { number: 12, title: "A card" };
 const NEXT: Told = { number: 13, title: "Next card", state: "backlog", blockers: [FIRST] };
 const ORDERS: Told = { number: 10, title: "Export orders" };
 const LOGIN: Told = { number: 9, title: "Log in" };
-const MERGED = "LAB-12: Merged, #1. Its worktree and branch are gone.";
+const mergedOf = ({ name }: Chained) => `${name(12)}: Merged, #1. Its worktree and branch are gone.`;
+const MERGED = mergedOf(LINEAR);
 const asks = answered("main", { status: "needs-human", handoff: "Which one?" });
 
-/** The card of LAB-12, whose pull request has merged, in a Linear that has `issues` too, which `fails` can spoil as linearWith has it. `said` is what the watch says of them. Its steps ask the human, once `go` lets them. */
-function chain(t: TestContext, issues: Told[], { first = FIRST, fails, claude = [asks], code = 0 }: { first?: Told; fails?: RegExp; claude?: string[]; code?: number } = {}) {
-  const card = fromIssue(t, "MERGED", claude, code);
+/** The card of issue 12, whose pull request has merged, in a `tracker` that has `issues` too, which `fails` can spoil as linearWith has it. `said` is what the watch says of them. Its steps ask the human, once `go` lets them. */
+function chain(t: TestContext, issues: Told[], { first = FIRST, fails, claude = [asks], code = 0, tracker = LINEAR }: { first?: Told; fails?: RegExp; claude?: string[]; code?: number; tracker?: Chained } = {}) {
+  const card = fromIssue(t, "MERGED", claude, code, tracker);
   const factory = copyOfDefault(t);
   saveRun({ ...readRun(card.folder)!, factory });
   const said: string[] = [];
@@ -727,13 +767,13 @@ function chain(t: TestContext, issues: Told[], { first = FIRST, fails, claude = 
     writeFileSync(gate, "");
     await idle(card.watch);
   };
-  return { ...card, ...linearWith(t, [first, ...issues], fails), factory, said, go };
+  return { ...card, ...tracker.tell(t, card.gh, [first, ...issues], fails), factory, said, go };
 }
 
 const folderOf = (checkout: string, name: string) => path.join(`${checkout}-worktrees`, name);
 
-/** Each row is the issues that a merged one blocked, all of which are free now, and whether it was closed by the time the watch looked. */
-const FREED: [what: string, issues: Told[], closed?: boolean][] = [
+/** Each row is the issues that a merged one blocked, all of which are free now, whether it was closed by the time the watch looked, and their tracker, when that isn't Linear. */
+const FREED: [what: string, issues: Told[], closed?: boolean, tracker?: Chained][] = [
   ["an issue in triage", [{ ...NEXT, state: "triage" }]],
   ["an issue in the backlog", [NEXT]],
   ["an issue that is to do", [{ ...NEXT, state: "unstarted" }]],
@@ -742,69 +782,78 @@ const FREED: [what: string, issues: Told[], closed?: boolean][] = [
   ["a sub-issue", [{ ...NEXT, parent: ORDERS }]],
   ["two issues", [NEXT, { ...NEXT, number: 14 }]],
   ["an issue whose blocker was closed already", [NEXT], true],
+  ["an open GitHub issue", [NEXT], false, GITHUB],
+  ["a GitHub sub-issue", [{ ...NEXT, parent: ORDERS }], false, GITHUB],
+  ["two GitHub issues", [NEXT, { ...NEXT, number: 14 }], false, GITHUB],
+  ["a GitHub issue whose blocker was closed already", [NEXT], true, GITHUB],
 ];
 
-for (const [what, issues, closed = false] of FREED) {
+for (const [what, issues, closed = false, tracker = LINEAR] of FREED) {
   test(`a merge starts ${what}`, async (t) => {
-    const { checkout, folder, factory, watch, said, calls, changes, go } = chain(t, issues, { first: { ...FIRST, closed } });
+    const { checkout, folder, factory, watch, said, calls, changes, go } = chain(t, issues, { first: { ...FIRST, closed }, tracker });
+    const { name, begins } = tracker;
+    const cardOf = (number: number) => cardName(`${name(number)} Next card`);
     const stands = await pass(watch);
-    assert.deepEqual(stands.map(({ card }) => card), issues.map(({ number }) => `lab-${number}-next-card`));
+    assert.deepEqual(stands.map(({ card }) => card), issues.map(({ number }) => cardOf(number)));
     for (const { text, needsYou } of stands) assert.deepEqual([/^plan is running, since \d\d:\d\d$/.test(text), needsYou], [true, false], text);
     assert.equal(existsSync(folder), false, "the merged one is cleared away");
 
     await go();
-    const moved = issues.filter(({ state }) => state !== "started");
-    const moves = [...(closed ? [] : [{ issue: "id-12", state: "done" }]), ...moved.map(({ number }) => ({ issue: `id-${number}`, state: "progress" }))];
+    const moved = begins === undefined ? [] : issues.filter(({ state }) => state !== "started");
+    const moves = [...(closed ? [] : [{ issue: "id-12", state: "done" }]), ...moved.map(({ number }) => begins!(number))];
     const sorted = (list: object[]) => list.map((item) => JSON.stringify(item)).sort();
     assert.deepEqual(sorted(changes()), sorted(moves));
     for (const { number } of issues) {
-      const own = folderOf(checkout, `lab-${number}-next-card`);
+      const own = folderOf(checkout, cardOf(number));
       const run = readRun(own)!;
-      assert.equal(git(own, "branch", "--show-current"), `card/lab-${number}-next-card`);
-      assert.deepEqual([run.factory, run.card.split("\n")[0], run.handoffs.length], [factory, `LAB-${number} Next card`, 1]);
-      assert.ok(said.includes(`LAB-${number} has started, since LAB-12 has merged and nothing blocks it any more. It runs in ${own}, on the branch card/lab-${number}-next-card.`), said.join("\n"));
+      assert.equal(git(own, "branch", "--show-current"), `card/${cardOf(number)}`);
+      assert.deepEqual([run.factory, run.card.split("\n")[0], run.handoffs.length], [factory, `${name(number)} Next card`, 1]);
+      assert.ok(said.includes(`${name(number)} has started, since ${name(12)} has merged and nothing blocks it any more. It runs in ${own}, on the branch card/${cardOf(number)}.`), said.join("\n"));
     }
-    for (const { number } of moved) assert.ok(said.includes(`LAB-${number} is now In Progress.`), said.join("\n"));
+    for (const { number } of moved) assert.ok(said.includes(`${name(number)} is now In Progress.`), said.join("\n"));
     assert.equal(said.length, issues.length + moved.length);
-    assert.deepEqual(calls().map(({ cwd }) => cwd).sort(), issues.map(({ number }) => folderOf(checkout, `lab-${number}-next-card`)));
+    assert.deepEqual(calls().map(({ cwd }) => cwd).sort(), issues.map(({ number }) => folderOf(checkout, cardOf(number))));
     const did = didOf(checkout);
-    assert.deepEqual(did.slice(0, issues.length + 1), [...issues.map(({ number }) => `LAB-${number}: Started, since LAB-12 has merged`), MERGED]);
-    assert.deepEqual(did.slice(issues.length + 1).sort(), issues.map(({ number }) => `LAB-${number}: plan asks you`), "in whichever order they end");
+    assert.deepEqual(did.slice(0, issues.length + 1), [...issues.map(({ number }) => `${name(number)}: Started, since ${name(12)} has merged`), mergedOf(tracker)]);
+    assert.deepEqual(did.slice(issues.length + 1).sort(), issues.map(({ number }) => `${name(number)}: plan asks you`), "in whichever order they end");
   });
 }
 
-/** Has a card in the repo already that started from LAB-13, when that was called `title`. */
-const cardBefore = (title: string) => (checkout: string): string => {
-  const card = `LAB-13 ${title}\n\nLink: https://linear.app/acme/issue/LAB-13/then`;
+/** Has a card in the repo already that started from issue 13, when that was called `title`. */
+const cardBefore = (title: string) => (checkout: string, { name, link }: Chained): string => {
+  const card = `${name(13)} ${title}\n\nLink: ${link(13)}/then`;
   const { folder } = makeWorktree(checkout, card);
   saveRun({ ...newRun(card, folder), handoffs: [handoff("plan", null, { needsHuman: true })] });
   return folder;
 };
 
-/** Each row is an issue that a merged one blocked and that isn't to be started, and why the watch says it left it. */
-const LEFT: [what: string, differs: Partial<Told>, reason: string, before?: (checkout: string) => void][] = [
-  ["is closed", { closed: true, state: "completed" }, "it is closed"],
-  ["is still blocked", { blockers: [FIRST, LOGIN, ORDERS] }, "it waits for LAB-9 and LAB-10"],
-  ["is a part of a blocked one", { parent: { ...ORDERS, blockers: [LOGIN] } }, "it waits for LAB-9"],
-  ["has sub-issues", { subIssues: [LOGIN] }, "it has sub-issues of its own"],
-  ["is in another team", { team: "other" }, "it is in another team"],
-  ["has a card", {}, "it has a card already", cardBefore("Next card")],
-  ["has a card from before it was renamed", {}, "it has a card already", cardBefore("What it was called")],
-  ["has a card whose run is damaged", {}, "it has a card already", (checkout) => writeFileSync(runFile(cardBefore("What it was called")(checkout)), "{}")],
+/** Each row is an issue that a merged one blocked and that isn't to be started, in either tracker, and why the watch says it left it. */
+const LEFT: [what: string, differs: Partial<Told>, reason: (tracker: Chained) => string, before?: (checkout: string, tracker: Chained) => void][] = [
+  ["is closed", { closed: true, state: "completed" }, () => "it is closed"],
+  ["is still blocked", { blockers: [FIRST, LOGIN, ORDERS] }, ({ name }) => `it waits for ${name(9)} and ${name(10)}`],
+  ["is a part of a blocked one", { parent: { ...ORDERS, blockers: [LOGIN] } }, ({ name }) => `it waits for ${name(9)}`],
+  ["has sub-issues", { subIssues: [LOGIN] }, () => "it has sub-issues of its own"],
+  ["is in another team or repo", { team: "other" }, ({ place }) => `it is in another ${place}`],
+  ["has a card", {}, () => "it has a card already", cardBefore("Next card")],
+  ["has a card from before it was renamed", {}, () => "it has a card already", cardBefore("What it was called")],
+  ["has a card whose run is damaged", {}, () => "it has a card already", (checkout, tracker) => writeFileSync(runFile(cardBefore("What it was called")(checkout, tracker)), "{}")],
 ];
 
 for (const [what, differs, reason, before = () => {}] of LEFT) {
-  test(`a merge leaves an issue alone that ${what}`, async (t) => {
-    const { checkout, folder, watch, said, calls, changes, go } = chain(t, [{ ...NEXT, ...differs }]);
-    before(checkout);
-    const others = worktreesOf(checkout).worktrees.filter((worktree) => worktree.folder !== folder);
-    await pass(watch);
-    await go();
-    assert.deepEqual(worktreesOf(checkout).worktrees, others, "the merged one goes, and none comes");
-    assert.deepEqual([calls(), changes()], [[], [{ issue: "id-12", state: "done" }]]);
-    assert.deepEqual(said, [`hive didn't start LAB-13 after LAB-12 merged, since ${reason}: https://linear.app/acme/issue/LAB-13`]);
-    assert.deepEqual(didOf(checkout), [`LAB-13: Not started after LAB-12 merged, since ${reason}`, MERGED]);
-  });
+  for (const [called, tracker] of [["Linear", LINEAR], ["GitHub", GITHUB]] as const) {
+    test(`a merge leaves a ${called} issue alone that ${what}`, async (t) => {
+      const { checkout, folder, watch, said, calls, changes, go } = chain(t, [{ ...NEXT, ...differs }], { tracker });
+      before(checkout, tracker);
+      const others = worktreesOf(checkout).worktrees.filter((worktree) => worktree.folder !== folder);
+      await pass(watch);
+      await go();
+      assert.deepEqual(worktreesOf(checkout).worktrees, others, "the merged one goes, and none comes");
+      assert.deepEqual([calls(), changes()], [[], [{ issue: "id-12", state: "done" }]]);
+      const { name, link } = tracker;
+      assert.deepEqual(said, [`hive didn't start ${name(13)} after ${name(12)} merged, since ${reason(tracker)}: ${link(13, differs.team)}`]);
+      assert.deepEqual(didOf(checkout), [`${name(13)}: Not started after ${name(12)} merged, since ${reason(tracker)}`, mergedOf(tracker)]);
+    });
+  }
 }
 
 test("an issue that two cards blocked is started once when both have merged by the same look", async (t) => {
@@ -1323,6 +1372,81 @@ for (const [handoffs, step] of CARRIED_ON) {
     assert.match(status!.text, new RegExp(`^${step} is running, since \\d\\d:\\d\\d$`));
     assert.equal(status!.needsYou, false);
     assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
+  });
+}
+
+/** What a plan step answers that breaks its card down into two, the second after the first. */
+const slicing = answered("main", { status: "done", handoff: "Too big.", slices: [SLICE, { title: "Keep the filters", text: "The ones on screen.", needs: [1] }] });
+/** What Linear is asked for then, when the card came from LAB-13. */
+const SLICED = [
+  { home: "home", parent: "id-13", title: "Download a CSV", text: "A button." },
+  { home: "home", parent: "id-13", title: "Keep the filters", text: "The ones on screen." },
+  { issue: "id-15", blocker: "id-14" },
+];
+/** Those of the changes that Linear was asked for that don't move an issue to another status. */
+const madeOf = (changes: object[]) => changes.filter((change) => !("state" in change));
+
+test("a card that a merge started is broken down into its sub-issues and cleared away, and none of them is started", async (t) => {
+  const { checkout, watch, calls, changes, go } = chain(t, [NEXT], { claude: [slicing] });
+  const told: [card: string, stands: string, kept: string | null][] = [];
+  watch.on.sliced = ({ folder }, stands, kept) => told.push([path.basename(folder), stands, kept]);
+  await pass(watch);
+  await go();
+  assert.deepEqual(madeOf(changes()), SLICED);
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.deepEqual(didOf(checkout).slice(-2), ["LAB-13: plan is done, and breaks the card down", "LAB-13: Broken down into 2 sub-issues. Its worktree and branch are gone."]);
+  assert.deepEqual(told.map(([card, , kept]) => [card, kept]), [["lab-13-next-card", null]]);
+  assert.match(told[0]![1], /Nothing blocks:\n- LAB-14 Download a CSV, \S+LAB-14\n\nBlocked:\n- LAB-15 Keep the filters, \S+LAB-15\n  It waits for LAB-14 Download a CSV\./);
+
+  assert.deepEqual(await pass(watch), []);
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
+  assert.equal(calls().length, 1);
+});
+
+test("a card that the watch broke down is listed with why its worktree is still there, and nothing is made again", async (t) => {
+  const { checkout, watch, changes, go } = chain(t, [NEXT], { claude: [slicing] });
+  await pass(watch);
+  const folder = folderOf(checkout, "lab-13-next-card");
+  writeFileSync(path.join(folder, "notes.txt"), "Mine");
+  await go();
+  const [status, ...others] = await pass(watch);
+  await idle(watch);
+  const kept = "its worktree is still there, since it has changes that aren't committed";
+  assert.deepEqual([status, others], [{ card: "lab-13-next-card", folder, text: `broken down, but ${kept}`, needsYou: true, resume: true, answer: false }, []]);
+  assert.equal(didOf(checkout).at(-1), `LAB-13: Broken down into 2 sub-issues, but ${kept}`);
+
+  rmSync(path.join(folder, "notes.txt"));
+  const next = newWatch(checkout);
+  await pass(next);
+  await idle(next);
+  assert.equal(existsSync(folder), false);
+  assert.deepEqual(madeOf(changes()), SLICED);
+});
+
+/** Each row is what is stopped just as the plan step breaks its card down, how the card stands at the next watch, and whether that one makes the sub-issues. */
+const STOPPED: [what: string, stop: (watch: AbortController, folder: string) => void, text: string, made: boolean][] = [
+  ["the watch", (watch) => watch.abort(), "its sub-issues are being made", true],
+  ["the card", (_, folder) => holdOf(folder).put(), "stopped by you after plan was done", false],
+];
+
+for (const [what, stop, text, made] of STOPPED) {
+  test(`when ${what} is stopped just as a card is to be broken down, nothing is made, and the next watch ${made ? "does it" : "leaves it so"}`, async (t) => {
+    const { checkout, watch, calls, changes, go } = chain(t, [NEXT], { claude: [slicing] });
+    const folder = folderOf(checkout, "lab-13-next-card");
+    const stopping = new AbortController();
+    watch.on.handoff = () => stop(stopping, folder);
+    await pass(watch, stopping.signal);
+    await go();
+    await pass(watch, stopping.signal);
+    await idle(watch);
+    assert.deepEqual([madeOf(changes()), existsSync(folder)], [[], true]);
+
+    const next = newWatch(checkout);
+    const [status] = await pass(next);
+    await idle(next);
+    assert.deepEqual([status!.text, status!.needsYou], [text, !made]);
+    assert.deepEqual([madeOf(changes()), existsSync(folder)], [made ? SLICED : [], !made]);
+    assert.equal(calls().length, 1);
   });
 }
 

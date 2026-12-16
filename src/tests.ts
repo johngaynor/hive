@@ -25,6 +25,7 @@ import { plain } from "./plain.ts";
 import { ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
 import type { Dispatcher } from "./reach.ts";
 import { position } from "./run.ts";
+import { RUNS_FOLDER, howEnded, keepRun, outputOf } from "./runs.ts";
 import { countTests, isLocked, lockTests, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -70,12 +71,14 @@ exit $code`;
  * back the exit code. While a dispatcher runs on this computer, they go through
  * that, but for those of a routine. Otherwise they run here, but when
  * HIVE_TESTS_ON names other machines, with a space between them, each machine
- * takes one run at a time, and this one goes first. There is no time limit, since
- * a busy machine can make any run a long one. Only a run that hasn't ended a
- * minute after its last test reported is ended, as failed. While a step of a card
- * is running there, the run is logged as that step's, and in the checkout of a
- * routine as the routine's. Every run that no one stops counts in hive compute,
- * with the card when it was a step's.
+ * takes one run at a time, and this one goes first. However long a run takes, it
+ * goes on while its tests report, since a busy machine can make any run a long
+ * one. It is ended, as failed, when no test has reported for 10 minutes, or when
+ * it hasn't ended a minute after its last test did. One that reports nothing has
+ * no limit. While a step of a card is running there, the run is logged as that
+ * step's. In the checkout of a routine it is logged as the routine's, always runs
+ * here, and has its output kept, with one line printed that says where. Every run
+ * that no one stops counts in hive compute, with the card when it was a step's.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);
@@ -84,24 +87,26 @@ export async function runTests(checkout: string): Promise<number> {
     const run = readRun(checkout);
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
-    const machines = otherMachines();
     const routine = inStep ? null : routineIn(checkout);
+    const machines = routine === null ? otherMachines() : [];
     const dispatcher = routine === null ? dispatcherHere() : null;
     if (routine === null && dispatcher === null) console.error(`No dispatcher is running${machines.length > 0 ? "" : ", so the tests run here"}.`);
-    const test = async () => {
+    const test = async (out?: number) => {
       const tested = await (
         dispatcher !== null ? testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`)
         : machines.length > 0 ? testInTurn(checkout, machines)
-        : testNoted(checkout)
+        : testNoted(checkout, out)
       );
       const { code, stopped, on, waited, seconds, cpu } = tested;
       if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: countTests(checkout).ended || undefined, card });
       return tested;
     };
-    const { code } =
-      inStep ? await logTests(checkout, run, position(readFactory(run.factory), run).next, test)
-      : routine !== null ? await logTests(checkout, null, routine, test)
-      : await test();
+    if (routine !== null) {
+      const { tested, run } = await keepRun(checkout, routine.kept, (out) => logTests(checkout, null, routine.name, () => test(out)));
+      if (run !== null) console.log(`Run ${run.n} ${howEnded(run)}. All that it printed is in ${RUNS_FOLDER}/${outputOf(run.n)}.`);
+      return tested.code;
+    }
+    const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test) : test());
     return code;
   } finally {
     free();
@@ -194,9 +199,9 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
   return tested(code);
 }
 
-/** Runs them here, with no other machine named, and so at once and with no line to wait in. */
-async function testNoted(folder: string): Promise<Tested> {
-  return { ...(await noting(folder, () => testHere(folder))), waited: 0 };
+/** Runs them here, with no other machine named, and so at once and with no line to wait in. `out` is as in testHere. */
+async function testNoted(folder: string, out?: number): Promise<Tested> {
+  return { ...(await noting(folder, () => testHere(folder, out))), waited: 0 };
 }
 
 /**
@@ -230,12 +235,12 @@ export async function noting<T>(folder: string, work: () => Promise<T>): Promise
   }
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are in the file that HIVE_TESTS_REPORT names. */
-async function testHere(folder: string): Promise<Tested> {
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are in the file that HIVE_TESTS_REPORT names. All that they print goes to the open file `out`, when there is one. */
+async function testHere(folder: string, out: number | "inherit" = "inherit"): Promise<Tested> {
   noteTests(folder, "running the tests");
   const report = testsReport(folder);
-  const watch = await watchRun(report);
-  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", "inherit", "inherit", "pipe"], env: { ...process.env, HIVE_TESTS_REPORT: report } });
+  const watch = await watchRun(report, out);
+  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_TESTS_REPORT: report } });
   watch.begin(tests);
   let times = "";
   tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
@@ -250,15 +255,17 @@ async function testHere(folder: string): Promise<Tested> {
  * `report`, from a process group of its own, so that Ctrl-C doesn't reach it.
  * `begin` tells it the run's shell. `end` is for when the run has ended, and
  * says whether overdue.sh ended it, once that has stopped all that was left.
+ * What it says goes to `out`, beside what the tests print.
  */
-async function watchRun(report: string): Promise<{ begin: (shell: ChildProcess) => void; end: () => Promise<boolean> }> {
-  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\nwatch_run "$1"`, "hive", report], { stdio: ["pipe", "pipe", "inherit"], detached: true });
+async function watchRun(report: string, out: number | "inherit"): Promise<{ begin: (shell: ChildProcess) => void; end: () => Promise<boolean> }> {
+  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\nwatch_run "$1"`, "hive", report], { stdio: ["pipe", "pipe", out], detached: true });
   const exited = once(watcher, "exit") as Promise<[number | null]>;
-  watcher.stdin.on("error", () => {}); // It may have failed. The tests run all the same.
-  watcher.stdout.resume();
-  await once(watcher.stdout, "close"); // It has seen what was there before the run.
+  const [stdin, stdout] = [watcher.stdin!, watcher.stdout!]; // Both are pipes.
+  stdin.on("error", () => {}); // It may have failed. The tests run all the same.
+  stdout.resume();
+  await once(stdout, "close"); // It has seen what was there before the run.
   return {
-    begin: (shell) => watcher.stdin.end(`${shell.pid}\n`),
+    begin: (shell) => stdin.end(`${shell.pid}\n`),
     end: async () => {
       try {
         process.kill(-watcher.pid!, "SIGTERM");

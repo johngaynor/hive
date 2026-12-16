@@ -458,9 +458,9 @@ left.unref();
 console.log(left.pid);
 setTimeout(() => {}, 3000);`;
 
-/** A just test whose tests have all passed, and which then waits for what they left running. It notes the processes in "left", and ends at once when there is a file "again". */
-const WONT_END = `[ ! -e "$HOME/again" ] || exit 0
-printf "total 2\\npassed one\\npassed two\\n" >> "$HIVE_TESTS_REPORT"
+/** A just test that reports `reports`, and then waits for what its tests left running. It notes the processes in "left", and ends at once when there is a file "again". */
+const wontEnd = (reports: string) => `[ ! -e "$HOME/again" ] || exit 0
+printf "${reports}" >> "$HIVE_TESTS_REPORT"
 sleep 1001 & echo $! >> "$HOME/left"
 sh -c 'sleep 1002 & echo $!' >> "$HOME/left"
 (trap "" TERM; exec sleep 1004) & echo $! >> "$HOME/left"
@@ -468,10 +468,18 @@ sh -c 'sleep 1002 & echo $!' >> "$HOME/left"
 touch "$HOME/waits"
 wait`;
 
-for (const [where, set] of WHERE) {
-  test(`a run ${where} that hasn't ended a minute after its last test is stopped with all it started, and has failed`, async (t) => {
+const NONE_FOR_LONG = "No test has reported for 10 minutes. So hive ends the run as failed, and stops these processes:\n";
+
+/** Each row is what a run hasn't done, what its tests report and how many that is, how many seconds later it still goes on and how many later it is ended, and what hive then says. */
+const OVERDUE: [what: string, reports: string, tests: number, goesOn: number, ends: number, says: string][] = [
+  ["hasn't ended a minute after its last test", "total 2\\npassed one\\npassed two\\n", 2, 30, 61, "Every test has reported, but a minute later the run still hadn't ended. So hive ends it as failed, and stops these processes:\n"],
+  ["has a test left and no report for 10 minutes", "total 2\\npassed one\\n", 1, 540, 601, NONE_FOR_LONG],
+];
+
+for (const [where, set, what, reports, reported, goesOn, ends, says] of WHERE.flatMap((at) => OVERDUE.map((rule) => [...at, ...rule] as const))) {
+  test(`a run ${where} that ${what} is stopped with all it started, and has failed`, async (t) => {
     const setAhead = clock(t); // First, so that a dispatcher has it too.
-    const home = await set(t, WONT_END);
+    const home = await set(t, wontEnd(reports));
     const before = uses().length;
     fakeGh(t);
     const { checkout } = repoWithFile(t);
@@ -491,17 +499,18 @@ for (const [where, set] of WHERE) {
       tests.kill("SIGKILL");
       for (const pid of running()) process.kill(Number(pid), "SIGKILL");
     });
-    setAhead(30);
+    setAhead(goesOn);
     await setTimeout(2500); // It has looked again.
     assert.deepEqual([code, running()], [undefined, left]);
     assert.equal(left.length, 4);
 
-    setAhead(61);
+    setAhead(ends);
     await until("the run ends", () => code !== undefined);
     assert.notEqual(code, 0);
+    assert.ok(said.includes(says), said);
     await until("what the tests left is gone", () => running().length === 0); // The system may take a moment to clear them away.
     for (const n of [1001, 1002, 1003, 1004]) assert.match(said, new RegExp(`^  \\d+ sleep ${n}$`, "m"));
-    assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), [["started", undefined], ["failed", 2]]);
+    assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), [["started", undefined], ["failed", reported]]);
     assert.equal(uses().length, before + 1, "it is counted");
 
     assert.equal(readTests(card.folder), null);
@@ -514,24 +523,48 @@ for (const [where, set] of WHERE) {
   });
 }
 
-/** Each row is what a run's tests report, an hour apart, none of which says that they have all ended. */
+const UNTIL_GO = "until [ -e go ]; do sleep 0.05; done";
+
+/** Each row is another way to report that doesn't say that all the tests have ended. */
+const REPORTS: [what: string, report: string][] = [
+  ["they give no total", "passed\npassed\n"],
+  ["more have ended than the total", "total 1\npassed\npassed\n"],
+  ["only the total is reported", "total 2\n"],
+];
+
+test("a run in which no test has reported for 10 minutes is ended, whatever was reported before", async (t) => {
+  commands(t, { just: UNTIL_GO });
+  const setAhead = clock(t);
+  const runs = REPORTS.map(([what, report]) => ({ what, report, ...startTest(t) }));
+  for (const { what, doing } of runs) await until(`the tests run when ${what}`, () => doing() === "running the tests");
+  for (const { report, checkout } of runs) appendFileSync(testsReport(checkout), report);
+  await setTimeout(2500); // It has looked at them.
+  setAhead(540);
+  await setTimeout(2500);
+  for (const { what, process: running } of runs) assert.equal(running.exitCode, null, what);
+  setAhead(601);
+  for (const { what, process: running, said } of runs) {
+    await until(`the run ends when ${what}`, () => running.exitCode !== null);
+    assert.notEqual(running.exitCode, 0, what);
+    assert.ok(said().startsWith(NONE_FOR_LONG), `${what}: ${said()}`);
+  }
+});
+
+/** Each row is what a run's tests report, 9 minutes apart. */
 const GOES_ON: [what: string, reports: string[]][] = [
-  ["one has still to report", ["total 2\npassed\n"]],
-  ["each takes an hour", ["total 4\npassed\n", "passed\n", "failed\n"]],
-  ["they give no total", ["passed\npassed\n"]],
-  ["more have ended than the total", ["total 1\npassed\npassed\n"]],
+  ["each takes 9 minutes", ["total 4\npassed\n", "passed\n", "failed\n"]],
   ["they report nothing", []],
 ];
 
-test("a run whose tests haven't all said that they ended is never stopped, however long it takes", async (t) => {
-  commands(t, { just: "until [ -e go ]; do sleep 0.05; done" });
+test("a run whose tests report within every 10 minutes, or never, is never stopped, however long it takes", async (t) => {
+  commands(t, { just: UNTIL_GO });
   const setAhead = clock(t);
   const runs = GOES_ON.map(([what, reports]) => ({ what, reports, ...startTest(t) }));
   for (const { what, doing } of runs) await until(`the tests run when ${what}`, () => doing() === "running the tests");
-  for (const hour of [0, 1, 2]) {
-    for (const { reports, checkout } of runs) appendFileSync(testsReport(checkout), reports[hour] ?? "");
+  for (const turn of [0, 1, 2]) {
+    for (const { reports, checkout } of runs) appendFileSync(testsReport(checkout), reports[turn] ?? "");
     await setTimeout(2500); // It has looked at them.
-    setAhead((hour + 1) * 3600);
+    setAhead((turn + 1) * 540);
     await setTimeout(2500);
   }
   for (const { what, process: running, checkout, said, ended } of runs) {

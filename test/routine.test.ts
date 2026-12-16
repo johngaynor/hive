@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,10 +10,11 @@ import { readLines, readLog } from "../src/log.ts";
 import { plain } from "../src/plain.ts";
 import { runRoutine } from "../src/routine.ts";
 import { git } from "../src/store.ts";
-import { answered, clonedRepo, commands, fakeClaude, setEnv, until } from "./fake-claude.ts";
+import { answered, clonedRepo, commands, setEnv, swap, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
+const FLAKY = path.join(import.meta.dirname, "../routines/flaky-tests");
 
 /** Runs hive in `cwd`, as a person would. */
 function hive(cwd: string, ...args: string[]) {
@@ -31,11 +32,23 @@ const stateOf = (checkout: string) => [
 /** A script for just that numbers its runs, as $n from 1 on. `here` is the folder that it is in. */
 const numbered = (script: string) => `here=$(dirname "$0"); echo run >> "$here/runs"; n=$(grep -c run "$here/runs"); ${script}`;
 
-test("hive do runs the tests of origin's newest commit 10 times here, has an agent judge the runs, reports how many passed and what it says, logs and counts each run, and leaves only the report", (t) => {
+/** A script for claude that runs the tests `times` times, one run after another, with what hive test says in the file `said` beside it. */
+const testing = (times: number) => `here=$(dirname "$0"); i=0; while [ $i -lt ${times} ]; do i=$((i + 1)); hive test >> "$here/said" 2>&1; done`;
+
+/** The runs of the tests that hive compute has counted. */
+const uses = () => readLines<Use>(path.join(process.env.HOME!, ".hive/compute.jsonl"));
+
+/** The log of the repo, with the times left out. */
+const logOf = (checkout: string) => readLog(path.join(checkout, ".git/hive-log.jsonl")).map(({ time: _, seconds, ...rest }) => ({ ...rest, timed: seconds !== undefined }));
+
+test("hive do starts an agent on origin's newest commit, keeps what each run of the tests that it makes printed, reports how many passed and what it says, prints its card, logs and counts each run, and leaves only the report", (t) => {
   const says = "# One flaky test\n\nIt waits for a timer.\x1b[2J";
+  const card = { title: "Fix the test of the timer", text: "It failed in 3 of 10 runs:\n\n    too late\x1b[2J" };
   const folder = commands(t, {
-    just: numbered('cat new; touch left; echo "$@ $n"; echo "a warning" >&2; case $n in 2|5|9) exit 3;; esac'),
-    claude: `here=$(dirname "$0"); cat > "$here/message"; cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; echo "$HIVE_TESTS_ON" > "$here/on"; printf '%s' '${answered("s1", { report: says })}'`,
+    just: numbered('cat new; touch left; [ "$n" != 4 ] || rm -r .hive-runs; echo "$@ $n"; echo "a warning" >&2; case $n in 2|5|9) exit 3;; esac'),
+    claude: `here=$(dirname "$0"); echo start >> "$here/starts"; cat > "$here/message"; [ ! -e "$here/runs" ] || touch "$here/early"
+${testing(10)}
+cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; echo "$HIVE_TESTS_ON" > "$here/on"; printf '%s' '${answered("s1", { report: says, card })}'`,
     gh: 'touch "$(dirname "$0")/asked"',
     ssh: 'touch "$(dirname "$0")/asked"',
   });
@@ -45,67 +58,106 @@ test("hive do runs the tests of origin's newest commit 10 times here, has an age
   const commit = full.slice(0, 7);
   writeFileSync(path.join(checkout, "notes.txt"), "Mine");
   const before = stateOf(checkout);
-  const uses = () => readLines<Use>(path.join(process.env.HOME!, ".hive/compute.jsonl"));
   const counted = uses().length;
+  const how = (n: number) => ([2, 5, 9].includes(n) ? "failed" : "passed");
 
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
   assert.deepEqual([status, stderr], [0, ""]);
-  assert.deepEqual(
-    [...stdout.matchAll(/^Run (\d+) of 10 (passed|failed), in \d+ seconds?\.$/gm)].map(([, n, how]) => `${n} ${how}`),
-    Array.from({ length: 10 }, (_, i) => `${i + 1} ${[2, 5, 9].includes(i + 1) ? "failed" : "passed"}`),
-  );
+  assert.equal(readFileSync(path.join(folder, "starts"), "utf8"), "start\n", "one agent starts");
+  assert.ok(!existsSync(path.join(folder, "early")), "no test runs before the agent does");
   const file = /^The report is kept in (.*)$/m.exec(stdout)![1]!;
   const report = readFileSync(file, "utf8");
   assert.ok(stdout.includes(plain(report)), "the terminal doesn't act on what the agent wrote");
+  assert.match(stdout, /^The output of each run is beside it\.$/m);
   assert.ok(report.startsWith(`10 runs on ${commit}: 7 passed, 3 failed.\n`), report);
   assert.ok(report.endsWith(`: run-10.txt\n\n${says}\n`), report);
   assert.equal(path.dirname(path.dirname(file)), path.join(checkout, ".git/hive-reports"));
+  const [, printed = ""] = stdout.split("\nThe output of each run is beside it.\n");
+  assert.ok(printed.startsWith(plain(`\nThe card to make, with the label Flow/research:\n\n${card.title}\n\n${card.text}\n\n`)), stdout);
+  assert.ok(printed.includes(`\`hive-reports/${path.basename(path.dirname(file))}\``), "the card names the folder of the report");
+  assert.ok(!printed.includes(path.dirname(checkout)), "the card has no full path, which could have a user name in it");
   const message = readFileSync(path.join(folder, "message"), "utf8");
-  assert.ok(message.includes(`10 runs on ${commit}: 7 passed, 3 failed.\n`), message);
+  assert.ok(message.includes("`.hive-runs/`") && message.includes(full), message);
+  const said = readFileSync(path.join(folder, "said"), "utf8").trim().split("\n");
+  assert.equal(said.length, 10, "hive test says one line of each run");
   for (let n = 1; n <= 10; n++) {
-    const how = new RegExp(`^- Run ${n} ${[2, 5, 9].includes(n) ? "failed" : "passed"}, .*: run-${n}\\.txt$`, "m");
-    for (const text of [report, message]) assert.match(text, how);
+    assert.match(report, new RegExp(`^- Run ${n} ${how(n)}, .*: run-${n}\\.txt$`, "m"));
+    assert.match(said[n - 1]!, new RegExp(`^Run ${n} ${how(n)}, in \\d+ seconds?\\. All that it printed is in \\.hive-runs/run-${n}\\.txt\\.$`));
     for (const runs of [path.dirname(file), path.join(folder, "given")]) assert.equal(readFileSync(path.join(runs, `run-${n}.txt`), "utf8"), `From origin\ntest ${n}\na warning\n`);
   }
   assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "?? left\n", "git ignores the runs that the agent is given");
-  assert.equal(readFileSync(path.join(folder, "on"), "utf8"), "\n", "the agent's own runs of the tests are here too");
+  assert.equal(readFileSync(path.join(folder, "on"), "utf8"), "\n", "the agent's runs of the tests are here");
   assert.deepEqual(stateOf(checkout), before);
   assert.ok(!existsSync(path.join(folder, "asked")), "it asks no tracker and no other machine");
 
   assert.deepEqual(uses().slice(counted).map(({ repo }) => repo), Array.from({ length: 10 }, () => path.basename(checkout)));
-  const logged = readLog(path.join(checkout, ".git/hive-log.jsonl"));
   assert.deepEqual(
-    logged.map(({ time: _, seconds, ...rest }) => ({ ...rest, timed: seconds !== undefined })),
+    logOf(checkout),
     Array.from({ length: 10 }, (_, i) => {
       // The first run leaves a file, which git doesn't ignore here.
       const line = { step: "flaky-tests/tests", commit: full, ...(i > 0 ? { uncommitted: true } : {}) };
-      return [{ ...line, event: "started", timed: false }, { ...line, event: [2, 5, 9].includes(i + 1) ? "failed" : "passed", timed: true }];
+      return [{ ...line, event: "started", timed: false }, { ...line, event: how(i + 1), timed: true }];
     }).flat(),
   );
 });
 
-/** Each row is how the two runs of a routine end, and what its report says of them. */
-const ENDS: [what: string, script: string, says: RegExp][] = [
-  ["passed", "exit 0", /: 2 passed, 0 failed\.\n\nEvery run passed\.\n/],
-  ["failed", "exit 1", /: 0 passed, 2 failed\.\n\nEvery run failed, so the tests fail on this commit\.\n/],
-  ["passed once and failed once", "exit $((n - 1))", /: 1 passed, 1 failed\.\n\nThe tests passed in some runs and failed in others, on the same commit\.\n/],
+/** Each row is how the runs that a routine's agent makes end, how many it makes, and how the report starts, whatever the agent says. */
+const ENDS: [what: string, runs: number, script: string, says: RegExp][] = [
+  ["two runs that passed", 2, "exit 0", /^2 runs on \w{7}: 2 passed, 0 failed\.\n\nEvery run passed\.\n/],
+  ["two runs that failed", 2, "exit 1", /^2 runs on \w{7}: 0 passed, 2 failed\.\n\nEvery run failed, so the tests fail on this commit\.\n/],
+  ["three runs, of which one passed", 3, '[ "$n" = 1 ]', /^3 runs on \w{7}: 1 passed, 2 failed\.\n\nThe tests passed in some runs and failed in others, on the same commit\.\n/],
+  ["no run", 0, "exit 0", /^No runs of the tests on \w{7}\.\n\n7 runs, 7 failed\.\n$/],
 ];
 
-for (const [what, script, says] of ENDS) {
-  test(`the report of tests that ${what} says so`, async (t) => {
-    commands(t, { just: numbered(script) });
-    const routine = mkdtempSync(path.join(tmpdir(), "hive-routine-"));
-    t.after(() => rmSync(routine, { recursive: true }));
-    writeFileSync(path.join(routine, "factory.yaml"), 'schemaVersion: "0.1"\nname: Twice\nrepositories: []\nworkerDefaults: { model: opus }\nx-test-runs: 2\n');
-    const report = await runRoutine(routine, clonedRepo(t).checkout);
+for (const [what, runs, script, says] of ENDS) {
+  test(`the report of ${what} says so`, async (t) => {
+    commands(t, { just: numbered(script), claude: `${testing(runs)}; printf '%s' '${answered("s1", { report: "7 runs, 7 failed.", card: null })}'` });
+    const report = await runRoutine(FLAKY, clonedRepo(t).checkout);
     assert.match(report!.text, says);
-    if (what === "failed") assert.doesNotMatch(report!.text, /flaky/i);
+    assert.equal(report!.runs, runs);
+    assert.doesNotMatch(report!.text, /flaky/i);
   });
 }
 
+test("only the agent of a routine with x-card is asked for a card, and told of it", async (t) => {
+  const own = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(own, { recursive: true }));
+  cpSync(FLAKY, own, { recursive: true });
+  writeFileSync(path.join(own, "stages/judge.md"), "Look."); // The routine's own prompt has much to say of its card.
+  const { checkout } = clonedRepo(t);
+  const card = { title: "A title", text: "A text" };
+  /** Does the routine as it is now, with an agent that answers with `answer`. */
+  const ask = async (answer: Parameters<typeof answered>[1]) => {
+    const folder = commands(t, { claude: `here=$(dirname "$0"); printf '%s\\n' "$@" > "$here/args"; cat > "$here/message"; printf '%s' '${answered("s1", answer)}'` });
+    const report = await runRoutine(own, checkout);
+    const schema = /^--json-schema=(.*)$/m.exec(readFileSync(path.join(folder, "args"), "utf8"))![1]!;
+    return { report: report!, schema: JSON.parse(schema), message: readFileSync(path.join(folder, "message"), "utf8") };
+  };
+
+  const labelled = await ask({ report: "Found.", card });
+  assert.deepEqual(labelled.schema.required, ["report", "card"]);
+  const title = new RegExp(labelled.schema.properties.card.anyOf[0].properties.title.pattern);
+  assert.deepEqual(["A title", " ", "Two\nlines"].map((text) => title.test(text)), [true, false, false], "a title is one line");
+  assert.deepEqual([labelled.report.card?.title, labelled.report.card?.label], ["A title", "Flow/research"]);
+
+  swap(own, "factory.yaml", "x-card: Flow/research", "");
+  const without = await ask({ report: "Found." });
+  assert.deepEqual([without.schema.required, Object.keys(without.schema.properties)], [["report"], ["report"]]);
+  assert.equal(without.report.card, undefined);
+  assert.doesNotMatch(without.message, /card/i);
+  assert.ok(labelled.message.startsWith(without.message) && /card/.test(labelled.message.slice(without.message.length)), labelled.message);
+});
+
+test("when the agent finds nothing to do, hive do says in one line that there is no card to make", (t) => {
+  commands(t, { just: "exit 1", claude: `${testing(2)}; printf '%s' '${answered("s1", { report: "One test fails in every run.", card: null })}'` });
+  const { status, stdout, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.ok(stdout.endsWith("\nThe output of each run is beside it.\n\nThere is no card to make.\n"), stdout);
+});
+
 test("when the agent gives no answer, hive do says why and fails, and the counts and the output of the runs are kept", (t) => {
-  commands(t, { just: numbered('echo "test $n"; [ "$n" != 4 ]') });
-  fakeClaude(t, [JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" })], 1);
+  const failure = JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" });
+  commands(t, { just: numbered('echo "test $n"; [ "$n" != 2 ]'), claude: `${testing(3)}; printf '%s' '${failure}'; exit 1` });
   const { checkout } = clonedRepo(t);
   const before = stateOf(checkout);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
@@ -113,57 +165,63 @@ test("when the agent gives no answer, hive do says why and fails, and the counts
   assert.deepEqual([status, stderr], [1, why]);
   const file = /^The report is kept in (.*)$/m.exec(stdout)![1]!;
   const report = readFileSync(file, "utf8");
-  assert.match(report, /: 9 passed, 1 failed\.\n/);
-  assert.ok(report.endsWith(`: run-10.txt\n\n${why}`), report);
-  for (let n = 1; n <= 10; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n`);
+  assert.doesNotMatch(stdout, /card/, "no one knows whether there is one to make");
+  assert.match(report, /: 2 passed, 1 failed\.\n/);
+  assert.ok(report.endsWith(`: run-3.txt\n\n${why}`), report);
+  for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n`);
   assert.deepEqual(stateOf(checkout), before);
 });
 
 const TESTS = "the second run is on";
-const AGENT = "the agent is at work";
+const AGENT = "the agent has run no tests yet";
 
-/** Each row is a way to stop hive do, when, and how many runs of the tests have ended by then. */
-const STOPS: [how: string, when: string, ended: number, stop: (pid: number) => void][] = [
-  ["Ctrl-C", TESTS, 1, (pid) => process.kill(-pid, "SIGINT")], // It reaches all that runs in the terminal.
-  ["SIGTERM", TESTS, 1, (pid) => process.kill(pid, "SIGTERM")],
-  ["SIGHUP", TESTS, 1, (pid) => process.kill(pid, "SIGHUP")],
-  ["Ctrl-C", AGENT, 10, (pid) => process.kill(-pid, "SIGINT")],
-  ["SIGTERM", AGENT, 10, (pid) => process.kill(pid, "SIGTERM")],
+/** Each row is a way to stop hive do, and when. */
+const STOPS: [how: string, when: string, stop: (pid: number) => void][] = [
+  ["Ctrl-C", TESTS, (pid) => process.kill(-pid, "SIGINT")], // It reaches all that runs in the terminal.
+  ["SIGTERM", TESTS, (pid) => process.kill(pid, "SIGTERM")],
+  ["SIGHUP", TESTS, (pid) => process.kill(pid, "SIGHUP")],
+  ["Ctrl-C", AGENT, (pid) => process.kill(-pid, "SIGINT")],
 ];
 
-/** A claude that runs the tests in a process group of their own, as Claude Code does with any command, and leaves them when it is stopped. */
+/** A claude that runs the tests again and again, each in a process group of its own, as Claude Code does with any command, and leaves them when it is stopped. With `idle`, it runs none. */
 const TESTING = `const { spawn } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
-  writeFileSync(process.argv[2], signal);
+const [, , here, what] = process.argv;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
+  writeFileSync(here + "/agent-stopped", signal);
   process.exit(1);
 });
-spawn("hive", ["test"], { stdio: "ignore", detached: true });
+const test = () => spawn("hive", ["test"], { stdio: "ignore", detached: true }).on("exit", test);
+if (what === "idle") {
+  setInterval(() => {}, 1000);
+  writeFileSync(here + "/began", "");
+} else test();
 `;
 
-for (const [how, when, ended, stop] of STOPS) {
-  test(`${how} while ${when} stops hive do, its tests and its agent, and nothing is left`, async (t) => {
+for (const [how, when, stop] of STOPS) {
+  test(`${how} while ${when} stops hive do, its agent and its tests, and only the log and the count of what ended are left`, async (t) => {
     const folder = commands(t, {
-      just: numbered(`[ "$n" -le ${ended} ] && exit 0; trap 'sleep 0.5; touch "$here/stopped"; exit 1' INT TERM HUP; touch "$here/began"; while :; do sleep 0.05; done`),
-      claude: `here=$(dirname "$0"); exec "${process.execPath}" "$here/testing.cjs" "$here/agent-stopped"`,
+      just: numbered(`[ "$n" = 1 ] && exit 0; trap 'sleep 0.5; touch "$here/stopped"; exit 1' INT TERM HUP; touch "$here/began"; while :; do sleep 0.05; done`),
+      claude: `here=$(dirname "$0"); exec "${process.execPath}" "$here/testing.cjs" "$here" ${when === AGENT ? "idle" : "busy"}`,
     });
     writeFileSync(path.join(folder, "testing.cjs"), TESTING);
-    const runs = () => (existsSync(path.join(folder, "runs")) ? readFileSync(path.join(folder, "runs"), "utf8") : "");
     const { checkout } = clonedRepo(t);
     const before = stateOf(checkout);
+    const counted = uses().length;
     const running = spawn(process.execPath, [CLI, "do", "flaky-tests"], { cwd: checkout, stdio: "ignore", detached: true });
-    for (let n = 1; n <= ended; n++) await until(`run ${n} is on`, () => runs().length >= "run\n".length * n);
     await until(when, () => existsSync(path.join(folder, "began")));
     assert.notDeepEqual(stateOf(checkout), before, "it has a checkout of its own meanwhile");
     remember();
     stop(running.pid!);
     const [code] = await once(running, "exit");
     assert.equal(code, 130);
-    assert.ok(existsSync(path.join(folder, "stopped")), "it waited for the tests to stop");
-    assert.equal(existsSync(path.join(folder, "agent-stopped")), when === AGENT, "the agent was stopped, if there was one");
-    assert.equal(runs(), "run\n".repeat(ended + 1), "no other run started");
+    assert.ok(existsSync(path.join(folder, "agent-stopped")), "the agent was stopped");
+    assert.equal(existsSync(path.join(folder, "stopped")), when === TESTS, "it waited for the tests to stop, if any ran");
+    assert.equal(existsSync(path.join(folder, "runs")) ? readFileSync(path.join(folder, "runs"), "utf8") : "", when === TESTS ? "run\nrun\n" : "", "no other run started");
     assert.deepEqual(stateOf(checkout), before);
     assert.ok(!existsSync(path.join(checkout, ".git/hive-reports")));
+    assert.deepEqual(logOf(checkout).map(({ step, event }) => `${step} ${event}`), when === TESTS ? ["started", "passed", "started"].map((event) => `flaky-tests/tests ${event}`) : []);
+    assert.deepEqual(uses().slice(counted).map(({ repo }) => repo), when === TESTS ? [path.basename(checkout)] : []);
   });
 }
 
@@ -186,9 +244,11 @@ test("when the tests can't be run, hive do says why, and leaves nothing", (t) =>
   const { checkout } = clonedRepo(t);
   const before = stateOf(checkout);
   const where = (name: string) => spawnSync("which", [name], { encoding: "utf8" }).stdout.trim();
-  setEnv(t, "PATH", commands(t, Object.fromEntries(["git", "ps"].map((name) => [name, `exec "${where(name)}" "$@"`]))));
+  const real = Object.fromEntries(["git", "ps"].map((name) => [name, `exec "${where(name)}" "$@"`]));
+  setEnv(t, "PATH", commands(t, { ...real, node: `exec "${process.execPath}" "$@"`, claude: `hive test; printf '%s' '${answered("s1", { report: "No tests.", card: null })}'` }));
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
-  assert.deepEqual([status, stdout, stderr], [1, "", "The tests couldn't be run: just isn't installed, or isn't on your PATH\n"]);
+  assert.deepEqual([status, stderr], [1, "The tests couldn't be run: just isn't installed, or isn't on your PATH\n"]);
+  assert.doesNotMatch(stdout, /report/);
   assert.deepEqual(stateOf(checkout), before);
   assert.ok(!readdirSync(path.join(checkout, ".git")).includes("hive-reports"));
 });

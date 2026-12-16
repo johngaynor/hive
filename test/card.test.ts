@@ -6,7 +6,7 @@ import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
 import { cardName } from "../src/worktree.ts";
-import { KEY, OTHER, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, linearIssue, setEnv } from "./fake-claude.ts";
+import { KEY, OTHER, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, ghLink, linearIssue, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 const GITHUB = "https://github.com/acme/api/issues/12";
@@ -178,6 +178,11 @@ function inputOf(query: string, variables: Record<string, string>): object {
   return Object.fromEntries(fields.map(([name, value]) => [name, value.startsWith("$") ? variables[value.slice(1)] : value]));
 }
 
+/** The query and its variables, by name, in the arguments that gh was given. */
+function givenIn(args: string[]): Record<string, string> {
+  return Object.fromEntries(args.filter((_, i) => args[i - 1] === "-f").map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+}
+
 /** A tracker, as hive breaks an issue of it down. */
 interface Maker {
   link: (number: number) => string;
@@ -201,8 +206,7 @@ const MAKERS: Record<string, Maker> = {
           return i === 0 ? ghIssue(answer) : JSON.stringify(made(JSON.parse(ghIssue(answer))));
         }),
       );
-      const given = (args: string[]) => Object.fromEntries(args.filter((_, i) => args[i - 1] === "-f").map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)])) as Record<string, string>;
-      return () => gh.calls().slice(1).map(({ args }) => inputOf(given(args).query!, given(args)));
+      return () => gh.calls().slice(1).map(({ args }) => inputOf(givenIn(args).query!, givenIn(args)));
     },
     make: (title, body) => ({ repositoryId: "home", parentIssueId: "id-10", title, body }),
     block: (issue, blocker) => ({ issueId: issue, blockingIssueId: blocker }),
@@ -388,27 +392,57 @@ for (const [tracker, name, link, tell, change] of CLOSERS) {
   });
 }
 
-test("what a Linear issue blocks is read from every page, with the archived, and with which is in another team", async (t) => {
-  const blocked = (number: number, more: Partial<Told> = {}) => ({ type: "blocks", relatedIssue: linearIssue({ number, title: `Issue ${number}`, ...more }) });
-  const pages = [[blocked(13), { ...blocked(14), type: "related" }], [blocked(15, { team: "other" }), { ...blocked(16), type: "duplicate" }], [blocked(17, { closed: true })]];
-  const told: Told = { number: 12, title: "Keep the filters", closed: true };
-  const requests = fakeLinear(t, (query: string, { after }: Record<string, string>) => {
-    if (!/\brelations\(/.test(query)) return { data: { issue: linearIssue(told) } };
-    const page = after === undefined ? 0 : Number(after.replace("cursor-", ""));
-    return { data: { issue: { relations: { nodes: pages[page], pageInfo: { hasNextPage: page < 2, endCursor: `cursor-${page + 1}` } } } } };
+/** Each tracker: what it calls an issue, the issue's link, what it calls the place that one is in, how it is made to tell of the issue `told` and then of each page of what that blocks, and what each query for a page has in it. What `tell` gives back is each query that it got, with its variables. */
+const PAGED: [tracker: string, name: (number: number) => string, link: (number: number, home?: string) => string, place: string, tell: (t: TestContext, told: Told, pages: Told[][]) => () => Record<string, string>[], has: RegExp[]][] = [
+  [
+    "GitHub",
+    (number) => `#${number}`,
+    ghLink,
+    "repo",
+    (t, told, pages) => {
+      const nodes = (page: Told[]) => (JSON.parse(ghIssue(told, page)) as { data: { node: { blocking: { nodes: object[] } } } }).data.node.blocking.nodes;
+      const gh = fakeGhIssues(t, [ghIssue(told), ...pages.map((page, i) => JSON.stringify({ data: { node: { blocking: { nodes: nodes(page), pageInfo: pageInfo(pages, i) } } } }))]);
+      return () => gh.calls().map(({ args }) => givenIn(args));
+    },
+    [/\bblocking\(first: 50, after: \$after\)/, /nodes \{ \.\.\.name repository \{ id \} \}/],
+  ],
+  [
+    "Linear",
+    (number) => `LAB-${number}`,
+    (number) => `https://linear.app/acme/issue/LAB-${number}`,
+    "team",
+    (t, told, pages) => {
+      const other = [{ type: "related", relatedIssue: linearIssue({ number: 14, title: "Issue 14" }) }, { type: "duplicate", relatedIssue: linearIssue({ number: 16, title: "Issue 16" }) }];
+      const requests = fakeLinear(t, (query: string, { after }: Record<string, string>) => {
+        if (!/\brelations\(/.test(query)) return { data: { issue: linearIssue(told) } };
+        const page = after === undefined ? 0 : Number(after.replace("cursor-", ""));
+        const nodes = [...pages[page]!.map((issue) => ({ type: "blocks", relatedIssue: linearIssue(issue) })), ...other];
+        return { data: { issue: { relations: { nodes, pageInfo: pageInfo(pages, page) } } } };
+      });
+      return () => requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object }).map(({ query, variables }) => ({ query, ...variables }));
+    },
+    [/\brelations\(first: 50, after: \$after, includeArchived: true\)/, /relatedIssue \{ \.\.\.name team \{ id \} \}/],
+  ],
+];
+
+const pageInfo = (pages: unknown[], page: number) => ({ hasNextPage: page < pages.length - 1, endCursor: `cursor-${page + 1}` });
+
+for (const [tracker, name, link, place, tell, has] of PAGED) {
+  test(`what a ${tracker} issue blocks is read from every page, also the closed, and with which is in another ${place}`, async (t) => {
+    const blocked = (number: number, more: Partial<Told> = {}): Told => ({ number, title: `Issue ${number}`, ...more });
+    const asked = tell(t, { number: 12, title: "Keep the filters", closed: true }, [[blocked(13)], [blocked(15, { team: "other" })], [blocked(17, { closed: true })]]);
+    const { dependents } = (await closeIssue(`${name(12)} Keep the filters\n\nLink: ${link(12)}`))!;
+    assert.equal(asked().length, 1, "they are read only when asked for");
+    const issue = (number: number, elsewhere: string | null = null) => ({ id: `id-${number}`, name: name(number), title: `Issue ${number}`, link: link(number, elsewhere === null ? undefined : "other"), elsewhere });
+    assert.deepEqual(await dependents?.(), [issue(13), issue(15, place), issue(17)]);
+    const pages = asked().slice(1);
+    assert.deepEqual(pages.map(({ query, ...variables }) => variables), [{ id: "id-12" }, { id: "id-12", after: "cursor-1" }, { id: "id-12", after: "cursor-2" }]);
+    for (const { query } of pages) {
+      for (const part of has) assert.match(query!, part);
+      assert.doesNotMatch(query!, /fragment blockers/, `${tracker} refuses a query with a fragment that it doesn't use`);
+    }
   });
-  const { dependents } = (await closeIssue("LAB-12 Keep the filters\n\nLink: https://linear.app/acme/issue/LAB-12"))!;
-  assert.equal(requests.length, 1, "they are read only when asked for");
-  const issue = (number: number, elsewhere: boolean) => ({ id: `id-${number}`, name: `LAB-${number}`, title: `Issue ${number}`, link: `https://linear.app/acme/issue/LAB-${number}`, elsewhere });
-  assert.deepEqual(await dependents!(), [issue(13, false), issue(15, true), issue(17, false)]);
-  const asked = requests.slice(1).map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
-  assert.deepEqual(asked.map(({ variables }) => variables), [{ id: "id-12" }, { id: "id-12", after: "cursor-1" }, { id: "id-12", after: "cursor-2" }]);
-  for (const { query } of asked) {
-    assert.match(query, /\brelations\(first: 50, after: \$after, includeArchived: true\)/);
-    assert.match(query, /relatedIssue \{ \.\.\.name team \{ id \} \}/);
-    assert.doesNotMatch(query, /fragment blockers/, "Linear refuses a query with a fragment that it doesn't use");
-  }
-});
+}
 
 /** Each row is a card that came from no issue, though it may look like it. */
 const NO_ISSUE: [what: string, card: string][] = [
