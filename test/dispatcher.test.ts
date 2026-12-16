@@ -144,7 +144,7 @@ test("a run that a worker has had for 1 hour is ended as timed out, with all tha
   t.mock.timers.setTime(began + 60 * MINUTE);
   await until("the run ends", () => a.process.exitCode !== null);
   assert.equal(await a.ended, 1);
-  assert.equal(a.said().replace(WAITS, ""), "The run went on for 1 hour. So hive ended it as failed, with all that it started.\n");
+  assert.equal(butTurns(a.said()), "The run went on for 1 hour. So hive ended it as failed, with all that it started.\n");
   await until("the next one runs", () => existsSync(path.join(home, "b")));
   assert.deepEqual(left.map(isGoing), [false, false]);
   assert.deepEqual(logOf(a.repo).map(({ event }) => event), ["started", "failed"]);
