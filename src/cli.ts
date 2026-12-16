@@ -281,7 +281,20 @@ function listRoutines(): string {
 }
 
 async function watch(): Promise<void> {
-  const own = newWatch(checkout(), {
+  // The watch passes Ctrl-C on to the hives that it started, whose sessions take a few seconds to end. A second Ctrl-C doesn't wait for them. It is heard from here on, since a watch before this one may have left some running.
+  const stop = new AbortController();
+  process.once("SIGINT", () => stop.abort());
+  /** What `ask` gives. A Ctrl-C reaches its git and its ps too, so when one has come, that may be all that went wrong, and it is asked again. */
+  const evenIfStopped = async <T>(ask: () => T): Promise<T> => {
+    try {
+      return ask();
+    } catch (error) {
+      await hearInterrupt();
+      if (!stop.signal.aborted) throw error;
+      return ask();
+    }
+  };
+  const own = await evenIfStopped(() => newWatch(checkout(), {
     handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
     merged: (card, { url }, closing) => {
       const closed = closing?.closed === "now" ? `, and ${closing.name} is closed` : "";
@@ -293,13 +306,10 @@ async function watch(): Promise<void> {
     parent: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
     outOfDate: () => say("\nhive itself has changed, so the watch starts again."),
-  });
-  const free = lockWatch(own.repo);
+  }));
+  const free = await evenIfStopped(() => lockWatch(own.repo));
   if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
   process.chdir(own.repo); // The folder it was started in may be a card's, which goes once the card has merged.
-  // The watch passes Ctrl-C on to the hives that it started, whose sessions take a few seconds to end. A second Ctrl-C doesn't wait for them.
-  const stop = new AbortController();
-  process.once("SIGINT", () => stop.abort());
   say(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
   let before = "";
   let again: boolean;

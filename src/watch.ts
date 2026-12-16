@@ -138,6 +138,7 @@ const CHECKS_START = 3 * MINUTE;
 export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, stop: AbortSignal): Promise<boolean> {
   const repo = path.basename(watch.repo);
   noteDid(watch.repo, { name: repo, text: "The watch started" });
+  let stopped: boolean;
   try {
     while (!stop.aborted && !isOutOfDate(watch)) {
       const before = [...watch.working.values()]; // One that ends during the pass may have been looked at too early, so the next pass comes at once.
@@ -155,10 +156,27 @@ export async function keepWatch(watch: Watch, show: (cards: Status[]) => void, s
   } finally {
     watch.ending = true;
     const isBusy = () => [...watch.working.keys()].some((folder) => stop.aborted || !watch.apart.has(folder)); // The stop may come only now.
-    while (isBusy()) await setTimeout(100);
+    const untilIdle = async () => {
+      while (isBusy()) await setTimeout(100);
+    };
+    await untilIdle();
+    stopped = await isStopped(stop); // The last time that it is asked, so that no stop is heard after this and not passed on.
+    if (stopped) {
+      followRest(watch, stop);
+      await untilIdle();
+    }
     noteDid(watch.repo, { name: repo, text: "The watch stopped" });
   }
-  return !(await isStopped(stop));
+  return !stopped;
+}
+
+/** Follows each card whose own hive still runs and that this watch doesn't follow yet, so that `stop`, which has come, ends that too. The stop may have come before the first look was through, or have ended a git of that look. */
+function followRest(watch: Watch, stop: AbortSignal): void {
+  for (const { folder } of worktreesOf(watch.repo).worktrees) {
+    try {
+      if (!watch.working.has(folder)) pickUp(watch, folder, stop);
+    } catch {} // Such as hand-offs that can't be told, of a hive that has ended. The next watch says why.
+  }
 }
 
 /** Whether the watch was told to stop. Ctrl-C reaches a git or an ssh that a pass is running too, and what goes wrong by that can come just before the stop is heard of here, so this waits a moment first. */
@@ -568,12 +586,21 @@ function pickUp(watch: Watch, folder: string, stop?: AbortSignal): void {
   const carried = carriedIn(folder);
   const note = carried.note();
   if (note === null) return;
-  if (carried.isGoing(note.pid)) {
+  if (mayBeGoing(carried, note.pid)) {
     const hold = holdOf(folder);
     workOn(watch, folder, hold, () => follow(watch, folder, hold, carried, note.pid, stop));
   } else {
     tellHandoffs(watch, carried);
     carried.drop();
+  }
+}
+
+/** Whether the hive `pid` still has the card, which it is taken to when ps can't say, so that it is asked again. */
+function mayBeGoing(carried: ReturnType<typeof carriedIn>, pid: number): boolean {
+  try {
+    return carried.isGoing(pid);
+  } catch {
+    return true;
   }
 }
 
@@ -589,17 +616,10 @@ const SECOND = 1000;
 async function follow(watch: Watch, folder: string, hold: Hold, carried: ReturnType<typeof carriedIn>, pid: number, stop?: AbortSignal, ended?: AbortSignal): Promise<void> {
   watch.apart.add(folder);
   const wake = AbortSignal.any([stop, ended].filter((signal) => signal !== undefined));
-  const isGoing = () => {
-    try {
-      return carried.isGoing(pid);
-    } catch {
-      return true; // ps couldn't say, so it is asked again.
-    }
-  };
   let isInterrupted = false;
   let isTold = false;
   for (;;) {
-    const going = isGoing(); // Asked first, since a hive saves its run before it lets go of it.
+    const going = mayBeGoing(carried, pid); // Asked first, since a hive saves its run before it lets go of it.
     try {
       tellHandoffs(watch, carried);
       isTold = true;
