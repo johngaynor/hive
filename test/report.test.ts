@@ -5,16 +5,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-/** Passes once the report says that the second file has started, and fails when it doesn't within 10 seconds. */
+/** Passes once the report says that the second file has started and the third has ended, and fails when it doesn't within 10 seconds. */
 const WAITS = `import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 test("waits", async () => {
   for (let i = 0; i < 200; i++) {
-    if (readFileSync(process.env.HIVE_TESTS_REPORT, "utf8").includes("started test/b-second.test.ts\\n")) return;
+    const report = readFileSync(process.env.HIVE_TESTS_REPORT, "utf8");
+    if (["started test/b-second.test.ts\\n", "ended test/c-crashes.test.ts\\n"].every((line) => report.includes(line))) return;
     await setTimeout(50);
   }
-  throw new Error("the second file isn't reported as started");
+  throw new Error("the other files aren't reported while this one runs");
 });`;
 
 const MIXED = `import { test } from "node:test";
@@ -23,7 +24,7 @@ test("two", () => { throw new Error("no\\n\\nfailed to say more"); });
 test("three", { skip: true }, () => {});
 test("four", () => { throw "only text"; });`;
 
-/** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. */
+/** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. The one that waits is before the one that crashes, and runs until that has ended, so that Node gets to what that says late. */
 const FILES: [name: string, text: string, reports: (string | RegExp)[]][] = [
   ["a-first.test.ts", WAITS, ["passed waits"]],
   ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text"]],
@@ -53,6 +54,11 @@ test("hive's own tests report how many there are, then each one that has ended, 
   assert.equal(reported.length, tests.length + files.length, text);
   for (const expected of [...tests, ...files]) assert.ok(reported.some((one) => (typeof expected === "string" ? one === expected : expected.test(one))), `${expected} isn't in:\n${text}`);
   for (const [name] of FILES) assert.ok(reported.indexOf(`started test/${name}`) < reported.indexOf(`ended test/${name}`), `${name} ends before it starts:\n${text}`);
-  // The first file waits for the second to start, so a start isn't held back, and the third starts when a file has ended, not when it is queued.
+  // The tests of a file come in between, in their order. A file that crashed is reported after its end, once Node gets to it.
+  for (const [name, , reports] of FILES.slice(0, 2)) {
+    const lines = [`started test/${name}`, ...reports, `ended test/${name}`];
+    assert.deepEqual(reported.filter((one) => lines.includes(one)), lines, text);
+  }
+  // The first file waits for the others, so no start or end is held back, and the third starts when a file has ended, not when it is queued.
   assert.ok(reported.indexOf("started test/c-crashes.test.ts") > Math.min(...FILES.map(([name]) => reported.indexOf(`ended test/${name}`))), text);
 });
