@@ -532,7 +532,7 @@ const WHERE: [where: string, set: (t: TestContext, just: string) => string][] = 
 
 for (const [where, set] of WHERE) {
   test(`the watch says how many tests have ended ${where}, of how many they report, or else the last run that passed had`, async (t) => {
-    const home = set(t, 'cat "$HOME/totals" >> "$HIVE_TESTS_REPORT"; printf "passed one\\nfailed two\\npassed three\\n" >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; echo passed >> "$HIVE_TESTS_REPORT"; exit "$(cat "$HOME/go")"');
+    const home = set(t, 'cat "$HOME/totals" >> "$HIVE_TESTS_REPORT"; printf "started a.test.ts\\npassed one\\nfailed two\\npassed three\\nended a.test.ts\\nstarted b.test.ts\\n" >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; echo passed >> "$HIVE_TESTS_REPORT"; exit "$(cat "$HOME/go")"');
     fakeGh(t);
     const { checkout } = repoWithFile(t);
     const card = makeWorktree(checkout, "A card");
@@ -587,13 +587,19 @@ wait`;
 
 const NONE_FOR_LONG = "No test has reported for 10 minutes. So hive ends the run as failed, and stops these processes:\n";
 
-/** Each row is what a run hasn't done, what its tests report and how many that is, how many seconds later it still goes on and how many later it is ended, and what hive then says. */
-const OVERDUE: [what: string, reports: string, tests: number, goesOn: number, ends: number, says: string][] = [
-  ["hasn't ended a minute after its last test", "total 2\\npassed one\\npassed two\\n", 2, 30, 61, "Every test has reported, but a minute later the run still hadn't ended. So hive ends it as failed, and stops these processes:\n"],
-  ["has a test left and no report for 10 minutes", "total 2\\npassed one\\n", 1, 540, 601, NONE_FOR_LONG],
+const STILL_RUNNING = "These test files were still running:\n";
+
+/** Each row is what a run hasn't done, what its tests report and how many that is, how many seconds later it still goes on and how many later it is ended, and what hive then says, with the files it names. */
+const OVERDUE: [what: string, reports: string, tests: number, goesOn: number, ends: number, says: string, files: string[]][] = [
+  ["hasn't ended a minute after its last test", "total 2\\nstarted test/hangs.test.ts\\npassed one\\npassed two\\n", 2, 30, 61, "Every test has reported, but a minute later the run still hadn't ended. So hive ends it as failed, and stops these processes:\n", []],
+  [
+    "has a test left and no report for 10 minutes",
+    "total 2\\nstarted test/hangs.test.ts\\nstarted test/ends.test.ts\\nstarted test/also hangs.test.ts\\npassed one\\nended test/ends.test.ts\\n",
+    1, 540, 601, NONE_FOR_LONG, ["test/hangs.test.ts", "test/also hangs.test.ts"],
+  ],
 ];
 
-for (const [where, set, what, reports, reported, goesOn, ends, says] of WHERE.flatMap((at) => OVERDUE.map((rule) => [...at, ...rule] as const))) {
+for (const [where, set, what, reports, reported, goesOn, ends, says, files] of WHERE.flatMap((at) => OVERDUE.map((rule) => [...at, ...rule] as const))) {
   test(`a run ${where} that ${what} is stopped with all it started, and has failed`, async (t) => {
     const home = set(t, wontEnd(reports));
     const setAhead = clock(t);
@@ -627,6 +633,8 @@ for (const [where, set, what, reports, reported, goesOn, ends, says] of WHERE.fl
     assert.ok(said.includes(says), said);
     await until("what the tests left is gone", () => running().length === 0); // The system may take a moment to clear them away.
     for (const n of [1001, 1002, 1003, 1004]) assert.match(said, new RegExp(`^  \\d+ sleep ${n}$`, "m"));
+    const named = [...said.matchAll(new RegExp(`^${STILL_RUNNING}((?:  .+\n)*)`, "gm"))].map(([, list]) => list); // A shell may say after it that it was terminated.
+    assert.deepEqual(named, files.length > 0 ? [files.map((file) => `  ${file}\n`).join("")] : [], said);
     assert.deepEqual(logOf(checkout).map(({ event, tests }) => [event, tests]), [["started", undefined], ["failed", reported]]);
     assert.equal(uses().length, before + 1, "it is counted");
 
@@ -664,6 +672,7 @@ test("a run in which no test has reported for 10 minutes is ended, whatever was 
     await until(`the run ends when ${what}`, () => running.exitCode !== null);
     assert.notEqual(running.exitCode, 0, what);
     assert.ok(said().startsWith(NONE_FOR_LONG), `${what}: ${said()}`);
+    assert.ok(!said().includes(STILL_RUNNING), `${what}: ${said()}`); // They report no files.
   }
 });
 

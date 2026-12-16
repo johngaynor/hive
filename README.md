@@ -481,7 +481,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **The log has each run,** with how long it took and whether the tests passed.
 - **A run can take as long as it needs while its tests [report](#how-far-the-tests-are),** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit.
 - **hive ends a run in two cases.** It then stops all that the run started, prints why and which processes those were, and the run has failed, even if every test that reported passed:
-  - **No test has reported for 10 minutes,** such as when one hangs.
+  - **No test has reported for 10 minutes,** such as when one hangs. hive then also names the test files that were still running, when the tests [report their files](#how-far-the-tests-are).
   - **Every test has reported, and the run still hasn't ended a minute later,** such as when a test left a process running.
 - **A run that reports nothing has no limit.** When its tests hang, they are yours to stop, with Ctrl-C in the terminal that the card runs in, or `hive stop` in its worktree.
 
@@ -515,7 +515,7 @@ build is running the tests, since 14:05: 143 of 185, 1 failed, none since 14:12
 ```
 
 - **The total is what the tests report as they start.** When they don't, it says `143 of about 185`, which is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`.
-- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. After 10 minutes, [hive ends the run as failed](#the-tests).
+- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. When the tests report their files, as below, a file that starts or ends on your own machine also moves that time. After 10 minutes with no test, [hive ends the run as failed](#the-tests).
 
 To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` names:
 
@@ -532,11 +532,15 @@ failed a card that asks something shows as Asking
   'Working' !== 'Asking'
 ```
 
-Add a failed test's lines in one write, so that those of another test don't come in between. hive reads nothing else in the file.
+Add a failed test's lines in one write, so that those of another test don't come in between.
+
+- **As each test file starts, and as it ends,** `started test/orders.test.ts` and `ended test/orders.test.ts`, with the file written the same way in both. When a test hangs, hive then names the files that started and haven't ended, so that you know where to look. Both can be left out, and then hive names no files.
+
+hive reads nothing else in the file.
 
 Several test runners can add to the same file, each with a total of its own, which hive adds up, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
 
-**Once anything is in the file, no more than 10 minutes may go by without a new line.** After that, [hive ends the run as failed](#the-tests). **With a total, `just test` also has only a minute to end** once that many tests have reported. Both times are fixed, so see to these:
+**Once a `total`, `passed` or `failed` line is in the file, no more than 10 minutes may go by without a new one.** After that, [hive ends the run as failed](#the-tests). The lines on files don't count for this. **With a total, `just test` also has only a minute to end** once that many tests have reported. Both times are fixed, so see to these:
 
 - **A single test that takes longer than 10 minutes** gets the run ended, when no other test reports meanwhile. Split it up, or have the run report nothing.
 - **Work after the last test,** such as a coverage report, may take longer than a minute. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out. Either way, it has 10 minutes.
