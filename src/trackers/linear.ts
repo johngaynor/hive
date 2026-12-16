@@ -82,6 +82,7 @@ const canChange = (place: string) => `Check that the key in ${place} may write, 
 export const linear: Tracker = {
   example: "https://linear.app/acme/issue/LAB-123/export-orders",
   keys: [KEY],
+  place: "team",
   read({ hostname, pathname }) {
     const [, workspace, id] = /^\/([^/]+)\/issue\/(\w+-\d+)(?:\/[^/]*)?\/?$/.exec(pathname) ?? [];
     if (hostname !== "linear.app" || workspace === undefined || id === undefined) return null;

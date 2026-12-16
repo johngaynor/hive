@@ -775,8 +775,8 @@ async function startAfter(watch: Watch, merged: Pick<Merged, "factory">, { closi
     if (seen.has(issue.id)) continue;
     seen.add(issue.id);
     const leave = (reason: string) => tell(issue.name, `Not started ${after}, since ${reason}`, `hive didn't start ${issue.name} ${after}, since ${reason}: ${issue.link}`);
-    if (issue.elsewhere) {
-      leave("it is in another team");
+    if (issue.elsewhere !== null) {
+      leave(`it is in another ${issue.elsewhere}`);
       continue;
     }
     try {

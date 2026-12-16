@@ -145,14 +145,14 @@ export function sourceOf(card: string): { name: string; link: string } | null {
 
 /** An issue that another one blocked. */
 export interface Dependent extends IssueName {
-  /** Whether it is in another team or repo than the issue of the card that merged. */
-  elsewhere: boolean;
+  /** What its tracker calls the place it is in, such as a repo, when that is another one than that of the merged card's issue, or else null. */
+  elsewhere: Tracker["place"] | null;
 }
 
 /** What became of an issue once a card had merged, how to read what it blocked, and how to go on to the one above it. */
 export interface Closed {
   closing: Closing;
-  /** Reads what the issue blocked, and throws a HiveError when it can't. It is there only once the issue is closed, in a tracker whose issues the watch starts. */
+  /** Reads what the issue blocked, and throws a HiveError when it can't. It is there only once the issue is closed. */
   dependents?: () => Promise<Dependent[]>;
   /** Does what the function of that name says. It is there only once the issue is closed, when it is a part of another. */
   closeParent?: () => Promise<Closed | null>;
@@ -198,7 +198,7 @@ async function closeFound(named: Pick<Closing, "name" | "link">, found: { tracke
   const { parent } = issue;
   return {
     closing: { ...named, closed: issue.closed ? "before" : "now" },
-    ...(tracker.dependents === undefined ? {} : { dependents: () => dependentsOf(found, home) }),
+    dependents: () => dependentsOf(found, home),
     ...(parent === null ? {} : { closeParent: () => closeParent(parent, issue, home) }),
   };
 }
@@ -228,10 +228,10 @@ export function closedBefore(card: string, parents: Pick<Closing, "name" | "link
   };
 }
 
-/** What the issue blocks, which is nothing in a tracker whose issues the watch doesn't start. `home` is that of the merged card's issue, which the issue's own can differ from when it is above that. */
+/** What the issue blocks. `home` is that of the merged card's issue, which the issue's own can differ from when it is above that. */
 async function dependentsOf({ tracker, issue }: { tracker: Tracker; issue: Issue }, home: string): Promise<Dependent[]> {
-  const found = (await tracker.dependents?.(issue)) ?? [];
-  return found.map(({ home: own, ...dependent }) => ({ ...dependent, elsewhere: own !== home }));
+  const found = await tracker.dependents(issue);
+  return found.map(({ home: own, ...dependent }) => ({ ...dependent, elsewhere: own === home ? null : tracker.place }));
 }
 
 /** Whether the sub-issue with the id `id` is what hive made of one of `slices`. */
