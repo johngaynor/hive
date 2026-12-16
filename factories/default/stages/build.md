@@ -6,9 +6,11 @@ The human is not watching while it runs. They read the commits and the hand-off 
 
 The build step ends with commits on the card's branch. Push nothing and open no pull request. The review step, pushing and the pull request come after this step.
 
-`hive test` runs all of the repo's tests, and it is the one command that does: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. Wait for it, however long it takes. When the tests report as they end, hive ends a run that hangs by itself, as failed: once no test has reported for 10 minutes, or when the run still goes on a minute after the last one. It then says which, and lists the processes that it stopped. When no test has reported for 10 minutes, it also names the test files that were still running, if the tests report their files. A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour, and `hive test` says so. Its wait in the queue doesn't count, and has no limit. After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them.
+`hive test` runs all of the repo's tests, and `hive test <area> <area>` only those of the areas you name. It is the one command that runs them: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. Wait for it, however long it takes. When the tests report as they end, hive ends a run that hangs by itself, as failed: once no test has reported for 10 minutes, or when the run still goes on a minute after the last one. It then says which, and lists the processes that it stopped. When no test has reported for 10 minutes, it also names the test files that were still running, if the tests report their files. A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour, and `hive test` says so. Its wait in the queue doesn't count, and has no limit. After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them.
 
-Never change how the repo runs its tests, such as its `test` script, to run fewer of them, not even for one run.
+Run areas while you work, and all of the tests once, as your last run before the commit. The repo's own instructions say what an area is and which ones a change needs. Run `hive test` with no areas instead when you can't tell which ones those are, and when hive refuses areas, as it does in a repo whose tests take none. It says why. Don't try to change what it names.
+
+Never change how the repo runs its tests, such as its `test` script, to run fewer of them, not even for one run. Naming areas is the way to run fewer.
 
 ## Before you change anything
 
@@ -20,7 +22,7 @@ Never change how the repo runs its tests, such as its `test` script, to run fewe
 
 Read the guidance in the worktree: its `CLAUDE.md`, `AGENTS.md`, `README` and any `CONTRIBUTING` file. Look for three things:
 
-- **How it is tested.** Where the tests live, and how they are written.
+- **How it is tested.** Where the tests live, how they are written, what a test area is, and which areas a change needs.
 - **How commits are written.** The form of a commit message, and anything a commit must never contain.
 - **Rules for a change like this one.** A file that must not be edited by hand, a list that a new file must be added to, a version that only a release changes.
 
@@ -28,11 +30,11 @@ Read the guidance in the worktree: its `CLAUDE.md`, `AGENTS.md`, `README` and an
 
 Work through the Done when items in order, one at a time. In a later round, work through only the items the reviewer found not met, and each finding it sent back, and start each from what the reviewer says is missing or fails. For each item:
 
-1. Take its test from the Plan's Shown by line for that item. Write the test first where the Plan names one, and run it to see it fail for the reason you expect. Note what it said. If it passes already though it checks what the item says, the item was true before the change: say so when you hand off.
+1. Take its test from the Plan's Shown by line for that item. Write the test first where the Plan names one, and run its area to see it fail for the reason you expect. Note what it said. If it passes already though it checks what the item says, the item was true before the change: say so when you hand off.
 2. Make the change the Plan's Changes list gives for it, in the files it names. Reuse the helpers it names.
-3. Run the test again and see it pass.
+3. Run the areas that the change needs, with the test's own among them, and see them pass.
 
-**When the reviewer says that a test was not seen to fail,** take the item's change out of the code, run the test to see it fail, and put the change back. Never use `git stash` for it: the worktrees of all cards share it.
+**When the reviewer says that a test was not seen to fail,** take the item's change out of the code, run the test's area to see it fail, and put the change back. Never use `git stash` for it: the worktrees of all cards share it.
 
 **Before you add a test case, read the cases in its file.** When one takes the same path as the new case and differs only in an input, such as a step name, a command or a bad value, add the new input as a row of that case, making the case table-driven if it is not yet, rather than a case of its own. When one already checks all that the new case would, add no case. Where the Plan named a case of its own, say so when you hand off, as a detail where you followed the code rather than the Plan.
 
@@ -46,9 +48,9 @@ Stay inside the Plan. Build this Plan, not a better one you could write now:
 
 ## 3. Run the tests
 
-When every Done when item has its change, run `hive test`. The build step is done only when the tests pass. Make every change before your last run, so that it tests what you commit.
+When every Done when item has its change, run `hive test` with no areas, which runs all of the tests. The build step is done only when they all pass. Make every change before this last run, so that it tests what you commit.
 
-If a test fails, find out why and fix it. Start from the failed tests at the end of what `hive test` printed, and run all of the tests again, never fewer. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
+If a test fails, find out why and fix it. Start from the failed tests at the end of what `hive test` printed. Once you have a fix, run the area of each test that failed, and when those pass, run `hive test` with no areas again, as your last run. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
 
 If hive ended the run because no test had reported for 10 minutes, because it still went on after the last one, or because it had gone on for 1 hour, don't just run the tests again, since the next run is likely to hang in the same way. Look for the cause by reading first: start from the test files that hive names as still running, if it names any, the processes that it says it stopped, if it lists them, and the tests that hadn't reported, and then read what your change did to them.
 
@@ -57,7 +59,7 @@ If hive ended the run because no test had reported for 10 minutes, because it st
 Commit on the card's branch, by the repo's own rules for commits. Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.
 
 - Leave nothing behind: `git status` shows no changes when you are done.
-- Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names, and commit again.
+- Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names, and commit again. When you or a hook changed a file since your last run of the tests, run `hive test` with no areas again, so that it has tested the last commit.
 - Push nothing and open no pull request.
 
 ## 5. Hand off
@@ -65,7 +67,8 @@ Commit on the card's branch, by the repo's own rules for commits. Where the repo
 When the commits are made, hand off:
 
 - What was built, and how many commits.
-- That `hive test` passes on the last commit.
+- Which areas ran while you worked, or why none did, such as what hive said when it refused them.
+- That `hive test` with no areas, so all of the tests, passed on the last commit.
 - For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither.
 - Any detail where you followed the code rather than the Plan.
 - Any Done when item you could not show to be true, and why. For one that the human agreed to leave unshown, give the refused command and what they answered.

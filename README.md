@@ -524,12 +524,14 @@ It has about 5,000 characters at most, and cuts a long error short. So when many
 
 **An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. When a machine was lost and the tests started again elsewhere, it has only what the last start printed. An agent's run that passed, and any run of yours, has all that the tests printed.
 
-So an agent has no reason to run only some of the tests. hive tells it never to change how the repo runs them, such as the `test` script, to run fewer.
+**A card's agent runs only some areas of the tests while it builds,** and all of them once, as its last run before the commit. When that run fails, it runs the areas of the tests that failed after its fix, and then all of them again. hive tells it to name [areas](#test-areas) to run fewer tests, and never to change how the repo runs them, such as the `test` script. Where hive refuses areas, it runs all the tests each time.
 
-You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
+You can run `hive test` yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 
-To run only some of the tests by hand, name their areas. With none, they all run:
+#### Test areas
+
+To run only some of the tests, name their areas, as a card's agent does. With none, they all run:
 
 ```sh
 hive test tests step
@@ -540,6 +542,8 @@ hive hands the names to `just test`, each once, and the repo says what an area i
 That is so wherever hive runs the tests: in the checkout, through [the dispatcher](#taking-turns-with-the-tests), and on [other machines](#running-the-tests-on-other-machines).
 
 A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
+
+**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](#what-an-agent-can-do). An agent that can't tell runs all the tests. hive's own is in [`CLAUDE.md`](CLAUDE.md#which-test-areas-a-change-needs), with the files that need them all.
 
 hive refuses areas before it runs anything, and says why, in these cases:
 
@@ -926,7 +930,8 @@ When a command is refused, and a Done when item can't be shown without it, the s
 Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
 The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run these commands:
 
-- **`hive test`** and **`git branch --show-current`**, exactly as they are here.
+- **`hive test`**, for all the tests or with the [areas](#test-areas) to run.
+- **`git branch --show-current`**, exactly as it is here.
 - **`git`** with `status`, `log`, `diff`, `show`, `add`, `commit`, `fetch`, `merge`, `push`, `checkout`, `restore`, `rm` or `mv`, and any arguments after that.
 - **`gh`** with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, and any arguments after that.
 
@@ -935,7 +940,7 @@ Both can also run commands that only read, as Claude Code judges them, and those
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can search the web and read pages.
 
-The agent of a [routine](#routines) can read, run commands that only read, and run `hive test`, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
+The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 

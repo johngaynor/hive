@@ -15,7 +15,7 @@ const factory = readFactory(path.join(import.meta.dirname, "../factories/default
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
 const MAIN_TOOLS = [
-  "Bash(hive test),Bash(git branch --show-current)",
+  "Bash(git branch --show-current),Bash(hive test:*)",
   "Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git fetch:*)",
   "Bash(git merge:*),Bash(git push:*),Bash(git checkout:*),Bash(git restore:*),Bash(git rm:*),Bash(git mv:*)",
   "Bash(gh pr create:*),Bash(gh pr edit:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr checks:*),Bash(gh pr diff:*)",
@@ -60,7 +60,7 @@ test("the main agent is told the step, the card and how to end, and may change f
   assert.ok(args.includes("--permission-mode=acceptEdits"));
   assert.ok(args.includes(`--allowedTools=${MAIN_TOOLS}`));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
-  assert.equal(settings.hooks.PreToolUse[0].hooks[0].if, "Bash(hive test)", "only the tests have no time limit");
+  assert.equal(settings.hooks.PreToolUse[0].hooks[0].if, "Bash(hive test:*)", "only the tests have no time limit, with areas or without");
   assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /no-limit\.ts"$/, "they stay in the foreground");
   assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes(factory.agents.foreman!.prompt)));
   for (const text of [factory.steps.plan!.prompt, "Add a --json flag", "needs-human when you can't go on without an answer"]) {
@@ -81,9 +81,9 @@ test("any other agent may only read, and a step with more than one way on choose
 /** What an agent that runs the tests is told of how long they can take. */
 const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour\. Its wait in the queue doesn't count, and has no limit\./;
 
-/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and not to run fewer. */
+/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and to run fewer only by area. */
 const TOLD: [step: string, instead: RegExp[]][] = [
-  ["plan", [HOUR,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/]],
+  ["plan", [HOUR,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/, /To run fewer tests, name areas, as in `hive test <area> <area>`/, /When hive refuses areas, it says why\. Then run `hive test` with none, which runs all the tests/]],
   ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
 ];
 
@@ -232,7 +232,7 @@ for (const [step, own] of HOOKS) {
     const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
     assert.deepEqual(settings.hooks.SessionStart, real.hooks.SessionStart);
     assert.deepEqual(settings.hooks.PreToolUse.slice(0, 1), real.hooks.PreToolUse);
-    assert.deepEqual(settings.hooks.PreToolUse.slice(1).map((entry: { hooks: { if: string }[] }) => entry.hooks[0]!.if), Array(own).fill("Bash(hive test)"));
+    assert.deepEqual(settings.hooks.PreToolUse.slice(1).map((entry: { hooks: { if: string }[] }) => entry.hooks[0]!.if), Array(own).fill("Bash(hive test:*)"));
     assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"], ask: ["WebSearch"] });
   });
 }
