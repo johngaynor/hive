@@ -10,6 +10,7 @@ import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../src/dispatcher.ts";
+import { openQueue } from "../src/queue.ts";
 import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../src/reach.ts";
 import { lock, noteRoutine } from "../src/store.ts";
 import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
@@ -384,6 +385,29 @@ test("when no worker can run a routine's tests, hive test says why for each mach
     await until("both workers have looked again", () => names.every((name) => said().includes(`${name}: can't run the tests: ${why}\n`)));
   }
   assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed", "failed"]]);
+});
+
+/** Adds a run to the table in the file that it is given, and keeps that locked for a second before it commits. Only an exclusive lock keeps readers out too, as a commit does. */
+const LOCKS = `const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+const table = new DatabaseSync(process.argv[1]);
+table.exec("BEGIN EXCLUSIVE; INSERT INTO runs (agent_id, status, created_at) VALUES ('B', 'waiting', 1)");
+console.log("locked");
+setTimeout(() => table.exec("COMMIT"), 1000);`;
+
+test("a test that reads the dispatcher's rows while they are locked waits until they aren't", async (t) => {
+  const home = ownHome(t, "exit 0");
+  const file = dispatcherFile("runs.db");
+  mkdirSync(path.dirname(file), { recursive: true });
+  const queue = openQueue(file);
+  queue.add("A");
+  queue.close();
+  const locks = spawn(process.execPath, ["-e", LOCKS, file], { stdio: ["ignore", "pipe", "ignore"] }); // Another process, since the read holds up this one.
+  const ended = once(locks, "close");
+  let said = "";
+  locks.stdout.on("data", (chunk: Buffer) => (said += chunk));
+  await until("the table is locked", () => said === "locked\n");
+  assert.deepEqual(rowsIn(home), [["A", "waiting"], ["B", "waiting"]]);
+  assert.deepEqual(await ended, [0, null]);
 });
 
 test("a request without the dispatcher's token does nothing", async (t) => {
