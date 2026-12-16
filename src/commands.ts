@@ -26,7 +26,7 @@ export interface Rules {
   commands: string[];
   /** Its settings for Claude Code, empty when it has none. */
   settings: Settings;
-  /** Where a routine's card is made an issue, such as the key of a team, or null when it names no place. */
+  /** Where a routine's card is made an issue, such as `github` or the key of a team, or null when it names no place. */
   issues: string | null;
 }
 
@@ -92,8 +92,8 @@ export function parseHiveFile(text: string): Automerge & Pick<Rules, "commands" 
     if (name !== null) except.push(name);
     else problems.push(`${JSON.stringify(entry)} in automerge-except has to be the path of a file or folder from the repo's root, with no *, no / at its start and no empty, . or .. part`);
   }
-  const place = typeof issues === "string" && TRACKERS.some((tracker) => tracker.isPlace?.(issues)) ? issues : null;
-  if (issues !== undefined && place === null) problems.push(`issues has to be a team's key, in capitals and digits, such as LAB, not ${JSON.stringify(issues)}`);
+  const place = typeof issues === "string" && TRACKERS.some((tracker) => tracker.isPlace(issues)) ? issues : null;
+  if (issues !== undefined && place === null) problems.push(`issues has to be github, or a team's key, in capitals and digits, such as LAB, not ${JSON.stringify(issues)}`);
   if (!Array.isArray(commands)) throw unusable(COMMANDS_FILE, [...problems, "it needs a list called commands"]);
   for (const entry of commands as unknown[]) {
     if (typeof entry !== "string" || !PLAIN.test(entry)) problems.push(`${JSON.stringify(entry)} has to be one exact command, in plain words with one space between them`);

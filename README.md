@@ -46,7 +46,7 @@ hive also reads the issue's labels in Linear, only then, since a factory can hav
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
-- **GitHub Issues** needs `gh`, signed in.
+- **GitHub Issues** needs `gh`, signed in. To break cards down, close their issues and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes), its account has to be allowed to manage the repo's issues, which takes the role Triage or a higher one.
 - **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
 
   ```sh
@@ -629,7 +629,7 @@ The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for 
 
 ### Routines
 
-A routine is a task that hive has an agent do on a repo and that ends in a report. It runs from no card, has no issue and no branch, and changes nothing in your checkout. It can also give you a card for what is to be done about what it found, which hive makes an issue in Linear and starts [when the repo says in which team](#where-a-routines-card-goes). The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
+A routine is a task that hive has an agent do on a repo and that ends in a report. It runs from no card, has no issue and no branch, and changes nothing in your checkout. It can also give you a card for what is to be done about what it found, which hive makes an issue in Linear or on GitHub and starts [when the repo says where](#where-a-routines-card-goes). The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
 
 From any checkout of the repo, list the routines, or do one:
 
@@ -658,6 +658,12 @@ With this in `hive.yaml` at the repo's root, hive makes the card an issue of the
 issues: LAB
 ```
 
+With `github` in place of the key, in small letters, it is an issue of the GitHub repo that you run hive from:
+
+```yaml
+issues: github
+```
+
 `hive do` then prints the issue's link and the card's folder, and ends once the card's first step has started:
 
 ```
@@ -669,7 +675,8 @@ Running research, with foreman. This can take a few minutes.
 
 - **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
-- **When the card can't be started,** `hive do` says why and how to start it, and exits with 1. The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
+- **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
+- **When the card can't be started,** `hive do` says why and how to start it, and exits with 1. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
 
 When the issue that an earlier run of the routine made is still open, hive adds the card's text to it as a comment, and makes no second issue. It then prints only this:
 
@@ -679,10 +686,13 @@ hive added what it found to the routine's open issue, as a comment: LAB-123 Fix 
 
 - **Only an issue that hive has just made is started.** Adding a comment starts nothing.
 - **A comment isn't part of a card.** hive [reads an issue without its comments](#hive), so the agents don't see what a later run added, whether the issue's card is running or starts after that. To have them see it, put it in the issue's description before you start the card.
-- **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. hive makes neither a label nor a group. Without the label, it makes the issue all the same, and says so in one line.
+- **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. On GitHub, which has no groups, that is the repo's label whose whole name is the same, such as `Flow/research`, capitals too. hive makes neither a label nor a group. Without the label, it makes the issue all the same, and says so in one line.
 - **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own. With more than one such issue open, the newest gets the comment. With none, such as once it is closed, hive makes a new one.
-- **It needs a key for Linear that may write,** as [further up](#hive). No agent gets it, since hive makes the issue or the comment itself once the agent has ended.
-- **When that can't be done,** such as with no key or no such team, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.
+- **On GitHub, only an issue that your own account wrote counts,** which is the one that `gh` is signed in as, since anyone can open an issue with that line in a public repo.
+- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote.
+- **It needs a key for Linear that may write,** or for `github`, `gh` signed in as an account with at least the role Triage in the repo, as [further up](#hive). No agent gets the key, since hive makes the issue or the comment itself once the agent has ended.
+- **In a fork with a remote called `upstream`,** `github` is the repo that this leads to, as for `#12`.
+- **When that can't be done,** such as with no key, no such team, or an account that can't manage the repo's issues, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.
 - **Only `hive.yaml` on the default branch on GitHub counts,** as for [its other keys](#more-commands-for-the-agents).
 
 With no `issues` there, hive makes no issue. It prints the card, with its title, its text and the label to give it, for you to make an issue of as it is:
@@ -800,7 +810,7 @@ commands:
 
 - **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
 - **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
-- **The file holds four keys:** `commands`, [`automerge` and `automerge-except`](#merging-without-you), and [`issues`](#where-a-routines-card-goes), the key of a Linear team in capitals and digits. Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
+- **The file holds four keys:** `commands`, [`automerge` and `automerge-except`](#merging-without-you), and [`issues`](#where-a-routines-card-goes), which is `github` or the key of a Linear team in capitals and digits. Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
 - **Only the file on the default branch on GitHub counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it. Each time a step starts, hive asks origin which commit is the newest on its default branch, and reads the file from that commit. What the repo's own refs say, such as `origin/HEAD`, doesn't count, since an agent can change those. A new card starts from that same commit, and `hive watch` brings your checkout up to it.
 - **No step starts when GitHub can't be asked.** hive says so and stops there, also for `hive answer`, which then keeps no answer. Once GitHub can be reached again, `hive resume` goes on.
 - **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.
