@@ -15,7 +15,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { saidBy } from "./error.ts";
 import { everyTick } from "./lease.ts";
-import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OWN, PROTOCOL, areasIn, asText, ask } from "./reach.ts";
+import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { noting, scriptText } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -159,15 +159,16 @@ async function refusal(answer: IncomingMessage): Promise<string | null> {
 
 /** Why this machine can't run any tests, or null when it can. What it gives says nothing once `stop` has ended it. */
 async function whyUnable(name: string, stop: AbortSignal): Promise<string | null> {
+  const shown = shownName(name); // Read once, since whyNot looks for the one that the script has.
   try {
-    await promisify(execFile)("bash", ["-c", runScript(), "hive", name, "check"], { timeout: CHECK_LIMIT, env: environment(), signal: stop });
+    await promisify(execFile)("bash", ["-c", runScript(), "hive", shown, "check"], { timeout: CHECK_LIMIT, env: environment(), signal: stop });
     return null;
   } catch (error) {
-    return whyNot(error, name);
+    return whyNot(error, shown);
   }
 }
 
-/** Why this machine, which is called `name`, can't take any run, from how worker.sh failed. */
+/** Why this machine, which the script was told is called `name`, can't take any run, from how worker.sh failed. */
 function whyNot(error: unknown, name: string): string {
   if ((error as { killed?: boolean }).killed) return `it gave no answer in ${CHECK_LIMIT / 1000} seconds`;
   // What the script says starts with the machine's name. When it couldn't run at all, why comes last.
@@ -346,8 +347,9 @@ async function runTests({ name, files, areas, toTell, held, stop }: Work): Promi
   const { signal } = held;
   toTell.open();
 
+  const shown = shownName(name); // Read once, as in whyUnable.
   // Detached, so that Ctrl-C doesn't reach it. It would end then, as if the tests had failed.
-  const script = spawn("bash", ["-c", runScript(), "hive", name, "run", ...areas], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
+  const script = spawn("bash", ["-c", runScript(), "hive", shown, "run", ...areas], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
   const cancel = () => script.stdin.destroy(); // The script stops the tests then, as it does when this process is killed.
   script.stdin.on("error", () => {}); // It may end without reading it all. How it ended says why.
   script.stdin.write(`${files.length}\n`);
@@ -401,7 +403,7 @@ async function runTests({ name, files, areas, toTell, held, stop }: Work): Promi
     await once(signal, "abort");
     return null;
   }
-  const why = code === NOT_RUN ? whyNot({ stderr: complaint }, name) : null;
+  const why = code === NOT_RUN ? whyNot({ stderr: complaint }, shown) : null;
   await toTell.finish(why !== null ? { unstarted: why } : code === null ? { failed: `What ran the tests was ended by ${endedBy}.` } : { code });
   return why;
 }

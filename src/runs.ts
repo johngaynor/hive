@@ -8,6 +8,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import type { Tested } from "./log.ts";
+import { ownNameOrOwn } from "./reach.ts";
 import { fileOf, lockKeeping, save } from "./store.ts";
 
 /** Where the agent finds the output of its runs in the routine's checkout, since it can't read outside that. */
@@ -128,8 +129,8 @@ export function lineOf(run: Ended): string {
   return `Run ${run.n} ${howEnded(run)}: ${outputOf(run.n)}`;
 }
 
-/** Such as `passed, in 12 seconds, on this Mac`. */
-export function howEnded({ passed, seconds, on = "this Mac" }: Ended): string {
+/** Such as `passed, in 12 seconds, on this Mac`, or with this computer's name when it has one by now. */
+export function howEnded({ passed, seconds, on = ownNameOrOwn() }: Ended): string {
   return `${passed ? "passed" : "failed"}, in ${count(seconds, "second")}, on ${on}`;
 }
 
