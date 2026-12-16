@@ -330,7 +330,7 @@ test("a worker whose name the dispatcher's own computer gets is no longer among 
   nameThisMac("mini");
   const b = startNamed(t, "b");
   await until("b waits", () => b.said() === WAITS);
-  assert.deepEqual(await names(), ["this Mac"]);
+  assert.deepEqual(await names(), ["mini"]);
   await until("both say why", () => worker.said().includes(`The dispatcher refuses this machine: ${NAME_TAKEN}`) && said().includes(`you@Mini.local: can't run the tests: ${NAME_TAKEN}\n`));
   assert.deepEqual([hasBegun(mini.home, "b"), b.said()], [false, WAITS]);
 
@@ -339,10 +339,14 @@ test("a worker whose name the dispatcher's own computer gets is no longer among 
   nameThisMac("mini");
   const c = startNamed(t, "c");
   await until("c waits", () => c.said() === WAITS);
-  assert.deepEqual(await names(), ["this Mac", "you@Mini.local"]);
+  assert.deepEqual(await names(), ["mini", "you@Mini.local"]);
   await finish(b, mini.home);
-  assert.deepEqual(await names(), ["this Mac"]);
+  assert.deepEqual(await names(), ["mini"]);
   await finish(a, home);
+  await until("c runs on the dispatcher's own computer", () => hasBegun(home, "c"));
+  assert.equal(c.doing(), "running the tests on mini");
+  fakeGh(t);
+  assert.match((await pass(newWatch(c.repo)))[0]!.text, /^plan is running the tests on mini, since /);
   await finish(c, home);
   assert.deepEqual(uses().map(({ on }) => on), ["you@Mini.local", undefined, undefined]);
 });

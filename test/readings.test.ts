@@ -108,7 +108,7 @@ const ABOUT: [working: number, tests: boolean, text: string][] = [
 for (const [working, tests, text] of ABOUT) test(`this Mac with ${working} working and tests ${tests ? "running" : "not running"} says ${text}`, () => assert.equal(aboutOf(working, tests), text));
 
 // Each row is a card's status and text, and whether its tests run on this Mac, by what its text says. Only a card that works runs any.
-const RUNS: [status: string, text: string, runs: boolean][] = [
+const RUNS: [status: string, text: string, runs: boolean, name?: string][] = [
   ["Working", "build, running the tests", true],
   ["Working", "build, running the tests: 143 so far, 1 failed", true],
   ["Working", "pr, running the tests, as its pull request conflicts with main", true],
@@ -118,8 +118,19 @@ const RUNS: [status: string, text: string, runs: boolean][] = [
   ["Working", "build", false],
   ["Stuck", "running the tests", false],
   ["Finished", "running the tests", false],
+  ["Working", "build, running the tests", true, "mini-1"],
+  ["Working", "build, running the tests on mini-1", true, "mini-1"],
+  ["Working", "build, running the tests on mini-1: 143 so far", true, "mini-1"],
+  ["Working", "pr, running the tests on mini-1, as its pull request conflicts with main: 143 so far", true, "mini-1"],
+  ["Working", "build, running the tests on this Mac: 143 so far", true, "mini-1"], // It began before this computer had the name.
+  ["Working", "build, running the tests on mini-10", false, "mini-1"],
+  ["Working", "build, running the tests on mini-1.local: 143 so far", false, "mini-1"],
+  ["Working", "build, running the tests on mini:1", false, "mini"],
+  ["Working", "build, running the tests on m+1.local: 143 so far", true, "m+1.local"],
+  ["Working", "build, running the tests on mm1-local", false, "m+1.local"],
+  ["Finished", "running the tests on mini-1", false, "mini-1"],
 ];
-for (const [status, text, runs] of RUNS) test(`a card that is ${status} and whose text is "${text}" ${runs ? "runs" : "doesn't run"} its tests here`, () => assert.equal(runningTests([CARD(status, text)]), runs));
+for (const [status, text, runs, name] of RUNS) test(`a card that is ${status} and whose text is "${text}" ${runs ? "runs" : "doesn't run"} its tests here, on ${name ?? "a computer with no name"}`, () => assert.equal(runningTests([CARD(status, text)], name), runs));
 
 const NOON = new Date(2026, 0, 5, 12, 13).getTime();
 const MINUTE = 60_000;
@@ -200,6 +211,20 @@ test("with a dispatcher, this Mac's card says when its own worker can't run test
   assert.deepEqual([card.state, card.about, card.tip, card.verdict, card.rows[0]!.figure], ["unreachable", "unreachable · 2m", gone.more, DOWN, thisMac(mac(), 3, false).rows[0]!.figure]);
   assert.equal(thisMac(mac(), 3, true, runs, NOON).about, "3 agents working · running tests");
 });
+
+/** Each row is how this computer stands in the Tests section, the name it was given, and the name on its card, with that in full. */
+const MINE: [what: string, stand: object | undefined, given: string | null, name: string, full: string][] = [
+  ["is idle", idle, "john-ms-m5m", "john-ms-m5m", "john-ms-m5m"],
+  ["has no row", undefined, "you@john-ms-m5m", "john-ms-m5m", "you@john-ms-m5m"],
+  ["can't run tests", gone, "you@john-ms-m5m", "john-ms-m5m", "you@john-ms-m5m"],
+  ["can't run tests", gone, null, "This Mac", "This Mac"],
+];
+for (const [what, stand, given, name, full] of MINE) {
+  test(`the card of this computer, which ${what} and has ${given === null ? "no name" : `the name ${given}`}, is called ${name}`, () => {
+    const card = thisMac(mac(), 0, false, stand, NOON, given);
+    assert.deepEqual([card.name, card.full], [name, full]);
+  });
+}
 
 test("a machine that SSH can't read keeps why, and its last readings are those before any that failed as a whole", () => {
   let kept = keepRead(undefined, mac(), 1);

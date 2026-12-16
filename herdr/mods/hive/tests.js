@@ -16,6 +16,7 @@ import { age, short } from "./readings.js";
 const STANDS = "hive-machines";
 const READINGS = "hive-readings";
 const HERE = "hive-here";
+const NAME = "hive-name";
 const READ_MS = 2000;
 const ASK_MS = 5000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
@@ -32,7 +33,7 @@ const SAMPLES = [
   {
     dispatcher: true, waiting: 3,
     rows: [
-      row("this Mac", "busy", "add-a-json-flag · build", { tests: { ended: 212, failed: 1, all: 580 } }),
+      row("john-ms-m5m", "busy", "add-a-json-flag · build", { tests: { ended: 212, failed: 1, all: 580 } }),
       row("you@mini-1", "busy", "export-orders · build", { tests: { ended: 87, failed: 0, all: null } }),
       row("mini-2", "busy", "running tests"),
       row("mini-3", "idle", "idle", { since: null }),
@@ -84,6 +85,15 @@ function tellHere(row) {
   if (JSON.stringify(now) !== JSON.stringify(here())) setShared(HERE, now);
 }
 
+/** The name that the user gave this computer, or null when it has none. Each place that shows it has its own words for none. */
+export function hereName() {
+  return shared(NAME) ?? null;
+}
+
+function tellName(name = null) {
+  if (name !== hereName()) setShared(NAME, name);
+}
+
 export class TestsSection {
   at = null;
   drawn = "";
@@ -118,6 +128,7 @@ export class TestsSection {
     cx.spawn(async (cx) => {
       try {
         this.at = await look(); // With `problem` when the dispatcher couldn't say.
+        tellName(this.at.name);
         if (this.at.rows !== undefined) tellHere(this.at.rows[0]);
       } catch (error) {
         this.at = { problem: error.message };
@@ -136,8 +147,10 @@ export class TestsSection {
   }
 }
 
+/** Folded, only the last one is drawn, which has every state: the check stops a drawing that takes too long. */
 export function samples(t) {
-  return [false, true].flatMap((narrow) => SAMPLES.map((sample, i) => div().id(`tests-sample-${narrow}-${i}`).h(190).flex_none().child(section(t, narrow, sample))));
+  const sample = (at, narrow, name) => div().id(`tests-sample-${name}`).h(190).flex_none().child(section(t, narrow, at));
+  return [...SAMPLES.map((at, i) => sample(at, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
 }
 
 /** What tests.ts says, which is what the section shows. */

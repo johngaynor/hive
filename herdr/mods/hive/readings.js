@@ -78,9 +78,20 @@ export function aboutOf(working, tests) {
   return [agents, tests ? "running tests" : ""].filter(Boolean).join(" · ") || "idle";
 }
 
-/** Whether a card that works runs its tests on this Mac: it says so without naming another machine. */
-export function runningTests(cards) {
-  return cards.some(({ status, text }) => status === "Working" && /running the tests(?! on (?!this Mac))/.test(text));
+const RUNNING = "running the tests";
+
+/**
+ * Whether a card that works runs its tests on this Mac: it says so without naming
+ * another machine. `name` is the one that this Mac was given, if any. Its tests may
+ * have begun before that, and no other machine can be called this Mac.
+ */
+export function runningTests(cards, name) {
+  return cards.some(({ status, text }) => {
+    if (status !== "Working" || !text.includes(RUNNING)) return false;
+    const after = text.slice(text.indexOf(RUNNING) + RUNNING.length);
+    // A name can have any character but a space, so it ends at one, or at the mark before that.
+    return !after.startsWith(" on ") || ["this Mac", name].some((own) => own && after.startsWith(` on ${own}`) && /^[:,]?( |$)/.test(after.slice(` on ${own}`.length)));
+  });
 }
 
 /** The facts of what the Mac is, for its tags. What isn't known is left out. */
@@ -143,11 +154,14 @@ export function keepRead(before, read, now) {
  * A card as machines.js draws it: its name, and that in full, its light as the
  * Tests section has it, the line for what it is doing with more on that as
  * `tip`, its verdict, its tags, its readings and its last line. This one is for
- * this Mac, as `aboutOf` has it. `stand` is its row in the Tests section, if any.
+ * this Mac, as `aboutOf` has it. `stand` is its row in the Tests section, if any,
+ * and `given` the name that the user gave it, if any.
  */
-export function thisMac(data, working, tests, stand, now = Date.now()) {
-  if (stand?.state === "unreachable") return { name: "This Mac", full: "This Mac", state: "unreachable", about: lineOf(stand, now), tip: stand.more, ...standOf(data), verdict: UNREACHABLE };
-  return { name: "This Mac", full: "This Mac", state: working > 0 || tests ? "busy" : "idle", about: aboutOf(working, tests), tip: "", ...standOf(data) };
+export function thisMac(data, working, tests, stand, now = Date.now(), given) {
+  const full = given ?? "This Mac";
+  const name = short(full);
+  if (stand?.state === "unreachable") return { name, full, state: "unreachable", about: lineOf(stand, now), tip: stand.more, ...standOf(data), verdict: UNREACHABLE };
+  return { name, full, state: working > 0 || tests ? "busy" : "idle", about: aboutOf(working, tests), tip: "", ...standOf(data) };
 }
 
 function standOf(data) {

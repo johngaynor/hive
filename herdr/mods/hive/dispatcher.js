@@ -8,9 +8,10 @@
 import { run, spaces } from "herdr";
 import { seen } from "./seen.js";
 import { Switch, interrupt, samplesOf } from "./switch.js";
+import { hereName } from "./tests.js";
 import { dispatcherTip } from "./watching.js";
 
-const WORDS = { title: "Dispatcher", tip: dispatcherTip, start: "Run hive dispatcher in a tab of its own" };
+const WORDS = { title: "Dispatcher", tip: (at) => dispatcherTip(at, hereName()), start: "Run hive dispatcher in a tab of its own" };
 const ELSEWHERE = "Open a space on this computer to start it in.";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */

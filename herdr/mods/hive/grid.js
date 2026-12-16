@@ -16,7 +16,7 @@ import { appHome, checking, exec, run, window } from "herdr";
 import { GAP, HEAD, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf, headingOf, heightOf } from "./cells.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
-import { here, light, machines, readings } from "./tests.js";
+import { here, hereName, light, machines, readings } from "./tests.js";
 
 const READ_MS = 2000;
 /** The width of a bar in a cell's chart, and the gap between two. */
@@ -44,11 +44,11 @@ const SAMPLES = [
   },
   {
     rows: [
-      { name: HERE, state: "idle", text: "idle", since: -9 },
+      { name: "john-ms-m5m", state: "idle", text: "idle", since: -9 },
       { name: "mini-1", state: "idle", text: "idle", since: null },
       { name: "mini-2", state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: -5 },
     ],
-    gauges: { [HERE]: gauge([reading(10, 50, "normal"), reading(30, 80, "warning")]), "mini-1": gauge([reading(80, 95), reading(92, 95)]), "mini-2": gauge([]) },
+    gauges: { "john-ms-m5m": gauge([reading(10, 50, "normal"), reading(30, 80, "warning")]), "mini-1": gauge([reading(80, 95), reading(92, 95)]), "mini-2": gauge([]) },
     agents: 0,
   },
   {
@@ -93,9 +93,11 @@ export class MachinesGrid {
 
   draw(t, narrow, width) {
     const agents = workingCount(seen().cards ?? [], new Set(Object.keys(sent())));
-    // While the dispatcher can't say how its machines stand, there is this computer as it last stood.
-    const rows = machines().length > 0 ? machines() : [here()].filter(Boolean);
-    const cells = cellsOf(rows, { ...readings(), [HERE]: { history: this.history, now: this.now } }, agents, this.problem);
+    const name = hereName() ?? HERE;
+    // While the dispatcher can't say how its machines stand, there is this computer as it last stood. It may have got another name since.
+    const rows = machines().length > 0 ? machines() : [here()].filter(Boolean).map((row) => ({ ...row, name }));
+    const gauges = { ...readings(), [rows[0]?.name ?? name]: { history: this.history, now: this.now } };
+    const cells = cellsOf(rows, gauges, agents, this.problem, Date.now(), name);
     this.fit(heightOf(cells.length, width, narrow));
     return section(t, narrow, cells, width);
   }
@@ -108,14 +110,16 @@ export class MachinesGrid {
   }
 }
 
+/** Folded, only the last one is drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
-  return [false, true].flatMap((narrow) => SAMPLES.map(({ rows, gauges, agents, problem = null }, i) => {
+  const sample = ({ rows, gauges, agents, problem = null }, narrow, name) => {
     const now = Date.now();
     const at = rows.map((row) => ({ ...row, since: row.since === null ? null : now + row.since * 60_000 })); // In minutes before now.
     const cells = cellsOf(at, gauges, agents, problem, now);
     const width = narrow ? 44 : 320;
-    return div().id(`machines-sample-${narrow}-${i}`).w(width).h(heightOf(cells.length, width, narrow)).flex_none().child(section(t, narrow, cells, width));
-  }));
+    return div().id(`grid-sample-${name}`).w(width).h(heightOf(cells.length, width, narrow)).flex_none().child(section(t, narrow, cells, width));
+  };
+  return [...SAMPLES.map((each, i) => sample(each, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
 }
 
 /** Herdr has no name of its own for a warning. The colour of what needs you is the same orange. */

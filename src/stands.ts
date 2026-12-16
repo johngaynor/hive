@@ -5,7 +5,7 @@ import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { hostname } from "node:os";
 import { HiveError } from "./error.ts";
-import { OWN, ask, bare, dispatcherHere } from "./reach.ts";
+import { OWN, ask, bare, dispatcherHere, ownNameOrOwn } from "./reach.ts";
 import type { State, WorkerState } from "./reach.ts";
 
 /** How long the dispatcher has to answer, in milliseconds. */
@@ -48,12 +48,12 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
   return standsIn(JSON.parse(said) as State);
 }
 
-/** The machines of the dispatcher on the computer whose hostname is `host`. A worker that was started there too has that name, and is no other machine: it only counts when it alone has a run. */
-export function standsIn({ workers, waiting }: State, host = hostname()): Stands {
-  const own: Stand = { name: OWN, state: "idle", why: null, since: null, checkout: null, ...workers.find(({ name }) => name === OWN), isOwn: true };
+/** The machines of the dispatcher on the computer whose hostname is `host`, and which is shown as `name`. A worker that was started there too has that hostname, and is no other machine: it only counts when it alone has a run. */
+export function standsIn({ workers, waiting }: State, host = hostname(), name = ownNameOrOwn()): Stands {
+  const own: Stand = { state: "idle", why: null, since: null, checkout: null, ...workers.find((worker) => worker.name === OWN), name, isOwn: true };
   const isHere = ({ name }: WorkerState) => bare(name) === bare(host);
   const beside = workers.find((worker) => isHere(worker) && worker.state === "busy");
-  const here = own.state !== "busy" && beside !== undefined ? { ...beside, name: OWN, isOwn: false } : own;
+  const here = own.state !== "busy" && beside !== undefined ? { ...beside, name, isOwn: false } : own;
   const others = workers
     .filter((worker) => worker.name !== OWN && !isHere(worker))
     .sort((a, b) => (a.name < b.name ? -1 : 1))

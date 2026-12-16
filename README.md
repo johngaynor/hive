@@ -383,7 +383,7 @@ The chat blinks when you go to another tab or space. Herdr would have you type i
 
 A new version of the panel shows by itself within seconds of a pull in that checkout, which `hive watch` does for you while it runs for hive's own repo.
 
-In the sidebar, below your spaces, **Tests** has a row for your own computer, as `this Mac`, and for each of the other machines that run your tests. While [a dispatcher](#taking-turns-with-the-tests) runs on your computer, those are [its workers](#running-the-tests-on-other-machines), by name. One that starts shows by itself, and one that is stopped with Ctrl-C goes. With no dispatcher, there is only the row of your own computer, and below it how to have other machines run tests:
+In the sidebar, below your spaces, **Tests** has a row for your own computer, as `this Mac` or by [the name you gave it](#running-the-tests-on-other-machines), and for each of the other machines that run your tests. While [a dispatcher](#taking-turns-with-the-tests) runs on your computer, those are [its workers](#running-the-tests-on-other-machines), by name. One that starts shows by itself, and one that is stopped with Ctrl-C goes. With no dispatcher, there is only the row of your own computer, and below it how to have other machines run tests:
 
 - **At the top** it says how many are busy, and how many runs are in the queue.
 - **A machine that runs tests** shows the card and its step, or the folder when you ran `hive test` yourself, with a bar for how many tests have ended. The bar is striped while hive doesn't know [how many there are](#how-far-the-tests-are). It stays so for a routine's run on a `hive worker`, whose tests aren't counted.
@@ -430,7 +430,7 @@ It goes by the file that `hive compute` does. Before the first run is counted it
 
 **Machines**, the fifth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of the other machines that run your tests: the workers of [the dispatcher](#running-the-tests-on-other-machines), by name. With no dispatcher, there is only this Mac's. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
 
-- **The head** has a light, `This Mac`, and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the sum of N over all the cards, in red when any has something to do and in orange otherwise, and nothing at 0.
+- **The head** has a light, `This Mac` or [the name you gave it](#running-the-tests-on-other-machines), and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the sum of N over all the cards, in red when any has something to do and in orange otherwise, and nothing at 0.
 - **The line under it** says how many cards are working in the repo you are in, such as `3 agents working`, and `running tests` while this Mac runs tests, or `idle`.
 - **The tags** are the chip, the processor cores, the GPU's cores, the memory and the size of the disk.
 - **Five readings** each have a figure, what it is out of, and a meter:
@@ -480,7 +480,7 @@ It goes on when you close Herdr's window, and doesn't come back by itself after 
 
 Below that, **Machines** has a cell for your own computer and for each of the other machines that **Tests** has, two to a row, with your own first. The section is as high as its rows. A cell has:
 
-- **The light, and the name.** The light is the one of the Tests section, with one difference: yours is also filled while agents work on it.
+- **The light, and the name,** which is the one that Tests has. The light is the one of the Tests section, with one difference: yours is also filled while agents work on it.
 - **The CPU figure now,** the share of all the processors in use, and a chart of the readings before it, with the newest at the right. Yours is read every two seconds. Each of the others is read over SSH by its name, about every 5 seconds, which takes a second or more. The panel waits for all of them before it shows any of the new readings, so while one can't be reached they come more slowly still, at the pace of its connection timing out, which takes 5 seconds or more. A Mac or a machine with `/proc`, such as Linux, can say how busy it is. For another kind, the cell has dashes, though the machine still runs tests.
 - **A meter for the memory in use,** and its percent. On a Mac it is the memory in use as Activity Monitor counts it. On another machine it is all that isn't available.
 - **Colours.** The CPU figure and each bar of the chart are orange from 75% and red from 90%. A Mac's memory is orange, then red, when macOS says it is running short of memory, and another machine's from 75% and 90% in use.
@@ -606,7 +606,7 @@ hive dispatcher
 Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, or [once the run has ended](#the-tests) for an agent, and ends as the tests did.
 
 - **Each card has a queue of its own,** and so has each [routine](#routines), and each checkout where you run `hive test` yourself. The queues take turns, so no card's or routine's runs make the others wait for all of them. When a run ends, the next one starts at once.
-- **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. That goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
+- **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. Once your computer [has a name](#running-the-tests-on-other-machines), that is there in place of `this Mac`. The place goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
 - **A run of only [some areas](#the-tests) keeps them,** also when it goes back in its queue or [the dispatcher starts again](#when-the-dispatcher-stops). A dispatcher that still runs an older hive would run all the tests instead. So `hive test` with areas then cancels its run, and says to start the dispatcher again.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
 - **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
@@ -641,7 +641,7 @@ hive worker mac.local
 Add the port when it isn't 4483, as in `mac.local:5000`. Nothing has to be set on the dispatcher's computer. Each machine runs one run at a time, and none of them goes first, not even that computer.
 
 - **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker mac.local you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since the Herdr panel reads by that name how busy the machine is. For that, `ssh` has to get in without asking for anything, so use a key, and connect once by hand first so that it knows the machine. One that `ssh` can't read still shows its run there. Two workers can't have the same name.
-- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](#routines), [the log](#the-log), [`hive compute`](#what-the-tests-use) and the Tests tab in [the Herdr panel](#your-cards-in-herdr) name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
+- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](#routines), [the log](#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](#your-cards-in-herdr), with its Tests tab, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
 
   ```sh
   echo john-ms-m5m > ~/.hive/name

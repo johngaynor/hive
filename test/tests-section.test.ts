@@ -55,3 +55,46 @@ test("the Tests section has the dispatcher's machines though SSH reads none, and
     assert.deepEqual(panel.otherNames(), []);
   }
 });
+
+test("a name that this computer gets, changes or loses shows at the next look in Tests, Machines and the Machines tab, also while there are no rows, and its cell keeps its readings and agents", async () => {
+  const { answer, tick, words } = await section();
+  const { MachinesGrid } = await import("../herdr/mods/hive/grid.js");
+  const { MachinesView } = await import("../herdr/mods/hive/machines.js");
+  const [grid, tab]: any[] = [new MachinesGrid(context()), new MachinesView(context())];
+  await answer("reading.ts", says({ cpu: 7, memory: 40, pressure: null }));
+  const textsOf = (tree: unknown) => drawn(tree).texts.map(({ text }) => text);
+  /** The name, CPU figure and memory of the first cell of Machines, with what hovering it says, and the name on the first card of the tab, with what it says of this computer. */
+  const shows = () => {
+    const cell = drawn(grid.draw(THEME, false, 320)).ids.get("machine-0");
+    const { ids } = drawn(tab.draw(THEME, false, 1000));
+    const [name, about] = ["-name", "-about"].map((end) => textsOf(ids.get([...ids.keys()].find((id) => String(id).endsWith(end))!))[0]);
+    return [...textsOf(cell), cell.tip, name, about];
+  };
+
+  const PROBLEM = "The dispatcher gave no answer in 5 seconds.";
+  const alone = (name: string) => ({ dispatcher: false, waiting: 0, rows: [row(name, "idle", "idle")] });
+  const both = (name: string) => ({ dispatcher: true, waiting: 0, rows: [row(name, "idle", "idle"), row("mini", "idle", "idle")] });
+  /** Each row is what tests.ts says, the name in the sidebar and on the tab's card, and whether Tests has rows. Each comes after the one before it. */
+  const LOOKS: [said: { name: string | null }, name: string, card: string, hasRows: boolean][] = [
+    [{ name: null, problem: PROBLEM } as { name: null }, "this Mac", "This Mac", false],
+    [{ name: "studio", problem: PROBLEM } as { name: string }, "studio", "studio", false],
+    [{ name: null, ...alone("this Mac") }, "this Mac", "This Mac", true],
+    [{ name: "studio", ...alone("studio") }, "studio", "studio", true],
+    [{ name: "john-ms-m5m", ...both("john-ms-m5m") }, "john-ms-m5m", "john-ms-m5m", true],
+    [{ name: "studio", problem: PROBLEM } as { name: string }, "studio", "studio", false],
+    [{ name: null, problem: PROBLEM } as { name: null }, "this Mac", "This Mac", false],
+  ];
+  for (const [i, [said, name, card, hasRows]] of LOOKS.entries()) {
+    world.kept["hive-seen"] = { cards: [{ name: "a-card", status: "Working", text: `build, running the tests on ${name}` }] };
+    if (i > 0) tick("tests.ts");
+    await answer("tests.ts", says(said));
+    assert.equal(words()[2], hasRows ? name : PROBLEM);
+    assert.deepEqual(shows(), [name, "7%", "40%", "1 agent", card, "1 agent working · running tests"]);
+  }
+
+  tick("tests.ts");
+  await answer("tests.ts", says({ name: "studio", problem: PROBLEM }));
+  tick("tests.ts");
+  await answer("tests.ts", FAILS);
+  assert.equal(shows()[0], "studio", "a look that failed as a whole says nothing of the name");
+});

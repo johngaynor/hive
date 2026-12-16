@@ -13,7 +13,7 @@ import { workingCount } from "./pieces.js";
 import { CRITICAL, WARNING, keepRead, machineCards, runningTests, sumOf, thisMac } from "./readings.js";
 import { reads, seen, sent, tellRead, tellVerdict } from "./seen.js";
 import { closedHere } from "./tabs.js";
-import { light, machines, otherNames } from "./tests.js";
+import { hereName, light, machines, otherNames } from "./tests.js";
 import { asked, show, shown } from "./views.js";
 
 /** How often this Mac is read, and each of the others, which is a multiple of it. */
@@ -122,8 +122,9 @@ export class MachinesView {
   cards() {
     const cards = seen().cards ?? [];
     const stands = machines();
-    const mine = thisMac(this.data, workingCount(cards, sent()), stands[0]?.state === "busy" || runningTests(cards), stands[0]);
-    return machineCards(mine, stands.slice(1), reads(), Date.now());
+    const [name, now] = [hereName(), Date.now()];
+    const mine = thisMac(this.data, workingCount(cards, sent()), stands[0]?.state === "busy" || runningTests(cards, name), stands[0], now, name);
+    return machineCards(mine, stands.slice(1), reads(), now);
   }
 
   count() {
@@ -143,7 +144,7 @@ export class MachinesView {
 export function samples(t) {
   const kept = Object.fromEntries(Object.entries(OTHERS).map(([name, [, ...said]]) => [name, said.reduce((before, read) => keepRead(before, read, 0), undefined)]));
   const stands = Object.entries(OTHERS).map(([name, [stand]]) => ({ name, ...stand }));
-  const all = machineCards(thisMac(MAC, 3, false), stands, kept, 22 * 60_000);
+  const all = machineCards(thisMac(MAC, 3, false, undefined, 0, "john-ms-m5m"), stands, kept, 22 * 60_000);
   const views = [...SAMPLES.map(([data, working, tests, width]) => [[thisMac(data, working, tests)], width]), [all, 1000], [all, 420]];
   return views.map(([cards, width], i) => div().id(`machines-sample-${i}`).h(440).flex_none().child(page(t, `machines-sample-${i}-view`, cards, width)));
 }
