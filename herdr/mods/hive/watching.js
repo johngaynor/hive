@@ -1,24 +1,24 @@
-// How high the Watch section is, as the layout has it, what it says when
-// hovered, and what the Dashboard says of the watch. It imports nothing of
-// Herdr's, so that the tests can run it.
+// How high the Watch and Dispatcher sections are, as the layout has them, what
+// each says when hovered, and what the Dashboard says of the watch. It imports
+// nothing of Herdr's, so that the tests can run it.
 //
-// The section is one row in every state, so that it never changes height. What
+// Each section is one row in every state, so that it never changes height. What
 // would have been a line under the status is the tooltip of the status.
 
 /** One row, with room above and below it for the buttons. */
 export const ROW = 36;
 
-/** `at` is what watch.js draws: null before the first look, else the repo, why it couldn't be read, and the watch. */
+/** `at` is what switch.js draws: null before the first look, else what runs, why that couldn't be read, and the repo when it is the watch. */
 export function heightOf(_at, _narrow) {
   return ROW;
 }
 
-/** How long Start reads as starting at most, in the Watch section and the Dashboard. The panel sees a new watch within five seconds. */
+/** How long Start reads as starting at most, in those sections and the Dashboard. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
 /** How long the Dashboard gives a watch to end, before Stop can be pressed again. It waits for its sessions, and a second Ctrl-C has it quit without that. */
 export const STOPS_MS = 20_000;
 
-/** Tells a watch from any other, as its pid and when it started, since a pid comes again. */
+/** Tells a watch or a dispatcher from any other, as its pid and when it started, since a pid comes again. */
 export function keyOf({ pid, since }) {
   return `${pid} ${since}`;
 }
@@ -29,11 +29,6 @@ export function age(since, now = Date.now()) {
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
-}
-
-/** The names in a sentence, such as LAB-1, LAB-2 and LAB-3, as hive watch says them in its terminal. */
-function listed(names) {
-  return names.join(", ").replace(/, ([^,]*)$/, " and $1");
 }
 
 /**
@@ -52,8 +47,7 @@ export function watchLine(at, presses, now) {
   if (watch.running) {
     const stop = presses.stops[keyOf(watch.running)];
     if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };
-    const waitsFor = watch.waitsFor ?? []; // An older cards.ts gives none.
-    const doing = waitsFor.length > 0 ? `restarting, waits for ${listed(waitsFor)}` : `running since ${new Date(watch.running.since).toTimeString().slice(0, 5)}`;
+    const doing = `running since ${new Date(watch.running.since).toTimeString().slice(0, 5)}`;
     const below = stop ? stop.why ?? "It hasn't stopped yet. Stop again ends it at once, without waiting for its sessions." : null;
     return { color: "ansi2", words: `${doing} · ${looked ?? "hasn't looked yet"}`, button: "Stop", can: true, below, fault: Boolean(stop?.why) };
   }
@@ -70,15 +64,24 @@ export function whenOf(time, now) {
   return `${month} ${Number(day)} ${clock}`;
 }
 
-/** What hovering the status says: why there is nothing to watch, or since when it runs, or what waits for it. Empty before the first look. */
+/** What hovering the Watch section's status says: why there is nothing to watch, or since when it runs, or what waits for it. Empty before the first look. */
 export function tipOf(at) {
   if (at === null) return "";
   if (at.problem) return at.problem;
   if (at.repo === null) return "Open a terminal in a repo to watch it.";
   const name = at.repo.split("/").at(-1);
-  if (at.running) {
-    const since = `${name}, since ${new Date(at.running.since).toTimeString().slice(0, 5)}`;
-    return at.tab === null ? `${since}, outside Herdr` : since;
-  }
+  if (at.running) return `${name}, since ${startOf(at)}`;
   return `The pull requests of ${name} wait until it runs.`;
+}
+
+/** What hovering the Dispatcher section's status says: since when it runs, or what `hive test` does while it doesn't, or why that isn't known. Empty before the first look. */
+export function dispatcherTip(at) {
+  if (at === null) return "";
+  if (at.problem) return at.problem;
+  return at.running ? `Since ${startOf(at)}` : "hive test runs the tests at once on this Mac until it runs.";
+}
+
+/** When what runs was started, such as 14:02, and whether that was outside Herdr. */
+function startOf({ running, tab }) {
+  return `${new Date(running.since).toTimeString().slice(0, 5)}${tab === null ? ", outside Herdr" : ""}`;
 }

@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import type { Slice } from "../src/card.ts";
 import { END } from "../src/factory.ts";
 import { readDid, readLog } from "../src/log.ts";
 import { MOST_TIMES } from "../src/run.ts";
@@ -15,7 +16,7 @@ import { agentIn, agentLeftIn, git, holdOf, isLocked, lockRun, lockWatch, output
 import type { Run } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyOfDefault, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, fromChat, ghIssue, ghPull, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
+import { IN_CHAT, KEY, answered, breakPs, clonedHive, clonedRepo, commands, copyOfDefault, copyWithNoModels, didOf, event, fakeClaude, fakeGh, fakeGhIssue, fakeGhIssues, fromChat, fromShell, ghIssue, ghLink, ghPull, linearInTurn, linearIssue, newRun, setEnv, swap, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -29,18 +30,35 @@ function hive(cwd: string, ...args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: "utf8" });
 }
 
-/** A card from an issue that its first step breaks down into two. Set what gh answers, in turn, as `gh.answers`. */
-function twoSlices(t: TestContext) {
+/**
+ * A card from an issue that its first step breaks down into two, the second of
+ * which `needs` the first. It does so `times` times, and any agent after that
+ * asks. Set what gh answers, in turn, as `gh.answers`.
+ */
+function twoSlices(t: TestContext, { needs = [1], times = 1 }: { needs?: number[]; times?: number } = {}) {
   const link = (number: number) => `https://github.com/acme/api/issues/${number}`;
   const made = ({ number, title }: Told) => JSON.stringify({ data: { createIssue: { issue: { id: `id-${number}`, number, title, url: link(number), state: "OPEN" } } } });
   const [orders, csv, filters] = [{ number: 12, title: "Export orders" }, { number: 13, title: "Download a CSV" }, { number: 14, title: "Keep the filters" }];
-  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: filters.title, text: "The ones on screen.", needs: [1] }];
-  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "It is more than one slice.", slices })]);
+  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: filters.title, text: "The ones on screen.", needs }];
+  const slicing = answered("main", { status: "done", handoff: "It is more than one slice.", slices });
+  const claude = fakeClaude(t, [...Array<string>(times).fill(slicing), asks]);
   const { checkout } = clonedRepo(t);
   let calls = () => [] as object[];
   const gh = { set answers(answers: (string | Error)[]) { calls = fakeGhIssues(t, answers).calls; }, calls: () => calls() };
-  return { gh, claude, checkout, folder: path.join(`${checkout}-worktrees`, "12-export-orders"), orders, csv, filters, link, made };
+  const folderOf = (name: string) => path.join(`${checkout}-worktrees`, name);
+  return { gh, claude, checkout, folder: folderOf("12-export-orders"), folderOf, orders, csv, filters, slices, slicing, link, made };
 }
+
+/** Waits until the card in `folder`, which hive has started apart from itself, has stopped, so that the test leaves none running. */
+async function stops(folder: string): Promise<void> {
+  assert.ok(existsSync(folder), `hive hasn't started ${path.basename(folder)}`);
+  const runner = runnerOf(folder);
+  if (runner !== null) remember(runner);
+  await until(`the card in ${folder} has stopped`, () => !isLocked(folder));
+}
+
+/** The names of the cards that have a worktree. */
+const cardsIn = (checkout: string) => worktreesOf(checkout).worktrees.map(({ folder }) => path.basename(folder)).sort();
 
 test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, and which can use the web", (t) => {
   const folder = copyWithNoModels(t);
@@ -136,9 +154,9 @@ test("a link to an issue starts its card, and the issue is read only once", (t) 
   assert.doesNotMatch(asked[0]!.join(" "), /comment/);
 });
 
-test("a card of more than one slice is broken down without asking, and goes once all its sub-issues are made", (t) => {
-  const { gh, claude, checkout, folder, orders, csv, filters, link, made } = twoSlices(t);
-  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", new Error("It is down.")];
+test("a card of more than one slice is broken down without asking, and goes once all its sub-issues are made", async (t) => {
+  const { gh, claude, checkout, folder, folderOf, orders, csv, filters, link, made } = twoSlices(t);
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", ghIssue({ ...csv, parent: orders }), new Error("It is down.")];
   const failed = hive(checkout, "run", FACTORY, link(12));
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /It is more than one slice\./);
@@ -149,19 +167,19 @@ test("a card of more than one slice is broken down without asking, and goes once
   writeFileSync(path.join(folder, "notes.txt"), "Mine");
   const kept = hive(folder, "resume");
   assert.equal(kept.status, 0, kept.stderr);
-  assert.ok(kept.stdout.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.`), kept.stdout);
+  assert.ok(kept.stdout.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n  It has started.\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.`), kept.stdout);
   assert.match(kept.stdout, /worktree is still there, since it has changes that aren't committed\./);
   assert.ok(existsSync(folder));
+  await stops(folderOf("13-download-a-csv"));
 
   rmSync(path.join(folder, "notes.txt"));
   const { status, stdout, stderr } = hive(folder, "resume");
   assert.equal(status, 0, stderr);
   assert.ok(stdout.includes(`Every sub-issue is made:\n- #13 Download a CSV, ${link(13)}\n- #14 Keep the filters, ${link(14)}\n`), stdout);
-  assert.match(stdout, /worktree and branch are gone\./);
-  assert.ok(stdout.endsWith(`\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), stdout);
+  assert.ok(stdout.endsWith("worktree and branch are gone.\n"), stdout);
   assert.equal(existsSync(folder), false);
-  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
-  assert.deepEqual([claude.calls().length, gh.calls().length], [1, 7], "no step runs again, nothing is made twice, and once all are made the tracker isn't asked");
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "card/13-download-a-csv\nmain");
+  assert.deepEqual([claude.calls().length, gh.calls().length], [2, 8], "no step runs again, nothing is made or started twice, and once all are the tracker isn't asked");
 });
 
 test("a card that can't be broken down goes back to its step with an answer", (t) => {
@@ -172,17 +190,21 @@ test("a card that can't be broken down goes back to its step with an answer", (t
   assert.match(claude.calls()[1]!.message, /\*\*The human answered:\*\* Do it in one piece\./);
 });
 
-test("a card that goes back to its step after a breakdown that failed gets each of its new slices made, and hive says which old ones to close", (t) => {
-  const { gh, checkout, folder, orders, csv, filters, link, made } = twoSlices(t);
-  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made({ ...csv, number: 15 }), made(filters), "{}"];
+test("a card that goes back to its step after a breakdown that failed gets each of its new slices made, and hive says which old ones to close", async (t) => {
+  const { gh, checkout, folder, folderOf, orders, csv, filters, link, made } = twoSlices(t, { times: 2 });
+  const again = { ...csv, number: 15 };
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(again), made(filters), "{}", ghIssue({ ...again, parent: orders })];
   hive(checkout, "run", FACTORY, link(12));
   const { status, stdout, stderr } = hive(folder, "answer", "Cut it in another way.");
   assert.equal(status, 0, stderr);
+  await stops(folderOf("15-download-a-csv"));
+  assert.deepEqual(cardsIn(checkout), ["15-download-a-csv"], "an old one isn't started");
   assert.ok(
     stdout.includes(`Closed so far: 0 of 2.
 
 Nothing blocks:
 - #15 Download a CSV, ${link(15)}
+  It has started.
 
 Blocked:
 - #14 Keep the filters, ${link(14)}
@@ -195,20 +217,138 @@ Left from before the card was sent back, and still open. Close each one, or it l
   );
 });
 
-/** As twoSlices, with the card where a watch that started it was stopped, just before its sub-issues were made. `gh.answers` begin with that it has no pull request. */
-function leftSliced(t: TestContext) {
-  const two = twoSlices(t);
-  const { csv, filters, link } = two;
-  const slices = [{ title: csv.title, text: "A button.", needs: [] }, { title: filters.title, text: "The ones on screen.", needs: [1] }];
+/**
+ * As twoSlices, with the card where a watch that started it was stopped, just
+ * before its sub-issues were made, or with as much of `slices` done as they
+ * say. Any agent asks from there on. A watch's `gh.answers` begin with that it
+ * has no pull request.
+ */
+function leftSliced(t: TestContext, needs?: number[], done: Partial<Slice>[] = []) {
+  const two = twoSlices(t, { ...(needs === undefined ? {} : { needs }), times: 0 });
+  const { link } = two;
+  const slices = two.slices.map((slice, i) => ({ ...slice, ...done[i] }));
   const card = `#12 Export orders\n\nLink: ${link(12)}`;
   const { folder } = makeWorktree(two.checkout, card);
   saveRun({ ...newRun(card, folder), issue: link(12), byWatch: true, handoffs: [{ step: "plan", text: "It is more than one slice.", next: END, slices, session: "main", answers: [] }] });
-  return { ...two, folder, noPull: new Error("no pull requests found for branch") };
+  return { ...two, noPull: new Error("no pull requests found for branch") };
+}
+
+/** What waits for an answer that has it break the card down. */
+const QUESTION: Run["handoffs"] = [{ step: "plan", text: "Two?", next: null, needsHuman: true, session: "main", answers: [] }];
+
+/** Each row is how a card comes to be broken down, its tracker, the command, the hand-offs that the card has by then, or null when the command starts it, and whether its issue is blocked by the time that it is broken down. */
+const BREAKS: [what: string, tracker: "GitHub" | "Linear", args: string[], handoffs: Run["handoffs"] | null, blocked?: boolean][] = [
+  ["hive run breaks a GitHub issue down", "GitHub", ["run"], null],
+  ["hive run breaks a Linear issue down", "Linear", ["run"], null],
+  ["hive resume breaks a card down", "GitHub", ["resume"], [{ step: "plan", text: "No.", next: null, session: "main", answers: [] }]],
+  ["hive answer breaks a card down", "GitHub", ["answer", "yes"], QUESTION],
+  ["hive run breaks down an issue that is blocked since", "GitHub", ["run"], null, true],
+];
+for (const [what, tracker, args, handoffs, blocked = false] of BREAKS) {
+  test(`when ${what}, ${blocked ? "it starts no sub-issue and says what they wait for" : "it starts the sub-issue that nothing blocks, and says what the other waits for"}`, async (t) => {
+    const { gh, claude, checkout, folderOf, orders, csv, filters, made } = twoSlices(t);
+    const isLinear = tracker === "Linear";
+    const name = (number: number) => `${isLinear ? "LAB-" : "#"}${number}`;
+    const link = (number: number) => (isLinear ? `https://linear.app/acme/issue/LAB-${number}` : ghLink(number));
+    const card = (title: string) => `${isLinear ? "lab-" : ""}${title}`;
+    const own = folderOf(card("13-download-a-csv"));
+    const login = { number: 9, title: "Log in" };
+    const sub = { ...csv, parent: orders };
+    let asked = () => [] as { variables: object }[];
+    if (isLinear) {
+      const issue = (told: Told) => ({ issue: linearIssue(told) });
+      const states = { team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } } };
+      asked = linearInTurn(t, [issue(orders), issue(orders), { issueCreate: issue(csv) }, { issueCreate: issue(filters) }, { issueRelationCreate: { success: true } }, issue({ ...sub, state: "backlog" }), states, { issueUpdate: { success: true } }]);
+    } else gh.answers = [...(handoffs === null ? [ghIssue(orders)] : []), ghIssue(blocked ? { ...orders, blockers: [login] } : orders), made(csv), made(filters), "{}", ghIssue(sub)];
+    const folder = folderOf(card("12-export-orders"));
+    if (handoffs !== null) {
+      const text = `#12 Export orders\n\nLink: ${link(12)}`;
+      makeWorktree(checkout, text);
+      saveRun({ ...newRun(text, folder), issue: link(12), handoffs });
+    }
+
+    const { status, stdout, stderr } = args[0] === "run" ? hive(checkout, "run", FACTORY, link(12)) : hive(folder, ...args);
+    assert.equal(status, 0, stderr);
+    const [first, second] = [`- ${name(13)} Download a CSV, ${link(13)}`, `- ${name(14)} Keep the filters, ${link(14)}`];
+    const gone = "This card's own worktree and branch are gone.";
+    assert.equal(existsSync(folder), false);
+    if (blocked) {
+      assert.deepEqual([cardsIn(checkout), claude.calls().length], [[], 1]);
+      assert.ok(stdout.includes(`\nBlocked:\n${first}\n  It waits for #9 Log in. No merge starts this one, so start it yourself once nothing blocks it any more.\n${second}\n  It waits for #13 Download a CSV and #9 Log in.\n`), stdout);
+      assert.ok(stdout.endsWith(`\n\n${gone} Start what is yours from the repo:\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), stdout);
+      return;
+    }
+    await stops(own);
+    assert.deepEqual(cardsIn(checkout), [path.basename(own)]);
+    assert.equal(git(own, "branch", "--show-current"), `card/${path.basename(own)}`);
+    const run = readRun(own)!;
+    assert.deepEqual([run.factory, run.card.split("\n")[0], run.byWatch, run.handoffs.map(({ text }) => text)], [FACTORY, `${name(13)} Download a CSV`, undefined, ["Text or a number?"]]);
+    assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder, own]);
+    if (isLinear) assert.deepEqual(asked().at(-1)!.variables, { issue: "id-13", state: "progress" });
+    const moved = isLinear ? "LAB-13 is now In Progress.\n" : "";
+    const started = `
+${name(13)} has started, since ${name(12)} was broken down and nothing blocks it.
+The card runs in ${own}, on the branch card/${path.basename(own)}.
+${moved}Running plan, with foreman. This can take a few minutes.
+
+The card runs on by itself from here, also once this chat or terminal is closed. What it prints is kept in ${outputOf(own)}
+`;
+    assert.ok(stdout.includes(started), stdout);
+    assert.ok(stdout.endsWith(`Closed so far: 0 of 2.\n\nNothing blocks:\n${first}\n  It has started.\n\nBlocked:\n${second}\n  It waits for ${name(13)} Download a CSV.\n\n${gone}\n`), stdout);
+  });
+}
+
+test("when a sub-issue can't be started, hive says why and how to start it, starts the others, and doesn't try that one again", async (t) => {
+  const { gh, claude, checkout, folder, folderOf, orders, csv, filters, link, made } = leftSliced(t, []);
+  gh.answers = [ghIssue(orders), made(csv), made(filters), ghIssue({ ...csv, parent: orders }), ghIssue({ ...filters, parent: orders })];
+  git(checkout, "branch", "card/13-download-a-csv");
+  writeFileSync(path.join(folder, "notes.txt"), "Mine"); // So that the card can be resumed once more.
+  const { status, stdout, stderr } = hive(folder, "resume");
+  assert.equal(status, 0, stderr);
+  await stops(folderOf("14-keep-the-filters"));
+  assert.deepEqual(cardsIn(checkout), ["12-export-orders", "14-keep-the-filters"]);
+  assert.ok(stdout.includes(`\nhive couldn't start #13 after #12 was broken down: ${link(13)}\nThere is a branch card/13-download-a-csv already.`), stdout);
+  assert.ok(stdout.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n  hive didn't start it, so start it yourself.\n- #14 Keep the filters, ${link(14)}\n  It has started.\n`), stdout);
+  assert.ok(stdout.endsWith(` Start what is yours from the repo:\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), stdout);
+
+  git(checkout, "branch", "-D", "card/13-download-a-csv"); // It could be started now.
+  rmSync(path.join(folder, "notes.txt"));
+  assert.equal(hive(folder, "resume").status, 0);
+  assert.deepEqual([cardsIn(checkout), claude.calls().length, gh.calls().length], [["14-keep-the-filters"], 1, 5]);
+});
+
+/** Each row is how far a hive had got that was stopped just after it had started the first of two sub-issues. */
+const PARTWAY: [what: string, done: Partial<Slice>][] = [
+  ["had noted that", { start: "started" }],
+  ["hadn't noted that yet", {}],
+];
+for (const [what, done] of PARTWAY) {
+  test(`when hive was stopped after it had started one sub-issue and ${what}, hive resume starts only the rest, once the tracker can be read`, async (t) => {
+    const made = (number: number, title: string) => ({ made: { id: `id-${number}`, name: `#${number}`, title, link: ghLink(number) }, linked: true });
+    const { gh, claude, checkout, folder, folderOf, orders, csv, filters, link } = leftSliced(t, [], [{ ...made(13, "Download a CSV"), ...done }, made(14, "Keep the filters")]);
+    const card = `#13 Download a CSV\n\nLink: ${link(13)}`;
+    saveRun({ ...newRun(card, makeWorktree(checkout, card).folder), handoffs: QUESTION });
+    gh.answers = [new Error("It is down."), ghIssue({ ...orders, subIssues: [csv, filters] }), ghIssue({ ...filters, parent: orders })];
+
+    const failed = hive(folder, "resume");
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /It is down\.[^]*no more of them were started/);
+    assert.ok(failed.stderr.endsWith(`:\n  node ${CLI} resume\n`), failed.stderr);
+
+    const { status, stdout, stderr } = hive(folder, "resume");
+    assert.equal(status, 0, stderr);
+    const own = folderOf("14-keep-the-filters");
+    await stops(own);
+    const started = [...stdout.matchAll(/^(#\d+) has started, /gm)].map(([, name]) => name);
+    assert.deepEqual([started, gh.calls().length], [["#14"], 3], "the first one isn't started again, nor tried");
+    assert.deepEqual(cardsIn(checkout), ["13-download-a-csv", "14-keep-the-filters"]);
+    assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [own]);
+    assert.ok(stdout.endsWith(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n  It has started.\n- #14 Keep the filters, ${link(14)}\n  It has started.\n\nThis card's own worktree and branch are gone.\n`), stdout);
+  });
 }
 
 test("the watch prints the sub-issues that it broke a card down into, which of them it started, and what the others wait for", async (t) => {
   const { gh, checkout, folder, orders, csv, filters, link, made, noPull } = leftSliced(t);
-  fakeClaude(t, [asks]);
   gh.answers = [noPull, ghIssue(orders), made(csv), made(filters), "{}", ghIssue({ ...csv, parent: orders }), noPull];
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => watching.kill("SIGKILL")); // A watch that is left running would keep the tests from ending.
@@ -240,8 +380,8 @@ This card's own worktree and branch are gone.
 });
 
 test("when the watch can't finish breaking a card down, it lists the card with why, and hive resume makes only the rest", async (t) => {
-  const { gh, checkout, folder, orders, csv, filters, made, noPull } = leftSliced(t);
-  gh.answers = [noPull, ghIssue(orders), made(csv), new Error("No access."), noPull, ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}"];
+  const { gh, checkout, folder, folderOf, orders, csv, filters, made, noPull } = leftSliced(t);
+  gh.answers = [noPull, ghIssue(orders), made(csv), new Error("No access."), noPull, ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", ghIssue({ ...csv, parent: orders })];
   const watch = newWatch(checkout);
   await pass(watch);
   await Promise.all(watch.working.values());
@@ -252,6 +392,7 @@ test("when the watch can't finish breaking a card down, it lists the card with w
 
   const { status: code, stderr } = hive(folder, "resume");
   assert.equal(code, 0, stderr);
+  await stops(folderOf("13-download-a-csv"));
   assert.equal(existsSync(folder), false);
   const tried = (title: string) => gh.calls().filter((call) => JSON.stringify(call).includes(`"title=${title}"`)).length;
   assert.deepEqual([tried(csv.title), tried(filters.title)], [1, 2], "the one that was made isn't made again");
@@ -669,13 +810,13 @@ for (const { at, git: words, began, log, goOn } of INTERRUPTED) {
   });
 }
 
-/** A claude that is at work until `finish`, and then asks. It notes the marks of a chat that it has in its environment, and when it is interrupted. */
-function workingClaude(t: TestContext) {
-  const claude = fakeClaude(t, [asks]);
+/** A claude that is at work until `finish`, and then asks, or gives the next of `outputs`. It notes the marks of a chat that it has in its environment, and when it is interrupted. One in a folder that doesn't end in `at` answers at once. */
+function workingClaude(t: TestContext, outputs = [asks], at = "") {
+  const claude = fakeClaude(t, outputs);
   const [answers, go, started, ended] = ["answers", "go", "started", "ended"].map((name) => path.join(claude.folder, name)) as [string, string, string, string];
   renameSync(path.join(claude.folder, "claude"), answers);
   // It ends too once the test has, which takes the folder away.
-  const script = `trap 'sleep 0.5; touch "${ended}"; exit 1' INT\necho "\${HIVE_CHAT-unset} \${HIVE_OUTPUT-unset}" > "${started}"\nwhile [ -d "${claude.folder}" ] && [ ! -e "${go}" ]; do sleep 0.05; done\nexec "${answers}" "$@"`;
+  const script = `case "$(pwd -P)" in *"${at}") ;; *) exec "${answers}" "$@" ;; esac\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\necho "\${HIVE_CHAT-unset} \${HIVE_OUTPUT-unset}" > "${started}"\nwhile [ -d "${claude.folder}" ] && [ ! -e "${go}" ]; do sleep 0.05; done\nexec "${answers}" "$@"`;
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   return { started, ended, finish: () => writeFileSync(go, "") };
 }
@@ -719,7 +860,7 @@ for (const [how, signal, both] of KILLED) {
   });
 }
 
-test("a watch that is killed says so for each step it was running, and the next one runs those again", async (t) => {
+test("the steps that a watch was running go on when it is killed, and the next one goes on from there", async (t) => {
   const { finish } = workingClaude(t);
   fakeGh(t).set({ "card/one": ghPull({ mergeable: "CONFLICTING" }), "card/two": ghPull({ mergeable: "CONFLICTING", url: "https://gh.test/2" }) });
   const { checkout } = clonedRepo(t);
@@ -734,15 +875,14 @@ test("a watch that is killed says so for each step it was running, and the next 
   const exited = once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
   watching.kill("SIGTERM");
   assert.deepEqual(await exited, [null, "SIGTERM"]);
-  await until("both agents have ended", () => !folders.some(isLocked));
-  for (const name of ["one", "two"]) assert.deepEqual(logOf(checkout, name).map(({ step, event }) => [step, event]), [["pr", "started"], ["pr", "killed"]]);
-  assert.deepEqual(cardsOf([checkout]).cards.map(({ status, text }) => [status, text]), Array(2).fill(["Stuck", "hive was killed during pr"]));
+  assert.deepEqual(cardsOf([checkout]).cards.map(({ status }) => status), ["Working", "Working"]);
 
-  finish();
   const next = newWatch(checkout);
   for (const { text } of await pass(next)) assert.match(text, /^pr is running/);
+  finish();
   await Promise.all(next.working.values());
   for (const folder of folders) assert.equal(readRun(folder)!.handoffs.at(-1)!.text, "Text or a number?");
+  for (const name of ["one", "two"]) assert.deepEqual(logOf(checkout, name).map(({ step, event }) => [step, event]), [["pr", "started"], ["pr", "needs-human"]]);
 });
 
 /** Each row is a command that goes on with a card, and the hand-offs that the card has by then. With null, the command starts the card. */
@@ -786,6 +926,44 @@ for (const [args, handoffs] of FROM_CHAT) {
     assert.deepEqual(readRun(folder)!.handoffs.slice(handoffs?.length ?? 0).map(({ text }) => text), ["Text or a number?"]);
     assert.match(readFileSync(outputOf(folder), "utf8"), /\n## plan\n\nText or a number\?\n[^]*answer yes\n/);
     assert.deepEqual(leftOutputs(checkout), []);
+  });
+}
+
+/** Each row is where hive breaks a card down, its marks in the environment, and the files that are left with what it printed itself. */
+const BROKEN_IN: [where: string, marks: Record<string, string>, left: string[]][] = [
+  ["a terminal", {}, []],
+  ["a chat", IN_CHAT, ["hive-output-12-export-orders.txt"]],
+];
+for (const [where, marks, left] of BROKEN_IN) {
+  test(`a sub-issue that was started from ${where} runs on to its hand-off when that is closed, and what hive printed can be read`, async (t) => {
+    const { gh, checkout, folder, folderOf, orders, csv, filters, slicing, link, made } = twoSlices(t);
+    const own = folderOf("13-download-a-csv");
+    const { started, finish } = workingClaude(t, [slicing, asks], path.basename(own));
+    gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), made(filters), "{}", ghIssue({ ...csv, parent: orders })];
+
+    const { shell, printed } = await fromShell(marks, checkout, "run", FACTORY, link(12));
+    const first = existsSync(folder) ? runnerOf(folder) : null; // In a chat, the hive that breaks the card down goes on too.
+    if (first !== null) remember(first);
+    assert.ok(printed.endsWith("\nended with 0\n"), printed);
+    await until("the sub-issue's agent is at work", () => existsSync(started) && readFileSync(started, "utf8") !== "");
+    remember(runnerOf(own) ?? assert.fail(`no hive runs the sub-issue: ${printed}`));
+    assert.equal(readFileSync(started, "utf8"), "unset unset\n", "the agent doesn't seem to be in a chat");
+    process.kill(-shell.pid!, "SIGHUP");
+    await once(shell, "exit");
+
+    const [file] = left.map((name) => path.join(checkout, ".git", name));
+    if (file !== undefined) assert.ok(printed.includes(` ${file}\n`), printed);
+    const said = () => (file === undefined ? printed : existsSync(file) ? readFileSync(file, "utf8") : "");
+    await until("the card that was broken down is gone", () => said().includes("\nThis card's own worktree and branch are gone.\n"));
+    assert.ok(said().includes(`What it prints is kept in ${outputOf(own)}\n`), said());
+    assert.ok(said().includes(`- #13 Download a CSV, ${link(13)}\n  It has started.\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.\n`), said());
+    assert.equal(existsSync(folder), false);
+
+    assert.deepEqual(cardsOf([checkout]).cards.map(({ status }) => status), ["Working"]);
+    finish();
+    await until("the run has stopped", () => !isLocked(own));
+    assert.match(readFileSync(outputOf(own), "utf8"), /\n## plan\n\nText or a number\?\n[^]*answer yes\n/);
+    assert.deepEqual(leftOutputs(checkout), left);
   });
 }
 
@@ -1133,104 +1311,124 @@ test("a watch over hive's own repo starts itself again when a merge changes hive
   assert.equal(await ended(), 130);
 });
 
-/** A watch over hive's own repo, which has its cards merge by themselves, that waits for the sessions of `cards`, since a merge has changed hive. The session of the card called `name` goes on until `finish`. */
-async function waitsToStart(t: TestContext, ...cards: string[]) {
+/**
+ * A watch over hive's own repo that has started itself again, since a merge has
+ * changed hive, with the session of a-card, the first of `cards`, at work since
+ * before that. The pull request of any other comes to conflict by that merge. A
+ * session goes on until `finish` is given its card's name, and takes a moment to
+ * end when it is interrupted. `times` is how many of a card's have started or
+ * were interrupted.
+ */
+async function startedAgain(t: TestContext, ...cards: string[]) {
   const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "Fixed.", next: END })]);
   const answers = path.join(claude.folder, "answers");
   renameSync(path.join(claude.folder, "claude"), answers);
-  // When they are interrupted, a-card ends at once and any other takes a moment, so that a second message that is wrong would show.
-  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ncard=$(basename "$PWD")\ntrap '[ $card = a-card ] || sleep 0.5; exit 1' INT\nwhile [ ! -e "${claude.folder}/$card.done" ]; do sleep 0.1; done\nexec "${answers}" "$@"\n`, { mode: 0o755 });
-  // A machine that is off, so that the look has something that needs you, which the names must leave as it is.
-  writeFileSync(path.join(claude.folder, "ssh"), "#!/bin/sh\necho It is off. >&2\nexit 255\n", { mode: 0o755 });
-  setEnv(t, "HIVE_TESTS_ON", "mini");
+  const of = `${claude.folder}/$(basename "$PWD")`;
+  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'sleep 0.5; echo >> "${of}.ended"; exit 1' INT\necho >> "${of}.started"\nwhile [ -d "${claude.folder}" ] && [ ! -e "${of}.done" ]; do sleep 0.1; done\nexec "${answers}" "$@"\n`, { mode: 0o755 });
+  const times = (card: string, what: "started" | "ended") => {
+    const file = path.join(claude.folder, `${card}.${what}`);
+    return existsSync(file) ? readFileSync(file, "utf8").length : 0;
+  };
   const { checkout, commitToOrigin } = clonedHive(t);
   const made = cards.map((card) => makeWorktree(checkout, card));
-  const pulls = Object.fromEntries(made.map(({ branch }, i) => [branch, ghPull({ mergeable: "CONFLICTING", url: `https://gh.test/${i + 1}` })]));
-  const gh = fakeGh(t);
-  gh.set(pulls);
   for (const [i, { folder }] of made.entries()) saveRun({ ...newRun(cards[i]!, folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
-  commitToOrigin("hive.yaml", "automerge: true");
+  const [before, after] = [1, made.length].map((conflicts) => {
+    fakeGh(t).set(Object.fromEntries(made.map(({ branch }, i) => [branch, ghPull({ url: `https://gh.test/${i + 1}`, ...(i < conflicts && { mergeable: "CONFLICTING" }) })])));
+    return process.env.PATH;
+  });
+  commands(t, { gh: `PATH="${before}"\n[ ! -e "${checkout}/src/new.ts" ] || PATH="${after}"\nexec gh "$@"` });
   commitToOrigin("src/new.ts", "");
   const watching = watchItself(checkout);
-  /** Whom the watch has said that it waits for, each time that it said so, as it names them. */
-  const waits = () => [...watching.printed().matchAll(/\nhive itself has changed, so the watch is restarting, and waits for (.+)\.\n/g)].map(([, names]) => names!);
-  await until("the watch says what it waits for", () => waits().length > 0);
-  for (const { folder } of made) assert.ok(isLocked(folder), "the session is still at work");
-  return { ...watching, checkout, commitToOrigin, gh, pulls, waits, folders: made.map(({ folder }) => folder), finish: (name: string) => writeFileSync(path.join(claude.folder, `${name}.done`), "") };
+  await until("the watch has started again", () => didOf(checkout).filter((did) => did === "repo: The watch started").length === 2);
+  await until("the first session is at work", () => times("a-card", "started") === 1);
+  return { ...watching, checkout, times, folders: made.map(({ folder }) => folder), finish: (name: string) => writeFileSync(path.join(claude.folder, `${name}.done`), "") };
 }
 
-/** What a watch has done by the time that it waits for the session of a-card. */
-const WAITED = ["repo: The watch started", "a-card: Sent back to pr, since #1 conflicts with main", "repo: Has the latest main", "mini: Can't run the tests", "repo: hive itself has changed, so the watch starts again"];
+/** What the watch of startedAgain has done by the time that it has started again. */
+const AGAIN = ["The watch started", "Sent back to pr, since #1 conflicts with main", "Has the latest main", "hive itself has changed, so the watch starts again", "The watch stopped", "The watch started"].map((text) => `${text.startsWith("Sent") ? "a-card" : "repo"}: ${text}`);
 
-test("a watch whose own code has changed starts again only once its sessions have ended", async (t) => {
-  const { pid, checkout, finish, printed, waits, ended } = await waitsToStart(t, "A card");
-  assert.deepEqual(didOf(checkout), WAITED);
-  assert.deepEqual(waits(), ["a-card"]);
+test("a watch whose own code has changed starts again at once, and its session runs on until the new one tells what it said", async (t) => {
+  const { pid, checkout, folders, finish, times, printed, ended } = await startedAgain(t, "A card");
+  assert.deepEqual(didOf(checkout), AGAIN);
+  assert.equal(watchOf(checkout)!.pid, pid);
+  await until("the new watch lists the card", () => printed().split(STARTS)[2]!.includes("\nIn hand:\n- a-card: pr is running, "));
+  assert.ok(isLocked(folders[0]!), "the session is still at work");
+  assert.equal(printed().split("\nhive itself has changed, so the watch starts again.\n").length, 2);
+  assert.doesNotMatch(printed(), /restarting|waits for .*to start again/);
+
   finish("a-card");
-  await until("the watch has started again", () => didOf(checkout).filter((did) => did === WAITED[0]).length === 2);
-  assert.deepEqual(didOf(checkout), [...WAITED, "a-card: pr is done", "repo: The watch stopped", "repo: The watch started"]);
-  assert.ok(printed().includes("## a-card: pr\n\nFixed.\n"), "what the session said is still printed");
+  await until("the new watch lists the card as it stands then", () => printed().includes("\n- a-card: its pull request still conflicts with main"));
+  assert.deepEqual(didOf(checkout), [...AGAIN, "a-card: pr is done"]);
+  assert.equal(printed().split("## a-card: pr\n\nFixed.\n").length, 2, "what the session said is printed once");
+  assert.equal(times("a-card", "started"), 1, "no second session started beside it");
   remember();
   process.kill(-pid, "SIGINT");
   assert.equal(await ended(), 130);
 });
 
-/** One card is from the issue LAB-7, and the other from none. */
-const FROM_ISSUE = "LAB-7 Fix it\n\nLink: https://linear.app/acme/issue/LAB-7";
-
-test("a watch that waits to start again says which cards it waits for by their issue or name, and again with those left as one ends", async (t) => {
-  const { pid, checkout, finish, printed, waits, ended } = await waitsToStart(t, FROM_ISSUE, "A card");
-  assert.deepEqual(waits().map((names) => names.split(" and ").sort()), [["LAB-7", "a-card"]]);
-  const look = readLook(checkout)!;
-  assert.deepEqual([...look.waitsFor].sort(), ["LAB-7", "a-card"]);
-  assert.deepEqual(look.needs, [{ kind: "machine", name: "mini", text: "It is off." }], "what the look found is kept");
-  assert.deepEqual(cardsOf([checkout]).watch!.waitsFor.sort(), ["LAB-7", "a-card"]);
-  finish("lab-7-fix-it");
-  await until("the watch says which card is left", () => waits().length === 2);
-  assert.equal(waits()[1], "a-card");
-  await until("the look names the card that is left", () => readLook(checkout)!.waitsFor.join() === "a-card");
-  assert.deepEqual(readLook(checkout)!.needs, look.needs);
-  finish("a-card");
-  await until("the watch has started again", () => didOf(checkout).filter((did) => did === "repo: The watch started").length === 2);
-  assert.equal(waits().length, 2, "with none left there is nothing to say");
-  assert.deepEqual(readLook(checkout)!.waitsFor, []);
-  assert.ok(printed().includes("## a-card: pr\n\nFixed.\n"));
+test("a card that comes to conflict as hive changes is sent back at once, however long another card's session runs", async (t) => {
+  const { pid, checkout, folders, times, printed, ended } = await startedAgain(t, "A card", "Other");
+  await until("the other card's session runs", () => times("other", "started") === 1);
+  assert.ok(didOf(checkout).slice(AGAIN.length).includes("other: Sent back to pr, since #2 conflicts with main"), "the new watch did it");
+  assert.ok(printed().split("\nIn hand:\n").length - 1 <= 2, "in its first look, after the one of the watch before");
+  assert.deepEqual([times("a-card", "started"), times("a-card", "ended"), isLocked(folders[0]!)], [1, 0, true]);
   remember();
   process.kill(-pid, "SIGINT");
   assert.equal(await ended(), 130);
 });
 
-test("a watch that waits to start again looks at the cards as soon as one session ends, and starts again once the last has", async (t) => {
-  const { pid, checkout, commitToOrigin, gh, pulls, folders, finish, printed, ended } = await waitsToStart(t, "A card", "Other");
-  const commit = git(folders[0]!, "rev-parse", "HEAD");
-  gh.set({ ...pulls, "card/a-card": ghPull({ headRefOid: commit }) });
-  const latest = commitToOrigin("a.txt");
-  finish("a-card");
-  await until("it lists the card whose session ended", () => printed().includes("\n- a-card: GitHub merges it once its required checks pass, https://gh.test/1\n"));
-  assert.deepEqual(gh.merges().map(({ asked }) => asked), [`https://gh.test/1 --auto --squash --match-head-commit ${commit}`]);
-  assert.equal(git(checkout, "rev-parse", "main"), latest);
-  assert.ok(isLocked(folders[1]!), "the other session is still at work");
-  const times = (did: string) => didOf(checkout).filter((line) => line === did).length;
-  assert.equal(times("repo: The watch started"), 1);
+for (const [how, stop] of STOPS) {
+  test(`a watch that has started itself again and is stopped by ${how} stops the sessions from before that too, and none that hive resume runs`, async (t) => {
+    const { pid, checkout, folders, times, ended } = await startedAgain(t, "A card", "Other");
+    const { folder: mine } = makeWorktree(checkout, "Mine");
+    saveRun(newRun("Mine", mine));
+    spawn(process.execPath, [CLI, "resume"], { cwd: mine, stdio: "ignore", detached: true });
+    await until("all three sessions run", () => ["a-card", "other", "mine"].every((card) => times(card, "started") === 1));
+    remember();
+    stop(pid);
+    assert.equal(await ended(), 130);
+    assert.deepEqual(["a-card", "other", "mine"].map((card) => [times(card, "started"), times(card, "ended")]), [[1, 1], [1, 1], [1, 0]]);
+    assert.deepEqual([...folders, mine].map(isLocked), [false, false, true]);
+    assert.equal(didOf(checkout).at(-1), "repo: The watch stopped");
+    assert.equal(watchOf(checkout), null);
+  });
+}
 
-  finish("other");
-  await until("the watch has started again", () => times("repo: The watch started") === 2);
-  assert.equal(times("repo: hive itself has changed, so the watch starts again"), 1);
-  remember();
-  process.kill(-pid, "SIGINT");
-  assert.equal(await ended(), 130);
-});
+/** Each row is what a watch is at when Ctrl-C comes, before it has begun to follow its card: the command that it waits for, by its name and some of its words, and which of those it is. */
+const CUT_SHORT: [at: string, command: "git" | "ps", words: string, nth: number][] = [
+  ["finds the repo that it is in", "git", "--show-toplevel", 1],
+  ["notes that it is the repo's watch", "ps", "-p", 1],
+  ["lists the cards in its first look", "git", "worktree list", 2],
+  ["reads the card's run in its first look", "git", "--git-path hive-run.json", 1],
+  ["reads what the watch before it noted of the card", "git", "--git-path hive-run.json", 2],
+  ["asks whether the card's own hive still runs", "ps", "-p", 2],
+];
+for (const [at, command, words, nth] of CUT_SHORT) {
+  test(`a watch that is stopped just as it ${at} still stops the session that the watch before it left running`, async (t) => {
+    const { started, ended } = workingClaude(t);
+    fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+    const first = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: "ignore", detached: true });
+    await until("the session is at work", () => existsSync(started));
+    remember();
+    first.kill("SIGKILL");
+    await once(first, "exit");
+    assert.ok(isLocked(folder), "the session goes on");
 
-test("a watch that is stopped while it waits to start again ends, and no longer says that it restarts", async (t) => {
-  const { pid, checkout, waits, printed, ended } = await waitsToStart(t, "A card", "Other");
-  remember();
-  process.kill(-pid, "SIGINT");
-  assert.equal(await ended(), 130);
-  assert.deepEqual(didOf(checkout).slice(-2), ["repo: hive itself has changed, so the watch starts again", "repo: The watch stopped"]);
-  assert.equal(waits().length, 1, "a-card ends first, and the stop is no cause to say so");
-  assert.equal(printed().split(STARTS).length, 2, "it started once");
-  assert.equal(watchOf(checkout), null);
-});
+    // Only the next watch has this one on its PATH. It interrupts the whole process group, itself too, as Ctrl-C in a terminal does.
+    const bin = path.join(path.dirname(checkout), "bin");
+    mkdirSync(bin);
+    const cut = `case "$*" in *"${words}"*) echo >> "$0.calls"; [ $(wc -l < "$0.calls") -ne ${nth} ] || kill -INT 0 ;; esac`;
+    writeFileSync(path.join(bin, command), `#!/bin/sh\n${cut}\nPATH="${process.env.PATH}" exec ${command} "$@"\n`, { mode: 0o755 });
+    const next = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` }, stdio: "ignore", detached: true });
+    const exited = await once(next, "exit", { signal: AbortSignal.timeout(10_000) });
+    assert.deepEqual([existsSync(ended), isLocked(folder)], [true, false], "the session has been stopped");
+    assert.deepEqual(exited, [130, null]);
+    assert.equal(didOf(checkout).at(-1), "repo: The watch stopped");
+  });
+}
 
 test("a watch that can't start again, since the new hive is broken, ends with the reason and leaves no lock", async (t) => {
   fakeGh(t);

@@ -77,9 +77,12 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools") || arg.startsWith("--settings")));
 });
 
-/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told where the failed ones are, and not to run fewer. */
+/** What an agent that runs the tests is told of how long they can take. */
+const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour\. Its wait in the queue doesn't count, and has no limit\./;
+
+/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and not to run fewer. */
 const TOLD: [step: string, instead: RegExp[]][] = [
-  ["plan", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /on this machine in which tests failed, those come last in what it prints/, /A run through `hive dispatcher` doesn't have that yet/, /Never change how the repo runs its tests, such as its `test` script, to run fewer of them/]],
+  ["plan", [HOUR,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /on this machine in which tests failed, those come last in what it prints/, /A run through `hive dispatcher` doesn't have that yet/, /Never change how the repo runs its tests, such as its `test` script, to run fewer of them/]],
   ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
 ];
 
@@ -89,6 +92,7 @@ for (const [step, instead] of TOLD) {
     await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
     const prompt = toldAsAllowed(claude.calls()[0]!.args);
     for (const text of [...instead, /refused, unless you are told that this repo allows it/, /A refusal is no reason to stop, unless the step's own rules say to ask the human about it/]) assert.match(prompt, text);
+    assert.doesNotMatch(prompt, /has no time limit/);
   });
 }
 
@@ -110,8 +114,8 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"] });
   assert.equal(hadKey, false);
   assert.ok(prompt.includes("Indent with three spaces."));
-  assert.match(prompt, /When tests failed in a run, those come last in what it printed/);
-  assert.doesNotMatch(prompt + message, /just lint|hive\.yaml/);
+  for (const text of [HOUR, /When tests failed in a run, those come last in what it printed/]) assert.match(prompt, text);
+  assert.doesNotMatch(prompt + message, /just lint|hive\.yaml|has no time limit/);
 });
 
 /** Each row is a git or gh command that changes more than the card's own work, or gives away a secret. */

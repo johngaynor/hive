@@ -11,7 +11,7 @@ import type { ClientRequest } from "node:http";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "./error.ts";
-import { isHeld } from "./store.ts";
+import { heldSince, isHeld } from "./store.ts";
 
 /** Where what runs on the dispatcher's own computer reaches it. */
 export const HOST = "127.0.0.1";
@@ -40,6 +40,11 @@ export const DISPATCHING = "a dispatcher is running on this computer";
 /** One of the dispatcher's files, which are in a folder of their own. A worker's computer has only the token. */
 export function dispatcherFile(name: "lock" | "token" | "port" | "runs.db"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
+}
+
+/** The process of the dispatcher that runs on this computer, and since when, or null when none does. */
+export function dispatcherOf(): { pid: number; since: Date } | null {
+  return heldSince(dispatcherFile("lock"), DISPATCHING);
 }
 
 /** What it takes to reach a dispatcher. With no token here, that is empty. */

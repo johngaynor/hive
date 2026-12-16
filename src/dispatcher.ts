@@ -41,6 +41,15 @@ const MOST_REFUSED = 100;
 /** Why a worker gets no runs whose PROTOCOL is another. */
 const NO_MATCH = "its hive doesn't match the dispatcher's. Update hive on both computers, then start both again.";
 
+/** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
+const LIMIT = 60 * 60_000;
+
+/** What the hive test of a run that has reached it says. */
+const TIMED_OUT = "The run went on for 1 hour. So hive ended it as failed, with all that it started.\n";
+
+/** How often the dispatcher looks for such a run, in milliseconds. */
+const LOOK = 1000;
+
 /** What is told of a dispatcher while it runs. */
 export interface Told {
   /** It can take runs. */
@@ -93,6 +102,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
   const free = lock(dispatcherFile("lock"), DISPATCHING);
   if (free === null) throw new HiveError("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
   const isAt = dispatcherFile("port");
+  let looking: NodeJS.Timeout | undefined;
   try {
     rmSync(isAt, { force: true }); // Of one that was killed. This one can't take a run yet.
     const token = ownToken();
@@ -105,6 +115,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
         const own = (server.address() as AddressInfo).port;
         save(isAt, String(own));
         const worker = keepWorker(desk.lost);
+        looking = setInterval(desk.endLong, LOOK);
         on.listening?.(own);
         if (!stop.aborted) await once(stop, "abort");
         rmSync(isAt, { force: true });
@@ -116,6 +127,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
         desk.close();
       }
     } finally {
+      clearInterval(looking); // It can't ask the queue from here on.
       queue.close();
     }
   } finally {
@@ -163,6 +175,8 @@ interface Desk {
   refused: (name: string, hasToken: boolean) => void;
   /** The worker that this dispatcher started has died. */
   lost: (why: string) => void;
+  /** Ends each run that a worker has had for too long, as timed out. */
+  endLong: () => void;
   /** Cancels every run, and takes no more. */
   close: () => void;
 }
@@ -427,6 +441,16 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number): Desk {
       if (isName(name)) refuseOnce(name, hasToken ? "its token isn't this dispatcher's." : "it has no token.");
     },
     lost: (why) => vanish(OWN, why),
+    endLong: () => {
+      for (const id of queue.runningSince(Date.now() - LIMIT)) {
+        const run = runs.get(id);
+        if (run === undefined) continue;
+        const [, take] = takeOf(id) ?? [];
+        run.to.write(asText({ err: Buffer.from(TIMED_OUT).toString("base64") }));
+        end(id, "timed out", { code: 1 }); // And not why it failed, or hive test would take it for a run that has no result to log.
+        take?.stop();
+      }
+    },
     close: () => {
       if (closed) return;
       closed = true;

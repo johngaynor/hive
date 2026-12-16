@@ -19,8 +19,8 @@ import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
 import { Issues, SAMPLES, SEARCHED_SAMPLES, body as issuesBody, chainsBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
+import { small } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
-import { small } from "./watch.js";
 
 /** How often a card's time is drawn again, which counts in minutes. */
 const AGE_MS = 30_000;
