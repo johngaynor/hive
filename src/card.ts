@@ -130,8 +130,18 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
   return issue;
 }
 
-/** The issue that a routine's card went to: a new one, and whether that got its label, or the open one that an earlier run made. */
-export type Put = { issue: IssueName; isNew: true; labelled: boolean } | { issue: IssueName; isNew: false };
+/** The issue that a routine's card went to: a new one, or the open one that an earlier run made. */
+export type Put = NewIssue | { issue: IssueName; isNew: false };
+
+/** An issue that hive made of a routine's card. */
+export interface NewIssue {
+  issue: IssueName;
+  isNew: true;
+  /** Whether it got its label. */
+  labelled: boolean;
+  /** Whether hive reads the labels of such an issue when someone starts its card. */
+  readsLabels: boolean;
+}
 
 /**
  * Puts a routine's card in an issue in `place`, as the repo's hive.yaml has it.
@@ -142,13 +152,13 @@ export type Put = { issue: IssueName; isNew: true; labelled: boolean } | { issue
  * since that could be a second one.
  */
 export async function putInIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">): Promise<Put> {
-  const tracker = TRACKERS.find((tracker) => tracker.isPlace?.(place))!; // hive.yaml is refused when there is none.
-  const open = await tracker.findOpen!(place, from);
+  const tracker = TRACKERS.find((tracker) => tracker.isPlace(place))!; // hive.yaml is refused when there is none.
+  const open = await tracker.findOpen(place, from);
   if (open !== null) {
-    await tracker.addComment!(open, text);
+    await tracker.addComment(open, text);
     return { issue: open, isNew: false };
   }
-  return { ...(await tracker.addIssue!(place, title, `${text}\n\n${from}`, label)), isNew: true };
+  return { ...(await tracker.addIssue(place, title, `${text}\n\n${from}`, label)), isNew: true, readsLabels: tracker.readsLabels };
 }
 
 /** The name of the issue that a card came from, or null when it came from none, and its title. The text of one that came from an issue starts with both, and then its link, as cardOf writes it. */
