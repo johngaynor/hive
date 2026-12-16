@@ -55,8 +55,7 @@ const USAGE = `Usage:
   hive test [<area>...]       Run all the tests of the checkout you are in with just test, as a card's agents do.
                               They run through hive dispatcher while that runs, also on each machine with a hive worker.
                               Otherwise they run here, at once.
-                              With areas, run only those, when just test takes them. That is only for tests that run here,
-                              with no dispatcher
+                              With areas, run only those, wherever that is, when just test takes them
   hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
                               Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
   hive worker <address> [<name>]

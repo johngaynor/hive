@@ -22,8 +22,11 @@
 #
 # It exits as the tests did. 255 says they didn't run.
 #
-# With check as $2, it only says whether this machine can take a run, by how it
-# exits.
+# With run as $2, it runs the tests: those of the areas that come after it, or
+# all of them when none do. With check as $2, it only says whether this machine
+# can take a run, by how it exits.
+# No $2 is a run of all the tests. A hive that was updated while it goes on, such
+# as a worker, gives none, as it reads this file anew for each run.
 
 set -u
 exec 3<&0 < /dev/null
@@ -31,6 +34,8 @@ exec 3<&0 < /dev/null
 runs=$HOME/hive-tests
 own=$runs/$(date +%s)-$$
 name=$1
+what=${2-run}
+areas=${*:3}
 watcher=
 counter=
 testing=
@@ -172,9 +177,11 @@ keep_counting() {
 
 # times says how much processor time this shell has taken, and then, in a line of
 # its own, how much all that it has waited for has.
+# The areas are in the text of the command, since shells such as fish have no $@.
+# hive lets through only names that mean nothing to a shell (see AREA in tests.ts).
 just_test() {
   export HIVE_TESTS_REPORT=$report
-  "${SHELL:-bash}" -lc "exec just test" 3<&- 4<&-
+  "${SHELL:-bash}" -lc "exec just test $areas" 3<&- 4<&-
   local code=$?
   times > "$own/times"
   return "$code"
@@ -182,7 +189,7 @@ just_test() {
 
 "${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
-if [ "${2-}" = check ]; then
+if [ "$what" = check ]; then
   ahead > /dev/null # For what it clears away.
   exit 0
 fi

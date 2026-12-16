@@ -535,6 +535,8 @@ hive test tests step
 
 hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a file in `test/`, so this runs `test/tests.test.ts` and `test/step.test.ts`. An area with no such file fails the run there, with a line that names it, before any test runs.
 
+That is so wherever hive runs the tests: in the checkout, through [the dispatcher](#taking-turns-with-the-tests), and on [other machines](#running-the-tests-on-other-machines).
+
 A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
 
 **Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](#what-an-agent-can-do). An agent that can't tell runs all the tests. hive's own is in [`CLAUDE.md`](CLAUDE.md#which-test-areas-a-change-needs), with the files that need them all.
@@ -543,7 +545,6 @@ hive refuses areas before it runs anything, and says why, in these cases:
 
 - **The repo's `just test` takes none.**
 - **A name has something in it other than letters, digits, `_`, `-`, `.` and `/`,** or starts with `-`.
-- **A [dispatcher](#taking-turns-with-the-tests) is running,** so the tests wouldn't surely run in the checkout. It can't run the tests by area yet.
 - **The checkout is a [routine](#routines)'s.**
 
 When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
@@ -604,6 +605,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 
 - **Each card has a queue of its own,** and so has each [routine](#routines), and each checkout where you run `hive test` yourself. The queues take turns, so no card's or routine's runs make the others wait for all of them. When a run ends, the next one starts at once.
 - **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. That goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
+- **A run of only [some areas](#the-tests) keeps them,** also when it goes back in its queue or [the dispatcher starts again](#when-the-dispatcher-stops). A dispatcher that still runs an older hive would run all the tests instead. So `hive test` with areas then cancels its run, and says to start the dispatcher again.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
 - **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.

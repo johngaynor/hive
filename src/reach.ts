@@ -29,9 +29,19 @@ export const PORT = 4483;
  *
  * hive test has no such number, and one may wait while hive is updated. So `GET`
  * and `DELETE /runs/<id>` are never to change either, nor is what it is told of a
- * run in any way that an older one can't read.
+ * run in any way that an older one can't read. Nor has a dispatcher such a number
+ * for hive test. So one that can run only some areas of the tests says so in each
+ * answer about a run, in the header AREAS, and hive test goes by that.
  */
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
+
+/** The header that is `yes` in what a dispatcher that knows areas answers to hive test, and that has the areas of a run that goes to a worker, as a part of a URL. */
+export const AREAS = "x-areas";
+
+/** The areas in a text that has them with a space between, as they are sent and kept. None stands for all the tests. */
+export function areasIn(text: string | null | undefined): string[] {
+  return text ? text.split(" ") : [];
+}
 
 /** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
 export const LIMIT = 60 * 60_000;

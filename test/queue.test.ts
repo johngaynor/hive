@@ -71,11 +71,11 @@ test("a table from before a run outlasted its dispatcher can be opened, and then
   older.close();
   const queue = openQueue(file);
   t.after(queue.close);
-  const added = queue.add("B", "/b");
+  const added = queue.add("B", "/b", ["tests", "step"]);
   assert.equal(queue.next("mini", [], "a process", "a take"), added);
   assert.deepEqual(queue.left(), [
-    { id: 1, checkout: null, by: { worker: "this Mac", process: "", take: "" } },
-    { id: added, checkout: "/b", by: { worker: "mini", process: "a process", take: "a take" } },
+    { id: 1, checkout: null, areas: [], by: { worker: "this Mac", process: "", take: "" } },
+    { id: added, checkout: "/b", areas: ["tests", "step"], by: { worker: "mini", process: "a process", take: "a take" } },
   ]);
 });
 

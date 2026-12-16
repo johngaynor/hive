@@ -23,7 +23,7 @@ import { noteInUse } from "./in-use.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
-import { NOT_RUN, OWN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
+import { AREAS, NOT_RUN, OWN, ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
@@ -81,14 +81,13 @@ exit $code`;
  * While a step of a card is running there, the run is logged as that step's.
  * Every run counts in hive compute, with the card when it was a step's, but for
  * one that someone stopped or that the dispatcher ended. The checkout of a
- * routine is for testForRoutine. With `areas`, it runs only those, or throws why
- * it can't, before it runs anything.
+ * routine is for testForRoutine. With `areas`, it runs only those, wherever that
+ * is, or throws why it can't, before it runs anything.
  */
 export async function runTests(checkout: string, areas: string[] = []): Promise<number> {
   const routine = routineIn(checkout);
-  const dispatcher = dispatcherHere(); // Asked only once, so that areas never go to one that starts just now.
   if (areas.length > 0) {
-    const why = whyNoAreas(checkout, areas, { routine, dispatcher });
+    const why = whyNoAreas(checkout, areas, routine);
     if (why !== null) throw new HiveError(why);
   }
   if (routine !== null) return testForRoutine(checkout, routine);
@@ -99,10 +98,11 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
+    const dispatcher = dispatcherHere();
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (dispatcher === null) sayNone();
     const test = async () => {
-      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`);
+      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`, { areas });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
       return counted(checkout, through ?? (await testNoted(checkout, { areas })), { card, areas: some });
     };
@@ -117,11 +117,10 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
 const AREA = /^[\w./][\w./-]*$/;
 
 /** Why the tests of `checkout` can't be run by area, or null when they can. just is asked last, so that it runs only when nothing else is in the way. */
-function whyNoAreas(checkout: string, areas: string[], { routine, dispatcher }: { routine: RoutineNote | null; dispatcher: Dispatcher | null }): string | null {
+function whyNoAreas(checkout: string, areas: string[], routine: RoutineNote | null): string | null {
   const odd = areas.find((area) => !AREA.test(area));
   if (odd !== undefined) return `${JSON.stringify(odd)} can't be the name of a test area. It can have only letters, digits, _, -, . and /, with no - at its start.`;
   if (routine !== null) return "The tests of a routine can't be run by area. Run hive test with no areas.";
-  if (dispatcher !== null) return "The dispatcher can't run the tests by area yet. Run hive test with no areas, or stop the dispatcher first.";
   if (!takesAreas(checkout)) return "This repo's just test takes no areas. Run hive test with none, which runs all the tests.";
   return null;
 }
@@ -157,7 +156,7 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
     try {
       const { tested, run } = await keepRun(checkout, kept, (out) =>
         logTests(checkout, null, name, async () => {
-          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, out);
+          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
@@ -195,14 +194,15 @@ function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas
  * With `out`, all of that goes to this open file,
  * and other runs of the same checkout may go on meanwhile. So this one then notes
  * what it does and how far it is only while it is the one on this computer, for
- * the Herdr panel.
+ * the Herdr panel. A dispatcher of an older hive would run all the tests in place
+ * of `areas`, so this cancels the run then, and throws why.
  */
-async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, out?: number): Promise<Tested | null> {
-  return printing(folder, out, (output) => handIn(dispatcher, folder, queue, out, output));
+async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, own: Own): Promise<Tested | null> {
+  return printing(folder, own.out, (output) => handIn(dispatcher, folder, queue, own, output));
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, out: number | undefined, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [] }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   if (out === undefined) noteTests(folder, TO_RUN);
   let files: Buffer;
@@ -254,7 +254,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, out
       began = Date.now();
       on = line.on;
       doing = `running the tests on ${on ?? OWN}`;
-      if (out === undefined) noteTests(folder, doing);
+      if (out === undefined) noteTests(folder, doing, areas);
       else if (on === undefined) noteIfPossible(folder, doing);
       say(`Running the tests ${on === undefined ? "here" : `on ${on}`}.`);
     } else if ("back" in line) {
@@ -284,11 +284,18 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, out
       heard += size;
     }
   };
+  /** Cancels the run when the dispatcher that gave this answer would run all the tests in place of the areas. */
+  const checkAreas = async (answer: IncomingMessage) => {
+    if (areas.length === 0 || answer.headers[AREAS] !== undefined) return;
+    answer.on("error", () => {}).destroy();
+    if (run !== undefined) await cancelRun(run);
+    throw new HiveError("The dispatcher runs an older hive, which can't run the tests by area. Start the dispatcher again, then run the tests again.");
+  };
 
   try {
     let answer: IncomingMessage;
     try {
-      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder }, signal);
+      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}) }, signal);
       request.end(files);
       [answer] = (await once(request, "response")) as [IncomingMessage];
     } catch {
@@ -296,6 +303,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, out
     }
     if (answer.statusCode !== 200) throw new HiveError(`The dispatcher didn't take the tests. ${await whyRefused(answer)}`);
     run = answer.headers["x-run"] as string | undefined;
+    await checkAreas(answer);
     await hear(answer).catch(orBroken(signal));
     if (code === null && run === undefined) throw new HiveError("The dispatcher has ended, and so the tests were stopped. Run them again."); // It is of an older hive, which keeps no runs.
 
@@ -305,8 +313,9 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, out
       const again = await comesBack(`/runs/${run}`, () => ({ from: String(heard) }), signal);
       if (again.statusCode === 404) throw new HiveError("The dispatcher runs again, but doesn't have this run any more. Run the tests again.");
       if (again.statusCode !== 200) throw new HiveError(`The dispatcher runs again, but can't go on with this run. ${await whyRefused(again)}`);
+      await checkAreas(again);
       if (out === undefined) {
-        noteTests(folder, doing);
+        noteTests(folder, doing, areas);
         reportTests(folder, counts); // The tests may not say it again for long, and noting what it does has emptied the count.
       }
       say("The dispatcher runs again.");
@@ -381,15 +390,15 @@ function noteIfPossible(folder: string, doing: string): void {
   }
 }
 
-/** What a run here can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
-interface Here {
+/** What a run can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
+interface Own {
   out?: number | undefined;
   areas?: string[];
 }
 
 /** Runs them here at once, with no dispatcher to wait for. */
-async function testNoted(folder: string, here: Here): Promise<Tested> {
-  return { ...(await noting(folder, () => testHere(folder, here))), waited: 0 };
+async function testNoted(folder: string, own: Own): Promise<Tested> {
+  return { ...(await noting(folder, () => testHere(folder, own))), waited: 0 };
 }
 
 /**
@@ -470,8 +479,8 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
   }
 }
 
-/** Runs them here. `out` is as in printing, and `areas` as in Here. */
-async function testHere(folder: string, { out, areas = [] }: Here = {}): Promise<Tested> {
+/** Runs them here. `out` is as in printing, and `areas` as in Own. */
+async function testHere(folder: string, { out, areas = [] }: Own): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
     const tested = await testInto(folder, file ?? "inherit", areas);
     return { ...tested, report: readReport(folder), failed: countTests(folder).failed };

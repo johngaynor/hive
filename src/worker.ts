@@ -15,7 +15,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { saidBy } from "./error.ts";
 import { everyTick } from "./lease.ts";
-import { LIMIT, MOST_WAITING, NOT_RUN, OWN, PROTOCOL, asText, ask } from "./reach.ts";
+import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OWN, PROTOCOL, areasIn, asText, ask } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { noting, scriptText } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
@@ -92,14 +92,14 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
       request.end();
       const answer = await answerTo(request);
       clearTimeout(limit);
-      const { "x-take": take, "x-lease": lease, "x-checkout": checkout } = answer.headers as Record<string, string | undefined>;
+      const { "x-take": take, "x-lease": lease, "x-checkout": checkout, [AREAS]: areas = "" } = answer.headers as Record<string, string | undefined>;
       if (take === undefined) return (await refusal(answer)) === null;
       const toTell = openToTell(reach, take, held);
       const onReach = (why: string | null) => tell(why === null ? "The dispatcher is there again." : `The dispatcher can't be reached: ${why}\nThe tests go on, and what they print is kept until it is there again.`);
       letGo = keepLease({ reach, take, lease: Number(lease), toTell, lost: drop, onReach }); // From now on, since a large checkout can take longer than the lease to get here.
       const files = Buffer.concat((await answer.toArray()) as Buffer[]);
       if (stop.aborted) return true; // The run has gone back.
-      const run = () => runTests({ name, files, toTell, held, stop });
+      const run = () => runTests({ name, files, areas: areasIn(decodeURIComponent(areas)), toTell, held, stop });
       const why = await (name === OWN ? noting(decodeURIComponent(checkout!), run) : run());
       if (why !== null) say(`A run couldn't start here: ${why}`);
       return why === null;
@@ -333,6 +333,8 @@ function openToTell(reach: Worker["reach"], take: string, held: AbortController)
 interface Work {
   name: string;
   files: Buffer;
+  /** The areas of the tests to run, or none for all of them. */
+  areas: string[];
   toTell: ToTell;
   /** Aborted once the worker no longer has the run. */
   held: AbortController;
@@ -340,12 +342,12 @@ interface Work {
 }
 
 /** Runs them to their end, or until the worker no longer has the run or is stopped. Gives back why the run couldn't start, or else null. */
-async function runTests({ name, files, toTell, held, stop }: Work): Promise<string | null> {
+async function runTests({ name, files, areas, toTell, held, stop }: Work): Promise<string | null> {
   const { signal } = held;
   toTell.open();
 
   // Detached, so that Ctrl-C doesn't reach it. It would end then, as if the tests had failed.
-  const script = spawn("bash", ["-c", runScript(), "hive", name], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
+  const script = spawn("bash", ["-c", runScript(), "hive", name, "run", ...areas], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
   const cancel = () => script.stdin.destroy(); // The script stops the tests then, as it does when this process is killed.
   script.stdin.on("error", () => {}); // It may end without reading it all. How it ended says why.
   script.stdin.write(`${files.length}\n`);

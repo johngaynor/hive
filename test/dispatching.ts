@@ -16,7 +16,7 @@ import { dispatch } from "../src/dispatcher.ts";
 import type { Entry } from "../src/log.ts";
 import { git, lockRun, readTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, commands, newRun, setEnv, until } from "./fake-claude.ts";
+import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until } from "./fake-claude.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 
@@ -74,9 +74,9 @@ export interface Started {
   ended: Promise<number | null>;
 }
 
-/** A run of hive test, in a repo of its own unless it is given a checkout. */
-export function startTest(t: TestContext, checkout = repoWithFile(t).checkout): Started {
-  const running = spawn(process.execPath, [CLI, "test"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
+/** A run of hive test, in a repo of its own unless it is given a checkout, and of all the tests unless it is given areas. */
+export function startTest(t: TestContext, checkout = repoWithFile(t).checkout, ...areas: string[]): Started {
+  const running = spawn(process.execPath, [CLI, "test", ...areas], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
   return { process: running, checkout, said: heard(running), doing: () => readTests(checkout)?.doing, ended: once(running, "close").then(([code]) => code as number | null) };
 }
 
@@ -92,7 +92,7 @@ export function ownHome(t: TestContext, just: string): string {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);
-  setEnv(t, "SHELL", path.join(commands(t, { just, shell: 'exec sh -c "$2"' }), "shell"));
+  setEnv(t, "SHELL", path.join(commands(t, { just: TAKES_AREAS + just, shell: 'exec sh -c "$2"' }), "shell"));
   return home;
 }
 
@@ -171,9 +171,9 @@ export interface Named extends Started {
   repo: string;
 }
 
-export function startNamed(t: TestContext, name: string): Named {
+export function startNamed(t: TestContext, name: string, ...areas: string[]): Named {
   const { repo, folder } = cardAt(t, name);
-  return { name, repo, ...startTest(t, folder) };
+  return { name, repo, ...startTest(t, folder, ...areas) };
 }
 
 export const isGoing = (pid: string | number) => spawnSync("kill", ["-0", String(pid)]).status === 0;

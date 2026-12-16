@@ -29,7 +29,7 @@ import type { Kept } from "./kept.ts";
 import { everyTick } from "./lease.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, dispatcherFile, isName, linesFrom, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, areasIn, dispatcherFile, isName, linesFrom, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
 import { lock, save } from "./store.ts";
 
@@ -77,6 +77,8 @@ export interface Told {
 /** A run that waits or runs, or that has ended while its hive test hasn't read all of it. */
 interface Run {
   checkout: string;
+  /** The areas of the tests that it is of, or none when it is of them all. */
+  areas: string[];
   kept: Kept;
   /** The hive test that waits for it, or null while none is connected. */
   to: ServerResponse | null;
@@ -285,7 +287,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     takes.delete(number);
   };
 
-  const newRun = (checkout: string, kept: Kept): Run => ({ checkout, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), place: null });
+  const newRun = (checkout: string, areas: string[], kept: Kept): Run => ({ checkout, areas, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), place: null });
 
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
@@ -355,7 +357,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       if (id === null) continue;
       queue.renew(id, Date.now() + lease);
       const run = runs.get(id)!;
-      const { checkout, kept } = run;
+      const { checkout, areas, kept } = run;
       run.place = null;
       let files: Buffer;
       try {
@@ -369,7 +371,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       to.on("close", () => {
         if (!to.writableFinished && takes.has(number)) broke(worker);
       });
-      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout) }).end(files);
+      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout), [AREAS]: encodeURIComponent(areas.join(" ")) }).end(files);
       tell(id, { running: true, ...(worker === OWN ? {} : { on: worker }) });
     }
   };
@@ -485,17 +487,17 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
 
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
-  for (const { id, checkout, by } of queue.left()) {
+  for (const { id, checkout, areas, by } of queue.left()) {
     const kept = keptOf(id);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
       continue;
     }
-    runs.set(id, newRun(checkout, kept));
+    runs.set(id, newRun(checkout, areas, kept));
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
       runs.delete(id);
-      over.set(id, newRun(checkout, kept));
+      over.set(id, newRun(checkout, areas, kept));
       queue.end(id, "code" in last && last.code === 0 ? "passed" : "failed");
     } else if (by === null) missing.add(id);
     else if (by.worker === OWN || isOther) {
@@ -513,7 +515,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     if (runs.has(id) || over.has(id)) continue;
     const kept = keptOf(id);
     if (kept === null || kept.ended() === null) forget(id);
-    else over.set(id, newRun("", kept));
+    else over.set(id, newRun("", [], kept));
   }
   /** Until then, a worker that could do the runs may only not be back. */
   const patientUntil = runs.size > 0 ? Date.now() + lease : 0;
@@ -534,7 +536,8 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       if (agent === null || checkout === null) return refuse(to, 400);
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
-      const id = queue.add(agent, checkout);
+      const areas = areasIn(query.get("areas"));
+      const id = queue.add(agent, checkout, areas);
       let kept: Kept;
       try {
         kept = keep(id, files);
@@ -542,9 +545,9 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
         queue.end(id, "failed");
         return refuse(to, 507, `The checkout couldn't be kept: ${(error as Error).message}`);
       }
-      const run = newRun(checkout, kept);
+      const run = newRun(checkout, areas, kept);
       runs.set(id, run);
-      to.writeHead(200, { "x-run": id });
+      to.writeHead(200, { "x-run": id, [AREAS]: "yes" });
       startFollowing(id, run, to, 0);
       settle();
       if (runs.has(id) && isWaiting(id)) tell(id, { waiting: true });
@@ -555,7 +558,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       if (run === undefined) return refuse(to, 404);
       const from = Number(query.get("from"));
       if (!Number.isInteger(from) || from < 0 || from > run.kept.size()) return refuse(to, 400);
-      to.writeHead(200).flushHeaders(); // Nothing more may come of it for long.
+      to.writeHead(200, { [AREAS]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
       startFollowing(id, run, to, from);
       missing.delete(id);
       settle();

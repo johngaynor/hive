@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
@@ -13,6 +14,7 @@ import { workerReadings } from "../herdr/mods/hive/macs.ts";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { addressIn } from "../src/reach.ts";
 import { lockWatch, noteRoutine } from "../src/store.ts";
+import { scriptText } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { HERE, LIMIT, NAMED, WAITS, dispatchHere, hasBegun, isGoing, letEnd, logOf, network, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Computer, Named } from "./dispatching.ts";
@@ -41,18 +43,19 @@ async function finish({ name, ended, said }: Named, home: string): Promise<void>
 
 const statuses = (home: string) => rowsIn(home).map(([, status]) => status);
 
-test("a worker on another computer takes runs from the same queues, hive test says which machine has its run and shows its output as it comes, and the log and the count name it", async (t) => {
-  const { home, said } = await startDispatcher(t, `echo "$(cat name) begins"; ${NAMED}`);
-  const a = await keepBusy(t, home);
+test("a worker on another computer takes runs from the same queues, hive test says which machine has its run and shows its output as it comes, the log and the count name it, and each run has only the areas it was given", async (t) => {
+  const { home, said } = await startDispatcher(t, `echo "$(cat name) begins: $*"; ${NAMED}`);
+  const a = startNamed(t, "a", "tests", "step");
+  await until("a runs", () => hasBegun(home, "a"));
   const mini = otherComputer(t, tokenOf(home));
   const worker = startWorker(mini, portOf(home), "mini");
   await until("it takes runs", () => said().includes(TAKES));
-  const b = startNamed(t, "b");
+  const b = startNamed(t, "b", "check"); // Also what worker.sh is given when it is to run none.
   await until("b runs there", () => hasBegun(mini.home, "b"));
-  await until("its output shows while it runs", () => b.said().endsWith("b begins\n"));
-  assert.equal(b.said().replace(WAITS, ""), `${runsOn("mini")}b begins\n`);
+  await until("its output shows while it runs", () => b.said().endsWith("b begins: test check\n"));
+  assert.equal(b.said().replace(WAITS, ""), `${runsOn("mini")}b begins: test check\n`);
   assert.equal(b.doing(), "running the tests on mini");
-  assert.equal(a.said().replace(WAITS, ""), `${HERE}a begins\n`);
+  assert.equal(a.said().replace(WAITS, ""), `${HERE}a begins: test tests step\n`);
 
   const second = startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
   const why = "another worker has this name. Give one of them another, after the address.";
@@ -66,12 +69,27 @@ test("a worker on another computer takes runs from the same queues, hive test sa
   const c = startNamed(t, "c");
   await until("c runs there", () => hasBegun(mini.home, "c"));
   await finish(c, mini.home);
+  assert.match(c.said(), /^c begins: test$/m, "with no areas, all of them run");
 
   assert.deepEqual(statuses(home), ["passed", "passed", "passed"]);
-  assert.deepEqual(uses().map(({ on }) => on), ["mini", undefined, "mini"]);
+  assert.deepEqual(uses().map(({ on, areas }) => [on, areas]), [["mini", ["check"]], [undefined, ["tests", "step"]], ["mini", undefined]]);
   for (const [run, on] of [[a, undefined], [b, "mini"]] as const) assert.deepEqual(logOf(run.repo).map(({ event, on }) => [event, on]), [["started", undefined], ["passed", on]]);
   for (const text of [said(), worker.said(), b.said()]) assert.ok(!text.includes(tokenOf(home)));
   assert.match(worker.said(), /^Taking runs of the tests, as mini\. .*\n$/);
+});
+
+test("a worker from before an update, which gives worker.sh only the machine's name, has it run all the tests", async (t) => {
+  ownHome(t, 'echo "just was given: $*"; exit 3');
+  const files = execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]);
+  const script = spawn("bash", ["-c", scriptText("overdue.sh") + scriptText("worker.sh"), "hive", "mini"], { stdio: ["pipe", "pipe", "pipe"] });
+  let said = "";
+  for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  script.stdin.on("error", () => {}); // It may end without reading it all.
+  script.stdin.write(`${files.length}\n`);
+  script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
+  const [code] = await once(script, "close");
+  assert.equal(code, 3, said);
+  assert.match(said, /just was given: test$/m); // A count can come right before it.
 });
 
 /** The names in the rows of the panel's Tests section. */
@@ -354,13 +372,13 @@ test("stopping hive test ends its tests on another computer, whose worker goes o
   assert.deepEqual(statuses(home), ["passed", "cancelled", "passed"]);
 });
 
-test("Ctrl-C on a worker ends its tests, and its run goes back at once", async (t) => {
-  const { home, said } = await startDispatcher(t, NAMED);
+test("Ctrl-C on a worker ends its tests, and its run goes back at once, with its areas", async (t) => {
+  const { home, said } = await startDispatcher(t, `echo "$*" > "$HOME/$(cat name)-was-given"; ${NAMED}`);
   const a = await keepBusy(t, home);
   const mini = otherComputer(t, tokenOf(home));
   const worker = startWorker(mini, portOf(home), "mini");
   await until("it takes runs", () => said().includes(TAKES));
-  const b = startNamed(t, "b");
+  const b = startNamed(t, "b", "tests", "step");
   await until("b runs there", () => hasBegun(mini.home, "b"));
   remember();
   process.kill(-worker.process.pid!, "SIGINT"); // As a terminal does, to all that runs in it.
@@ -372,6 +390,7 @@ test("Ctrl-C on a worker ends its tests, and its run goes back at once", async (
   await finish(a, home);
   await finish(b, home);
   assert.deepEqual(statuses(home), ["passed", "passed"]);
+  assert.deepEqual([mini.home, home].map((one) => readFileSync(path.join(one, "b-was-given"), "utf8")), ["test tests step\n", "test tests step\n"]);
 });
 
 /** Each row is how a worker is stopped. Ctrl-C reaches all that runs in its terminal, also what checks the machine. */
