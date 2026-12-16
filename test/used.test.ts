@@ -8,7 +8,7 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fak
 /** What runs.ts prints, for machines that each used 1 vCPU-hour in one run, with `more` on top. */
 const machine = (on: string | null, more: object = {}) => ({ on, hours: 1, day: 0, runs: 1, cpu: 3600, ...more });
 const lastRun = (on: string | null = null, more: object = {}) => ({ time: new Date(2026, 11, 14, 9, 0).toISOString(), repo: "api", on, waited: null, waitedLong: false, seconds: 60, cpu: 3600, passed: null, tests: null, card: null, ...more });
-const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, waited: 0, rent: 0.04, machines: [machine(null)], last: [lastRun()], ran: [], ...more });
+const usage = (more: object = {}) => ({ since: new Date(2026, 11, 14, 9, 0).toISOString(), hours: 1, runs: 1, waited: 0, rent: 0.04, name: null, machines: [machine(null)], last: [lastRun()], ran: [], ...more });
 
 /** Each row is the vCPU-hours, the runs, how many of them waited and the rent, how the tab has them, and how many runs it says that it lists and that waited. */
 const TOTALS: [hours: number, runs: number, waited: number, rent: number, total: string, about: string, count: string][] = [
@@ -127,6 +127,25 @@ test("the Tests tab draws both charts above the vCPU-hours, each with its own sc
   const { ids } = see();
   for (const [bar, tip] of [["runs-bar", "10:07 to now · 28m · This Mac 19m · mini-1 9m"], ["runs-days-bar", "Tue 08:07 to now · 1h 28m · This Mac 1h 19m · mini-1 9m"]]) {
     assert.equal([...ids.keys()].filter((id) => new RegExp(`^${bar}-\\d+$`).test(id)).length, 48);
+    const last = ids.get(`${bar}-47`);
+    assert.equal(last.tip, tip);
+    assert.deepEqual(drawn(last).fills, ["#ffaf00", "#875f00"], "from the bottom up");
+  }
+});
+
+test("with a name for this computer, the Tests tab has it in place of This Mac in the key, the bars, the machines and the last runs, first and at the bottom", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
+  const { see, answer } = await tab();
+  world.layout = stack("runs");
+  const ended = new Date(2026, 11, 15, 10, 36).toISOString();
+  const ran = [{ on: "you@mini-1", ended, seconds: 9 * 60 }, { on: null, ended, seconds: 19 * 60 }];
+  const words = await answer(says(usage({ name: "you@john-ms-m5m", runs: 2, machines: [machine("you@mini-1"), machine(null)], last: [lastRun("you@mini-1"), lastRun()], ran })));
+  const names = (from: string, to?: string) => words.slice(words.indexOf(from), to === undefined ? undefined : words.indexOf(to)).filter((word) => /This Mac|john-ms-m5m|mini-1/.test(word));
+  assert.deepEqual(names("When each machine was running tests", "Last 24 hours"), ["john-ms-m5m", "mini-1"], "the key");
+  assert.deepEqual(names("vCPU-hours used", "Test runs"), ["john-ms-m5m", "mini-1"], "the machines");
+  assert.deepEqual(names("Test runs"), ["mini-1", "john-ms-m5m"], "the last runs");
+  const { ids } = see();
+  for (const [bar, tip] of [["runs-bar", "10:07 to now · 28m · john-ms-m5m 19m · mini-1 9m"], ["runs-days-bar", "Tue 08:07 to now · 28m · john-ms-m5m 19m · mini-1 9m"]]) {
     const last = ids.get(`${bar}-47`);
     assert.equal(last.tip, tip);
     assert.deepEqual(drawn(last).fills, ["#ffaf00", "#875f00"], "from the bottom up");

@@ -16,7 +16,7 @@ const HOUR = 3600;
 test("until a run is counted, hive compute says that there is none, in any folder, and the Tests tab has none", () => {
   const { status, stdout } = spawnSync(process.execPath, [CLI, "compute"], { cwd: tmpdir(), encoding: "utf8" });
   assert.deepEqual([status, stdout], [0, "No run of the tests has been counted yet. From now on, each hive test is.\n"]);
-  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, waited: 0, rent: 0, machines: [], last: [], ran: [] });
+  assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, waited: 0, rent: 0, name: null, machines: [], last: [], ran: [] });
 });
 
 test("hive compute sums up the vCPU-hours by machine and by repo, with what they would cost to rent", () => {
@@ -103,6 +103,7 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
     runs: 5,
     waited: 1,
     rent: 0.24,
+    name: null,
     machines: [
       { on: "you@mini-1", hours: 3, day: 1, runs: 2, cpu: 1.5 * HOUR },
       { on: null, hours: 3, day: 0.5, runs: 3, cpu: 1 * HOUR },
@@ -116,6 +117,24 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
       { on: "you@mini-1", ended: at(1), seconds: 60 },
     ],
   });
+});
+
+test("the Tests tab has the runs of this computer as one machine, with its name, also those that are stored under that name", (t) => {
+  const now = new Date(2026, 11, 14, 9, 0);
+  const name = path.join(homedir(), ".hive/name");
+  mkdirSync(path.dirname(FILE), { recursive: true });
+  t.after(() => rmSync(name));
+  writeFileSync(name, "john-ms-m5m\n");
+  const runs: [hoursAgo: number, cpu: number, on?: string][] = [[30, 4], [3, 5, "mini-1"], [2, 2, "john-ms-m5m"], [1, 3, "you@John-MS-M5M.local"]];
+  writeFileSync(FILE, runs.map(([hoursAgo, cpu, on]) => `${JSON.stringify({ time: new Date(now.getTime() - hoursAgo * HOUR * 1000).toISOString(), repo: "api", on, seconds: 60, cpu: cpu * HOUR })}\n`).join(""));
+  const used = usage(now);
+  assert.equal(used.name, "john-ms-m5m");
+  assert.deepEqual(used.machines, [
+    { on: null, hours: 9, day: 5, runs: 3, cpu: 3 * HOUR },
+    { on: "mini-1", hours: 5, day: 5, runs: 1, cpu: 5 * HOUR },
+  ]);
+  assert.deepEqual(used.last.map(({ on }) => on), [null, null, "mini-1", null]);
+  assert.deepEqual(used.ran.map(({ on }) => on), [null, "mini-1", null, null]);
 });
 
 test("the Tests tab has the 15 runs that ended last, newest first, wherever their lines are, and counts them all, and those of them all that waited 3 seconds or more", () => {
