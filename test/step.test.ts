@@ -77,9 +77,9 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools") || arg.startsWith("--settings")));
 });
 
-/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. */
+/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told where the failed ones are, and not to run fewer. */
 const TOLD: [step: string, instead: RegExp[]][] = [
-  ["plan", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
+  ["plan", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /on this machine in which tests failed, those come last in what it prints/, /Never change how the repo runs its tests, such as its `test` script, to run fewer of them/]],
   ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
 ];
 
@@ -110,6 +110,7 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"] });
   assert.equal(hadKey, false);
   assert.ok(prompt.includes("Indent with three spaces."));
+  assert.match(prompt, /When tests failed in a run, those come last in what it printed/);
   assert.doesNotMatch(prompt + message, /just lint|hive\.yaml/);
 });
 

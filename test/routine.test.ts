@@ -115,7 +115,8 @@ for (const [what, runs, script, says] of ENDS) {
 
 test("when the agent gives no answer, hive do says why and fails, and the counts and the output of the runs are kept", (t) => {
   const failure = JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" });
-  commands(t, { just: numbered('echo "test $n"; [ "$n" != 2 ]'), claude: `${testing(3)}; printf '%s' '${failure}'; exit 1` });
+  const fails = 'printf "failed two\\n  test/two.test.ts:3\\n  no\\n" >> "$HIVE_TESTS_REPORT"; exit 1';
+  commands(t, { just: numbered(`echo "test $n"; [ "$n" != 2 ] || { ${fails}; }`), claude: `${testing(3)}; printf '%s' '${failure}'; exit 1` });
   const { checkout } = clonedRepo(t);
   const before = stateOf(checkout);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
@@ -125,7 +126,8 @@ test("when the agent gives no answer, hive do says why and fails, and the counts
   const report = readFileSync(file, "utf8");
   assert.match(report, /: 2 passed, 1 failed\.\n/);
   assert.ok(report.endsWith(`: run-3.txt\n\n${why}`), report);
-  for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n`);
+  const part = "\nThe tests that failed:\n  two\n    test/two.test.ts:3\n    no\n";
+  for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n${n === 2 ? part : ""}`);
   assert.deepEqual(stateOf(checkout), before);
 });
 

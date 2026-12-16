@@ -6,7 +6,9 @@ The human is not watching while it runs. They read the commits and the hand-off 
 
 The build step ends with commits on the card's branch. Push nothing and open no pull request. The review step, pushing and the pull request come after this step.
 
-`hive test` runs all of the repo's tests, and it is the one command that does: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. It has no time limit, so wait for it, however long it takes.
+`hive test` runs all of the repo's tests, and it is the one command that does: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. It has no time limit, so wait for it, however long it takes. After a run on this machine in which tests failed, those come last in what it prints, each with its file and error when the repo reports them.
+
+Never change how the repo runs its tests, such as its `test` script, to run fewer of them, not even for one run.
 
 ## Before you change anything
 
@@ -46,7 +48,7 @@ Stay inside the Plan. Build this Plan, not a better one you could write now:
 
 When every Done when item has its change, run `hive test`. The build step is done only when the tests pass. Make every change before your last run, so that it tests what you commit.
 
-If a test fails, find out why and fix it. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
+If a test fails, find out why and fix it. Start from the failed tests at the end of what `hive test` printed, and run all of the tests again, never fewer. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
 
 ## 4. Commit
 
