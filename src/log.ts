@@ -10,6 +10,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "./claude.ts";
+import { ownName } from "./reach.ts";
 import type { Handoff } from "./step.ts";
 import { whenKilled } from "./stop.ts";
 import { countTests, git, holdOf, save, sharedFile } from "./store.ts";
@@ -37,7 +38,7 @@ export interface Entry {
   session?: string | undefined;
   /** Why it crashed. */
   why?: string;
-  /** The other machine that the tests ran on. With none, they ran here. */
+  /** The machine that the tests ran on. With none, they ran here, and this computer had no name then. */
   on?: string | undefined;
   /** How many tests there were, when they report it. */
   tests?: number | undefined;
@@ -94,7 +95,7 @@ export interface Tested {
 export async function logTests(checkout: string, run: Run | null, name: string, work: () => Promise<Tested>, areas?: string[]): Promise<Tested> {
   const { write, seconds } = begin(checkout, run, `${name}/tests`, { ...codeIn(checkout), areas });
   const tested = await work();
-  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on, tests: endedIn(checkout, tested) });
+  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested) });
   return tested;
 }
 
