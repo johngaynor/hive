@@ -298,13 +298,13 @@ function isNeed(need: Partial<Need> | null): boolean {
 
 /** A card that merged and was cleared away while the watch waited to start again, so that what its issue blocked is still to be started. */
 export interface Merged extends Pick<Run, "factory" | "card"> {
-  /** The parent of its issue, when that was closed too, so that what it blocked is to be started as well. One saved before hive started that has none. */
-  parent?: Pick<Closing, "name" | "link">;
+  /** The issues above its own that were closed too, so that what they blocked is to be started as well. */
+  parents: Pick<Closing, "name" | "link">[];
 }
 
-/** Saves what the next watch needs to start what the card of `run` blocked, and what `parent` did, if that is closed too. Each card has a file of its own, so that it can be dropped on a full disk too. */
-export function saveMerged(checkout: string, { folder, factory, card }: Run, parent?: Closing): void {
-  const merged: Merged = { factory, card, ...(parent && { parent: { name: parent.name, link: parent.link } }) };
+/** Saves what the next watch needs to start what the card of `run` blocked, and what each of `parents` did, the issues above its own that are closed too. Each card has a file of its own, so that it can be dropped on a full disk too. */
+export function saveMerged(checkout: string, { folder, factory, card }: Run, parents: Closing[]): void {
+  const merged: Merged = { factory, card, parents: parents.map(({ name, link }) => ({ name, link })) };
   save(sharedFile(checkout, `${MERGED}${path.basename(folder)}.json`), JSON.stringify(merged));
 }
 
@@ -317,9 +317,11 @@ export function mergedIn(checkout: string): { name: string; read: () => Merged; 
     const file = path.join(shared, name);
     const read = () => {
       try {
-        return JSON.parse(readFileSync(file, "utf8")) as Merged;
+        // Before hive closed more than one parent, it saved that one as `parent`, and before that, none.
+        const { factory, card, parent, parents = parent === undefined ? [] : [parent] } = JSON.parse(readFileSync(file, "utf8")) as Pick<Merged, "factory" | "card"> & { parent?: Merged["parents"][number]; parents?: Merged["parents"] };
+        return { factory, card, parents };
       } catch (error) {
-        throw new HiveError(`merged, but hive can't read what to start after it from ${file}. Start what its issue blocked with hive run, and what the parent of that issue did if it is closed, and delete that file. ${(error as Error).message}`);
+        throw new HiveError(`merged, but hive can't read what to start after it from ${file}. Start what its issue blocked with hive run, and what each closed issue above that one did, and delete that file. ${(error as Error).message}`);
       }
     };
     return { name: name.slice(MERGED.length, -".json".length), read, drop: () => rmSync(file, { force: true }) };
