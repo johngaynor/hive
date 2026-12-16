@@ -111,9 +111,11 @@ export function ask({ host, port, token }: Dispatcher, method: "GET" | "POST" | 
  * waits or runs, with the machine when that is another one, and why it goes back
  * in the queue. The worker tells the rest: what the tests print, in base64 so
  * that each byte stays as it is, and how the run ended, as its exit code or as
- * why there is none. It tells the dispatcher alone why a run couldn't start.
+ * why there is none. It tells the dispatcher alone why a run couldn't start. When
+ * no worker can do the run, the dispatcher says that it failed, and in `why` the
+ * reason of each worker, such as `mini: just isn't installed`.
  */
-export type Line = { waiting: true } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number } | { failed: string } | { unstarted: string };
+export type Line = { waiting: true } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number } | { failed: string; why?: string[] } | { unstarted: string };
 
 export function asText(line: Line): string {
   return `${JSON.stringify(line)}\n`;

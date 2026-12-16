@@ -575,13 +575,13 @@ hive dispatcher
 
 Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, and ends as the tests did. It doesn't yet [list the tests that failed](#the-tests) at the end, nor shorten the output for an agent.
 
-- **Each card has a queue of its own,** and so has each checkout where you run `hive test` yourself. The queues take turns, so no card's runs make the others wait for all of them. When a run ends, the next one starts at once.
+- **Each card has a queue of its own,** and so has each [routine](#routines), and each checkout where you run `hive test` yourself. The queues take turns, so no card's or routine's runs make the others wait for all of them. When a run ends, the next one starts at once.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
 - **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
 - **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
-- **`HIVE_TESTS_ON` is ignored** while a dispatcher runs. [A routine's runs](#routines) don't go through it.
+- **`HIVE_TESTS_ON` is ignored** while a dispatcher runs.
 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
 The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
@@ -703,15 +703,18 @@ hive do
 hive do flaky-tests
 ```
 
-The agent of `flaky-tests` runs the tests 10 times, one run after another. The report starts with what hive itself counted, and how each run ended:
+The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
 
 ```
 10 runs on abc1234: 7 passed, 3 failed.
 
 The tests passed in some runs and failed in others, on the same commit.
+
+- Run 1 passed, in 48 seconds, on this Mac: run-1.txt
+- Run 2 failed, in 51 seconds, on this Mac: run-2.txt
 ```
 
-Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and what went wrong. Tests that fail in every run are listed as failing, not as flaky. It looks for no causes.
+Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and what went wrong. Tests that fail in every run are listed as failing, not as flaky, and so are those that fail in every run on one machine and pass on the others. It looks for no causes.
 
 Last comes one card for all the flaky tests. It has what each failure printed, shortened, and names the folder that has the full output. Its run [starts at research](#the-default-factory), which looks for the causes and asks you what to fix. When no test is flaky, `hive do` says that there is no card to make.
 
@@ -769,12 +772,12 @@ The card to make, with the label Flow/research:
 #### What a routine does and keeps
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
-- **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line or [the dispatcher's](#taking-turns-with-the-tests) queues, so they can run beside one of its runs. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
+- **The runs go through [the dispatcher](#taking-turns-with-the-tests) while that runs,** in a queue under the routine's name. So a card's run that comes meanwhile waits for one of them to end, and not for all. With no dispatcher, they are all on your own machine, one after another, also with `HIVE_TESTS_ON` set. They then don't wait for the runs of your cards, and can run beside one. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
-- **Ctrl-C stops the routine, its tests and its agent.** It then keeps no report, and no output of the runs before.
+- **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before.
 
 To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 
@@ -800,12 +803,12 @@ blueprint:
 
 - **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate or `x-web`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
-- **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change the 10 there. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
+- **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 - **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. The steps of a factory don't use it.
 
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
-In a routine's checkout, `hive test` prints only one line, which says how the run ended and which it was. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](#the-tests) at the end. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
+In a routine's checkout, `hive test` prints only one line, which says how the run ended, on which machine, and which it was. The runs have their numbers in the order that they ended. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](#the-tests) at the end when the run didn't go through the dispatcher. `runs.txt` there lists the runs as the report does. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
 
 ### The log
 

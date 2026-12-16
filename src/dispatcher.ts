@@ -83,8 +83,8 @@ interface Run {
   alone: number;
   /** Says "change" when any of this has changed. */
   news: EventEmitter;
-  /** The workers that couldn't start it, which don't get it again. */
-  notBy: Set<string>;
+  /** The workers that couldn't start it, which don't get it again, each with why. */
+  notBy: Map<string, string>;
 }
 
 /** A run that a worker has. Each time that one is given out, it is another one of these, so that what comes late from an earlier time isn't taken for this one's. */
@@ -267,7 +267,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
   const takeOf = (run: number) => [...takes].find(([, take]) => take.run === run);
   const isWaiting = (run: number) => takeOf(run) === undefined;
 
-  const newRun = (checkout: string, kept: Kept): Run => ({ checkout, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Set() });
+  const newRun = (checkout: string, kept: Kept): Run => ({ checkout, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map() });
 
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
@@ -362,8 +362,9 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     const there = [...workers].filter(([, { isGone }]) => !isGone);
     for (const [id, { to, notBy }] of [...runs]) {
       if (to === null || !isWaiting(id) || !there.every(([name, { why }]) => why !== null || notBy.has(name))) continue;
-      const unable = there.flatMap(([name, { why }]) => (why === null || notBy.has(name) ? [] : [`\n${name}: ${why}`])); // The others have said why already.
-      end(id, "failed", { failed: `The tests couldn't be run.${unable.join("")}` });
+      const unable = there.flatMap(([name, { why }]) => (why === null || notBy.has(name) ? [] : [`${name}: ${why}`]));
+      const tried = [...notBy].map(([name, why]) => `${name}: ${why}`); // They have said so in the run's output already.
+      end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
     }
   };
 
@@ -577,7 +578,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
           if ("code" in line) end(id, line.code === 0 ? "passed" : "failed", line);
           else if ("failed" in line) end(id, "failed", line);
           else if ("unstarted" in line) {
-            run.notBy.add(worker);
+            run.notBy.set(worker, line.unstarted);
             takes.delete(number);
             says(`${worker}: couldn't start a run: ${line.unstarted}`);
             queue.putBack(id);

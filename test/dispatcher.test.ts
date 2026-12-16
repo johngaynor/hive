@@ -12,7 +12,7 @@ import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../src/dispatcher.ts";
 import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../src/reach.ts";
 import { lock, noteRoutine } from "../src/store.ts";
-import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, portOf, repoWithFile, rowsIn, startDispatcher, startNamed, startTest, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Named } from "./dispatching.ts";
 import { KEY, commitAll, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
@@ -33,6 +33,13 @@ async function startAll(t: TestContext, home: string, names: string[]): Promise<
 
 /** What it said without the lines on its turn. It may have had to wait, when the worker hadn't asked for a run yet. */
 const butTurns = (said: string) => said.replace(WAITS, "").replace(HERE, "");
+
+/** Notes that `checkout` is of the routine flaky-tests, as hive do does, whose report is in `home`. */
+function ofRoutine(home: string, checkout: string): void {
+  const kept = path.join(home, "kept");
+  mkdirSync(kept);
+  noteRoutine(checkout, { name: "flaky-tests", kept });
+}
 
 test("with a dispatcher running, hive test has its worker run the tests in a fresh folder, on the checkout as it stands, and shows, counts and logs them as ever", async (t) => {
   setEnv(t, "LINEAR_API_KEY", KEY);
@@ -76,7 +83,7 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   assert.equal(dispatcher.exitCode, null);
 });
 
-test("each card has a queue, and each checkout where the human runs the tests, while a routine's runs go past them", async (t) => {
+test("each card has a queue, and each checkout where the human runs the tests", async (t) => {
   const { home } = await startDispatcher(t, "exit 0");
   const { repo, folder } = cardAt(t, "a");
   assert.equal(hiveTest(folder).status, 0);
@@ -86,13 +93,36 @@ test("each card has a queue, and each checkout where the human runs the tests, w
   const rows = rowsIn(home);
   assert.equal(new Set(rows.map(([queue]) => queue)).size, 3);
   assert.deepEqual(rows.map(([, status]) => status), ["passed", "passed", "passed"]);
-  const kept = path.join(home, "kept");
-  mkdirSync(kept);
-  noteRoutine(repo, { name: "flaky-tests", kept });
-  const { status, stdout, stderr } = hiveTest(repo);
-  assert.deepEqual([status, stderr], [0, ""]);
-  assert.match(stdout, /^Run 1 passed, in \d+ seconds?\. All that it printed is in \.hive-runs\/run-1\.txt\.\n$/);
-  assert.deepEqual(rowsIn(home), rows);
+});
+
+test("runs that a routine starts at once from its one checkout go side by side on the free workers, and a card's run that comes meanwhile goes before those that still wait", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, portOf(home), "mini");
+  await until("it takes runs", () => said().includes("mini: takes runs.\n"));
+  const { checkout } = repoWithFile(t);
+  writeFileSync(path.join(checkout, "name"), "r");
+  ofRoutine(home, checkout);
+  const runs = [1, 2, 3].map(() => startTest(t, checkout));
+  await until("both workers have a run, and the third is handed in too", () => hasBegun(home, "r") && hasBegun(mini.home, "r") && rowsIn(home).length === 3);
+  const own = "routine flaky-tests";
+  assert.deepEqual(rowsIn(home), [[own, "running"], [own, "running"], [own, "waiting"]]);
+
+  const card = startNamed(t, "c");
+  await until("the card's run waits", () => card.said() === WAITS);
+  letEnd(mini.home, "r"); // Which frees the worker on mini, and the card's run is next.
+  await until("the card's run is on mini, before the third of the routine's", () => hasBegun(mini.home, "c"));
+  const [one, two, ...later] = rowsIn(home).map(([, status]) => status);
+  assert.deepEqual([[one, two].sort(), later], [["passed", "running"], ["waiting", "running"]]); // Either of the first two can be the one on mini.
+  assert.deepEqual(logOf(card.repo).map(({ event, on }) => [event, on]), [["started", undefined]]);
+  letEnd(mini.home, "c");
+  letEnd(home, "r");
+  assert.equal(await card.ended, 0, card.said());
+  assert.deepEqual(logOf(card.repo).map(({ event, on }) => [event, on]), [["started", undefined], ["passed", "mini"]]);
+  await until("the third has its turn", () => rowsIn(home).every(([, status]) => status !== "waiting"));
+  letEnd(mini.home, "r");
+  for (const { ended, said } of runs) assert.equal(await ended, 0, said());
+  for (const { said } of runs) assert.match(said(), /^Run [123] passed, in \d+ seconds?, on (mini|this Mac)\. All that it printed is in \.hive-runs\/run-[123]\.txt\.\n$/);
 });
 
 test("a worker that was told that nothing waits yet asks again, and gets a run at once", async (t) => {
@@ -335,6 +365,24 @@ test("when no worker can run the tests, hive test says why and fails, with no co
   assert.deepEqual([found.status, found.stderr.replace(WAITS, "")], [1, `${HERE}this Mac: ${why}The tests couldn't be run.\n`]);
   await until("the worker has looked again", () => said().includes(`this Mac: can't run the tests: ${why}`));
   assert.deepEqual(hiveTest(checkout), { status: 1, stdout: "", stderr: `The tests couldn't be run.\nthis Mac: ${why}` });
+  assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed", "failed"]]);
+});
+
+test("when no worker can run a routine's tests, hive test says why for each machine, also for one that the run came back from", async (t) => {
+  const { home, said } = await startDispatcher(t, "exit 0");
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, portOf(home), "mini");
+  const names = ["mini", "this Mac"];
+  await until("both workers have looked", () => names.every((name) => said().includes(`${name}: takes runs.\n`)));
+  writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n"); // Which both computers have.
+  const { checkout } = repoWithFile(t);
+  ofRoutine(home, checkout);
+  const why = "just isn't installed, or isn't on the PATH of a login shell";
+  for (const when of ["only found with its run", "known already"]) {
+    const { status, stdout, stderr } = hiveTest(checkout);
+    assert.deepEqual([status, stdout, stderr.trim().split("\n").sort()], [1, "", names.map((name) => `${name}: ${why}`)], when);
+    await until("both workers have looked again", () => names.every((name) => said().includes(`${name}: can't run the tests: ${why}\n`)));
+  }
   assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed", "failed"]]);
 });
 
