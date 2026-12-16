@@ -1,14 +1,16 @@
 # Find the flaky tests
 
-Run the tests many times, and say which of them passed in some of the runs and failed in others, how often each failed, and the likely cause of each.
+Run the tests many times, and say which of them passed in some of the runs and failed in others, how often each failed, and what it printed.
+
+Don't look for the cause of a failure, and give none, neither in the report nor in the card. Whoever works on the card does that.
 
 ## 1. Run the tests
 
 Run `hive test` 10 times, one run after another. Start each run only once the one before has ended, and never in the background. Go on when a run fails, since that is what you look for, and make all of the runs, also when the first ones all pass or all fail.
 
-Make no more runs than that, also not later to settle a cause, since hive counts every run that you make.
+Make no more runs than that, since hive counts every run that you make.
 
-When `hive test` says that it can't run the tests, such as when `just` isn't installed, make no more runs. Your report then is only why they can't be run.
+When `hive test` says that it can't run the tests, such as when `just` isn't installed, make no more runs. Your report then is only why they can't be run, and there is no card.
 
 ## 2. Find what failed
 
@@ -20,45 +22,32 @@ For each test that failed in any run, list the runs that it failed in. Then sort
 - **Failing:** it failed in every run. It isn't flaky, so never call it that, also when its message differs a little each time.
 - **Not known:** it failed in every run that got to it, and others ended before it ran. Say so, and don't call it flaky.
 
-A run can also fail with no test that failed, such as when setting up failed, a process crashed, or it was ended since it hung. Report that in the same way, with what went wrong in place of the test's name.
+A run can also fail with no test that failed, such as when setting up failed, a process crashed, or it was ended since it hung. Sort and report that in the same way, with what went wrong in place of the test's name.
 
 **Count from the files that hive keeps of the runs,** not from memory. Check each number against them once more before you give it, since the human may do the same.
 
-## 3. Find the likely cause
+## 3. Report
 
-For each flaky test, read its failures, the test, what it sets up and cleans away, and the code that it tests. Compare a run where it failed with one where it passed. These are the usual causes:
-
-- **Time:** a fixed wait or time limit that a busy machine goes past, a timer, or a date or time zone.
-- **Something shared:** a port, a file, a folder, a database, an environment variable or a global that another test uses too, often at the same time.
-- **Order:** it passes only after another test, or only before it.
-- **A race:** it looks at a result before that is there, or misses an `await`.
-- **Chance:** random data, or the order of a set, of keys or of the files in a folder.
-- **Something outside the repo:** the network, or another service.
-- **What an earlier run left behind:** the runs were made one after another in the same folder, so look at which of them failed. When the first passed and all after it failed, or the other way round, this is likely.
-
-The fault may be in the code that is tested, not in the test. Say so when it is, since that bug reaches users too.
-
-Give the cause that fits the evidence best, and name that evidence: the message, and the file and line. Say how sure you are. When nothing that you can read tells the cause, say that, and what would show it, rather than make one up.
-
-## 4. Report
-
-Put the test that failed most often first. Where several tests fail from the same cause, make them one finding, with a count for each test. A finding has:
+Put the flaky test that failed most often first. Each has:
 
 1. A heading with the test's name, as the test runner prints it, and its file.
-2. How often it failed, in how many of all the runs and in which ones, by their numbers, and the line that says what went wrong.
-3. The likely cause, with the evidence.
-4. Text for a card that would fix it.
+2. How often it failed, in how many of all the runs and in which ones, by their numbers.
+3. The line that says what went wrong. Where that differs between the runs, give each.
 
-After the flaky tests, list those that fail in every run, each with what went wrong in a line or two. They get no text for a card.
+After the flaky tests, list those that fail in every run, and then those that are not known, each with what went wrong in a line or two.
 
 When no test is flaky, say so in the first line. When the tests fail in every run in the same way, that line says that they fail in every run, and which. When every run passed and nothing was tried again, that one line is the whole report.
 
-### The text for a card
+## 4. The card
 
-An agent that has seen neither your report nor the output of the runs fixes the test from this text alone. The human copies it into `hive run <factory> "<text>"`. So:
+When at least one test is flaky, make one card for all of them. When none is, there is no card, also when some tests fail in every run.
 
-- **Put it in a code block of its own,** and nothing else in that block.
-- **Its first line is a short title** that says what to fix, with no test run or number in it. Leave a blank line after it.
-- **Then say what is wrong:** the test and its file, how often it failed and on which commit, what the failure said, the likely cause with the files and lines, and how sure that is.
-- **End with what is to be true once it is fixed:** that the test no longer depends on the cause, and still checks what it checks now. It is never fixed by trying it again, skipping it or only waiting longer.
-- **Use no double quotes, backticks, dollar signs, backslashes or exclamation marks,** since a shell acts on those between double quotes. Use single quotes, or none, also where a message or a name has them.
+Its title says that there are flaky tests to fix, and names the test when there is only one. Its text has, in this order:
+
+1. How many runs you made, and on which commit.
+2. Each flaky test, the one that failed most often first: its name and file, in how many of the runs it failed, such as 3 of 10, and what the failure printed, in a code block.
+3. Apart from those, under a heading that says that they are failing and not flaky, each test that failed in every run, with what went wrong in a line or two. Those that are not known go under a heading of their own. Leave out a heading with nothing under it.
+
+**Shorten what a failure printed,** but keep what someone needs to look for the cause with nothing else to go by: the message, what was expected and what came, and the lines of the stack that are in the repo. Where the failure differs between the runs, give each kind once.
+
+**The card's issue can be public.** So write each path from the repo's root, and leave out a home folder, a user name and the name of a machine, also where a failure printed them.

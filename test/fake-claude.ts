@@ -458,7 +458,7 @@ export function tamperedRepo(t: TestContext, tamper: (folder: string, latest: st
 }
 
 /** What claude prints when the session `session` ends with `answer`, having cost `cost` dollars in all. */
-export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[] } | { report: string }, cost = 0): string {
+export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[] } | { report: string; card?: { title: string; text: string } | null }, cost = 0): string {
   return JSON.stringify({ type: "result", session_id: session, total_cost_usd: cost, result: "", structured_output: answer });
 }
 

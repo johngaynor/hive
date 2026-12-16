@@ -44,6 +44,8 @@ export interface Step {
   model: string;
   /** Whether its agent can search the web and read pages. */
   web: boolean;
+  /** The label of the card that its agent gives beside its report, in a routine. Empty when it gives none. A factory's steps don't use it. */
+  card: string;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -118,11 +120,14 @@ export function readFactory(folder: string): Factory {
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
     const { "x-web": web = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
+    const card = "x-card" in stage ? stage["x-card"] : "";
+    if ("x-card" in stage && (typeof card !== "string" || card.trim() === "")) problems.push(`${where}: its x-card must be the name of a label`);
     steps[stageName] = {
       name: stageName,
       agent: stage.worker,
       model: String(model),
       web: web === true,
+      card: String(card),
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -274,6 +279,8 @@ interface OfsStage {
   "x-model"?: unknown;
   /** hive's own key too: whether the stage's agent can use the web. */
   "x-web"?: unknown;
+  /** And this one: the label of the card that the agent of a routine gives beside its report. */
+  "x-card"?: unknown;
   stages?: unknown;
 }
 

@@ -170,6 +170,9 @@ async function doRoutine(name?: string): Promise<void> {
     if (report === null) process.exitCode = 130;
     else {
       say(`\n${report.text}\nThe report is kept in ${report.file}${report.runs === 0 ? "" : "\nThe output of each run is beside it."}`);
+      const { card } = report;
+      if (card === null) say("\nThere is no card to make.");
+      else if (card !== undefined) say(`\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`);
       if (report.problem !== null) fail(report.problem);
     }
   } finally {
