@@ -26,32 +26,32 @@ async function section() {
   return { panel, answer, tick, words: () => drawn(view.draw(THEME, false)).texts.map(({ text }) => text) };
 }
 
-test("the Tests section has the dispatcher's machines though SSH reads none, and those that HIVE_TESTS_ON names once the dispatcher has ended", async () => {
+test("the Tests section has the dispatcher's machines though SSH reads none, and this Mac alone, with how to have others, once the dispatcher has ended", async () => {
   const { panel, answer, tick, words } = await section();
   const line = {
     dispatcher: true, waiting: 1,
-    rows: [row("this Mac", "busy", "a-card · build", { tests: { ended: 2, failed: 0, all: 9 }, worker: true }), row("you@mini", "unreachable", "unreachable", { more: "can't run the tests: it has gone", worker: true })],
+    rows: [row("this Mac", "busy", "a-card · build", { tests: { ended: 2, failed: 0, all: 9 } }), row("you@mini", "unreachable", "unreachable", { more: "can't run the tests: it has gone" })],
   };
   await answer("tests.ts", says(line));
   await answer("macs.ts", FAILS);
-  await answer("tests.ts", says(line));
   assert.deepEqual(words(), ["Tests", "1 of 2 busy, 1 in queue", "this Mac", "a-card · build", "", "2 of 9", "mini", "unreachable", "", ""]);
-  assert.deepEqual(panel.machines().map(({ name, state, worker }: any) => [name, state, worker]), [["this Mac", "busy", true], ["you@mini", "unreachable", true]]);
-  assert.deepEqual(panel.otherNames(), ["you@mini"], "the Machines tab reads it, with no setting that names it");
+  assert.deepEqual(panel.machines().map(({ name, state }: any) => [name, state]), [["this Mac", "busy"], ["you@mini", "unreachable"]]);
+  assert.deepEqual(panel.otherNames(), ["you@mini"], "the Machines tab reads it");
 
   tick("macs.ts");
-  await answer("macs.ts", says({ workers: [{ name: "you@mini", reading: { cpu: 5, memory: 40, pressure: null } }] }));
+  await answer("macs.ts", says([{ name: "you@mini", reading: { cpu: 5, memory: 40, pressure: null } }]));
   assert.equal(panel.readings()["you@mini"].now.cpu, 5);
-  const given = () => JSON.parse(world.asked.at(-1)[1][1]);
-  assert.deepEqual(given(), [], "no worker passes for a machine that HIVE_TESTS_ON names");
 
+  tick("tests.ts");
   await answer("tests.ts", says({ problem: "The dispatcher gave no answer in 5 seconds." }));
   assert.deepEqual(words(), ["Tests", "", "The dispatcher gave no answer in 5 seconds."]);
 
-  tick("macs.ts");
-  await answer("macs.ts", says([{ name: "studio", state: "idle", text: "idle", reading: null }]));
-  assert.deepEqual(given().map(({ name }: any) => name), ["studio"]);
-  await answer("tests.ts", says({ dispatcher: false, waiting: 0, rows: [row("this Mac", "idle", "idle"), row("studio", "idle", "idle")] }));
-  assert.deepEqual(words().slice(0, 4), ["Tests", "0 of 2 busy, 0 in queue", "this Mac", "idle"]);
-  assert.deepEqual(panel.otherNames(), ["studio"]);
+  const HOW = "Run hive dispatcher here and hive worker on other machines, and they show here.";
+  for (const [state, text, heading] of [["idle", "idle", "0 of 1 busy, 0 in queue"], ["busy", "a-card · build", "1 of 1 busy, 0 in queue"]] as const) {
+    tick("tests.ts");
+    await answer("tests.ts", says({ dispatcher: false, waiting: 0, rows: [row("this Mac", state, text)] }));
+    assert.deepEqual(words(), ["Tests", heading, "this Mac", text, "", "", HOW]);
+    assert.deepEqual(panel.machines().map(({ name, state }: any) => [name, state]), [["this Mac", state]]);
+    assert.deepEqual(panel.otherNames(), []);
+  }
 });

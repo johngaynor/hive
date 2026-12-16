@@ -86,7 +86,7 @@ export async function runSession(spec: SessionSpec): Promise<Session & { answer:
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
   const { doing, stop } = spec;
   if (stop?.aborted) throw new SessionError("the session was stopped before it began");
-  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(spec), maxBuffer: Infinity });
+  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -159,7 +159,7 @@ function short(text: string): string {
 }
 
 /** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. */
-function sessionEnv({ may }: SessionSpec): NodeJS.ProcessEnv {
+function sessionEnv(): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../bin");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -168,7 +168,6 @@ function sessionEnv({ may }: SessionSpec): NodeJS.ProcessEnv {
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
   };
   for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
-  if (may === "test") delete env.HIVE_TESTS_ON; // A routine's runs go through the dispatcher, or stay on this machine, as hive test has it in its checkout anyway.
   return env;
 }
 

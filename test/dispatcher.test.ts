@@ -44,7 +44,6 @@ function ofRoutine(home: string, checkout: string): void {
 
 test("with a dispatcher running, hive test has its worker run the tests in a fresh folder, on the checkout as it stands, and shows, counts and logs them as ever", async (t) => {
   setEnv(t, "LINEAR_API_KEY", KEY);
-  setEnv(t, "HIVE_TESTS_ON", "mini"); // Which is ignored.
   const just = 'env > "$HOME/env"; git status --porcelain; git log --format=%s; ls; cat kept "a new file"; printf "\\377\\n"; echo "a warning" >&2; echo passed >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; exit 3';
   const { home, process: dispatcher, said } = await startDispatcher(t, just);
   const { repo, folder } = cardAt(t, "a");
@@ -341,6 +340,29 @@ test("a process that the tests leave with their output open keeps no other run w
   spawnSync("kill", ["-KILL", left]);
   assert.ok(wasGoing, "the run ended first");
   assert.deepEqual(rowsIn(home).map(([, status]) => status), ["passed"]);
+});
+
+test("tests that exit with 255, with which the worker's script says that it couldn't run them, have failed, and run only once", async (t) => {
+  const { home } = await startDispatcher(t, 'echo run >> "$HOME/runs"; exit 255');
+  const { status, stdout, stderr } = hiveTest(repoWithFile(t).checkout);
+  assert.deepEqual([status, stdout, butTurns(stderr)], [1, "", ""]);
+  assert.equal(readFileSync(path.join(home, "runs"), "utf8"), "run\n");
+  assert.deepEqual(rowsIn(home).map(([, how]) => how), ["failed"]);
+});
+
+test("a worker's run waits for an earlier one that still goes on in its folder, as after a worker that was killed, and one that was cut off there is cleared away", async (t) => {
+  const { home, said: says } = await startDispatcher(t, "echo ran");
+  await until("the worker has looked", () => says().includes("this Mac: takes runs.\n"));
+  const [cutOff, ahead] = ["1000000000-0", "1000000000-1"].map((name) => path.join(home, "hive-tests", name)) as [string, string];
+  for (const folder of [cutOff, ahead]) mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(cutOff, "holder"), "1 at some other time\n");
+  spawnSync("sh", ["-c", `echo "$0 $(LC_ALL=C TZ=UTC ps -o lstart= -p "$0")" > holder`, String(process.pid)], { cwd: ahead });
+  const { said, ended } = startTest(t);
+  await until("it waits there", () => butTurns(said()) === "this Mac: waiting for the test runs ahead of this one: 1\n");
+  assert.ok(!existsSync(cutOff));
+  rmSync(ahead, { recursive: true });
+  assert.equal(await ended, 0);
+  assert.ok(said().endsWith("ran\n"), said());
 });
 
 test("a run whose output can't be kept, as on a full disk, fails with why, and the dispatcher goes on", async (t) => {

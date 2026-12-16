@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import path from "node:path";
 import { test } from "node:test";
 import { readFactory } from "../src/factory.ts";
+import { noteInUse } from "../src/in-use.ts";
 import { runCard } from "../src/run.ts";
 import { git, lockRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
@@ -35,6 +36,14 @@ for (const [what, script, expected] of ENDS) {
     assert.deepEqual(logOf(checkout), [], "a run by hand isn't a step's, so it isn't logged");
   });
 }
+
+test("with no dispatcher, hive test runs the tests here at once, also beside another run and with the HIVE_TESTS_ON of an older hive set, and asks no machine over ssh", (t) => {
+  const folder = commands(t, { just: "echo ran; exit 3", ssh: 'touch "$(dirname "$0")/asked"; exit 255' });
+  setEnv(t, "HIVE_TESTS_ON", "mini-1");
+  t.after(noteInUse("/code/api")!);
+  assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "ran\n", stderr: RUNS_HERE });
+  assert.ok(!existsSync(path.join(folder, "asked")));
+});
 
 const HEADING = "\nThe tests that failed:\n";
 

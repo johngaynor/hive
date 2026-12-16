@@ -130,12 +130,12 @@ export const short = (name) => name.split("@").at(-1);
 /**
  * What to keep of a machine once `read` has come, given what was kept before,
  * if anything: what it said now as `data`, what it last said of itself and when
- * as `last`, and, while it can't be reached, since when and why as `lost`.
- * `read` is what machine.ts prints, or `{ problem }` when that failed.
+ * as `last`, and, while SSH can't reach it, why as `lost`. `read` is what
+ * machine.ts prints, or `{ problem }` when that failed.
  */
 export function keepRead(before, read, now) {
   const last = before?.last ?? null;
-  if (read.unreachable !== undefined) return { data: null, last, lost: { since: before?.lost?.since ?? now, why: read.unreachable } };
+  if (read.unreachable !== undefined) return { data: null, last, lost: read.unreachable };
   return { data: read, last: read.problem === undefined ? { data: read, at: now } : last, lost: null };
 }
 
@@ -146,7 +146,7 @@ export function keepRead(before, read, now) {
  * this Mac, as `aboutOf` has it. `stand` is its row in the Tests section, if any.
  */
 export function thisMac(data, working, tests, stand, now = Date.now()) {
-  if (stand?.worker && stand.state === "unreachable") return { name: "This Mac", full: "This Mac", state: "unreachable", about: lineOf(stand, now), tip: stand.more, ...standOf(data), verdict: UNREACHABLE };
+  if (stand?.state === "unreachable") return { name: "This Mac", full: "This Mac", state: "unreachable", about: lineOf(stand, now), tip: stand.more, ...standOf(data), verdict: UNREACHABLE };
   return { name: "This Mac", full: "This Mac", state: working > 0 || tests ? "busy" : "idle", about: aboutOf(working, tests), tip: "", ...standOf(data) };
 }
 
@@ -160,26 +160,18 @@ const UNREACHABLE = { count: 1, level: "critical", text: "unreachable" };
 /** What a machine does, and for how long. */
 const lineOf = ({ text, since }, now) => [text, age(since, now)].filter(Boolean).join(" · ");
 
-/** The card of another machine: `kept` is what `keepRead` gave for it, and `stand` how the Tests section has it. Each is undefined before there is any. */
-export function otherMac(name, kept, stand, now) {
-  const named = { name: short(name), full: name };
-  if (stand?.worker) return { ...named, ...workerMac(kept, stand, now) };
-  if (kept?.lost) {
-    const { since, why } = kept.lost;
-    return { ...named, state: "unreachable", about: `unreachable · ${age(since, now)}`, tip: why, verdict: UNREACHABLE, ...staleOf(kept.last) };
-  }
-  // The Tests section calls a machine unreachable when it can't run tests. This one may yet be read.
-  const about = stand === undefined ? "looking…" : stand.state === "unreachable" ? stand.more : lineOf(stand, now);
-  return { ...named, state: stand?.state === "busy" ? "busy" : "idle", about, tip: stand?.more ?? about, ...standOf(kept?.data ?? null) };
-}
-
-/** The card of another machine that a dispatcher has, but for its name. The dispatcher says whether it can be reached, and what it does. SSH only reads it, and when that fails there is nothing wrong with its runs. */
-function workerMac(kept, stand, now) {
+/**
+ * The card of another machine: `stand` is how the Tests section has it, and
+ * `kept` what `keepRead` gave for it, which is undefined before there is any. The
+ * dispatcher says whether it can be reached, and what it does. SSH only reads it,
+ * and when that fails there is nothing wrong with its runs.
+ */
+export function otherMac(stand, kept, now) {
   const lost = kept?.lost ?? null;
   const shows = lost === null ? standOf(kept?.data ?? null) : { verdict: { count: 0, level: "problem", text: "can't tell" }, ...staleOf(kept.last) };
   const about = lineOf(stand, now);
-  const tip = [stand.more ?? about, ...(lost === null ? [] : [`SSH can't read it: ${lost.why}`])].join(". ");
-  return { ...shows, state: stand.state, about, tip, ...(stand.state === "unreachable" ? { verdict: UNREACHABLE } : {}) };
+  const tip = [stand.more ?? about, ...(lost === null ? [] : [`SSH can't read it: ${lost}`])].join(". ");
+  return { name: short(stand.name), full: stand.name, ...shows, state: stand.state, about, tip, ...(stand.state === "unreachable" ? { verdict: UNREACHABLE } : {}) };
 }
 
 /** What a machine last said of itself, all of it greyed, with no figure for what changes all the time. */
@@ -192,9 +184,9 @@ function staleOf(last) {
   return { rows, tags: specTagsOf(last.data), last: { text: `${osOf(last.data)}, as of ${new Date(last.at).toTimeString().slice(0, 5)}`, warning: false } };
 }
 
-/** This Mac's card, and after it one for each of the machines in `names`. `kept` has what is kept of each by its name, and `stands` are the rows of the Tests section. */
-export function machineCards(mine, names, kept, stands, now) {
-  return [mine, ...names.map((name) => otherMac(name, kept[name], stands.find((stand) => stand.name === name), now))];
+/** This Mac's card, and after it one for each of the other machines. `others` are their rows of the Tests section, and `kept` has what is kept of each by its name. */
+export function machineCards(mine, others, kept, now) {
+  return [mine, ...others.map((stand) => otherMac(stand, kept[stand.name], now))];
 }
 
 /** What the tab counts: the sum over all the cards, with the level of the worst. */

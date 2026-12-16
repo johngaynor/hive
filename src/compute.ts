@@ -41,7 +41,7 @@ const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["
 /** How many of the last runs the Tests tab in Herdr lists. */
 const LAST = 15;
 
-/** From how many seconds a run counts as having waited for a machine. A shorter time is what it takes to ask the other machines whether they are free. */
+/** From how many seconds a run counts as having waited for a machine. A shorter time is what it takes to hand the run in and have a free machine take it. */
 const LONG_WAIT = 3;
 
 /** Counts a run of the tests of `checkout`. */

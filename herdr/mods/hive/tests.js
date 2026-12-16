@@ -3,18 +3,16 @@
 // how many tests there are, and dulled when the machine can't be reached.
 //
 // While a dispatcher runs on this computer, tests.ts has its machines and its
-// queue, and macs.ts only reads how busy the others are. Without one, macs.ts
-// also asks the machines that HIVE_TESTS_ON names how they stand, which can take
-// a while. tests.ts puts that together with the runs of this computer, which it
-// can read at any moment, so a bar keeps moving while a machine gives no answer.
-// This only draws what they print.
+// queue. Without one, it has this computer alone, and the section says how to
+// have others run tests. It asks no other machine, so a bar keeps moving while
+// one gives no answer. macs.ts reads how busy the others are, which can take a
+// while. This only draws what they print.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
 import { keepReadings } from "./cells.js";
 import { age, short } from "./readings.js";
 
-const KEY = "hive-macs";
 const STANDS = "hive-machines";
 const READINGS = "hive-readings";
 const HERE = "hive-here";
@@ -22,16 +20,17 @@ const READ_MS = 2000;
 const ASK_MS = 5000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
 const STRIPES = PathBuilder.stroke(4).move_to("0%", "50%").line_to("100%", "50%").dash_array([6, 6]).build();
-const NO_LINE = "Set HIVE_TESTS_ON to the machines that can run tests, and they show here.";
+const ALONE = "Run hive dispatcher here and hive worker on other machines, and they show here.";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const row = (name, state, text, more = {}) => ({ name, state, text, more: null, since: 0, tests: null, ...more });
 const SAMPLES = [
   null,
-  { problem: "Couldn't ask the machines" },
-  { waiting: 0, rows: [] },
+  { problem: "The dispatcher gave no answer in 5 seconds." },
+  { dispatcher: false, waiting: 0, rows: [row("this Mac", "idle", "idle")] },
+  { dispatcher: false, waiting: 0, rows: [row("this Mac", "busy", "add-a-json-flag · build", { tests: { ended: 212, failed: 1, all: 580 } })] },
   {
-    waiting: 3,
+    dispatcher: true, waiting: 3,
     rows: [
       row("this Mac", "busy", "add-a-json-flag · build", { tests: { ended: 212, failed: 1, all: 580 } }),
       row("you@mini-1", "busy", "export-orders · build", { tests: { ended: 87, failed: 0, all: null } }),
@@ -42,25 +41,13 @@ const SAMPLES = [
   },
 ];
 
-/**
- * Keeps what macs.ts printed, or null when it failed: how the machines said they
- * stand, and since when each has stood so. While a dispatcher runs it is
- * `{ workers }`, with only how busy each is. It is shared so that it outlives
- * Herdr's window.
- */
+/** Keeps how busy macs.ts says that each of the other machines is. It is shared so that it outlives Herdr's window. */
 function keep(said) {
-  const macs = said?.workers === undefined ? said : [];
-  const before = shared(KEY)?.macs ?? [];
-  const since = (mac) => before.find(({ name, state }) => name === mac.name && state === mac.state)?.since ?? Date.now();
-  // How busy each is goes to a key of its own, so that tests.ts is given only how they stand.
-  const now = macs === null ? { macs: before, problem: "Couldn't ask the machines" } : { macs: macs.map(({ reading: _reading, ...mac }) => ({ ...mac, since: since(mac) })) };
-  if (JSON.stringify(now) !== JSON.stringify(shared(KEY))) setShared(KEY, now); // It has every part of Herdr drawn again.
-  if (macs === null) return;
-  const readings = keepReadings(shared(READINGS) ?? {}, said.workers ?? macs);
-  if (JSON.stringify(readings) !== JSON.stringify(shared(READINGS))) setShared(READINGS, readings);
+  const now = keepReadings(readings(), said);
+  if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive, the grid of Machines and the Machines tab. None until they have been asked, or when they couldn't be. */
+/** The machines and how each stands, this computer first, for the pixel hive, the grid of Machines and the Machines tab. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -70,14 +57,13 @@ export function readings() {
   return shared(READINGS) ?? {};
 }
 
-/** The other machines, each once: those of the dispatcher, or without one those that HIVE_TESTS_ON names, in its order. These stay when they can't be asked. None until they have been. */
+/** The other machines, which are the dispatcher's. None without one, or while it can't say. */
 export function otherNames() {
-  const others = machines()[0]?.worker ? machines().slice(1) : (shared(KEY)?.macs ?? []);
-  return [...new Set(others.map(({ name }) => name))];
+  return machines().slice(1).map(({ name }) => name);
 }
 
-/** How a machine stands, as the pixel hive, the grid and the tab have it. One that a dispatcher has is a `worker`. */
-const stands = ({ name, state, text, more, since, id = null, worker }) => ({ name, state, text, more, since, id, worker });
+/** How a machine stands, as the pixel hive, the grid and the tab have it. */
+const stands = ({ name, state, text, more, since, id = null }) => ({ name, state, text, more, since, id });
 
 function tell(rows = []) {
   const now = rows.map(stands);
@@ -85,10 +71,9 @@ function tell(rows = []) {
 }
 
 /**
- * How this computer stands, or null until that is known. Unlike `machines()`,
- * it is known whatever is named in HIVE_TESTS_ON, and while the machines
- * couldn't be asked, since it is read on this computer. The Machines section
- * has its cell from this when there are no machines to show.
+ * How this computer stood when that was last known, or null before that. Unlike
+ * `machines()`, it stays while the dispatcher can't say how its machines stand.
+ * The Machines section has its cell from this then.
  */
 export function here() {
   return shared(HERE) ?? null;
@@ -118,12 +103,11 @@ export class TestsSection {
     const hidden = this.asked && window()?.visible === false; // The first look is never put off.
     if (this.asking || hidden) return;
     this.asking = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async () => {
       const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
       this.asking = false;
       this.asked = true;
-      keep(code === 0 ? JSON.parse(stdout) : null);
-      this.read(cx);
+      if (code === 0) keep(JSON.parse(stdout));
     });
   }
 
@@ -133,9 +117,8 @@ export class TestsSection {
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const { at, row } = await look();
-        this.at = at;
-        if (row !== undefined) tellHere(row);
+        this.at = await look(); // With `problem` when the dispatcher couldn't say.
+        if (this.at.rows !== undefined) tellHere(this.at.rows[0]);
       } catch (error) {
         this.at = { problem: error.message };
       }
@@ -157,34 +140,9 @@ export function samples(t) {
   return [false, true].flatMap((narrow) => SAMPLES.map((sample, i) => div().id(`tests-sample-${narrow}-${i}`).h(190).flex_none().child(section(t, narrow, sample))));
 }
 
-/**
- * What the Tests section shows, and the row of this computer. tests.ts asks no
- * machine, so it is run also when none is named or they couldn't be asked, for
- * that row: this computer may run tests whatever HIVE_TESTS_ON says. The
- * section has no rows then, as before. While a dispatcher runs, the rows are its
- * own, whatever came of asking the machines.
- */
+/** What tests.ts says, which is what the section shows. */
 async function look() {
-  const { macs, problem } = shared(KEY) ?? {};
-  const named = problem === undefined && macs !== undefined ? macs : [];
-  let line;
-  try {
-    line = await ask(named);
-  } catch (error) {
-    if (named.length > 0) throw error;
-    line = { waiting: 0, rows: [] }; // Nothing to show of it, as before, and no row of this computer.
-  }
-  if (line.problem !== undefined) return { at: { problem: line.problem } }; // The dispatcher couldn't say.
-  const row = line.rows[0];
-  if (line.dispatcher) return { at: line, row };
-  if (problem !== undefined) return { at: { problem }, row };
-  if (macs === undefined) return { at: null, row }; // They haven't answered yet.
-  if (macs.length === 0) return { at: { waiting: 0, rows: [] }, row };
-  return { at: line, row };
-}
-
-async function ask(macs) {
-  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/tests.ts`, JSON.stringify(macs)]);
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/tests.ts`]);
   if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: ")) ?? `node ended with ${code}`);
   return JSON.parse(stdout);
 }
@@ -198,9 +156,9 @@ function section(t, narrow, at) {
   return box.px(16).py(8).gap(2)
     .child(h_flex().flex_none().gap(8).pb(2).child(div().flex_1().child("Tests")).child(div().flex_none().text_color(t.dim).child(says)))
     .when(at?.problem !== undefined, (el) => el.child(div().id("tests-problem").truncate().text_color(t.ansi1).tooltip(at.problem).child(at.problem)))
-    .when(at?.rows?.length === 0, (el) => el.child(div().child(NO_LINE)))
     // The names share a column that the longest one fits in, up to what the sidebar has room for.
-    .children(rows.map((row) => machine(t, row, Math.min(84, 6 * Math.max(...rows.map(({ name }) => short(name).length))))));
+    .children(rows.map((row) => machine(t, row, Math.min(84, 6 * Math.max(...rows.map(({ name }) => short(name).length))))))
+    .when(at?.dispatcher === false, (el) => el.child(div().flex_none().child(ALONE)));
 }
 
 /** One machine: what it does, and below that how far its run is. Every bar is as long, whether or not there is a count beside it. */

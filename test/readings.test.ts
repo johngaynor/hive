@@ -127,16 +127,16 @@ const MINUTE = 60_000;
 const lost = (last: object = mac()) => keepRead(keepRead(undefined, last, NOON - 22 * MINUTE), { unreachable: "Operation timed out" }, NOON - 22 * MINUTE);
 const idle = { state: "idle", text: "idle", more: null, since: NOON - 9 * MINUTE };
 
-// Each row is the machines that HIVE_TESTS_ON names, and the names on the cards.
+// Each row is the dispatcher's other machines, and the names on the cards.
 const NAMED: [what: string, names: string[], cards: string[]][] = [
   ["no other machine", [], ["This Mac"]],
-  ["three others, one read, one with a user in front and one not asked yet", ["mini-2", "you@mini-1", "studio.local"], ["This Mac", "mini-2", "mini-1", "studio.local"]],
+  ["three others, one of them read and with a user in front", ["mini-2", "you@mini-1", "studio.local"], ["This Mac", "mini-2", "mini-1", "studio.local"]],
 ];
 for (const [what, names, cards] of NAMED) {
   test(`with ${what}, there is a card for this Mac, and then one for each other in order`, () => {
     const kept = { "you@mini-1": keepRead(undefined, mac({ cpu: ok(80) }), NOON), gone: keepRead(undefined, mac(), NOON) };
-    const stands = [{ name: "this Mac", ...idle }, { name: "you@mini-1", ...idle, state: "busy", text: "a-card · build" }];
-    const drawn = machineCards(thisMac(mac(), 3, false), names, kept, stands, NOON);
+    const others = names.map((name) => ({ name, ...idle, ...(name === "you@mini-1" ? { state: "busy", text: "a-card · build" } : {}) }));
+    const drawn = machineCards(thisMac(mac(), 3, false), others, kept, NOON);
     assert.deepEqual(drawn.map(({ name }: { name: string }) => name), cards);
     assert.deepEqual(drawn.map(({ full }: { full: string }) => full), ["This Mac", ...names]);
     const [, second, read] = drawn;
@@ -145,21 +145,22 @@ for (const [what, names, cards] of NAMED) {
 }
 
 // Each row is what the Tests section knows of a machine that was read, and what the line under its name says, with the light.
-const DOES: [what: string, stand: object | undefined, about: string, state: string][] = [
+const DOES: [what: string, stand: object, about: string, state: string][] = [
   ["runs a card's tests", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOON - 4 * MINUTE }, "a-card · build · 4m", "busy"],
   ["is idle", idle, "idle · 9m", "idle"],
   ["is idle since no one knows when", { ...idle, since: null }, "idle", "idle"],
-  ["can't run tests", { state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: NOON }, "can't run the tests: just isn't installed", "idle"],
-  ["hasn't been asked yet", undefined, "looking…", "idle"],
 ];
 for (const [what, stand, about, state] of DOES) {
   test(`a machine that was read and ${what} says ${about}, with its own verdict`, () => {
-    const card = otherMac("mini", keepRead(undefined, mac({ cpu: ok(80) }), NOON), stand, NOON);
+    const card = otherMac({ name: "mini", ...stand }, keepRead(undefined, mac({ cpu: ok(80) }), NOON), NOON);
     assert.deepEqual([card.about, card.state, card.verdict], [about, state, { count: 1, level: "warning", text: "1 to watch" }]);
   });
 }
 
-// Each row is what is kept of a machine that can't be reached now, with the figures, what they are out of, the tags and the last line that stay.
+const gone = { name: "mini", state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: NOON - 2 * MINUTE };
+const runs = { name: "mini", state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOON - 4 * MINUTE };
+
+// Each row is what is kept of a machine that has gone, and that SSH can't read, with the figures, what they are out of, the tags and the last line that stay.
 const LOST: [what: string, kept: object, figures: string[], of: string[], tags: number, last: string][] = [
   ["was read before, with a disk past its limit and an update", lost(mac({ disk: ok({ total: 494e9, free: 44e9 }), update: ok("27.3") })),
     ["–", "–", "25.8 GB", "0 GB", "91%"], ["on 18 cores", "on 32 GPU cores", "of 36 GB", "", "44 GB free of 494"], 5, "macOS 27.2.1, as of 11:51"],
@@ -168,8 +169,8 @@ const LOST: [what: string, kept: object, figures: string[], of: string[], tags: 
 ];
 for (const [what, kept, figures, of, tags, last] of LOST) {
   test(`a machine that can't be reached and ${what} says so, and only its last readings stay, greyed`, () => {
-    const card = otherMac("mini", kept, idle, NOON);
-    assert.deepEqual([card.about, card.state, card.tip, card.verdict], ["unreachable · 22m", "unreachable", "Operation timed out", { count: 1, level: "critical", text: "unreachable" }]);
+    const card = otherMac(gone, kept, NOON);
+    assert.deepEqual([card.about, card.state, card.tip, card.verdict], ["unreachable · 2m", "unreachable", `${gone.more}. SSH can't read it: Operation timed out`, { count: 1, level: "critical", text: "unreachable" }]);
     assert.deepEqual(card.rows.map(({ figure }: { figure: string }) => figure), figures);
     assert.deepEqual(card.rows.map((row: { of: string }) => row.of), of);
     assert.deepEqual([...new Set(card.rows.map(({ level }: { level: string }) => level))], ["stale"]);
@@ -180,8 +181,6 @@ for (const [what, kept, figures, of, tags, last] of LOST) {
 
 const FULL = { count: 1, level: "warning", text: "1 to watch" };
 const DOWN = { count: 1, level: "critical", text: "unreachable" };
-const gone = { worker: true, state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: NOON - 2 * MINUTE };
-const runs = { worker: true, state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOON - 4 * MINUTE };
 // Each row is what the dispatcher has of a machine, what is kept of what SSH read there, and what its card says: the light, the line, more on that, the verdict and the figure for its memory.
 const WORKERS: [what: string, stand: object, kept: object, says: unknown[]][] = [
   ["runs tests and can be read", runs, keepRead(undefined, mac({ cpu: ok(80) }), NOON), ["busy", "a-card · build · 4m", runs.more, FULL, "25.8 GB"]],
@@ -191,7 +190,7 @@ const WORKERS: [what: string, stand: object, kept: object, says: unknown[]][] = 
 ];
 for (const [what, stand, kept, says] of WORKERS) {
   test(`with a dispatcher, the card of a machine that ${what} says so`, () => {
-    const card = otherMac("mini", kept, stand, NOON);
+    const card = otherMac(stand, kept, NOON);
     assert.deepEqual([card.state, card.about, card.tip, card.verdict, card.rows[2]!.figure], says);
   });
 }
@@ -202,15 +201,14 @@ test("with a dispatcher, this Mac's card says when its own worker can't run test
   assert.equal(thisMac(mac(), 3, true, runs, NOON).about, "3 agents working · running tests");
 });
 
-test("a machine is out of reach since the first time in a row, and its last readings are those before any that failed as a whole", () => {
+test("a machine that SSH can't read keeps why, and its last readings are those before any that failed as a whole", () => {
   let kept = keepRead(undefined, mac(), 1);
   kept = keepRead(kept, { problem: "node ended with 1" }, 2);
   assert.deepEqual([verdictOf(readingsOf(kept.data), undefined).text, kept.lost], ["can't tell", null]);
   for (const now of [3, 4]) kept = keepRead(kept, { unreachable: "off" }, now);
-  assert.deepEqual([kept.lost, kept.last], [{ since: 3, why: "off" }, { data: mac(), at: 1 }]);
+  assert.deepEqual([kept.lost, kept.last], ["off", { data: mac(), at: 1 }]);
   kept = keepRead(kept, mac({ cpu: ok(1) }), 5);
   assert.deepEqual([kept.lost, kept.last!.at], [null, 5]);
-  assert.equal(keepRead(kept, { unreachable: "off" }, 6).lost!.since, 6);
 });
 
 const FINE = { count: 0, level: "ok" };
@@ -219,7 +217,7 @@ const SUMS: [what: string, verdicts: { count: number; level: string }[], sum: ob
   ["nothing to do on any", [FINE, FINE, { count: 0, level: "problem" }, { count: 0, level: "pending" }], FINE],
   ["some to watch on two", [{ count: 1, level: "warning" }, FINE, { count: 2, level: "warning" }], { count: 3, level: "warning" }],
   ["one to do, and more to watch", [{ count: 1, level: "warning" }, { count: 2, level: "critical" }], { count: 3, level: "critical" }],
-  ["one that can't be reached", [FINE, otherMac("mini", lost(), idle, NOON).verdict], { count: 1, level: "critical" }],
+  ["one that can't be reached", [FINE, otherMac(gone, lost(), NOON).verdict], { count: 1, level: "critical" }],
 ];
 for (const [what, verdicts, sum] of SUMS) test(`the tab's count is the sum over the cards, with ${what}`, () => assert.deepEqual(sumOf(verdicts), sum));
 

@@ -224,7 +224,7 @@ export async function look(tools: Tools = TOOLS): Promise<Machine> {
 /** How long a machine has to give all its readings, in milliseconds, with the 5 seconds that ssh has to connect. The panel asks again after 15 seconds. */
 const LIMIT = 12_000;
 
-/** Reads the machine of this name, which is a worker's or one in HIVE_TESTS_ON, or says why it can't be reached. It throws when the machine was reached, but nothing could be read. */
+/** Reads the machine of this name, which is a worker's, or says why it can't be reached. It throws when the machine was reached, but nothing could be read. */
 export async function readMachine(name: string, limit = LIMIT): Promise<Machine | { unreachable: string }> {
   const script = readFileSync(path.join(import.meta.dirname, "read-machine.sh"), "utf8");
   try {

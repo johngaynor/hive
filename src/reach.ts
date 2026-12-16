@@ -41,7 +41,7 @@ export const MOST_WAITING = 64 * 1024 * 1024;
 /** The name of the worker on the dispatcher's own computer, as Herdr calls that. No other worker can have it, since it has a space. */
 export const OWN = "this Mac";
 
-/** How take-tests.sh ends when it can't run the tests, and ssh when it can't connect or loses the connection. */
+/** How worker.sh ends when it can't run the tests. */
 export const NOT_RUN = 255;
 
 /** What is so while the dispatcher's lock is held. */

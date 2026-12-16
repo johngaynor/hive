@@ -53,11 +53,10 @@ test("hive do starts an agent on origin's newest commit, keeps what each run of 
     just: numbered('cat new; touch left; [ "$n" != 4 ] || rm -r .hive-runs; echo "$@ $n"; echo "a warning" >&2; case $n in 2|5|9) exit 3;; esac'),
     claude: `here=$(dirname "$0"); echo start >> "$here/starts"; cat > "$here/message"; [ ! -e "$here/runs" ] || touch "$here/early"
 ${testing(10)}
-cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; echo "$HIVE_TESTS_ON" > "$here/on"; printf '%s' '${answered("s1", { report: says, card })}'`,
+cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; printf '%s' '${answered("s1", { report: says, card })}'`,
     gh: 'touch "$(dirname "$0")/asked"',
     ssh: 'touch "$(dirname "$0")/asked"',
   });
-  setEnv(t, "HIVE_TESTS_ON", "mini");
   const { checkout, commitToOrigin } = clonedRepo(t);
   const full = commitToOrigin("new", "From origin\n");
   const commit = full.slice(0, 7);
@@ -91,7 +90,6 @@ cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; echo "$
     for (const runs of [path.dirname(file), path.join(folder, "given")]) assert.equal(readFileSync(path.join(runs, `run-${n}.txt`), "utf8"), `From origin\ntest ${n}\na warning\n`);
   }
   assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "?? left\n", "git ignores the runs that the agent is given");
-  assert.equal(readFileSync(path.join(folder, "on"), "utf8"), "\n", "the agent's runs of the tests are here");
   assert.deepEqual(stateOf(checkout), before);
   assert.ok(!existsSync(path.join(folder, "asked")), "it asks no tracker and no other machine");
 

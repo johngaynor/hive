@@ -53,8 +53,8 @@ const USAGE = `Usage:
                               No watch runs it again until resume or answer goes on with it.
                               One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
   hive test                   Run all the tests of the checkout you are in with just test, as a card's agents do.
-                              They run through hive dispatcher while that runs. Otherwise they run here, or,
-                              when HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
+                              They run through hive dispatcher while that runs, also on each machine with a hive worker.
+                              Otherwise they run here, at once
   hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
                               Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
   hive worker <address> [<name>]

@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
-import { takeMachine } from "../src/line.ts";
+import { noteInUse } from "../src/in-use.ts";
 import { DISPATCHING, HOST, OWN, dispatcherFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
 import { standsHere, standsIn } from "../src/stands.ts";
@@ -87,7 +87,7 @@ for (const [whose, isRoutine, worker, hasCount] of COUNTED) {
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...busy(worker), checkout }], waiting: [] })));
     if (isRoutine) noteRoutine(checkout, { name: "flaky-tests", kept: checkout });
     reportTests(checkout, { passed: 2, failed: 1, total: 9 });
-    const { rows } = await lineNow([]);
+    const { rows } = await lineNow();
     assert.deepEqual(rows.find(({ state }) => state === "busy")!.tests, hasCount ? { ended: 3, failed: 1, all: 9 } : null);
   });
 }
@@ -95,8 +95,8 @@ for (const [whose, isRoutine, worker, hasCount] of COUNTED) {
 test("while the dispatcher's own worker is idle, this computer's row is busy with the tests of a routine that began before the dispatcher did and run here", async (t) => {
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN)], waiting: [] })));
   const { checkout } = clonedRepo(t);
-  const shows = async () => (await lineNow([])).rows.map(({ name, state, more, since }) => [name, state, more, since === 5]);
-  const free = takeMachine(null, checkout)!;
+  const shows = async () => (await lineNow()).rows.map(({ name, state, more, since }) => [name, state, more, since === 5]);
+  const free = noteInUse(checkout)!;
   assert.deepEqual(await shows(), [[OWN, "busy", `${path.basename(checkout)}, in ${checkout}`, false]]);
   free();
   assert.deepEqual(await shows(), [[OWN, "idle", null, true]]);
