@@ -1,8 +1,16 @@
 # Find the flaky tests
 
-Say which tests passed in some of the runs and failed in others, how often each failed, and the likely cause of each.
+Run the tests many times, and say which of them passed in some of the runs and failed in others, how often each failed, and the likely cause of each.
 
-## 1. Find what failed
+## 1. Run the tests
+
+Run `hive test` 10 times, one run after another. Start each run only once the one before has ended, and never in the background. Go on when a run fails, since that is what you look for, and make all of the runs, also when the first ones all pass or all fail.
+
+Make no more runs than that, also not later to settle a cause, since hive counts every run that you make.
+
+When `hive test` says that it can't run the tests, such as when `just` isn't installed, make no more runs. Your report then is only why they can't be run.
+
+## 2. Find what failed
 
 Look for the failures in the output of every run, also of those that passed, since a test runner may try a failed test again and say so. Test runners differ, so first learn from one run how this one marks a test that failed. An output can be long, so search it before you read all of it.
 
@@ -14,9 +22,9 @@ For each test that failed in any run, list the runs that it failed in. Then sort
 
 A run can also fail with no test that failed, such as when setting up failed, a process crashed, or it was ended since it hung. Report that in the same way, with what went wrong in place of the test's name.
 
-**Count only the runs that hive made,** from the files. Check each number against them once more before you give it, since the human may do the same.
+**Count from the files that hive keeps of the runs,** not from memory. Check each number against them once more before you give it, since the human may do the same.
 
-## 2. Find the likely cause
+## 3. Find the likely cause
 
 For each flaky test, read its failures, the test, what it sets up and cleans away, and the code that it tests. Compare a run where it failed with one where it passed. These are the usual causes:
 
@@ -32,14 +40,12 @@ The fault may be in the code that is tested, not in the test. Say so when it is,
 
 Give the cause that fits the evidence best, and name that evidence: the message, and the file and line. Say how sure you are. When nothing that you can read tells the cause, say that, and what would show it, rather than make one up.
 
-You may run `hive test`, which runs all of the tests, when one more run would settle a cause. You can't run one test alone, and each run takes as long as those that hive made, so most often reading is enough. Tell of such a run apart from the counts, and never add it to them.
-
-## 3. Report
+## 4. Report
 
 Put the test that failed most often first. Where several tests fail from the same cause, make them one finding, with a count for each test. A finding has:
 
 1. A heading with the test's name, as the test runner prints it, and its file.
-2. How often it failed, such as `Failed in 3 of 10 runs: 2, 5 and 9`, and the line that says what went wrong.
+2. How often it failed, in how many of all the runs and in which ones, by their numbers, and the line that says what went wrong.
 3. The likely cause, with the evidence.
 4. Text for a card that would fix it.
 
