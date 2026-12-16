@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { test } from "node:test";
+import { git, readRun, saveRun } from "../src/store.ts";
+import { pass } from "../src/watch.ts";
+import { cardName, makeWorktree } from "../src/worktree.ts";
+import { didOf, ghPull, newRun } from "./fake-claude.ts";
+import type { Told } from "./fake-claude.ts";
+import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, NEXT, ORDERS, chain, folderOf, mergedOf, opened } from "./fake-watch.ts";
+import type { Chained } from "./fake-watch.ts";
+
+/** Each row is the issues that a merged one blocked, all of which are free now, whether it was closed by the time the watch looked, and their tracker, when that isn't Linear. */
+const FREED: [what: string, issues: Told[], closed?: boolean, tracker?: Chained][] = [
+  ["an issue in triage", [{ ...NEXT, state: "triage" }]],
+  ["an issue in the backlog", [NEXT]],
+  ["an issue that is to do", [{ ...NEXT, state: "unstarted" }]],
+  ["an issue that is in progress", [{ ...NEXT, state: "started" }]],
+  ["an issue that a closed one blocked too", [{ ...NEXT, blockers: [{ ...LOGIN, closed: true }, FIRST] }]],
+  ["a sub-issue", [{ ...NEXT, parent: ORDERS }]],
+  ["two issues", [NEXT, { ...NEXT, number: 14 }]],
+  ["an issue whose blocker was closed already", [NEXT], true],
+  ["an open GitHub issue", [NEXT], false, GITHUB],
+  ["a GitHub sub-issue", [{ ...NEXT, parent: ORDERS }], false, GITHUB],
+  ["two GitHub issues", [NEXT, { ...NEXT, number: 14 }], false, GITHUB],
+  ["a GitHub issue whose blocker was closed already", [NEXT], true, GITHUB],
+];
+
+for (const [what, issues, closed = false, tracker = LINEAR] of FREED) {
+  test(`a merge starts ${what}`, async (t) => {
+    const { checkout, folder, factory, watch, said, calls, changes, go } = chain(t, issues, { first: { ...FIRST, closed }, tracker });
+    const { name, begins } = tracker;
+    const cardOf = (number: number) => cardName(`${name(number)} Next card`);
+    const stands = await pass(watch);
+    assert.deepEqual(stands.map(({ card }) => card), issues.map(({ number }) => cardOf(number)));
+    for (const { text, needsYou } of stands) assert.deepEqual([/^plan is running, since \d\d:\d\d$/.test(text), needsYou], [true, false], text);
+    assert.equal(existsSync(folder), false, "the merged one is cleared away");
+
+    await go();
+    const moved = begins === undefined ? [] : issues.filter(({ state }) => state !== "started");
+    const moves = [...(closed ? [] : [{ issue: "id-12", state: "done" }]), ...moved.map(({ number }) => begins!(number))];
+    const sorted = (list: object[]) => list.map((item) => JSON.stringify(item)).sort();
+    assert.deepEqual(sorted(changes()), sorted(moves));
+    for (const { number } of issues) {
+      const own = folderOf(checkout, cardOf(number));
+      const run = readRun(own)!;
+      assert.equal(git(own, "branch", "--show-current"), `card/${cardOf(number)}`);
+      assert.deepEqual([run.factory, run.card.split("\n")[0], run.handoffs.length], [factory, `${name(number)} Next card`, 1]);
+      assert.ok(said.includes(`${name(number)} has started, since ${name(12)} has merged and nothing blocks it any more. It runs in ${own}, on the branch card/${cardOf(number)}.`), said.join("\n"));
+    }
+    for (const { number } of moved) assert.ok(said.includes(`${name(number)} is now In Progress.`), said.join("\n"));
+    assert.equal(said.length, issues.length + moved.length);
+    assert.deepEqual(calls().map(({ cwd }) => cwd).sort(), issues.map(({ number }) => folderOf(checkout, cardOf(number))));
+    const did = didOf(checkout);
+    assert.deepEqual(did.slice(0, issues.length + 1), [...issues.map(({ number }) => `${name(number)}: Started, since ${name(12)} has merged`), mergedOf(tracker)]);
+    assert.deepEqual(did.slice(issues.length + 1).sort(), issues.map(({ number }) => `${name(number)}: plan asks you`), "in whichever order they end");
+  });
+}
+
+test("an issue that two cards blocked is started once when both have merged by the same look", async (t) => {
+  const { checkout, gh, watch, said, calls, go } = chain(t, [ORDERS, { ...NEXT, blockers: [FIRST, ORDERS] }]);
+  const { folder, branch } = makeWorktree(checkout, "Other");
+  saveRun({ ...newRun("LAB-10 Export orders\n\nLink: https://linear.app/acme/issue/LAB-10", folder), handoffs: [opened] });
+  const merged = ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") });
+  gh.set({ [BRANCH]: merged, [branch]: merged });
+  assert.deepEqual((await pass(watch)).map(({ card }) => card), ["lab-13-next-card"]);
+  await go();
+  assert.equal(said.filter((text) => text.startsWith("LAB-13 has started, ")).length, 1, said.join("\n"));
+  assert.equal(calls().length, 1);
+});

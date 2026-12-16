@@ -6,7 +6,7 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -18,6 +18,7 @@ import { headOf } from "./card.ts";
 import { countUse } from "./compute.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { readFactory } from "./factory.ts";
+import { failedPart, forAgent } from "./failed.ts";
 import { isTaken, joinLine, takeMachine } from "./line.ts";
 import { logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
@@ -26,7 +27,7 @@ import { ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
 import type { Dispatcher } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf } from "./runs.ts";
-import { countTests, isLocked, lockTests, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
+import { countTests, fileOf, isLocked, lockTests, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -48,6 +49,9 @@ const ASK_AGAIN = 10_000;
 /** How long a machine has to say whether it can take a run, in milliseconds. It is never a limit on a run. */
 const CHECK_LIMIT = 30_000;
 
+/** The file in git's own folder that has what the tests print while an agent's run goes on. */
+const OUTPUT = "hive-tests-output.txt";
+
 /** What take-tests.sh puts in the output of the tests: a count of those that have passed and failed, and of all there are, or at the end the processor time they took, as a shell says it. The other is one that has come only in part. */
 const MARK = /\x1e(?:(\d+) (\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s))\x1e/g;
 const MARK_IN_PART = /\x1e[\dms., ]*$/;
@@ -67,18 +71,20 @@ times >&3
 exit $code`;
 
 /**
- * Runs all the tests of `checkout`, with their output as it comes, and gives
- * back the exit code. While a dispatcher runs on this computer, they go through
- * that, but for those of a routine. Otherwise they run here, but when
- * HIVE_TESTS_ON names other machines, with a space between them, each machine
- * takes one run at a time, and this one goes first. However long a run takes, it
- * goes on while its tests report, since a busy machine can make any run a long
- * one. It is ended, as failed, when no test has reported for 10 minutes, or when
- * it hasn't ended a minute after its last test did. One that reports nothing has
- * no limit. While a step of a card is running there, the run is logged as that
- * step's. In the checkout of a routine it is logged as the routine's, always runs
- * here, and has its output kept, with one line printed that says where. Every run
- * that no one stops counts in hive compute, with the card when it was a step's.
+ * Runs all the tests of `checkout`, with their output as it comes, or once they
+ * have ended when an agent runs them here, and gives back the exit code. After
+ * a run here that failed, the tests that did come last. While a dispatcher runs
+ * on this computer, they go through that, but for those of a routine. Otherwise
+ * they run here, but when HIVE_TESTS_ON names other machines, with a space
+ * between them, each machine takes one run at a time, and this one goes first.
+ * However long a run takes, it goes on while its tests report, since a busy
+ * machine can make any run a long one. It is ended, as failed, when no test has
+ * reported for 10 minutes, or when it hasn't ended a minute after its last test
+ * did. One that reports nothing has no limit. While a step of a card is running
+ * there, the run is logged as that step's. In the checkout of a routine it is
+ * logged as the routine's, always runs here, and has its output kept, with one
+ * line printed that says where. Every run that no one stops counts in hive
+ * compute, with the card when it was a step's.
  */
 export async function runTests(checkout: string): Promise<number> {
   const free = lockTests(checkout);
@@ -235,12 +241,39 @@ export async function noting<T>(folder: string, work: () => Promise<T>): Promise
   }
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are in the file that HIVE_TESTS_REPORT names. All that they print goes to the open file `out`, when there is one. */
-async function testHere(folder: string, out: number | "inherit" = "inherit"): Promise<Tested> {
+/**
+ * Runs them here. All that they print goes to the open file `out`, when there
+ * is one. After a run that failed, the tests that did come last. With
+ * HIVE_FOR_AGENT, an agent reads what this prints, and Claude Code shows it
+ * only some of a long run that failed. So the output is then kept until the run
+ * ends, and the middle of it left out when it is too long.
+ */
+async function testHere(folder: string, out?: number): Promise<Tested> {
+  if (out !== undefined || process.env.HIVE_FOR_AGENT !== "yes") {
+    const tested = await testInto(folder, out ?? "inherit");
+    const part = tested.code === 0 ? "" : failedPart(folder);
+    if (out === undefined) process.stdout.write(part);
+    else writeSync(out, part);
+    return tested;
+  }
+  const file = fileOf(folder, OUTPUT);
+  const kept = openSync(file, "w"); // One file for all of it, as in keepRun.
+  try {
+    const tested = await testInto(folder, kept);
+    process.stdout.write(tested.code === 0 ? readFileSync(file) : forAgent(readFileSync(file, "utf8"), failedPart(folder)));
+    return tested;
+  } finally {
+    closeSync(kept);
+    rmSync(file, { force: true });
+  }
+}
+
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. */
+async function testInto(folder: string, out: number | "inherit"): Promise<Tested> {
   noteTests(folder, "running the tests");
   const report = testsReport(folder);
   const watch = await watchRun(report, out);
-  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_TESTS_REPORT: report } });
+  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
   watch.begin(tests);
   let times = "";
   tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));

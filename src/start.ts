@@ -1,6 +1,6 @@
-// Starts a card, for `hive run` and for the watch: gives it a worktree and
-// saves its run. Its steps, and the status of its issue, are the caller's to
-// see to.
+// Starts a card, for `hive run`, for the watch and for a routine that ends in
+// one: gives it a worktree and saves its run. Its steps, and the status of its
+// issue, are the caller's to see to.
 
 import path from "node:path";
 import type { Card } from "./card.ts";

@@ -13,7 +13,9 @@
 # file that HIVE_TESTS_REPORT names.
 # Once they have ended, it puts there how much processor time they took.
 # When all have reported and the run still goes on a minute later, or when none
-# has reported for 10 minutes, it ends the run, which has then failed.
+# has reported for 10 minutes, it ends the run, which has then failed. In the
+# second case it also says which test files were still running, when the tests
+# report those.
 #
 # stdin stays open for as long as hive wants the run, so the run stops when
 # stdin ends. sshd tells a command in no other way that its caller has gone.
@@ -146,7 +148,7 @@ keep_counting() {
     shell=$(cat "$own/shell") && [ -n "$shell" ] || continue
     group=$shell # It has one of its own, with nothing in it from before.
     if is_overdue "$count"; then
-      ! stop_run || : > "$own/overdue"
+      ! stop_run "$report" || : > "$own/overdue"
       return
     fi
   done

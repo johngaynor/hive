@@ -47,7 +47,7 @@ An issue that is part of another has its parent's title, link and description in
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in.
-- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues and [make one of a routine's card](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
+- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
 
   ```sh
   security add-generic-password -U -s hive-linear -a "$USER" -w
@@ -59,7 +59,7 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 
 **When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it. An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
 
-An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both. A blocking relation starts cards too: while `hive watch` runs, every issue that a card's issue blocks, or any issue above that one, [starts by itself](#what-a-merge-starts) once nothing blocks it any more. So mark an issue as blocked by one that hive works on only when you trust its text as well, and keep in mind who else can. [Breaking a card down](#breaking-a-card-down) starts cards as well: the watch makes sub-issues with the text that the card's step wrote, and starts those that nothing blocks, with no one asked. On GitHub, whoever opened an issue can also change its text later, until it starts.
+An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both. A blocking relation starts cards too: while `hive watch` runs, every issue that a card's issue blocks, or any issue above that one, [starts by itself](#what-a-merge-starts) once nothing blocks it any more. So mark an issue as blocked by one that hive works on only when you trust its text as well, and keep in mind who else can. [Breaking a card down](#breaking-a-card-down) starts cards as well: the watch makes sub-issues with the text that the card's step wrote, and starts those that nothing blocks, with no one asked. So does [a routine](#where-a-routines-card-goes), with the text that its agent wrote. On GitHub, whoever opened an issue can also change its text later, until it starts.
 
 hive goes by the sub-issues and the blocking links that GitHub and Linear keep, and some issues it doesn't start:
 
@@ -71,7 +71,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
-A control character in anything that hive prints, such as a hand-off, one of these lines, what `hive watch` lists or an error, shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard. Only what a repo's tests print comes through `hive test` as it is.
+A control character in anything that hive prints, such as a hand-off, one of these lines, what `hive watch` lists or an error, shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard. Only what a repo's tests print comes through `hive test` as it is, but not [the failed tests](#the-tests) that hive lists after it.
 The run stops for you only when a step needs you, with a question and the answer it recommends.
 Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
@@ -350,7 +350,7 @@ Both tabs have all of the team's open issues, however many there are, from one r
 
 **Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
-The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. It also asks before it runs a [routine](#routines) that can make a card, unless you asked for that routine by name.
+The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. It also asks before it runs a [routine](#routines) that can make a card and start it, unless you asked for that routine by name.
 
 The prompt also has the chat check the team's open issues, before it proposes a card, for any that the card has to wait for, or that have to wait for it. The proposal says which issue blocks which, or that there are none, so your yes covers that too. The chat sets those relations in Linear when it creates the card, and its reply says which ones it set, and any that it couldn't set. For a card that you ask for yourself, it sets what it finds without asking again.
 
@@ -363,7 +363,7 @@ The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the check
 - **Start a chat** opens the first one. `+` adds another, beside it.
 - **Each chat is called after what it is about,** once Claude Code has a name for that. An orange dot says that one needs you.
 - **× ends a chat,** and so does `/exit` in it.
-- **A card that a chat started runs on when the chat is closed.** In a chat, `hive run`, `hive answer` and `hive resume` end as soon as the card's first step starts, and the run goes on by itself. The chat isn't told when the run stops or asks something, but the Dashboard shows it. A card that can't start says why in the chat, as it does in a terminal. To stop such a card, use Stop in Agents, or `hive stop` in its worktree, since it has no terminal for Ctrl-C.
+- **A card that a chat started runs on when the chat is closed.** In a chat, `hive run`, `hive answer` and `hive resume` end as soon as the card's first step starts, and the run goes on by itself. So does the card that [a routine](#where-a-routines-card-goes) starts, in a chat or not. The chat isn't told when the run stops or asks something, but the Dashboard shows it. A card that can't start says why in the chat, as it does in a terminal. To stop such a card, use Stop in Agents, or `hive stop` in its worktree, since it has no terminal for Ctrl-C.
 - **What such a run prints is in a file,** `hive-output.txt` in git's own folder for the card's worktree, and the command prints where that is. The next `hive answer` or `hive resume` from a chat that starts a step replaces it, and it goes when the worktree does.
 - **To start Linear cards from a chat,** save your key in the keychain first, as it says above about Linear.
 
@@ -481,9 +481,27 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **The log has each run,** with how long it took and whether the tests passed.
 - **A run can take as long as it needs while its tests [report](#how-far-the-tests-are),** since a busy machine can make any run a long one. Other commands keep Claude Code's own limit.
 - **hive ends a run in two cases.** It then stops all that the run started, prints why and which processes those were, and the run has failed, even if every test that reported passed:
-  - **No test has reported for 10 minutes,** such as when one hangs.
+  - **No test has reported for 10 minutes,** such as when one hangs. hive then also names the test files that were still running, when the tests [report their files](#how-far-the-tests-are).
   - **Every test has reported, and the run still hasn't ended a minute later,** such as when a test left a process running.
 - **A run that reports nothing has no limit.** When its tests hang, they are yours to stop, with Ctrl-C in the terminal that the card runs in, or `hive stop` in its worktree.
+
+After a run on your own machine in which tests failed, the last thing that `hive test` prints is which ones, each with its file and its error when [the repo reports them](#how-far-the-tests-are):
+
+```
+The tests that failed:
+  a card that asks something shows as Asking
+    test/card.test.ts:12
+    Expected values to be strictly equal:
+
+    'Working' !== 'Asking'
+And 3 more failed.
+```
+
+It has about 5,000 characters at most, and cuts a long error short. So when many failed, it has the first of them and says how many more there are. A run that passed, or that names no failed test, gets nothing more. A run [on another machine](#running-the-tests-on-other-machines) doesn't have it yet.
+
+**An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run on your machine fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. An agent's run that passed, and any run of yours, has all that the tests printed.
+
+So an agent has no reason to run only some of the tests. hive tells it never to change how the repo runs them, such as the `test` script, to run fewer.
 
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
@@ -499,16 +517,32 @@ build is running the tests, since 14:05: 143 of 185, 1 failed, none since 14:12
 ```
 
 - **The total is what the tests report as they start.** When they don't, it says `143 of about 185`, which is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`.
-- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. After 10 minutes, [hive ends the run as failed](#the-tests).
+- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. When the tests report their files, as below, a file that starts or ends on your own machine also moves that time. After 10 minutes with no test, [hive ends the run as failed](#the-tests).
 
 To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` names:
 
 - **Before the first test ends,** `total 185`, with how many there are. It can be left out.
-- **As each test ends,** a line that starts with `passed` or `failed`. hive reads nothing else in it.
+- **As each test ends,** a line that starts with `passed` or `failed`.
+- **For each test that failed,** its name after `failed`, and below that its file and its error, with two spaces before each line. `hive test` [prints these last](#the-tests). All of it can be left out: with only names, it prints those, and with none, it prints nothing more.
+
+```
+passed a card that has ended shows as Finished
+failed a card that asks something shows as Asking
+  test/card.test.ts:12
+  Expected values to be strictly equal:
+  
+  'Working' !== 'Asking'
+```
+
+Add a failed test's lines in one write, so that those of another test don't come in between.
+
+- **As each test file starts, and as it ends,** `started test/orders.test.ts` and `ended test/orders.test.ts`, with the file written the same way in both. When a test hangs, hive then names the files that started and haven't ended, so that you know where to look. Both can be left out, and then hive names no files.
+
+hive reads nothing else in the file.
 
 Several test runners can add to the same file, each with a total of its own, which hive adds up, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
 
-**Once anything is in the file, no more than 10 minutes may go by without a new line.** After that, [hive ends the run as failed](#the-tests). **With a total, `just test` also has only a minute to end** once that many tests have reported. Both times are fixed, so see to these:
+**Once a `total`, `passed` or `failed` line is in the file, no more than 10 minutes may go by without a new one.** After that, [hive ends the run as failed](#the-tests). The lines on files don't count for this. **With a total, `just test` also has only a minute to end** once that many tests have reported. Both times are fixed, so see to these:
 
 - **A single test that takes longer than 10 minutes** gets the run ended, when no other test reports meanwhile. Split it up, or have the run report nothing.
 - **Work after the last test,** such as a coverage report, may take longer than a minute. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out. Either way, it has 10 minutes.
@@ -595,7 +629,7 @@ The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for 
 
 ### Routines
 
-A routine is a task that hive has an agent do on a repo and that ends in a report. It runs from no card, has no issue and no branch, and changes nothing in your checkout. It can also give you a card for what is to be done about what it found, which hive makes an issue in Linear [when the repo says in which team](#where-a-routines-card-goes). The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
+A routine is a task that hive has an agent do on a repo and that ends in a report. It runs from no card, has no issue and no branch, and changes nothing in your checkout. It can also give you a card for what is to be done about what it found, which hive makes an issue in Linear and starts [when the repo says in which team](#where-a-routines-card-goes). The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
 
 From any checkout of the repo, list the routines, or do one:
 
@@ -614,29 +648,41 @@ The tests passed in some runs and failed in others, on the same commit.
 
 Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and what went wrong. Tests that fail in every run are listed as failing, not as flaky. It looks for no causes.
 
-Last comes one card for all the flaky tests. It has what each failure printed, shortened, and names the folder that has the full output. With the label `Flow/research` in Linear, its run [starts at research](#the-default-factory), which looks for the causes. When no test is flaky, `hive do` says that there is no card to make.
+Last comes one card for all the flaky tests. It has what each failure printed, shortened, and names the folder that has the full output. Its run [starts at research](#the-default-factory), which looks for the causes and asks you what to fix. When no test is flaky, `hive do` says that there is no card to make.
 
 #### Where a routine's card goes
 
-With this in `hive.yaml` at the repo's root, hive makes the card an issue of the Linear team with that key:
+With this in `hive.yaml` at the repo's root, hive makes the card an issue of the Linear team with that key, and starts it:
 
 ```yaml
 issues: LAB
 ```
 
-`hive do` then prints the issue's link, and the command that starts it:
+`hive do` then prints the issue's link and the card's folder, and ends once the card's first step has started:
 
 ```
 hive made the card an issue: LAB-123 Fix the flaky test of the timer, https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
-To start it:
-  hive run "<hive>/factories/default" https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
+The card runs in <repo>-worktrees/lab-123-fix-the-flaky-test-of-the-timer, on the branch card/lab-123-fix-the-flaky-test-of-the-timer.
+LAB-123 is now In Progress.
+Running research, with foreman. This can take a few minutes.
 ```
 
-- **hive makes the issue and doesn't start it.** It makes a new one each time, also when one of an earlier run is still open.
+- **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
+- **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
+- **When the card can't be started,** `hive do` says why and how to start it, and exits with 1. The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
+
+When the issue that an earlier run of the routine made is still open, hive adds the card's text to it as a comment, and makes no second issue. It then prints only this:
+
+```
+hive added what it found to the routine's open issue, as a comment: LAB-123 Fix the flaky test of the timer, https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
+```
+
+- **Only an issue that hive has just made is started.** Adding a comment starts nothing.
+- **A comment isn't part of a card.** hive [reads an issue without its comments](#hive), so the agents don't see what a later run added, whether the issue's card is running or starts after that. To have them see it, put it in the issue's description before you start the card.
 - **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. hive makes neither a label nor a group. Without the label, it makes the issue all the same, and says so in one line.
-- **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.`
-- **It needs a key for Linear that may write,** as [further up](#hive). No agent gets it, since hive makes the issue itself once the agent has ended.
-- **When the issue can't be made,** such as with no key or no such team, `hive do` says why, prints the card and exits with 1. The report is kept.
+- **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own. With more than one such issue open, the newest gets the comment. With none, such as once it is closed, hive makes a new one.
+- **It needs a key for Linear that may write,** as [further up](#hive). No agent gets it, since hive makes the issue or the comment itself once the agent has ended.
+- **When that can't be done,** such as with no key or no such team, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.
 - **Only `hive.yaml` on the default branch on GitHub counts,** as for [its other keys](#more-commands-for-the-agents).
 
 With no `issues` there, hive makes no issue. It prints the card, with its title, its text and the label to give it, for you to make an issue of as it is:
@@ -649,8 +695,8 @@ The card to make, with the label Flow/research:
 
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs are all on your own machine,** also with `HIVE_TESTS_ON` set. They start at once, without a wait in the line or [the dispatcher's](#taking-turns-with-the-tests) queues, so they can run beside one of its runs. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
-- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue, or printed.
-- **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
+- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
+- **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
 - **Ctrl-C stops the routine, its tests and its agent.** It then keeps no report, and no output of the runs before.
@@ -684,7 +730,7 @@ blueprint:
 
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
-In a routine's checkout, `hive test` prints only one line, which says how the run ended and which it was. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
+In a routine's checkout, `hive test` prints only one line, which says how the run ended and which it was. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](#the-tests) at the end. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
 
 ### The log
 
@@ -864,6 +910,7 @@ A card starts at the first of these whose label its issue has, or else at the on
 - **hive goes by `x-label` alone, and no agent has a say.** The Open Factory Spec asks for a `when` on each edge, and it is there for people to read.
 - **A label in a group is the group's name, `/` and its own,** such as `Flow/research`, and one in no group is only its name. Both are as Linear has them, capitals too.
 - **Only the issue's own labels count,** not those of the issue it is a part of. A GitHub issue and a card that is only text have none, as far as hive goes.
+- **The card that a routine starts goes by the routine's label too,** whether or not [its issue](#where-a-routines-card-goes) has it. `hive run` on that issue goes by the issue's own labels alone.
 - **It is settled once, as the run starts,** and kept with the run.
 - **It works only on the edges of the start.** On any other edge hive doesn't look at it.
 

@@ -1,17 +1,56 @@
 // Has hive's own tests report each one as it ends, for hive to count when it
-// runs them. Node's test runner takes this as a reporter, though it prints
+// runs them, and to say which failed and why. It reports each test file as it
+// starts and ends too, for hive to name those that were still running when a
+// test hung. Node's test runner takes this as a reporter, though it prints
 // nothing itself.
 
 import { appendFileSync } from "node:fs";
+import path from "node:path";
 import type { TestEvent } from "node:test/reporters";
+import { inspect } from "node:util";
 
 export default async function* report(events: AsyncIterable<TestEvent>): AsyncGenerator<never> {
   const file = process.env.HIVE_TESTS_REPORT;
+  /** The end of what each test file has printed on stderr, by its path. */
+  const said = new Map<string, string>();
   for await (const { type, data } of events) {
-    if (file === undefined || type !== "test:complete") continue;
-    const { passed, error } = data.details;
-    // Node counts each file as a test too, with its path as its name. One counts here only when it crashed, since that says nothing of its tests.
-    const crashed = !passed && (error as { failureType?: string } | undefined)?.failureType !== "subtestsFailed";
-    if (!data.name.endsWith(".test.ts") || crashed) appendFileSync(file, `${passed ? "passed" : "failed"} ${data.name.replaceAll("\n", " ")}\n`);
+    if (type === "test:stderr") {
+      const from = path.resolve(data.file);
+      said.set(from, ((said.get(from) ?? "") + data.message).slice(-10_000));
+    }
+    if (file === undefined || (type !== "test:dequeue" && type !== "test:complete" && type !== "test:fail")) continue;
+    const isFile = data.name.endsWith(".test.ts"); // Node has each file as a test too, with its path as its name.
+    // Node holds test:start back to keep the files in order, so only test:dequeue comes as a file starts.
+    if (type === "test:dequeue") {
+      if (isFile) appendFileSync(file, `started ${data.name.replaceAll("\n", " ")}\n`);
+      continue;
+    }
+    if (type === "test:complete" && isFile) appendFileSync(file, `ended ${data.name.replaceAll("\n", " ")}\n`);
+    const { error } = data.details;
+    const passed = type === "test:complete" && data.details.passed;
+    // A file counts as a test here only when it crashed, since that says nothing of its tests.
+    if (isFile && (passed || (error as { failureType?: string } | undefined)?.failureType === "subtestsFailed")) continue;
+    // A test is reported as it ends, and a file that crashed only once Node gets to it in the order of the files, since what it said on stderr comes no sooner.
+    if (type !== (isFile ? "test:fail" : "test:complete")) continue;
+    const lines = [`${passed ? "passed" : "failed"} ${data.name.replaceAll("\n", " ")}`];
+    if (!passed) {
+      const about = [messageOf(error)];
+      if (data.file !== undefined) about.unshift(`${path.relative("", data.file)}:${data.line}`);
+      if (isFile) about.push(endOf(said.get(path.resolve(data.file ?? data.name)) ?? "")); // Node says only that it failed.
+      lines.push(...about.join("\n").trimEnd().split("\n").map((line) => `  ${line}`));
+    }
+    appendFileSync(file, `${lines.join("\n")}\n`); // In one go, so that nothing of another test comes in between.
   }
+}
+
+/** What the test itself failed with, which Node has as the cause of an error of its own. It can be anything that a test throws. */
+function messageOf(error: unknown): string {
+  const { cause = error } = Object(error) as { cause?: unknown };
+  const { message } = Object(cause) as { message?: unknown };
+  return typeof message === "string" && message !== "" ? message : typeof cause === "string" ? cause : inspect(cause);
+}
+
+/** The end of what a file that crashed said, less the lines of the stack, which would leave no room for why. */
+function endOf(stderr: string): string {
+  return stderr.split("\n").filter((line) => !/^\s+at /.test(line)).join("\n").trim().slice(-600);
 }

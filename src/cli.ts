@@ -6,7 +6,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { listSlices, madeSoFar } from "./breakdown.ts";
-import { linked, makeIssue, readCard } from "./card.ts";
+import { linked, putInIssue, readCard } from "./card.ts";
+import type { Card } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
@@ -29,6 +30,7 @@ import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
+import type { IssueName } from "./trackers/tracker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -53,7 +55,8 @@ const USAGE = `Usage:
   hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
                               Each card has a queue, and each checkout where you run hive test, and the queues take turns
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
-                              It can make an issue too, in the team that the repo's hive.yaml names.
+                              It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
+                              or add to the open one it made before.
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
@@ -126,12 +129,16 @@ async function outliving(work: () => Promise<void>): Promise<void> {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
-  const card = await readCard(text);
-  const { run, branch, free } = startCard(from, folder, card);
+  await begin(from, folder, await readCard(text), (run) => goOn(factory, run));
+}
+
+/** Starts the card in the repo that `from` is of, says where it runs, moves its issue, and does `work` on its run while that is kept to this hive. */
+async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>): Promise<void> {
+  const { run, branch, free } = startCard(from, factory, card);
   try {
     say(`The card runs in ${run.folder}, on the branch ${branch}.`);
     if (card.begin !== undefined) say(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
-    await goOn(factory, run);
+    await work(run);
   } finally {
     free();
   }
@@ -191,18 +198,44 @@ async function doRoutine(name?: string): Promise<void> {
   }
 }
 
-/** Makes a routine's card an issue where the repo says to, and says how to start it. Where it says nothing, or that can't be done, the card is printed, for the human to make. */
+/** Puts a routine's card in an issue where the repo says to: a new one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. */
 async function giveCard({ place, ...card }: ReportCard): Promise<void> {
   const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
   if (place === null) return say(printed);
+  let put: Awaited<ReturnType<typeof putInIssue>>;
   try {
-    const { issue, labelled } = await makeIssue(place, card);
-    const missing = labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
-    say(`\nhive made the card an issue: ${linked(issue)}${missing}\nTo start it:\n${commands(checkout(), `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+    put = await putInIssue(place, card);
   } catch (error) {
     say(printed);
-    fail(`hive couldn't make the card an issue, so make it yourself. ${wrongWith(error)}`);
+    return fail(`hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one. ${wrongWith(error)}`);
   }
+  const { issue } = put;
+  if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
+  const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
+  say(`\nhive made the card an issue: ${linked(issue)}${missing}`);
+  await startMade(issue, card.label, put.labelled);
+}
+
+/** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When that can't be, it says how to start it. */
+async function startMade(issue: IssueName, label: string, labelled: boolean): Promise<void> {
+  const from = checkout();
+  let folder = "";
+  try {
+    const card = await readCard(issue.link);
+    await begin(from, DEFAULT_FACTORY, { ...card, labels: [...card.labels, label] }, async (run) => {
+      folder = run.folder;
+    });
+  } catch (error) {
+    const first = labelled ? "" : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
+    return fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${first}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+  }
+  let why = "";
+  try {
+    if ((await startApart(folder, ["resume"], folder)) === 0) return; // Otherwise, it has printed why.
+  } catch (error) {
+    why = ` ${wrongWith(error)}`;
+  }
+  fail(`The card has its worktree, but hive couldn't run it there.${why} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */

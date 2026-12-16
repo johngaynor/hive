@@ -117,7 +117,7 @@ export function holdOf(checkout: string): { isOn: () => boolean; put: () => void
   return { isOn: () => existsSync(file), put: () => writeFileSync(file, ""), lift: () => rmSync(file, { force: true }) };
 }
 
-/** The file that has what the hive that a chat started last prints as it runs the card in `checkout`. */
+/** The file that has what the hive that startApart started last prints as it runs the card in `checkout`. */
 export function outputOf(checkout: string): string {
   return fileOf(checkout, OUTPUT);
 }
@@ -146,7 +146,7 @@ export function readTests(checkout: string): { doing: string; since: Date } | nu
   return since === undefined ? null : { doing: readFileSync(file, "utf8"), since };
 }
 
-/** The file where the tests that run in `checkout` can add a line such as `total 185` before the first one ends, and one as each ends, which starts with `passed` or `failed`. */
+/** The file where the tests that run in `checkout` can add a line such as `total 185` before the first one ends, and one as each ends, which starts with `passed` or `failed`. Below `failed <name>`, lines indented by two spaces can say more of that test: its file, then its error. They can also add `started <file>` and `ended <file>` as each test file does so, which only overdue.sh reads. */
 export function testsReport(checkout: string): string {
   return fileOf(checkout, TESTS_REPORT);
 }
@@ -156,7 +156,7 @@ export function reportTests(checkout: string, { passed, failed, total = 0 }: { p
   save(testsReport(checkout), (total > 0 ? `total ${total}\n` : "") + "passed\n".repeat(passed) + "failed\n".repeat(failed));
 }
 
-/** How many tests have ended in `checkout` by their report, how many of those failed, when the last one ended, and how many there are in all, or null when it doesn't say. */
+/** How many tests have ended in `checkout` by their report, how many of those failed, when the last one ended, and how many there are in all, or null when it doesn't say. `last` is when the report last changed, which it also does as a test file starts or ends. */
 export function countTests(checkout: string): { ended: number; failed: number; last: Date; total: number | null } {
   const file = testsReport(checkout);
   const report = read(file);
@@ -165,6 +165,21 @@ export function countTests(checkout: string): { ended: number; failed: number; l
   const failed = lines.filter((line) => line.startsWith("failed")).length;
   const total = lines.reduce((sum, line) => sum + Number(/^total (\d+)$/.exec(line)?.[1] ?? 0), 0); // Each test runner may add its own.
   return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
+}
+
+/** The tests that failed in `checkout` by their report, in the order they ended, each with what the lines below it say, which may be nothing. One that it doesn't name is left out. */
+export function failedTests(checkout: string): { name: string; about: string }[] {
+  const failed: { name: string; about: string[] }[] = [];
+  let last: string[] | undefined; // What is said of the test that the line above is of, when that one is in `failed`.
+  for (const line of (read(testsReport(checkout)) ?? "").split("\n")) {
+    if (line.startsWith("  ")) last?.push(line.slice(2));
+    else {
+      const name = line.startsWith("failed ") ? line.slice("failed ".length).trim() : "";
+      last = name === "" ? undefined : [];
+      if (last !== undefined) failed.push({ name, about: last });
+    }
+  }
+  return failed.map(({ name, about }) => ({ name, about: about.join("\n") }));
 }
 
 /** The routine that a throwaway checkout is of. */
