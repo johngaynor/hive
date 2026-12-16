@@ -300,6 +300,7 @@ const AUTOMERGE: [what: string, hiveFile: string, pull: object, turnsOn: boolean
   ["is left as it is when it is on", "automerge: true", { ...RUNS, ...ON }, false, MERGES_ITSELF, false],
   ["isn't turned on when hive.yaml doesn't ask for it", "commands: []", {}, false, `ready to merge, ${URL}`, true],
   ["isn't turned on for a pull request into another branch", "automerge: true", { baseRefName: "next" }, false, `ready to merge, ${URL}, but it goes into next and not main, so it waits for you to merge it`, true],
+  ["isn't turned on for a file that only the hive.yaml on the default branch lists", "automerge: true\nautomerge-except: [a.txt]", {}, false, `ready to merge, ${URL}, but it changes a.txt, so it waits for you to merge it`, true],
   ["can't be turned on", "automerge: true", { refuses: "Auto merge is not allowed for this repository" }, true, `ready to merge, ${URL}, but auto-merge couldn't be turned on: Auto merge is not allowed for this repository`, true],
   ["isn't turned on when hive.yaml can't be read", "automerge: maybe", {}, false, /^ready to merge, .*, but hive\.yaml on origin's default branch can't be used:\n- automerge has to be true or false/, true],
   ["is on, but the pull request is blocked", "automerge: true", { ...ON, mergeStateStatus: "BLOCKED" }, false, `auto-merge is on, but GitHub says that the pull request is blocked, such as by a review that it needs, ${URL}`, true],
@@ -332,7 +333,7 @@ test("auto-merge isn't left on for a card whose last step failed, which may run 
   assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
 });
 
-/** Each row is what a card's pull request does to the repo's files, which are hive.yaml and a script to start with, and the protected file among them, or null with none. */
+/** Each row is what a card's pull request does to the repo's files, which are a hive.yaml that lists infra.d/ and a script to start with, and the protected file among them, or null with none. */
 const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean][] = [
   ["changes hive.yaml", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml"],
   ["changes hive.yaml, with auto-merge on", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", true],
@@ -341,13 +342,15 @@ const TOUCHES: [what: string, change: (folder: string) => void, file: string | n
   ["adds to .claude", (folder) => commitFiles(folder, ".claude/hooks/a.sh"), ".claude/hooks/a.sh"],
   ["makes .claude a link", (folder) => (symlinkSync("scripts", path.join(folder, ".claude")), commitAll(folder)), ".claude"],
   ["adds a workflow after 200 other files", (folder) => commitFiles(folder, ...Array.from({ length: 200 }, (_, i) => `.a/${i}.txt`), ".github/workflows/a b.yml"), ".github/workflows/a b.yml"],
-  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md"), null],
+  ["adds to a folder that the list names, with auto-merge on", (folder) => commitFiles(folder, "infra.d/a.md"), "infra.d/a.md", true],
+  ["makes a folder that the list names a link", (folder) => (symlinkSync("scripts", path.join(folder, "infra.d")), commitAll(folder)), "infra.d"],
+  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md", "infra.d-old/a.md", "infraxd/a.md", "a/infra.d/b.md"), null],
 ];
 
 for (const [what, change, file, on = false] of TOUCHES) {
   test(`a pull request that ${what} ${file === null ? "merges by itself" : "is the human's to merge"}`, async (t) => {
     const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
-    commitToOrigin("hive.yaml", "automerge: true\n");
+    commitToOrigin("hive.yaml", "automerge: true\nautomerge-except: [infra.d/]\n");
     git(folder, "pull", "--quiet", "--ff-only", "origin", "main");
     change(folder);
     const commit = git(folder, "rev-parse", "HEAD");

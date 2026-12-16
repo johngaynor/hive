@@ -27,6 +27,7 @@ import { makeSlices } from "./breakdown.ts";
 import { NotACard, closeIssue, closedBefore, headOf, readCard, sourceOf } from "./card.ts";
 import type { Closed, Closing, Dependent } from "./card.ts";
 import { readAutomerge } from "./commands.ts";
+import type { Automerge } from "./commands.ts";
 import { saidBy } from "./error.ts";
 import { END, FactoryError, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
@@ -428,18 +429,18 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
 }
 
 /** What the repo asks for on origin's default branch, with that branch's newest commit, or why that can't be told. */
-type Asks = { automerge: boolean; latest: Latest; why: null } | { why: string };
+type Asks = (Automerge & { latest: Latest; why: null }) | { why: string };
 
 function readAsks(repo: string): Asks {
   try {
     const latest = latestOf(repo);
-    return { automerge: readAutomerge(repo, latest), latest, why: null };
+    return { ...readAutomerge(repo, latest), latest, why: null };
   } catch (error) {
     return { why: wrongWith(error) };
   }
 }
 
-/** What says what the agents may do, or runs on GitHub. A change to these counts only once a human has merged it. One of the folders can also be a link, with no path under it. */
+/** What is protected in every repo, whatever its automerge-except lists: what says what the agents may do, or runs on GitHub. A change to these counts only once a human has merged it. One of the folders can also be a link, with no path under it. */
 const PROTECTED = /^(hive\.yaml|\.claude|\.github\/workflows)(\/|$)/;
 
 /**
@@ -454,7 +455,7 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, faile
   if (!asks.automerge) return { on: false, why: "" };
   let why = "";
   try {
-    why = whyYours(repo, pull, asks.latest);
+    why = whyYours(repo, pull, asks.latest, asks.except);
     if (holdOf(card.folder).isOn()) why = JUST_STOPPED;
     if (why === "" && failed === null) {
       if (!pull.autoMerge) await turnOnAutoMerge(card, pull);
@@ -472,10 +473,10 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, faile
   }
 }
 
-/** Why a pull request is the human's to merge whatever the repo asks for, or an empty text when it isn't. */
-function whyYours(repo: string, { base, commit }: Pull, latest: Latest): string {
+/** Why a pull request is the human's to merge though the repo asks for auto-merge, or an empty text when it isn't. `except` is what the repo protects, beside what hive does. */
+function whyYours(repo: string, { base, commit }: Pull, latest: Latest, except: string[]): string {
   if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
-  const file = filesChanged(repo, latest, commit).find((name) => PROTECTED.test(name));
+  const file = filesChanged(repo, latest, commit).find((name) => PROTECTED.test(name) || except.some((path) => name === path || name.startsWith(`${path}/`)));
   return file === undefined ? "" : `it changes ${file}, so it waits for you to merge it`;
 }
 
