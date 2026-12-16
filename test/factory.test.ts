@@ -29,6 +29,12 @@ test("the default factory reads as plan, build, review, pr, with research first 
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
 });
 
+test("the pr step gives a pull request's description on stdin, and writes no file for it", () => {
+  const { prompt } = readFactory(DEFAULT).steps.pr!;
+  for (const command of [/`gh pr create [^`]*--body-file - <<'EOF'`/, /`gh pr edit [^`]*--body-file - <<'EOF'`/]) assert.match(prompt, command);
+  assert.doesNotMatch(prompt, /--body-file <file>|Write the description to a file/, "a file left in the worktree would keep it there after the merge");
+});
+
 /** Each row is the labels of a card, and the step of the default factory that it starts at. */
 const FIRST: [labels: string[], step: string][] = [
   [["Flow/research"], "research"],

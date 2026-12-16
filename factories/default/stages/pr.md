@@ -43,8 +43,8 @@ When a resolution would change what a Done when item says, you cannot settle it.
    - **Done when:** each Done when item, in the card's words, with how the review step showed it, taken from the Review. An item for the human says what is left to the human: what to run, and what they should see.
    - **How to revert:** the revert, reverting the pull request's merge, and anything a revert alone does not undo, worked out from the diff, such as a release published, a file written on machines or a column added to a store, and what undoes each; or that the revert undoes it all.
    - **Brought up to date:** only when the merge in section 2 had conflicts. The merge commit, and the files that conflicted.
-4. Write the description to a file, and give it with `--body-file`. On the command line, the shell would run what is between backticks in it.
-5. Open the pull request into the default branch with `gh pr create --base <default branch> --title <title> --body-file <file>`, never as a draft. If the branch already has an open pull request, update that one with `gh pr edit` instead of opening another.
+4. Give the description on stdin, as a heredoc: `--body-file - <<'EOF'`, then the description on the lines below, then `EOF` on a line of its own. Keep the quotes around `EOF`, since without them the shell runs what is between backticks in the description. Never put the description on the command line itself, such as with `--body`, where the shell would run that too. Write no file for it, since hive keeps the worktree of a merged card that has a file left in it.
+5. Open the pull request into the default branch with `gh pr create --base <default branch> --title <title> --body-file - <<'EOF'`, never as a draft. If the branch already has an open pull request, update that one with `gh pr edit --title <title> --body-file - <<'EOF'` instead of opening another.
 6. Read the pull request back with `gh pr view <url>`, and check that its description says what you wrote.
 
 Don't wait for the checks on it. hive's watch does. It tells the human once every one has passed, so that they are never asked to merge work whose check may yet fail, or it has GitHub merge the pull request then, where the repo has asked for that.
@@ -68,7 +68,7 @@ When you can't fix it, hand off as failed, with the check, the case and what you
 Once the review step has passed the fix, this step runs again to push it. Merge nothing more in: if the default branch has moved on again, the watch sees any conflict.
 
 1. Push the card's branch, as section 3 says.
-2. Add a line for the fix at the end of the pull request's description, and leave its title and the rest as they are. Put the heading in the first time:
+2. Add a line for the fix at the end of the pull request's description, and leave its title and the rest as they are. Give the whole description, with that line in it, with `gh pr edit --body-file - <<'EOF'`, on stdin and with no file, as section 3 says. Put the heading in the first time:
    - **Brought up to date:** for a conflict. The merge commit, and the files that conflicted.
    - **Fixed after a failed check:** for a failed check. The check, the case that failed, the commit that fixed it and what the fix changed.
 
