@@ -22,7 +22,7 @@ export const PORT = 4483;
 /**
  * Which way the dispatcher and a worker talk to each other. Make it one higher
  * with each change to that: a route, a header, or a line of a run, with what
- * take-tests.sh puts in the output. A worker whose number is another gets no runs.
+ * worker.sh puts in the output. A worker whose number is another gets no runs.
  * For it to hear why, `GET /work` with `worker`, `id` and `version` is never to
  * change, nor are the dispatcher's answers to it: 204, 401 for the token, and 409
  * with why as its text.
@@ -42,7 +42,7 @@ export const MOST_WAITING = 64 * 1024 * 1024;
 /** The name of the worker on the dispatcher's own computer, as Herdr calls that. No other worker can have it, since it has a space. */
 export const OWN = "this Mac";
 
-/** How take-tests.sh ends when it can't run the tests, and ssh when it can't connect or loses the connection. */
+/** How worker.sh ends when it can't run the tests. */
 export const NOT_RUN = 255;
 
 /** What is so while the dispatcher's lock is held. */

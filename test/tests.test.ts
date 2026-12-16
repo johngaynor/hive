@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { readFactory } from "../src/factory.ts";
+import { noteInUse } from "../src/in-use.ts";
 import { runCard } from "../src/run.ts";
 import { git, lockRun, noteRoutine, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
@@ -36,6 +37,14 @@ for (const [what, script, expected] of ENDS) {
     assert.deepEqual(logOf(checkout), [], "a run by hand isn't a step's, so it isn't logged");
   });
 }
+
+test("with no dispatcher, hive test runs the tests here at once, also beside another run and with the HIVE_TESTS_ON of an older hive set, and asks no machine over ssh", (t) => {
+  const folder = commands(t, { just: "echo ran; exit 3", ssh: 'touch "$(dirname "$0")/asked"; exit 255' });
+  setEnv(t, "HIVE_TESTS_ON", "mini-1");
+  t.after(noteInUse("/code/api")!);
+  assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "ran\n", stderr: RUNS_HERE });
+  assert.ok(!existsSync(path.join(folder, "asked")));
+});
 
 const OWN = readFileSync(path.join(import.meta.dirname, "../justfile"), "utf8");
 const SETS_UP = "npm ci\nnpm run typecheck\n";
@@ -70,7 +79,6 @@ const REFUSED: [why: string, areas: string[], justfile: string, says: string | R
   ...["-x", "a b", "a;b", "$(a)", "a=b"].map((area): [string, string[], string, string] => [`one is ${area}`, ["tests", area], SOME, notPlain(JSON.stringify(area))]),
   ["the checkout is a routine's", ["tests"], SOME, "The tests of a routine can't be run by area. Run hive test with no areas.\n", (_, folder) => noteRoutine(folder, { name: "flaky-tests", kept: folder })],
   ["a dispatcher runs", ["tests"], SOME, "The dispatcher can't run the tests by area yet. Run hive test with no areas, or stop the dispatcher first.\n", (t) => startDispatcher(t, "exit 0")],
-  ["another machine may run them", ["tests"], SOME, "Other machines can't run the tests by area yet. Run hive test with no areas, or without HIVE_TESTS_ON.\n", (t) => setEnv(t, "HIVE_TESTS_ON", "mini")],
 ];
 
 for (const [why, areas, justfile, says, set] of REFUSED) {

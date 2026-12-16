@@ -51,7 +51,7 @@ test("a machine's row has its short name, its figures, and a bar that is full fo
   ]);
 });
 
-test("the machines are this Mac, those that HIVE_TESTS_ON names and any others with runs, and a colour stays when one before it has no run", () => {
+test("the machines are this Mac, the dispatcher's others and any more with runs, and a colour stays when one before it has no run", () => {
   const others = ["mini-1", "mini-2", "mini-3"];
   const ran = ["gone-1", "mini-3", "gone-2", null, "mini-2", "gone-3", "gone-4"];
   const { rows } = usedOf(usage({ machines: ran.map((on) => machine(on)) }), others);

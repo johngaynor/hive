@@ -75,7 +75,7 @@ test("a worker on another computer takes runs from the same queues, hive test sa
 });
 
 /** The names in the rows of the panel's Tests section. */
-const names = async () => (await lineNow([])).rows.map(({ name }) => name);
+const names = async () => (await lineNow()).rows.map(({ name }) => name);
 
 test("the panel and the watch say whose tests each machine runs, how far they are, and who waits in the order that the runs go out, while workers come and go", async (t) => {
   const { home, said } = await startDispatcher(t, `printf "total 3\\npassed\\n" >> "$HIVE_TESTS_REPORT"; ${NAMED}`);
@@ -102,14 +102,14 @@ test("the panel and the watch say whose tests each machine runs, how far they ar
   await until("d goes before b, which had its turn", () => d.doing() === place("next") && again.doing() === place("2nd"));
 
   const shows = async () => {
-    const { waiting, rows, dispatcher } = await lineNow([]);
+    const { waiting, rows, dispatcher } = await lineNow();
     return [dispatcher, waiting, ...rows.map(({ name, state, text, more, tests }) => [name, state, text, more, tests])];
   };
   const its = ({ checkout }: Named) => ["busy", "a-card · plan", `a-card · plan, in ${checkout}`, { ended: 1, failed: 0, all: 3 }];
   const busy = [true, 2, ["this Mac", ...its(a)], ["mini", ...its(c)]];
   await until("each has told of its first test", async () => JSON.stringify(await shows()) === JSON.stringify(busy), 5).catch(() => {});
   assert.deepEqual(await shows(), busy);
-  for (const { since } of (await lineNow([])).rows) assert.ok(since! > Date.now() - LIMIT && since! <= Date.now());
+  for (const { since } of (await lineNow()).rows) assert.ok(since! > Date.now() - LIMIT && since! <= Date.now());
   for (const [run, text] of [[a, "running the tests on this Mac, since T: 1 of 3"], [c, "running the tests on mini, since T: 1 of 3"], [d, `${place("next")}, since T`], [again, `${place("2nd")}, since T`]] as const) {
     assert.deepEqual((await pass(newWatch(run.repo))).map((card) => card.text.replace(/\d\d:\d\d/, "T")), [`plan is ${text}`]);
   }
@@ -119,7 +119,7 @@ test("the panel and the watch say whose tests each machine runs, how far they ar
   await until("c is before both again", () => [c, d, again].map((run) => run.doing()).join() === [place("next"), place("2nd"), place("3rd")].join());
   assert.deepEqual(await names(), ["this Mac"]);
   for (const run of [a, c, d, again]) await finish(run, home);
-  const { waiting, rows } = await lineNow([]);
+  const { waiting, rows } = await lineNow();
   assert.deepEqual([waiting, rows.map(({ state, text, tests }) => [state, text, tests])], [0, [["idle", "idle", null]]]);
 });
 
@@ -138,8 +138,8 @@ test("while a routine's runs go on two machines at once, this Mac's row counts i
   const there = startTest(t, checkout);
   await until("the other runs on mini", () => hasBegun(mini.home, "a"));
 
-  const shows = async () => (await lineNow([])).rows.map(({ name, state, tests }) => [name, state, tests]);
-  await until("this Mac's has told of its first test", async () => (await lineNow([])).rows[0]!.tests?.ended === 1);
+  const shows = async () => (await lineNow()).rows.map(({ name, state, tests }) => [name, state, tests]);
+  await until("this Mac's has told of its first test", async () => (await lineNow()).rows[0]!.tests?.ended === 1);
   assert.deepEqual(await shows(), [["this Mac", "busy", { ended: 1, failed: 0, all: 3 }], ["mini", "busy", null]]);
   letEnd(home, "a");
   assert.equal(await here.ended, 0, here.said());
@@ -160,11 +160,11 @@ test("the panel reads how busy each worker's machine is over SSH by its name, an
   startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
   await until("mini takes runs", () => said().includes(TAKES));
 
-  const [first, second, ...more] = (await workerReadings()) ?? [];
+  const [first, second, ...more] = await workerReadings();
   assert.deepEqual([first, second?.name, more], [{ name: "deaf", reading: null }, "mini", []]);
   const { cpu, memory } = second!.reading!;
   assert.ok(cpu >= 0 && cpu <= 100 && memory > 0 && memory <= 100, `${cpu}% and ${memory}% are no shares`);
-  assert.deepEqual((await lineNow([])).rows.map(({ name, state, more }) => [name, state, more]), [
+  assert.deepEqual((await lineNow()).rows.map(({ name, state, more }) => [name, state, more]), [
     ["this Mac", "busy", `a-card · plan, in ${a.checkout}`],
     ["deaf", "busy", `a-card · plan, in ${b.checkout}`],
     ["mini", "idle", null],
@@ -236,7 +236,7 @@ for (const [how, lose, why, find] of LOST) {
     t.after(lockWatch(checkout)!);
     const watch = newWatch(checkout);
     const shows = async () => {
-      const { rows } = await lineNow([]);
+      const { rows } = await lineNow();
       const stands = (await pass(watch)).map(({ card, text, needsYou }) => [card, text, needsYou]);
       return [rows.map(({ name, state, more }) => [name, state, more]), stands, cardsOf([checkout]).watch!.needs];
     };
@@ -256,11 +256,11 @@ for (const [how, lose, why, find] of LOST) {
     }
 
     const text = `can't run the tests: ${why}`;
-    await until("its row says so", async () => (await lineNow([])).rows[1]!.state === "unreachable");
+    await until("its row says so", async () => (await lineNow()).rows[1]!.state === "unreachable");
     const down = [[["this Mac", "idle", null], ["mini", "unreachable", text]], [["mini", text, true]], [{ kind: "machine", name: "mini", text: why }]];
     assert.deepEqual([await shows(), await shows()], [down, down]);
     find(mini, net.mend);
-    await until("it is back", async () => (await lineNow([])).rows[1]!.state === "idle");
+    await until("it is back", async () => (await lineNow()).rows[1]!.state === "idle");
     assert.deepEqual(await shows(), fine);
     assert.deepEqual(didOf(checkout), ["mini: Can't run the tests", "mini: Can run the tests again"]);
   });

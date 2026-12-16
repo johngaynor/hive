@@ -44,7 +44,7 @@ export function age(since, now = Date.now()) {
 /**
  * What is kept of the readings of the other machines, given what was kept
  * before and what `macs` now say. A machine that gave none keeps its chart, and
- * has no reading now. One that is no longer named is gone.
+ * has no reading now. One that is no longer there is gone.
  */
 export function keepReadings(before, macs) {
   return Object.fromEntries(macs.map(({ name, reading = null }) => {
@@ -55,7 +55,7 @@ export function keepReadings(before, macs) {
 
 /**
  * A cell for each machine, this one first. `rows` are the machines as the Tests
- * section has them, and none says that they haven't been asked, so there is
+ * section has them, and none says that how they stand isn't known, so there is
  * this one. `gauges` have the readings of each, by name: the history, and the
  * reading now, which is null when it couldn't be read. `agents` is how many
  * cards work on this computer, and `problem` why it couldn't be read.
@@ -91,16 +91,15 @@ function cellOf(row, gauge, agents, problem, now) {
     memory: percent(memory === null ? null : memory.memory),
     memoryShare: memory === null ? 0 : memory.memory,
     memoryLevel: unreachable || memory === null ? "off" : memoryLevel(memory),
-    tip: [tipOf(row, agents, history.length > 0, now), problem].filter((part) => part !== null).join(". "),
+    tip: [tipOf(row, agents, now), problem].filter((part) => part !== null).join(". "),
   };
 }
 
-/** What the machine does: the card whose tests it runs and for how long, or that it is idle, or that agents work on it, or that it can't be reached, with why when a dispatcher has it so. */
-function tipOf(row, agents, gave, now) {
+/** What the machine does: the card whose tests it runs and for how long, or that it is idle, or that agents work on it, or that it can't be reached, with why. */
+function tipOf(row, agents, now) {
   const since = age(row.since, now);
   const and = (what) => (since === "" ? what : `${what} · ${since}`);
-  if (row.state === "unreachable" && row.worker) return `${and("unreachable")}. ${row.more}`;
-  if (row.state === "unreachable") return gave ? "unreachable, with the last readings it gave" : "unreachable";
+  if (row.state === "unreachable") return `${and("unreachable")}. ${row.more}`;
   if (row.state === "busy") return and(row.id ?? row.text);
   if (agents > 0) return `${agents} ${agents === 1 ? "agent" : "agents"}`;
   return and("idle");

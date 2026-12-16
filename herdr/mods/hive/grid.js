@@ -5,9 +5,9 @@
 // orange, then red, as the machine runs high, and one that can't be reached
 // keeps its last readings, greyed. Hovering a cell says what the machine does.
 //
-// reading.ts reads this computer every two seconds. The others are read over SSH,
-// also while a dispatcher says how they stand. tests.js asks for that, and shares
-// what they gave. cells.js works out what to draw, and this only draws it. The
+// reading.ts reads this computer every two seconds. The others, which are the
+// dispatcher's, are read over SSH. tests.js asks for that, and shares what they
+// gave. cells.js works out what to draw, and this only draws it. The
 // section is as high as its rows, as the Usage section is: Herdr is asked to
 // resize its block when that changes.
 import { div } from "gpui-kit";
@@ -37,7 +37,7 @@ const SAMPLES = [
       { name: HERE, state: "busy", text: "add-a-json-flag · build", since: -4, id: "LAB-718" },
       { name: "you@mini-1", state: "busy", text: "running tests", since: -90 },
       { name: "mini-2", state: "idle", text: "idle", since: -9 },
-      { name: "mini-3", state: "unreachable", text: "unreachable", since: -2 },
+      { name: "mini-3", state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: -2 },
     ],
     gauges: { [HERE]: gauge(HIGH), "you@mini-1": gauge(CALM), "mini-2": gauge(CALM, null), "mini-3": gauge(CALM, null) },
     agents: 3,
@@ -46,7 +46,7 @@ const SAMPLES = [
     rows: [
       { name: HERE, state: "idle", text: "idle", since: -9 },
       { name: "mini-1", state: "idle", text: "idle", since: null },
-      { name: "mini-2", state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: -5, worker: true },
+      { name: "mini-2", state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: -5 },
     ],
     gauges: { [HERE]: gauge([reading(10, 50, "normal"), reading(30, 80, "warning")]), "mini-1": gauge([reading(80, 95), reading(92, 95)]), "mini-2": gauge([]) },
     agents: 0,
@@ -93,7 +93,7 @@ export class MachinesGrid {
 
   draw(t, narrow, width) {
     const agents = workingCount(seen().cards ?? [], new Set(Object.keys(sent())));
-    // With none to show, there is this computer, which runs tests whatever is named.
+    // While the dispatcher can't say how its machines stand, there is this computer as it last stood.
     const rows = machines().length > 0 ? machines() : [here()].filter(Boolean);
     const cells = cellsOf(rows, { ...readings(), [HERE]: { history: this.history, now: this.now } }, agents, this.problem);
     this.fit(heightOf(cells.length, width, narrow));

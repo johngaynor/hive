@@ -9,13 +9,13 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
-import { takeMachine } from "../src/line.ts";
+import { noteInUse } from "../src/in-use.ts";
 import { DISPATCHING, HOST, OWN, dispatcherFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
 import { standsHere, standsIn } from "../src/stands.ts";
 import { lock, noteRoutine, reportTests } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { clonedRepo, fakeGh, setEnv } from "./fake-claude.ts";
+import { clonedRepo, didOf, fakeGh, setEnv } from "./fake-claude.ts";
 
 const idle = (name: string): WorkerState => ({ name, state: "idle", why: null, since: 5, checkout: null });
 const busy = (name: string): WorkerState => ({ ...idle(name), state: "busy", checkout: `/code/${name}` });
@@ -73,6 +73,18 @@ for (const [what, answer, says] of ANSWERS) {
   });
 }
 
+test("the Dashboard isn't told that a machine can run the tests again when the dispatcher that had lost it has stopped, since no one knows", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), gone("mini")], waiting: [] })));
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const watch = newWatch(checkout);
+  const says = async () => (await pass(watch)).map(({ card, text }) => [card, text]);
+  assert.deepEqual(await says(), [["mini", "can't run the tests: it has gone"]]);
+  rmSync(dispatcherFile("port"));
+  assert.deepEqual(await says(), []);
+  assert.deepEqual(didOf(checkout), ["mini: Can't run the tests"]);
+});
+
 /** Each row is whose run the only busy worker has, its name, and whether its row has the count that is kept in the checkout. */
 const COUNTED: [whose: string, isRoutine: boolean, worker: string, hasCount: boolean][] = [
   ["a routine's run on the dispatcher's own worker", true, OWN, true],
@@ -87,7 +99,7 @@ for (const [whose, isRoutine, worker, hasCount] of COUNTED) {
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...busy(worker), checkout }], waiting: [] })));
     if (isRoutine) noteRoutine(checkout, { name: "flaky-tests", kept: checkout });
     reportTests(checkout, { passed: 2, failed: 1, total: 9 });
-    const { rows } = await lineNow([]);
+    const { rows } = await lineNow();
     assert.deepEqual(rows.find(({ state }) => state === "busy")!.tests, hasCount ? { ended: 3, failed: 1, all: 9 } : null);
   });
 }
@@ -95,8 +107,8 @@ for (const [whose, isRoutine, worker, hasCount] of COUNTED) {
 test("while the dispatcher's own worker is idle, this computer's row is busy with the tests of a routine that began before the dispatcher did and run here", async (t) => {
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN)], waiting: [] })));
   const { checkout } = clonedRepo(t);
-  const shows = async () => (await lineNow([])).rows.map(({ name, state, more, since }) => [name, state, more, since === 5]);
-  const free = takeMachine(null, checkout)!;
+  const shows = async () => (await lineNow()).rows.map(({ name, state, more, since }) => [name, state, more, since === 5]);
+  const free = noteInUse(checkout)!;
   assert.deepEqual(await shows(), [[OWN, "busy", `${path.basename(checkout)}, in ${checkout}`, false]]);
   free();
   assert.deepEqual(await shows(), [[OWN, "idle", null, true]]);

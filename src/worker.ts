@@ -1,6 +1,6 @@
 // A worker, on the dispatcher's own computer or on another one: asks the
-// dispatcher for a run of the tests, runs that with take-tests.sh, sends back what
-// it prints and how it ended, and asks again.
+// dispatcher for a run of the tests, runs that with worker.sh, sends back what it
+// prints and how it ended, and asks again.
 //
 // It has a run for as long as the dispatcher hears from it, and so sends a
 // heartbeat while it has one. When the dispatcher can't be reached, that may only
@@ -13,11 +13,15 @@ import { once } from "node:events";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
+import { saidBy } from "./error.ts";
 import { everyTick } from "./lease.ts";
 import { LIMIT, MOST_WAITING, NOT_RUN, OWN, PROTOCOL, asText, ask } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
-import { CHECK_LIMIT, noting, takeTestsScript, whyNot } from "./tests.ts";
+import { noting, scriptText } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
+
+/** How long worker.sh has to say whether this machine can take a run, in milliseconds. It is never a limit on a run. */
+const CHECK_LIMIT = 30_000;
 
 /** How long the output of a run can be silent once the run has ended, in milliseconds, before the worker goes on without its end. */
 const SILENT = 2000;
@@ -156,11 +160,24 @@ async function refusal(answer: IncomingMessage): Promise<string | null> {
 /** Why this machine can't run any tests, or null when it can. What it gives says nothing once `stop` has ended it. */
 async function whyUnable(name: string, stop: AbortSignal): Promise<string | null> {
   try {
-    await promisify(execFile)("bash", ["-c", takeTestsScript(), "hive", name, "check"], { timeout: CHECK_LIMIT, env: environment(), signal: stop });
+    await promisify(execFile)("bash", ["-c", runScript(), "hive", name, "check"], { timeout: CHECK_LIMIT, env: environment(), signal: stop });
     return null;
   } catch (error) {
     return whyNot(error, name);
   }
+}
+
+/** Why this machine, which is called `name`, can't take any run, from how worker.sh failed. */
+function whyNot(error: unknown, name: string): string {
+  if ((error as { killed?: boolean }).killed) return `it gave no answer in ${CHECK_LIMIT / 1000} seconds`;
+  // What the script says starts with the machine's name. When it couldn't run at all, why comes last.
+  const said = saidBy(error).split("\n");
+  return said.find((line) => line.startsWith(`${name}: `))?.slice(`${name}: `.length) ?? said.at(-1)!;
+}
+
+/** The text of worker.sh, with the functions it uses. */
+function runScript(): string {
+  return scriptText("overdue.sh") + scriptText("worker.sh");
 }
 
 /** What the tests get of this process's environment. They are an agent's, and no agent is to have the keys of the trackers. */
@@ -328,7 +345,7 @@ async function runTests({ name, files, toTell, held, stop }: Work): Promise<stri
   toTell.open();
 
   // Detached, so that Ctrl-C doesn't reach it. It would end then, as if the tests had failed.
-  const script = spawn("bash", ["-c", takeTestsScript(), "hive", name], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
+  const script = spawn("bash", ["-c", runScript(), "hive", name], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
   const cancel = () => script.stdin.destroy(); // The script stops the tests then, as it does when this process is killed.
   script.stdin.on("error", () => {}); // It may end without reading it all. How it ended says why.
   script.stdin.write(`${files.length}\n`);

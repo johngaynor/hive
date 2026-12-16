@@ -44,16 +44,16 @@ const SAMPLES = [
 ];
 const MINI = { ...MAC, chip: "M4", cores: 10, memory: 24 * GB, gpu: ok({ use: 3, cores: 10 }), mem: ok({ used: 14.9 * GB, total: 24 * GB }) };
 const OFF = { unreachable: "ssh: connect to host mini-3 port 22: Operation timed out" };
-// Each is another machine as the Tests section has it, or undefined before it has, and what it said each time that it was read.
+// Each is another machine as the Tests section has it, and what it said each time that it was read, which is nothing yet for the last one.
 const OTHERS = {
   "you@mini-1": [{ state: "busy", text: "add-a-json-flag · build", more: "add-a-json-flag · build, in /code/add-a-json-flag", since: 0 }, MINI],
   "mini-2": [{ state: "idle", text: "idle", more: null, since: 0 }, { ...MINI, ...FULL_DISK, os: ok("27.1"), update: ok("27.2.1") }],
-  "mini-3": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: Operation timed out", since: 0 }, MINI, OFF],
-  "mini-4": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: 0, worker: true }, OFF],
+  "mini-3": [{ state: "idle", text: "idle", more: null, since: 0 }, MINI, OFF],
+  "mini-4": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: 0 }, OFF],
   "mini-5": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: 0 }, MINI],
   "mini-6": [{ state: "idle", text: "idle", more: null, since: null }, { ...MINI, chip: null, cores: null, memory: null, up: null, cpu: { problem: "top isn't there" } }],
   "mini-7": [{ state: "idle", text: "idle", more: null, since: 0 }, { problem: "bash: not found" }],
-  "mini-8": [undefined],
+  "mini-8": [{ state: "idle", text: "idle", more: null, since: 0 }],
 };
 
 /** What machine.ts says of the machine of this name, or of this Mac when it has none, or `{ problem }` when it couldn't run. An old figure would pass for the one now. */
@@ -123,7 +123,7 @@ export class MachinesView {
     const cards = seen().cards ?? [];
     const stands = machines();
     const mine = thisMac(this.data, workingCount(cards, sent()), stands[0]?.state === "busy" || runningTests(cards), stands[0]);
-    return machineCards(mine, otherNames(), reads(), stands.slice(1), Date.now());
+    return machineCards(mine, stands.slice(1), reads(), Date.now());
   }
 
   count() {
@@ -142,8 +142,8 @@ export class MachinesView {
 
 export function samples(t) {
   const kept = Object.fromEntries(Object.entries(OTHERS).map(([name, [, ...said]]) => [name, said.reduce((before, read) => keepRead(before, read, 0), undefined)]));
-  const stands = Object.entries(OTHERS).flatMap(([name, [stand]]) => (stand === undefined ? [] : [{ name, ...stand }]));
-  const all = machineCards(thisMac(MAC, 3, false), Object.keys(OTHERS), kept, stands, 22 * 60_000);
+  const stands = Object.entries(OTHERS).map(([name, [stand]]) => ({ name, ...stand }));
+  const all = machineCards(thisMac(MAC, 3, false), stands, kept, 22 * 60_000);
   const views = [...SAMPLES.map(([data, working, tests, width]) => [[thisMac(data, working, tests)], width]), [all, 1000], [all, 420]];
   return views.map(([cards, width], i) => div().id(`machines-sample-${i}`).h(440).flex_none().child(page(t, `machines-sample-${i}-view`, cards, width)));
 }
