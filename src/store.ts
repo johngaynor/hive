@@ -117,7 +117,7 @@ export function holdOf(checkout: string): { isOn: () => boolean; put: () => void
   return { isOn: () => existsSync(file), put: () => writeFileSync(file, ""), lift: () => rmSync(file, { force: true }) };
 }
 
-/** The file that has what the hive that a chat started last prints as it runs the card in `checkout`. */
+/** The file that has what the hive that startApart started last prints as it runs the card in `checkout`. */
 export function outputOf(checkout: string): string {
   return fileOf(checkout, OUTPUT);
 }
