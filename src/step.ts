@@ -130,7 +130,7 @@ const OTHER_AGENTS = `${NO_ONE} You may read files in this folder, and change no
 ${READ_INSTEAD}
 - A file written anywhere, \`/tmp\` included: put what you have to say in your hand-off.
 ${REFUSED}`;
-const ROUTINE_AGENT = `No one is at the keyboard while you work, so nothing can be asked or approved. You may read files in this folder, and change none. You may run \`${TESTS}\`, exactly as it is here, and commands that only read, such as git log. ${THE_TESTS} When tests failed in a run, those come last in what it printed, each with its file and error when the repo reports them. Any other command that changes something is refused. ${IN_PLACE} These are always refused:
+const ROUTINE_AGENT = `No one is at the keyboard while you work, so nothing can be asked or approved. You may read files in this folder, and change none. You may run \`${TESTS}\`, exactly as it is here, and commands that only read, such as git log. ${THE_TESTS} When tests failed in a run on this machine, those come last in what it printed, each with its file and error when the repo reports them. A run through \`hive dispatcher\` doesn't have that yet. Any other command that changes something is refused. ${IN_PLACE} These are always refused:
 
 ${READ_INSTEAD}
 - A file written anywhere, \`/tmp\` included: put what you have to say in your report.

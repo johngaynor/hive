@@ -11,11 +11,10 @@ import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { workerReadings } from "../herdr/mods/hive/macs.ts";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
-import { dispatch } from "../src/dispatcher.ts";
 import { addressIn } from "../src/reach.ts";
 import { lockWatch } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { HERE, LIMIT, NAMED, WAITS, hasBegun, isGoing, letEnd, logOf, network, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { HERE, LIMIT, NAMED, WAITS, dispatchHere, hasBegun, isGoing, letEnd, logOf, network, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Computer, Named } from "./dispatching.ts";
 import { commands, didOf, fakeGh, setEnv, until as untilIn } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
@@ -149,20 +148,6 @@ test("the panel reads how busy each worker's machine is over SSH by its name, an
   await finish(b, deaf.home);
 });
 
-/** Runs the dispatcher in this process, with a lease so short that a test can wait for it. Gives back its home folder and what it says. */
-async function quickDispatcher(t: TestContext, lease: number, hold?: number): Promise<{ home: string; said: () => string }> {
-  const home = ownHome(t, NAMED);
-  const stop = new AbortController();
-  let [port, said] = [0, ""];
-  const running = dispatch(0, { listening: (own) => (port = own), says: (text) => (said += `${text}\n`) }, stop.signal, { lease, ...(hold === undefined ? {} : { hold }) });
-  t.after(() => {
-    stop.abort();
-    return running;
-  });
-  await until("it can take runs", () => port > 0);
-  return { home, said: () => said };
-}
-
 /** Each row is how a worker is no longer heard from, and how it is again. */
 const SILENT: [how: string, lose: (pid: number, cut: () => void) => void, find: (pid: number, mend: () => void) => void][] = [
   ["its computer is off the network", (_, cut) => cut(), (_, mend) => mend()],
@@ -170,8 +155,9 @@ const SILENT: [how: string, lose: (pid: number, cut: () => void) => void, find: 
 ];
 
 for (const [how, lose, find] of SILENT) {
-  test(`when a worker isn't heard from since ${how}, its run starts again on the next one, its own tests end, and the run counts once`, async (t) => {
-    const { home, said } = await quickDispatcher(t, 6000);
+  test(`when a worker isn't heard from since ${how}, its run starts again on the next one, its own tests end once it is back, and the run counts once`, async (t) => {
+    const home = ownHome(t, NAMED);
+    const { said } = await dispatchHere(t, { lease: 6000 });
     const a = await keepBusy(t, home);
     const net = await network(t, portOf(home));
     const mini = otherComputer(t, tokenOf(home));
@@ -190,11 +176,12 @@ for (const [how, lose, find] of SILENT) {
     assert.ok(Date.now() - lost > 3000,"not before the lease is over");
     await until("b is next in line", () => b.doing() === "waiting to run the tests, next in line");
     assert.ok(said().includes(`${why}.\n`), said());
-    if (how.includes("network")) await until("the worker ends the tests by itself", () => !isGoing(startedBy(mini.home, "b")), 20);
-    else letEnd(mini.home, "b"); // They pass, and the worker would say so once it goes on.
+    const isCutOff = how.includes("network");
+    if (!isCutOff) letEnd(mini.home, "b"); // They pass, and the worker would say so once it goes on.
 
     await finish(a, home);
     await until("b runs here, from the beginning", () => hasBegun(home, "b"));
+    if (isCutOff) assert.ok(isGoing(startedBy(mini.home, "b")), "it can't tell this from a dispatcher that starts again");
     find(worker.process.pid!, net.mend);
     await until("the worker takes runs again", () => said().split(TAKES).length === 3, 30);
     assert.ok(!isGoing(startedBy(mini.home, "b")));
@@ -217,7 +204,8 @@ const LOST: [how: string, lose: (mini: Computer, cut: () => void) => void, why: 
 
 for (const [how, lose, why, find] of LOST) {
   test(`the panel, the watch and the Dashboard say why a machine that ${how} can't be reached, until it is back`, async (t) => {
-    const { home, said } = await quickDispatcher(t, 4000, 500);
+    const home = ownHome(t, NAMED);
+    const { said } = await dispatchHere(t, { lease: 4000, hold: 500 });
     fakeGh(t);
     const { checkout } = repoWithFile(t);
     t.after(lockWatch(checkout)!);

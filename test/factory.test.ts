@@ -83,7 +83,7 @@ test("the flaky-tests routine has one step, with a prompt for it, which says how
   const folder = path.join(import.meta.dirname, "../routines/flaky-tests");
   assert.equal(readRoutine(folder).name, "flaky-tests");
   const { steps, agents } = readFactory(folder);
-  assert.match(steps.judge!.prompt, /Run `hive test` 10 times, one run after another/);
+  assert.match(steps.judge!.prompt, /Run `hive test` 10 times, and start all 10 runs at once/);
   assert.deepEqual(Object.values(steps).map(({ name, agent, model, card }) => [name, agent, model, card]), [["judge", "judge", "opus", "Flow/research"]]);
   for (const { name, prompt } of [steps.judge!, agents.judge!]) assert.notEqual(prompt, "", `${name} has a prompt`);
 });

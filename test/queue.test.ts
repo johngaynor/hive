@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { openQueue } from "../src/queue.ts";
 
-/** Each row is what happens, where a letter is a run of that queue that is handed in, "next" is the worker asking for one, and "back" is the run that was given out last going back, and the queues whose runs it gets, the oldest first in each. */
+/** Each row is what happens, where a letter is a run of that queue that is handed in, "next" is the worker asking for one, "back" is the run that was given out last going back, and "reopen" is the dispatcher starting again, and the queues whose runs it gets, the oldest first in each. */
 const TURNS: [what: string, happens: string[], gets: string[]][] = [
   ["two runs of A wait, and then one of B", ["A", "A", "B", "next", "next", "next"], ["A1", "B1", "A2"]],
   ["A was served before another run of it waits, and then one of B", ["A", "next", "A", "B", "next", "next"], ["A1", "B1", "A2"]],
@@ -13,12 +13,17 @@ const TURNS: [what: string, happens: string[], gets: string[]][] = [
   ["three queues wait with several runs each, one of them served already", ["A", "next", "A", "A", "B", "C", "C", "B", "next", "next", "next", "next", "next", "next"], ["A1", "B1", "C1", "A2", "B2", "C2", "A3"]],
   ["only one queue waits", ["A", "A", "next", "next", "next"], ["A1", "A2", "none"]],
   ["a run goes back, which is the oldest of its queue again, and that queue has the turn that it had", ["A", "A", "B", "next", "back", "next", "next", "next"], ["A1", "A1", "B1", "A2"]],
+  ["the dispatcher starts again while all of them wait", ["A", "A", "B", "reopen", "next", "next", "next"], ["A1", "B1", "A2"]],
+  ["the dispatcher starts again once A was served", ["A", "next", "A", "B", "reopen", "next", "next", "next"], ["A1", "B1", "A2", "none"]],
 ];
 
 for (const [what, happens, gets] of TURNS) {
   test(`the queues take turns, in the order that was told before, when ${what}`, (t) => {
-    const queue = openQueue(":memory:");
-    t.after(queue.close);
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    const file = path.join(folder, "runs.db");
+    let queue = openQueue(file);
+    t.after(() => queue.close());
     const names = new Map<number, string>();
     const counts = new Map<string, number>();
     const got: string[] = [];
@@ -28,6 +33,11 @@ for (const [what, happens, gets] of TURNS) {
     for (const [i, one] of happens.entries()) {
       if (one === "back") {
         queue.putBack(id!);
+        continue;
+      }
+      if (one === "reopen") {
+        queue.close();
+        queue = openQueue(file);
         continue;
       }
       if (one === "next") {
@@ -46,6 +56,28 @@ for (const [what, happens, gets] of TURNS) {
     for (const { at, order } of told) assert.deepEqual(order.length > 0 ? order : ["none"], got.slice(at, at + Math.max(1, order.length)));
   });
 }
+
+test("a table from before a run outlasted its dispatcher can be opened, and then takes runs", (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const file = path.join(folder, "runs.db");
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const older = new DatabaseSync(file);
+  older.exec(`CREATE TABLE runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('waiting', 'running', 'passed', 'failed', 'timed out', 'cancelled')),
+    worker_id TEXT, lease_expires_at INTEGER, started_at INTEGER, created_at INTEGER NOT NULL)`);
+  older.exec("INSERT INTO runs (agent_id, status, worker_id, started_at, created_at) VALUES ('A', 'running', 'this Mac', 1, 1)");
+  older.close();
+  const queue = openQueue(file);
+  t.after(queue.close);
+  const added = queue.add("B", "/b");
+  assert.equal(queue.next("mini", [], "a process", "a take"), added);
+  assert.deepEqual(queue.left(), [
+    { id: 1, checkout: null, by: { worker: "this Mac", process: "", take: "" } },
+    { id: added, checkout: "/b", by: { worker: "mini", process: "a process", take: "a take" } },
+  ]);
+});
 
 test("how long a run has gone on counts from when a worker got it, and again from the start once it has been back in the queue", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });

@@ -59,7 +59,7 @@ export async function lineNow(macs: SeenMac[], now = Date.now()): Promise<Line> 
 function rowIn({ name, state, why, since, checkout }: Stand, now: number): Row {
   if (checkout !== null) return { name, state, since, ...runIn(checkout) };
   if (state === "unreachable") return { name, state, text: "unreachable", more: `can't run the tests: ${why}`, since, tests: null };
-  // The tests of a routine run here without the dispatcher.
+  // The tests of a routine that began before the dispatcher did run here without it.
   const here = name === OWN ? rowOf(null, now) : null;
   return here?.state === "busy" ? here : { name, state, text: "idle", more: null, since, tests: null };
 }

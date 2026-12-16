@@ -67,7 +67,7 @@ for (const [what, answer, says] of ANSWERS) {
   });
 }
 
-test("while the dispatcher's own worker is idle, this computer's row is busy with the tests of a routine that run here", async (t) => {
+test("while the dispatcher's own worker is idle, this computer's row is busy with the tests of a routine that began before the dispatcher did and run here", async (t) => {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);

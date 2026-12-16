@@ -187,9 +187,21 @@ export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK), TESTING);
 }
 
-/** The hive that runs the tests in `checkout`, by its process, or null when none does. */
-export function testerIn(checkout: string): number | null {
-  return heldBy(fileOf(checkout, TESTS_LOCK), TESTING);
+/** Notes that this process has a run of the tests in a routine's checkout, which can have several at once, until the function it gives back is called. It keeps no other run from going on. */
+export function noteTester(checkout: string): () => void {
+  return lock(fileOf(checkout, `hive-tests-${process.pid}.lock`), TESTING) ?? (() => {}); // No other process has that name for its lock.
+}
+
+/** Each hive that has a run of the tests in a routine's checkout, by its process, whether the run goes on or waits. */
+export function testersIn(checkout: string): number[] {
+  const folder = path.dirname(fileOf(checkout, TESTS_LOCK));
+  const locks = readdirSync(folder).filter((name) => /^hive-tests-\d+\.lock$/.test(name));
+  return locks.flatMap((name) => heldBy(path.join(folder, name), TESTING) ?? []);
+}
+
+/** Has only this process keep a run of the tests of a routine's checkout, until the function it gives back is called. Gives null while another does. */
+export function lockKeeping(checkout: string): (() => void) | null {
+  return lock(fileOf(checkout, KEEPING_LOCK), "a run of the tests is being kept in this checkout");
 }
 
 /** Notes what hive does with the tests in `checkout`, which it has locked, such as `running the tests on mini`. None have ended yet. */
@@ -247,6 +259,8 @@ export interface RoutineNote {
   name: string;
   /** The folder of its report, which the output of each run of the tests is kept in. */
   kept: string;
+  /** Whether its agent has ended, so that no run of the tests is to begin any more. */
+  over?: boolean;
 }
 
 /** Notes that `checkout` is the throwaway checkout of a routine, so that the tests that run there are logged and kept as the routine's. It goes with the checkout. */
@@ -419,6 +433,7 @@ const OUTPUT = "hive-output.txt";
 const CARRIED = "hive-carried.json";
 const ENDING = "hive-ending.txt";
 const TESTS_LOCK = "hive-tests.lock";
+const KEEPING_LOCK = "hive-routine-runs.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
 const ROUTINE = "hive-routine.txt";

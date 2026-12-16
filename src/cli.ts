@@ -56,7 +56,7 @@ const USAGE = `Usage:
                               They run through hive dispatcher while that runs. Otherwise they run here, or,
                               when HIVE_TESTS_ON names other machines, each takes one run at a time, this one first
   hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
-                              Each card has a queue, and each checkout where you run hive test, and the queues take turns
+                              Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
   hive worker <address> [<name>]
                               On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
                               The name is what ssh knows this computer by, when that isn't its hostname
@@ -359,7 +359,7 @@ async function dispatcher(): Promise<void> {
     dispatch(
       port,
       {
-        listening: (own) => say(`Running what hive test hands in, one run at a time here, and as many on each computer that runs hive worker with this one's address and port ${own}. Stop it with Ctrl-C, which stops its tests too.`),
+        listening: (own) => say(`Running what hive test hands in, one run at a time here, and as many on each computer that runs hive worker with this one's address and port ${own}. Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`),
         says: complain,
       },
       stop,
