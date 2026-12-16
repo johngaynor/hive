@@ -167,14 +167,22 @@ export function countTests(checkout: string): { ended: number; failed: number; l
   return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
 }
 
-/** Notes that `checkout` is the throwaway checkout of the routine called `name`, so that the tests it runs there are logged as the routine's. It goes with the checkout. */
-export function noteRoutine(checkout: string, name: string): void {
-  save(fileOf(checkout, ROUTINE), name);
+/** The routine that a throwaway checkout is of. */
+export interface RoutineNote {
+  name: string;
+  /** The folder of its report, which the output of each run of the tests is kept in. */
+  kept: string;
 }
 
-/** The name of the routine whose checkout `checkout` is, or null when it is no routine's. */
-export function routineIn(checkout: string): string | null {
-  return read(fileOf(checkout, ROUTINE));
+/** Notes that `checkout` is the throwaway checkout of a routine, so that the tests that run there are logged and kept as the routine's. It goes with the checkout. */
+export function noteRoutine(checkout: string, routine: RoutineNote): void {
+  save(fileOf(checkout, ROUTINE), JSON.stringify(routine));
+}
+
+/** The routine whose checkout `checkout` is, or null when it is no routine's. */
+export function routineIn(checkout: string): RoutineNote | null {
+  const note = read(fileOf(checkout, ROUTINE));
+  return note === null ? null : (JSON.parse(note) as RoutineNote);
 }
 
 /** Has git leave the folder called `name` at the root of `checkout` alone, so that it shows as no change. It does so in all of the repo's worktrees from then on. */
@@ -432,7 +440,8 @@ export function savedAt(checkout: string): Date {
   return statSync(fileOf(checkout)).mtime;
 }
 
-function fileOf(checkout: string, name = "hive-run.json"): string {
+/** A file of hive's for `checkout` alone, in git's own folder. It goes when the worktree does. */
+export function fileOf(checkout: string, name = "hive-run.json"): string {
   return git(checkout, "rev-parse", "--path-format=absolute", "--git-path", name);
 }
 
