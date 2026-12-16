@@ -26,7 +26,7 @@ import { isDeepStrictEqual } from "node:util";
 import { makeSlices } from "./breakdown.ts";
 import { NotACard, closeIssue, closedBefore, headOf, readCard, sourceOf } from "./card.ts";
 import type { Closed, Closing, Dependent } from "./card.ts";
-import { readAutomerge } from "./commands.ts";
+import { COMMANDS_FILE, readAutomerge } from "./commands.ts";
 import type { Automerge } from "./commands.ts";
 import { saidBy } from "./error.ts";
 import { END, FactoryError, readFactory } from "./factory.ts";
@@ -440,9 +440,6 @@ function readAsks(repo: string): Asks {
   }
 }
 
-/** What is protected in every repo, whatever its automerge-except lists: what says what the agents may do, or runs on GitHub. A change to these counts only once a human has merged it. One of the folders can also be a link, with no path under it. */
-const PROTECTED = /^(hive\.yaml|\.claude|\.github\/workflows)(\/|$)/;
-
 /**
  * Turns GitHub's auto-merge on for an open pull request with nothing wrong,
  * when the repo asks for it, or off when this one is the human's to merge.
@@ -473,10 +470,17 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, faile
   }
 }
 
-/** Why a pull request is the human's to merge though the repo asks for auto-merge, or an empty text when it isn't. `except` is what the repo protects, beside what hive does. */
+/**
+ * Why a pull request is the human's to merge though the repo asks for
+ * auto-merge, or an empty text when it isn't. `except` is what the repo
+ * protects. hive itself protects only the file that holds that list, whatever
+ * the list names, since a change to it could take everything else off. A listed
+ * folder can also be a link, with no path under it.
+ */
 function whyYours(repo: string, { base, commit }: Pull, latest: Latest, except: string[]): string {
   if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
-  const file = filesChanged(repo, latest, commit).find((name) => PROTECTED.test(name) || except.some((path) => name === path || name.startsWith(`${path}/`)));
+  const isProtected = (name: string) => [COMMANDS_FILE, ...except].some((path) => name === path || name.startsWith(`${path}/`));
+  const file = filesChanged(repo, latest, commit).find(isProtected);
   return file === undefined ? "" : `it changes ${file}, so it waits for you to merge it`;
 }
 
