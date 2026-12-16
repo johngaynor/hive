@@ -339,6 +339,8 @@ for (const [what, done] of PARTWAY) {
     assert.equal(status, 0, stderr);
     const own = folderOf("14-keep-the-filters");
     await stops(own);
+    const started = [...stdout.matchAll(/^(#\d+) has started, /gm)].map(([, name]) => name);
+    assert.deepEqual([started, gh.calls().length], [["#14"], 3], "the first one isn't started again, nor tried");
     assert.deepEqual(cardsIn(checkout), ["13-download-a-csv", "14-keep-the-filters"]);
     assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [own]);
     assert.ok(stdout.endsWith(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n  It has started.\n- #14 Keep the filters, ${link(14)}\n  It has started.\n\nThis card's own worktree and branch are gone.\n`), stdout);
