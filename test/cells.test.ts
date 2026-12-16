@@ -110,6 +110,7 @@ const TIPS: [what: string, machine: object, agents: number, tip: string, light: 
   ["is idle and no one knows since when", row("this Mac", "idle"), 0, "idle", "idle"],
   ["is idle while 3 agents work on it", row("this Mac", "idle", { since: NOW - 9 * MINUTE }), 3, "3 agents", "busy"],
   ["is idle while 1 agent works on it", row("this Mac", "idle"), 1, "1 agent", "busy"],
+  ["can't run tests, as its dispatcher has it", row("this Mac", "unreachable", { worker: true, more: "can't run the tests: just isn't installed", since: NOW - 4 * MINUTE }), 3, "unreachable · 4m. can't run the tests: just isn't installed", "unreachable"],
 ];
 
 for (const [what, machine, agents, tip, light] of TIPS) {

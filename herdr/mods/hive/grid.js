@@ -5,9 +5,9 @@
 // orange, then red, as the machine runs high, and one that can't be reached
 // keeps its last readings, greyed. Hovering a cell says what the machine does.
 //
-// reading.ts reads this computer every two seconds. The others are read over SSH
-// along with how they stand, which tests.js asks for, and tests.js shares what
-// they gave. cells.js works out what to draw, and this only draws it. The
+// reading.ts reads this computer every two seconds. The others are read over SSH,
+// also while a dispatcher says how they stand. tests.js asks for that, and shares
+// what they gave. cells.js works out what to draw, and this only draws it. The
 // section is as high as its rows, as the Usage section is: Herdr is asked to
 // resize its block when that changes.
 import { div } from "gpui-kit";
@@ -46,7 +46,7 @@ const SAMPLES = [
     rows: [
       { name: HERE, state: "idle", text: "idle", since: -9 },
       { name: "mini-1", state: "idle", text: "idle", since: null },
-      { name: "mini-2", state: "unreachable", text: "unreachable", since: -5 },
+      { name: "mini-2", state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: -5, worker: true },
     ],
     gauges: { [HERE]: gauge([reading(10, 50, "normal"), reading(30, 80, "warning")]), "mini-1": gauge([reading(80, 95), reading(92, 95)]), "mini-2": gauge([]) },
     agents: 0,

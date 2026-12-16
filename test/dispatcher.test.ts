@@ -422,6 +422,7 @@ test("a request without the dispatcher's token does nothing", async (t) => {
     ["DELETE", "/runs/1"],
     ["GET", `/work?worker=mini&id=1&version=${PROTOCOL}&ready=yes`],
     ["POST", "/takes/1/output?from=0", '{"out":"aGk="}\n{"code":0}\n'],
+    ["GET", "/state"],
     ["GET", "/nothing"],
     ["GET", "//"], // Which is no URL.
   ];

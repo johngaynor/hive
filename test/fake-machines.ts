@@ -68,7 +68,7 @@ export function counts([where, set]: Where): void {
     t.after(lockRun(card.folder)!);
     const report = path.join(checkout, ".git/worktrees/a-card/hive-tests-report.txt");
     const watch = newWatch(checkout);
-    const stands = async () => (await pass(watch))[0]!.text.replace(/ on mini|, since \d\d:\d\d/g, "");
+    const stands = async () => (await pass(watch))[0]!.text.replace(/ on (mini|this Mac)|, since \d\d:\d\d/g, "");
 
     // The run that failed doesn't count, since it may have ended early.
     const runs = [["0", "", "3 so far, 1 failed"], ["1", "", "3 of about 4, 1 failed"], ["0", "", "3 of about 4, 1 failed"], ["0", "total 5\ntotal 2\n", "3 of 7, 1 failed"], ["0", "total 2\n", "3 so far, 1 failed"]] as const;

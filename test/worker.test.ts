@@ -8,14 +8,19 @@ import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import { workerReadings } from "../herdr/mods/hive/macs.ts";
+import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { addressIn } from "../src/reach.ts";
-import { HERE, LIMIT, NAMED, WAITS, dispatchHere, hasBegun, isGoing, letEnd, logOf, network, otherComputer, ownHome, portOf, rowsIn, runsOn, startDispatcher, startNamed, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { lockWatch, noteRoutine } from "../src/store.ts";
+import { newWatch, pass } from "../src/watch.ts";
+import { HERE, LIMIT, NAMED, WAITS, dispatchHere, hasBegun, isGoing, letEnd, logOf, network, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Computer, Named } from "./dispatching.ts";
-import { setEnv, until as untilIn } from "./fake-claude.ts";
+import { commands, didOf, fakeGh, setEnv, until as untilIn } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 /** Each test here starts many processes, which takes long on a busy machine. */
-const until = (what: string, isSo: () => boolean, seconds = 30) => untilIn(what, isSo, seconds);
+const until = (what: string, isSo: () => boolean | Promise<boolean>, seconds = 30) => untilIn(what, isSo, seconds);
 
 /** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
@@ -69,6 +74,105 @@ test("a worker on another computer takes runs from the same queues, hive test sa
   assert.match(worker.said(), /^Taking runs of the tests, as mini\. .*\n$/);
 });
 
+/** The names in the rows of the panel's Tests section. */
+const names = async () => (await lineNow([])).rows.map(({ name }) => name);
+
+test("the panel and the watch say whose tests each machine runs, how far they are, and who waits in the order that the runs go out, while workers come and go", async (t) => {
+  const { home, said } = await startDispatcher(t, `printf "total 3\\npassed\\n" >> "$HIVE_TESTS_REPORT"; ${NAMED}`);
+  fakeGh(t);
+  assert.deepEqual(await names(), ["this Mac"]);
+  const a = await keepBusy(t, home);
+  const mini = otherComputer(t, tokenOf(home));
+  const worker = startWorker(mini, portOf(home), "mini");
+  await until("it takes runs", () => said().includes(TAKES));
+  assert.deepEqual(await names(), ["this Mac", "mini"]);
+  const b = startNamed(t, "b");
+  await until("b runs there", () => hasBegun(mini.home, "b"));
+
+  const place = (nth: string) => `waiting to run the tests, ${nth} in line`;
+  const c = startNamed(t, "c");
+  await until("c is next", () => c.doing() === place("next"));
+  remember();
+  b.process.kill("SIGTERM");
+  await b.ended;
+  await until("c runs there", () => hasBegun(mini.home, "c"));
+  const again: Named = { ...b, ...startTest(t, b.checkout) };
+  await until("b is next", () => again.doing() === place("next"));
+  const d = startNamed(t, "d");
+  await until("d goes before b, which had its turn", () => d.doing() === place("next") && again.doing() === place("2nd"));
+
+  const shows = async () => {
+    const { waiting, rows, dispatcher } = await lineNow([]);
+    return [dispatcher, waiting, ...rows.map(({ name, state, text, more, tests }) => [name, state, text, more, tests])];
+  };
+  const its = ({ checkout }: Named) => ["busy", "a-card · plan", `a-card · plan, in ${checkout}`, { ended: 1, failed: 0, all: 3 }];
+  const busy = [true, 2, ["this Mac", ...its(a)], ["mini", ...its(c)]];
+  await until("each has told of its first test", async () => JSON.stringify(await shows()) === JSON.stringify(busy), 5).catch(() => {});
+  assert.deepEqual(await shows(), busy);
+  for (const { since } of (await lineNow([])).rows) assert.ok(since! > Date.now() - LIMIT && since! <= Date.now());
+  for (const [run, text] of [[a, "running the tests on this Mac, since T: 1 of 3"], [c, "running the tests on mini, since T: 1 of 3"], [d, `${place("next")}, since T`], [again, `${place("2nd")}, since T`]] as const) {
+    assert.deepEqual((await pass(newWatch(run.repo))).map((card) => card.text.replace(/\d\d:\d\d/, "T")), [`plan is ${text}`]);
+  }
+
+  remember();
+  process.kill(-worker.process.pid!, "SIGINT");
+  await until("c is before both again", () => [c, d, again].map((run) => run.doing()).join() === [place("next"), place("2nd"), place("3rd")].join());
+  assert.deepEqual(await names(), ["this Mac"]);
+  for (const run of [a, c, d, again]) await finish(run, home);
+  const { waiting, rows } = await lineNow([]);
+  assert.deepEqual([waiting, rows.map(({ state, text, tests }) => [state, text, tests])], [0, [["idle", "idle", null]]]);
+});
+
+test("while a routine's runs go on two machines at once, this Mac's row counts its own tests, and the other's has no count, also once this Mac's run has ended", async (t) => {
+  const tests = (count: string) => `printf "${count}" >> "$HIVE_TESTS_REPORT"; ${NAMED}`;
+  const { home, said } = await startDispatcher(t, tests("total 3\\npassed\\n"));
+  const { checkout } = repoWithFile(t);
+  writeFileSync(path.join(checkout, "name"), "a");
+  noteRoutine(checkout, { name: "flaky-tests", kept: home });
+  const here = startTest(t, checkout);
+  await until("one runs here", () => hasBegun(home, "a"));
+  const mini = otherComputer(t, tokenOf(home));
+  mini.put("just", tests("total 5\\npassed\\nfailed\\n"));
+  startWorker(mini, portOf(home), "mini");
+  await until("mini takes runs", () => said().includes(TAKES));
+  const there = startTest(t, checkout);
+  await until("the other runs on mini", () => hasBegun(mini.home, "a"));
+
+  const shows = async () => (await lineNow([])).rows.map(({ name, state, tests }) => [name, state, tests]);
+  await until("this Mac's has told of its first test", async () => (await lineNow([])).rows[0]!.tests?.ended === 1);
+  assert.deepEqual(await shows(), [["this Mac", "busy", { ended: 1, failed: 0, all: 3 }], ["mini", "busy", null]]);
+  letEnd(home, "a");
+  assert.equal(await here.ended, 0, here.said());
+  assert.deepEqual(await shows(), [["this Mac", "idle", null], ["mini", "busy", null]]);
+  letEnd(mini.home, "a");
+  assert.equal(await there.ended, 0, there.said());
+});
+
+test("the panel reads how busy each worker's machine is over SSH by its name, and one that SSH can't read still shows its run", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  commands(t, { ssh: 'while [ "$1" != -- ]; do shift; done; [ "$2" != deaf ] || { echo "Operation timed out" >&2; exit 255; }; exec sh -c "$3"' });
+  const a = await keepBusy(t, home);
+  const deaf = otherComputer(t, tokenOf(home));
+  startWorker(deaf, portOf(home), "deaf");
+  await until("deaf takes runs", () => said().includes("deaf: takes runs.\n"));
+  const b = startNamed(t, "b");
+  await until("b runs there", () => hasBegun(deaf.home, "b"));
+  startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
+  await until("mini takes runs", () => said().includes(TAKES));
+
+  const [first, second, ...more] = (await workerReadings()) ?? [];
+  assert.deepEqual([first, second?.name, more], [{ name: "deaf", reading: null }, "mini", []]);
+  const { cpu, memory } = second!.reading!;
+  assert.ok(cpu >= 0 && cpu <= 100 && memory > 0 && memory <= 100, `${cpu}% and ${memory}% are no shares`);
+  assert.deepEqual((await lineNow([])).rows.map(({ name, state, more }) => [name, state, more]), [
+    ["this Mac", "busy", `a-card · plan, in ${a.checkout}`],
+    ["deaf", "busy", `a-card · plan, in ${b.checkout}`],
+    ["mini", "idle", null],
+  ]);
+  await finish(a, home);
+  await finish(b, deaf.home);
+});
+
 /** Each row is how a worker is no longer heard from, and how it is again. */
 const SILENT: [how: string, lose: (pid: number, cut: () => void) => void, find: (pid: number, mend: () => void) => void][] = [
   ["its computer is off the network", (_, cut) => cut(), (_, mend) => mend()],
@@ -95,7 +199,7 @@ for (const [how, lose, find] of SILENT) {
     const why = "The worker on mini hasn't been heard from for 6 seconds";
     await until("hive test says so", () => b.said().endsWith(`${runsOn("mini")}${why}, so the run goes back in the queue.\n`));
     assert.ok(Date.now() - lost > 3000,"not before the lease is over");
-    assert.equal(b.doing(), "waiting to run the tests");
+    await until("b is next in line", () => b.doing() === "waiting to run the tests, next in line");
     assert.ok(said().includes(`${why}.\n`), said());
     const isCutOff = how.includes("network");
     if (!isCutOff) letEnd(mini.home, "b"); // They pass, and the worker would say so once it goes on.
@@ -111,6 +215,54 @@ for (const [how, lose, find] of SILENT) {
     assert.ok(b.said().endsWith(`goes back in the queue.\n${HERE}b is done\n`), b.said());
     assert.deepEqual([statuses(home), uses().map(({ on }) => on)], [["passed", "passed"], [undefined, undefined]]);
     assert.deepEqual(logOf(b.repo).map(({ event }) => event), ["started", "passed"]);
+  });
+}
+
+/** The folder's file that says that just is there, for a login shell that looks for it. */
+const hasJust = ({ home }: Computer) => path.join(home, "has-just");
+
+/** Each row is how a worker is lost, why that is, and how it is back. */
+const LOST: [how: string, lose: (mini: Computer, cut: () => void) => void, why: string, find: (mini: Computer, mend: () => void) => void][] = [
+  ["is off the network", (_, cut) => cut(), "its worker hasn't been heard from for 4 seconds", (_, mend) => mend()],
+  ["has no just", (mini) => rmSync(hasJust(mini)), "just isn't installed, or isn't on the PATH of a login shell", (mini) => writeFileSync(hasJust(mini), "")],
+];
+
+for (const [how, lose, why, find] of LOST) {
+  test(`the panel, the watch and the Dashboard say why a machine that ${how} can't be reached, until it is back`, async (t) => {
+    const home = ownHome(t, NAMED);
+    const { said } = await dispatchHere(t, { lease: 4000, hold: 500 });
+    fakeGh(t);
+    const { checkout } = repoWithFile(t);
+    t.after(lockWatch(checkout)!);
+    const watch = newWatch(checkout);
+    const shows = async () => {
+      const { rows } = await lineNow([]);
+      const stands = (await pass(watch)).map(({ card, text, needsYou }) => [card, text, needsYou]);
+      return [rows.map(({ name, state, more }) => [name, state, more]), stands, cardsOf([checkout]).watch!.needs];
+    };
+    const net = await network(t, portOf(home));
+    const mini = otherComputer(t, tokenOf(home));
+    mini.put("login", `[ -e "$HOME/has-just" ] || exit 1; exec sh -c "$2"`);
+    mini.env.SHELL = path.join(mini.home, "bin/login");
+    writeFileSync(hasJust(mini), "");
+    const isFine = how.includes("network"); // A worker that is fine looks for just again only once a run couldn't start.
+    if (!isFine) lose(mini, net.cut);
+    startWorker(mini, net.port, "mini");
+    await until("the dispatcher knows it", () => said().includes(isFine ? TAKES : `mini: can't run the tests: ${why}`));
+    const fine = [[["this Mac", "idle", null], ["mini", "idle", null]], [], []];
+    if (isFine) {
+      assert.deepEqual(await shows(), fine);
+      lose(mini, net.cut);
+    }
+
+    const text = `can't run the tests: ${why}`;
+    await until("its row says so", async () => (await lineNow([])).rows[1]!.state === "unreachable");
+    const down = [[["this Mac", "idle", null], ["mini", "unreachable", text]], [["mini", text, true]], [{ kind: "machine", name: "mini", text: why }]];
+    assert.deepEqual([await shows(), await shows()], [down, down]);
+    find(mini, net.mend);
+    await until("it is back", async () => (await lineNow([])).rows[1]!.state === "idle");
+    assert.deepEqual(await shows(), fine);
+    assert.deepEqual(didOf(checkout), ["mini: Can't run the tests", "mini: Can run the tests again"]);
   });
 }
 

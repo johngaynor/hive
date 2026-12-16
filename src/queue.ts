@@ -24,6 +24,8 @@ export interface Queue {
   add: (agent: string, checkout?: string) => number;
   /** Gives `worker` the oldest run of the queue whose turn it is, by its id, or null when none waits but for those in `except`. It is running from then on. `process` and `take` are as in Left. */
   next: (worker: string, except?: number[], process?: string, take?: string) => number | null;
+  /** The runs that wait, by their ids, in the order in which `next` would give them out if none came or went. */
+  order: () => number[];
   /** The runs that have not ended, the oldest first. */
   left: () => Left[];
   /** The runs that are running and that a worker got at `time` or before, in milliseconds since 1970, by their ids. */
@@ -63,6 +65,14 @@ const NEXT = `
 SELECT id FROM runs AS run WHERE status = 'waiting' AND id NOT IN (SELECT value FROM json_each(?))
 ORDER BY (SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id), id LIMIT 1`;
 
+/** All the runs that wait, as NEXT would give them out one after another: the oldest of each queue in the order of their turns, then the second of each in the same order, and so on. */
+const ORDER = `
+SELECT id FROM (
+  SELECT id, row_number() OVER (PARTITION BY agent_id ORDER BY id) AS round, min(id) OVER (PARTITION BY agent_id) AS oldest,
+    (SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id) AS served
+  FROM runs AS run WHERE status = 'waiting'
+) ORDER BY round, served, oldest`;
+
 /** A time of its own for each start, also within a millisecond or when the clock was set back, since the turns go by it. */
 const START = `
 UPDATE runs SET status = 'running', worker_id = ?, worker_process = ?, take_id = ?,
@@ -81,6 +91,7 @@ export function openQueue(file: string): Queue {
   const insert = table.prepare("INSERT INTO runs (agent_id, checkout, status, created_at) VALUES (?, ?, 'waiting', ?)");
   const find = table.prepare(NEXT);
   const start = table.prepare(START);
+  const order = table.prepare(ORDER);
   const left = table.prepare("SELECT id, checkout, status, worker_id, worker_process, take_id FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
   const since = table.prepare("SELECT id FROM runs WHERE status = 'running' AND started_at <= ?");
   const renew = table.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?");
@@ -95,6 +106,7 @@ export function openQueue(file: string): Queue {
       start.run(worker, process, take, Date.now(), found.id);
       return found.id;
     },
+    order: () => (order.all() as { id: number }[]).map(({ id }) => id),
     left: () =>
       (left.all() as { id: number; checkout: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null }[]).map(
         ({ id, checkout, status, worker_id: worker, worker_process: process, take_id: take }) => ({ id, checkout, by: status === "waiting" ? null : { worker: worker ?? "", process: process ?? "", take: take ?? "" } }),

@@ -10,7 +10,6 @@ import { macs } from "../herdr/mods/hive/macs.ts";
 import { lineOf } from "../herdr/mods/hive/tests.ts";
 import { takeMachine } from "../src/line.ts";
 import { lockRun, lockWatch, saveRun } from "../src/store.ts";
-import { askMachines } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, repoWithFile, startTest, uses } from "./dispatching.ts";
@@ -121,7 +120,7 @@ test("with no other machine named, the panel says that this computer is in use w
   assert.deepEqual(uses().map(({ waited }) => waited), [0, 0]);
 });
 
-test("the panel gets how busy each machine's processors and memory are, and one whose tools say nothing still stands as idle, while the watch asks for none", async (t) => {
+test("the panel gets how busy each machine's processors and memory are, and one whose tools say nothing still stands as idle", async (t) => {
   otherMachines(t, ["mini", "bare", "off"], "exit 0", '[ "$machine" != off ] || { echo "Operation timed out" >&2; exit 255; }');
   // As a machine of a kind that hive has no tools for.
   commands(t, { uname: '[ "$machine" != bare ] || { echo Plan9; exit; }; exec /usr/bin/uname "$@"' });
@@ -132,5 +131,4 @@ test("the panel gets how busy each machine's processors and memory are, and one 
   assert.ok(process.platform === "darwin" ? ["normal", "warning", "critical"].includes(pressure!) : pressure === null);
   assert.deepEqual([bare!.reading, off!.reading], [null, null]);
   assert.deepEqual((await macs()).map(({ reading }) => reading), [undefined, undefined, undefined], "none unless asked");
-  assert.ok((await askMachines()).every((asked) => !("readings" in asked)), "the watch asks for none");
 });

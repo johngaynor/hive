@@ -40,19 +40,19 @@ import { filesChanged, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "./run.ts";
+import { standsHere } from "./stands.ts";
 import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
 import { carriedIn, checkoutOf, git, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen } from "./store.ts";
 import { askMachines } from "./tests.ts";
-import type { Machine } from "./tests.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
 
-/** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests. */
+/** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests, or the dispatcher when it can't say which do. */
 export interface Status {
-  /** The card's name, or the repo's, or the machine's. */
+  /** The card's name, or the repo's, or the machine's, or `hive dispatcher`. */
   card: string;
   folder: string;
   text: string;
@@ -191,7 +191,7 @@ async function isStopped(stop: AbortSignal): Promise<boolean> {
  * found isn't saved for the panel, since the stop may be all that was wrong.
  */
 export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
-  const machines = askMachines(); // Asked meanwhile, since one that is off takes a while to find out about.
+  const machines = machinesNow(watch); // Asked meanwhile, since one that is off takes a while to find out about.
   watch.foundParents.clear();
   let asks: Asks | undefined;
   const asksOnce = () => (asks ??= readAsks(watch.repo));
@@ -204,7 +204,7 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
   stands.push(...(await Promise.all(started.map((worktree) => look(watch, worktree, asksOnce, stop)))));
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
-  const asked = await machines;
+  const { asked, problem } = await machines;
   const broken = asked.flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));
   const down = broken.map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false, answer: false }));
   if (stop === undefined || !(await isStopped(stop))) {
@@ -214,7 +214,23 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
       ...broken.map(({ machine, why }) => ({ kind: "machine" as const, name: machine, text: why })),
     ]);
   }
-  return [...stands, updated, ...down].filter((status) => status !== null);
+  return [...stands, updated, problem, ...down].filter((status) => status !== null);
+}
+
+/** A machine that runs the tests, and why it can't now, or null when it can. */
+interface Runner {
+  machine: string;
+  why: string | null;
+}
+
+/** The machines that run the tests: those of the dispatcher, or the ones that HIVE_TESTS_ON names when none runs. When the dispatcher can't say, there are none, and `problem` says why. It never fails. */
+async function machinesNow({ repo }: Watch): Promise<{ asked: Runner[]; problem: Status | null }> {
+  try {
+    const stands = await standsHere();
+    return { asked: stands === null ? await askMachines() : stands.machines.map(({ name, why }) => ({ machine: name, why })), problem: null };
+  } catch (error) {
+    return { asked: [], problem: { card: "hive dispatcher", folder: repo, text: wrongWith(error), needsYou: true, resume: false, answer: false } };
+  }
 }
 
 /** Starts what the cards blocked that a watch of an older hive cleared away while it waited to start again, and what the issues above them did. Gives back those that something went wrong with, which stay for the next pass. */
@@ -237,7 +253,7 @@ async function startLeft(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
 }
 
 /** Notes each machine that can't run the tests now and could when a watch last looked, or the other way round. It goes by what tellPanel saved then, so it comes before that. */
-function noteMachines({ repo }: Watch, asked: Machine[]): void {
+function noteMachines({ repo }: Watch, asked: Runner[]): void {
   const before = new Set(readLook(repo)?.needs.flatMap(({ kind, name }) => (kind === "machine" ? [name] : [])));
   for (const { machine, why } of asked) {
     if (why !== null && !before.has(machine)) noteDid(repo, { name: machine, text: "Can't run the tests" });
