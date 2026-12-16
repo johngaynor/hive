@@ -26,6 +26,8 @@
 # With run as $2, it runs the tests: those of the areas that come after it, or
 # all of them when none do. With check as $2, it only says whether this machine
 # can take a run, how many it has already, and how busy it is.
+# No $2 is a run of all the tests. A hive that was updated while it goes on, such
+# as a worker's, gives none, as it reads this file anew for each run.
 
 set -u
 exec 3<&0 < /dev/null
@@ -33,7 +35,7 @@ exec 3<&0 < /dev/null
 runs=$HOME/hive-tests
 own=$runs/$(date +%s)-$$
 name=$1
-what=$2
+what=${2-run}
 areas=${*:3}
 watcher=
 counter=

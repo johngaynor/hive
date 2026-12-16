@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { git, lockRun, saveRun } from "../src/store.ts";
+import { takeTestsScript } from "../src/tests.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, NONE_RUNS, hiveTest, logOf, repoWithFile, startTest } from "./dispatching.ts";
+import { CLI, NONE_RUNS, hiveTest, logOf, ownHome, repoWithFile, startTest } from "./dispatching.ts";
 import { commands, newRun, until } from "./fake-claude.ts";
 import { freeHere, onRun, otherMachine } from "./fake-machines.ts";
 import { remember } from "./leftovers.ts";
@@ -27,6 +28,21 @@ test("with a run going here, the tests run on the machine in HIVE_TESTS_ON, on t
   assert.equal(stdout, "test check step on mini\nThe checkout as it stood\na new file\njustfile\nkept\nkept, not committed\na new file, not committed\n");
   assert.equal(git(checkout, "status", "--porcelain"), before);
   assert.deepEqual(readdirSync(path.join(home, "hive-tests")), [], "it leaves nothing there");
+});
+
+test("a hive from before an update, which gives take-tests.sh only the machine's name, has it run all the tests", async (t) => {
+  ownHome(t, 'echo "just was given: $*"; exit 3');
+  const { checkout } = repoWithFile(t);
+  const files = execFileSync("tar", ["-czf", "-", "-C", checkout, "justfile"]);
+  const script = spawn("bash", ["-c", takeTestsScript(), "hive", "mini"], { stdio: ["pipe", "pipe", "pipe"] });
+  let said = "";
+  for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  script.stdin.on("error", () => {}); // It may end without reading it all.
+  script.stdin.write(`${files.length}\n`);
+  script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
+  const [code] = await once(script, "close");
+  assert.equal(code, 3, said);
+  assert.match(said, /^just was given: test$/m);
 });
 
 /** Each row is why the tests can't run on the other machine, the ssh that makes it so, what hive says, and the git that makes it so, when that isn't the real one. */
