@@ -67,9 +67,10 @@ for (const [what, text, problem] of BAD_SETTINGS) {
   });
 }
 
-test("hive's own repo lets its agents check the Herdr panel", () => {
-  const text = readFileSync(path.join(import.meta.dirname, "../hive.yaml"), "utf8");
-  assert.ok(parseHiveFile(text).commands.includes("herdr-app check herdr/mods/hive"));
+test("hive's own repo lets its agents check the Herdr panel, and keeps their settings and its workflows for a human to merge", () => {
+  const { commands, except } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../hive.yaml"), "utf8"));
+  assert.ok(commands.includes("herdr-app check herdr/mods/hive"));
+  for (const folder of [".claude", ".github/workflows"]) assert.ok(except.includes(folder), folder);
 });
 
 const NOT_PLAIN = "has to be one exact command, in plain words with one space between them";

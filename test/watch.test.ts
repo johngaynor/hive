@@ -333,8 +333,11 @@ test("auto-merge isn't left on for a card whose last step failed, which may run 
   assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
 });
 
-/** Each row is what a card's pull request does to the repo's files, which are a hive.yaml that lists infra.d/ and a script to start with, and the protected file among them, or null with none. */
-const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean][] = [
+const LISTED = "automerge: true\nautomerge-except: [infra.d/, .claude/, .github/workflows/]\n";
+const NO_LIST = "automerge: true\n";
+
+/** Each row is what a card's pull request does to the repo's files, which are a hive.yaml and a script to start with, and the protected file among them, or null with none. The hive.yaml is LISTED unless the row gives another. */
+const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean, hiveFile?: string][] = [
   ["changes hive.yaml", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml"],
   ["changes hive.yaml, with auto-merge on", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", true],
   ["deletes hive.yaml", (folder) => (rmSync(path.join(folder, "hive.yaml")), commitAll(folder)), "hive.yaml"],
@@ -345,12 +348,14 @@ const TOUCHES: [what: string, change: (folder: string) => void, file: string | n
   ["adds to a folder that the list names, with auto-merge on", (folder) => commitFiles(folder, "infra.d/a.md"), "infra.d/a.md", true],
   ["makes a folder that the list names a link", (folder) => (symlinkSync("scripts", path.join(folder, "infra.d")), commitAll(folder)), "infra.d"],
   ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md", "infra.d-old/a.md", "infraxd/a.md", "a/infra.d/b.md"), null],
+  ["changes hive.yaml, with no list", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", false, NO_LIST],
+  ["adds to .claude and a workflow, with no list", (folder) => commitFiles(folder, ".claude/hooks/a.sh", ".github/workflows/a.yml"), null, false, NO_LIST],
 ];
 
-for (const [what, change, file, on = false] of TOUCHES) {
+for (const [what, change, file, on = false, hiveFile = LISTED] of TOUCHES) {
   test(`a pull request that ${what} ${file === null ? "merges by itself" : "is the human's to merge"}`, async (t) => {
     const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
-    commitToOrigin("hive.yaml", "automerge: true\nautomerge-except: [infra.d/]\n");
+    commitToOrigin("hive.yaml", hiveFile);
     git(folder, "pull", "--quiet", "--ff-only", "origin", "main");
     change(folder);
     const commit = git(folder, "rev-parse", "HEAD");
@@ -367,7 +372,7 @@ for (const [what, change, file, on = false] of TOUCHES) {
 
 test("a pull request with a protected file that auto-merge can't be turned off for is told of at once", async (t) => {
   const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
-  commitToOrigin("hive.yaml", "automerge: true");
+  commitToOrigin("hive.yaml", LISTED);
   gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, ".claude/a.md"), ...RUNS, ...ON, refuses: "HTTP 502" }) });
   const [status] = await pass(watch);
   assert.deepEqual([status!.text, status!.needsYou], [`it changes .claude/a.md, so it waits for you to merge it, but auto-merge couldn't be turned off: HTTP 502, ${URL}`, true]);
@@ -404,7 +409,7 @@ const FIXES: [what: string, problem: object, file: string, merges: boolean][] = 
 for (const [what, problem, file, merges] of FIXES) {
   test(`auto-merge is off while a card is sent back for ${what}, and ${merges ? "on again" : "stays off"} after a fix in ${file}`, async (t) => {
     const { folder, gh, calls, watch, commitToOrigin } = watched(t, [opened]);
-    commitToOrigin("hive.yaml", "automerge: true");
+    commitToOrigin("hive.yaml", LISTED);
     gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...ON, ...problem }) });
     await pass(watch);
     await idle(watch);

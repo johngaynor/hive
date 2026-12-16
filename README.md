@@ -212,18 +212,19 @@ GitHub has to allow auto-merge and squash merges in the repo too. With admin rig
 gh repo edit --enable-auto-merge --enable-squash-merge
 ```
 
-To keep more of the repo's files for you to merge, such as its migrations or deploy config, list them under `automerge-except`:
+**Then list the files that only you should merge,** under `automerge-except`. With no list, only `hive.yaml` is protected. So a repo with `automerge: true` should list the files that say what its agents may do and what checks their work, such as `.claude/` and its CI workflows. Add any others that matter, such as its migrations:
 
 ```yaml
 automerge: true
 automerge-except:
+  - .claude/
+  - .github/workflows/
   - db/migrations/
-  - deploy.yml
 ```
 
 Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. For this list too, only the file on the default branch on GitHub counts.
 
-- **Some pull requests still wait for you:** those that change `hive.yaml`, anything in `.claude/` or `.github/workflows/`, or anything that `automerge-except` lists. The first three are protected in every repo, whether the list names them or not. They say what the agents may do and what checks their work, so a change to them counts only once you have merged it. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
+- **Some pull requests still wait for you:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
 - **It is off for a card that you stopped.** `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true`.
 - **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
@@ -715,7 +716,7 @@ The agent of a [routine](#routines) can read, run commands that only read, and r
 
 Sessions load the factory and these parts of the repo, and no settings of yours:
 
-- **`.claude/settings.json`, from the default branch on GitHub,** as with [`hive.yaml`](#more-commands-for-the-agents). Its hooks run in every step. A hook that a card's branch adds or changes there doesn't run until you have merged it. Of its `permissions`, only `deny` and `ask` count, since only `hive.yaml` can allow more.
+- **`.claude/settings.json`, from the default branch on GitHub,** as with [`hive.yaml`](#more-commands-for-the-agents). Its hooks run in every step. A hook that a card's branch adds or changes there doesn't run until it is merged. Of its `permissions`, only `deny` and `ask` count, since only `hive.yaml` can allow more.
 - **`CLAUDE.md` and `.claude/CLAUDE.md`, from the card's worktree.** hive gives each agent their text, and tells it to read those in the folders that it works in. One that links to a file outside the worktree is left out.
 
 Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.

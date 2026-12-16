@@ -8,3 +8,10 @@ commands:
 # GitHub merges a card's pull request by itself once its required checks pass.
 # See "Merging without you" in README.md.
 automerge: true
+
+# A pull request that changes any of these waits for a human to merge it, since
+# they say what the agents may do and what checks their work. This file always
+# does, with no need to list it.
+automerge-except:
+  - .claude/
+  - .github/workflows/
