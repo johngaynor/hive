@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
+import { dispatcherTip, heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
 
 const API = "/code/api";
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
@@ -22,6 +22,23 @@ const STATES: [what: string, at: object | null, narrow: boolean][] = [
 ];
 for (const [what, at, narrow] of STATES) {
   test(`the Watch section is 36px high while the watch ${what}`, () => assert.equal(heightOf(at, narrow), 36));
+}
+
+/** The states of the Dispatcher section, which knows of no repo, and what hovering its status says in each. */
+const UNTIL = "hive test runs the tests at once on this Mac until it runs.";
+const DISPATCHER: [what: string, at: object | null, tip: string][] = [
+  ["is not known yet", null, ""],
+  ["is unknown", { problem: "node ended with 1" }, "node ended with 1"],
+  ["is off", { running: null }, UNTIL],
+  ["is starting", { running: null, starting: true }, UNTIL],
+  ["runs in a tab", { running, tab: "t1" }, "Since 14:02"],
+  ["runs outside Herdr", { running, tab: null }, "Since 14:02, outside Herdr"],
+];
+for (const [what, at, tip] of DISPATCHER) {
+  test(`the Dispatcher section is 36px high and says "${tip}" on hover while the dispatcher ${what}`, () => {
+    assert.deepEqual([heightOf(at, false), heightOf(at, true)], [36, 36]);
+    assert.equal(dispatcherTip(at), tip);
+  });
 }
 
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();

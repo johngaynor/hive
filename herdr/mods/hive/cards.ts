@@ -1,16 +1,19 @@
-// Prints how each card of a repo stands, whether the repo has a watch, and the
-// version of this hive, as JSON, for the panel to draw. It is given folders, and
-// the repo is that of the first one in a checkout. It changes no card, and asks
+// Prints how each card of a repo stands, whether the repo has a watch, whether
+// this computer has a dispatcher, and the version of this hive, as JSON, for the
+// panel to draw. It is given folders, and the repo is that of the first one in a
+// checkout. With none, it still prints the last two. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
 
 import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { headOf } from "../../../src/card.ts";
 import { END, readFactory } from "../../../src/factory.ts";
 import { linesOf, readDid, stepsLogged } from "../../../src/log.ts";
 import type { Did, Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
+import { dispatcherOf } from "../../../src/reach.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
 import { checkoutOf, isLocked, readLook, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
@@ -120,6 +123,14 @@ export interface Watch {
   start: string[];
 }
 
+export interface Dispatcher {
+  /** The process of the one that runs on this computer, and since when, in milliseconds since 1970, or null when none does. */
+  running: Watch["running"];
+  /** The command that starts one, and the folder to run it in. It is of the hive that the panel is linked from. */
+  start: string[];
+  folder: string;
+}
+
 /** The repo's main folder, its cards, those that need the human first, and its watch. With no repo, since none of the folders is in a checkout, there is neither. */
 export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null } {
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
@@ -137,12 +148,22 @@ function readWatch(repo: string): Watch {
   // What an earlier watch found may have been put right since. Nothing has looked again.
   const now = running !== null && look !== null && look.at >= running.since;
   return {
-    running: running && { pid: running.pid, since: running.since.getTime() },
+    running: inMilliseconds(running),
     looked: look !== null && (now || running === null) ? look.at.getTime() : null,
     needs: now ? look.needs : [],
     did: readDid(repo).reverse(),
     start: [...HIVE, "watch"],
   };
+}
+
+/** This computer's dispatcher, whatever repo you are in. */
+function readDispatcher(): Dispatcher {
+  return { running: inMilliseconds(dispatcherOf()), start: [...HIVE, "dispatcher"], folder: homedir() };
+}
+
+/** A process and since when it runs, as JSON can have it. */
+function inMilliseconds(running: { pid: number; since: Date } | null): Watch["running"] {
+  return running && { pid: running.pid, since: running.since.getTime() };
 }
 
 /** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. */
@@ -282,5 +303,5 @@ function showNewest(panel: string): void {
 
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
-  console.log(JSON.stringify({ ...cardsOf(process.argv.slice(2)), version: hiveVersion() }));
+  console.log(JSON.stringify({ ...cardsOf(process.argv.slice(2)), dispatcher: readDispatcher(), version: hiveVersion() }));
 }

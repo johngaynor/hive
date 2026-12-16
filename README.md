@@ -450,6 +450,13 @@ Further down, **Watch** says whether `hive watch` is running for that repo. The 
 
 The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
 
+Below it, **Dispatcher** says whether [`hive dispatcher`](#taking-turns-with-the-tests) is running on your computer. It looks and works as Watch does, but there is one dispatcher for the computer, so it is the same in every space, also in one with no repo.
+
+- **Off:** Start runs it in a new tab called `hive dispatcher`, with the hive that the panel is linked from. The tab opens in the space you are in, or in another one when that space is on another computer. When all of them are, Start is dimmed. Until the dispatcher runs, `hive test` runs the tests at once on your Mac, as hovering the status says.
+- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation, so the tests that it runs or that wait for their turn stop too. One that runs outside Herdr has no tab, so it has Stop only.
+
+It goes on when you close Herdr's window, and doesn't come back by itself after a restart of the computer either.
+
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
 - **It has the email of the account that `claude` is signed in to,** which hive's agents work on, and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
@@ -563,6 +570,8 @@ Run a dispatcher in a terminal of its own, from any folder, and your computer ru
 ```sh
 hive dispatcher
 ```
+
+[In Herdr](#your-cards-in-herdr), Start in the sidebar's Dispatcher section does the same.
 
 Every `hive test` then hands its run to it, whether an agent or you started it. It prints the output as it comes, and ends as the tests did. It doesn't yet [list the tests that failed](#the-tests) at the end, nor shorten the output for an agent.
 
