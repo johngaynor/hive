@@ -1,7 +1,7 @@
 // The runs of the tests that the dispatcher was handed, in a table that it alone
-// opens. Each agent has a queue of its own, which is a card, or a checkout where
-// the human runs the tests. The queues take turns, so that no agent's runs make
-// the others wait for all of them.
+// opens. Each agent has a queue of its own, which is a card, a routine, or a
+// checkout where the human runs the tests. The queues take turns, so that no
+// agent's runs make the others wait for all of them.
 
 type Sqlite = typeof import("node:sqlite");
 

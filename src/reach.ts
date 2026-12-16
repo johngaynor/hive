@@ -53,11 +53,11 @@ export function ask({ port, token }: Dispatcher, method: "GET" | "POST", route: 
 
 /**
  * What is told of a run, a line of JSON at a time. The dispatcher says whether it
- * waits or runs. The worker tells the rest: what the tests print, in base64 so
- * that each byte stays as it is, and how the run ended, as its exit code or as
- * why there is none.
+ * waits or runs, and on which machine when that isn't this one. The worker tells
+ * the rest: what the tests print, in base64 so that each byte stays as it is, and
+ * how the run ended, as its exit code or as why there is none.
  */
-export type Line = { waiting: true } | { running: true } | { out: string } | { err: string } | { code: number } | { failed: string };
+export type Line = { waiting: true } | { running: true; on?: string | undefined } | { out: string } | { err: string } | { code: number } | { failed: string };
 
 export function asText(line: Line): string {
   return `${JSON.stringify(line)}\n`;

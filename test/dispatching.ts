@@ -5,11 +5,13 @@ import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import type { Use } from "../src/compute.ts";
 import type { Entry } from "../src/log.ts";
+import { asText, ask, dispatcherHere } from "../src/reach.ts";
 import { git, readTests } from "../src/store.ts";
 import { clonedRepo, commands, setEnv, until } from "./fake-claude.ts";
 
@@ -98,4 +100,48 @@ export async function startDispatcher(t: TestContext, just: string): Promise<Dis
   await until("the dispatcher can take runs", () => said().includes("Ctrl-C") || running.exitCode !== null);
   const worker = () => Number(spawnSync("pgrep", ["-P", String(running.pid)], { encoding: "utf8" }).stdout.trim());
   return { process: running, home, said, worker };
+}
+
+/** The dispatcher's rows, as the queue of each run and how it stands. */
+export function rowsIn(home: string): string[][] {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const table = new DatabaseSync(path.join(home, ".hive/dispatcher/runs.db"), { readOnly: true });
+  try {
+    return table.prepare("SELECT agent_id, status FROM runs ORDER BY id").all().map(({ agent_id: agent, status }) => [String(agent), String(status)]);
+  } finally {
+    table.close();
+  }
+}
+
+/** A run that a stand-in for a worker has. */
+export interface Taken {
+  /** The checkout that it is of. */
+  checkout: string;
+  /** Ends it as passed, once it has printed `out` and `tests` tests have passed. */
+  pass: (out: string, tests: number) => Promise<void>;
+}
+
+/** Stands in for a worker on the machine called `machine`. The function it gives asks for a run until there is one. */
+export function workerOn(t: TestContext, machine: string): () => Promise<Taken> {
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const worker = { worker: `stand-in on ${machine}` };
+  const answerOf = async (request: ClientRequest) => ((await once(request, "response")) as [IncomingMessage])[0];
+  return async () => {
+    for (;;) {
+      const request = ask(dispatcherHere()!, "GET", "/work", { ...worker, machine }, stop.signal);
+      request.end();
+      const answer = await answerOf(request);
+      await answer.toArray();
+      if (answer.statusCode === 204) continue;
+      const { "x-run": id, "x-checkout": checkout } = answer.headers;
+      const pass = async (out: string, tests: number) => {
+        const output = ask(dispatcherHere()!, "POST", `/runs/${String(id)}/output`, worker, stop.signal);
+        const printed = `${out}\x1e${tests} 0 ${tests}\x1e\x1e0m1.00s 0m0.50s\x1e`; // With the marks that take-tests.sh puts there.
+        output.end(asText({ out: Buffer.from(printed).toString("base64") }) + asText({ code: 0 }));
+        (await answerOf(output)).resume();
+      };
+      return { checkout: decodeURIComponent(String(checkout)), pass };
+    }
+  };
 }

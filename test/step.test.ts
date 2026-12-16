@@ -61,6 +61,7 @@ test("the main agent is told the step, the card and how to end, and may change f
   assert.ok(args.includes(`--allowedTools=${MAIN_TOOLS}`));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.equal(settings.hooks.PreToolUse[0].hooks[0].if, "Bash(hive test)", "only the tests have no time limit");
+  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /no-limit\.ts"$/, "they stay in the foreground");
   assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes(factory.agents.foreman!.prompt)));
   for (const text of [factory.steps.plan!.prompt, "Add a --json flag", "needs-human when you can't go on without an answer"]) {
     assert.ok(message.includes(text), `the message says: ${text.slice(0, 60)}`);
@@ -107,10 +108,11 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   for (const flag of ["--permission-mode=manual", "--permission-prompts=none", "--disallowedTools=Edit,Write,NotebookEdit"]) assert.ok(args.includes(flag), flag);
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if: string }[] }) => entry.hooks[0]!.if), ["Bash(hive test)"], "the tests have no time limit");
+  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /no-limit\.ts" background$/, "it can start several runs at once");
   assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"] });
   assert.equal(hadKey, false);
   assert.ok(prompt.includes("Indent with three spaces."));
-  assert.match(prompt, /When tests failed in a run, those come last in what it printed/);
+  assert.match(prompt, /When tests failed in a run on this machine, those come last in what it printed, [^.]*\. A run through `hive dispatcher` doesn't have that yet\./);
   assert.doesNotMatch(prompt + message, /just lint|hive\.yaml/);
 });
 

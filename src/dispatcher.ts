@@ -162,7 +162,7 @@ function refuse(to: ServerResponse, status: number): void {
 function openDesk(queue: Queue, hold: number): Desk {
   const runs = new Map<number, Run>();
   /** The requests for work that are held open, the oldest first. */
-  let free: { worker: string; to: ServerResponse; done: () => void }[] = [];
+  let free: { worker: string; on: string | undefined; to: ServerResponse; done: () => void }[] = [];
   let closed = false;
 
   const end = (id: number, how: End, last?: Line) => {
@@ -186,7 +186,7 @@ function openDesk(queue: Queue, hold: number): Desk {
       first.done();
       first.to.writeHead(200, { "x-run": id, "x-checkout": encodeURIComponent(run.checkout) }).end(run.files);
       Object.assign(run, { worker: first.worker, files: null });
-      run.to.write(asText({ running: true }));
+      run.to.write(asText({ running: true, on: first.on }));
     }
   };
 
@@ -209,6 +209,7 @@ function openDesk(queue: Queue, hold: number): Desk {
     giveWork: (to, query) => {
       const worker = query.get("worker");
       if (worker === null) return refuse(to, 400);
+      const on = query.get("machine") ?? undefined; // A worker on another machine names that.
       if (closed) return refuse(to, 204);
       const done = () => {
         clearTimeout(timer);
@@ -219,7 +220,7 @@ function openDesk(queue: Queue, hold: number): Desk {
         refuse(to, 204);
       }, hold);
       to.on("close", done);
-      free.push({ worker, to, done });
+      free.push({ worker, on, to, done });
       giveOut();
     },
     takeOutput: async (request, to, id, query) => {

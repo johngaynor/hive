@@ -16,18 +16,20 @@ import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { headOf } from "./card.ts";
 import { countUse } from "./compute.ts";
+import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { isTaken, joinLine, takeMachine } from "./line.ts";
-import { logTests } from "./log.ts";
+import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { plain } from "./plain.ts";
 import { ask as askDispatcher, dispatcherHere, linesFrom } from "./reach.ts";
 import type { Dispatcher } from "./reach.ts";
 import { position } from "./run.ts";
-import { RUNS_FOLDER, howEnded, keepRun, outputOf } from "./runs.ts";
-import { countTests, fileOf, isLocked, lockTests, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
+import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
+import { fileOf, isLocked, lockTests, noteTester, noteTests, readRun, reportTests, routineIn, testsReport } from "./store.ts";
+import type { RoutineNote } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -48,6 +50,12 @@ const ASK_AGAIN = 10_000;
 
 /** How long a machine has to say whether it can take a run, in milliseconds. It is never a limit on a run. */
 const CHECK_LIMIT = 30_000;
+
+/** What is said of a run that the dispatcher has no worker free for. */
+const WAITING = "Waiting for this run's turn.";
+
+/** How much is kept of what the worker of a routine's run complained of, in characters. Why the tests couldn't be run is far shorter. */
+const MOST_COMPLAINT = 1000;
 
 /** The file in git's own folder that has what the tests print while an agent's run goes on. */
 const OUTPUT = "hive-tests-output.txt";
@@ -74,49 +82,76 @@ exit $code`;
  * Runs all the tests of `checkout`, with their output as it comes, or once they
  * have ended when an agent runs them here, and gives back the exit code. After
  * a run here that failed, the tests that did come last. While a dispatcher runs
- * on this computer, they go through that, but for those of a routine. Otherwise
- * they run here, but when HIVE_TESTS_ON names other machines, with a space
- * between them, each machine takes one run at a time, and this one goes first.
- * However long a run takes, it goes on while its tests report, since a busy
- * machine can make any run a long one. It is ended, as failed, when no test has
- * reported for 10 minutes, or when it hasn't ended a minute after its last test
- * did. One that reports nothing has no limit. While a step of a card is running
- * there, the run is logged as that step's. In the checkout of a routine it is
- * logged as the routine's, always runs here, and has its output kept, with one
- * line printed that says where. Every run that no one stops counts in hive
- * compute, with the card when it was a step's.
+ * on this computer, they go through that. Otherwise they run here, but when
+ * HIVE_TESTS_ON names other machines, with a space between them, each machine
+ * takes one run at a time, and this one goes first. However long a run takes, it
+ * goes on while its tests report, since a busy machine can make any run a long
+ * one. It is ended, as failed, when no test has reported for 10 minutes, or when
+ * it hasn't ended a minute after its last test did. One that reports nothing has
+ * no limit. While a step of a card is running there, the run is logged as that
+ * step's. Every run that no one stops counts in hive compute, with the card when
+ * it was a step's. The checkout of a routine is for testForRoutine.
  */
 export async function runTests(checkout: string): Promise<number> {
+  const routine = routineIn(checkout);
+  if (routine !== null) return testForRoutine(checkout, routine);
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   try {
     const run = readRun(checkout);
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
-    const routine = inStep ? null : routineIn(checkout);
-    const machines = routine === null ? otherMachines() : [];
-    const dispatcher = routine === null ? dispatcherHere() : null;
-    if (routine === null && dispatcher === null) console.error(`No dispatcher is running${machines.length > 0 ? "" : ", so the tests run here"}.`);
-    const test = async (out?: number) => {
+    const machines = otherMachines();
+    const dispatcher = dispatcherHere();
+    if (dispatcher === null) console.error(`No dispatcher is running${machines.length > 0 ? "" : ", so the tests run here"}.`);
+    const test = async () => {
       const tested = await (
         dispatcher !== null ? testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`)
         : machines.length > 0 ? testInTurn(checkout, machines)
-        : testNoted(checkout, out)
+        : testNoted(checkout)
       );
-      const { code, stopped, on, waited, seconds, cpu } = tested;
-      if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: countTests(checkout).ended || undefined, card });
-      return tested;
+      return counted(checkout, tested, card);
     };
-    if (routine !== null) {
-      const { tested, run } = await keepRun(checkout, routine.kept, (out) => logTests(checkout, null, routine.name, () => test(out)));
-      if (run !== null) console.log(`Run ${run.n} ${howEnded(run)}. All that it printed is in ${RUNS_FOLDER}/${outputOf(run.n)}.`);
-      return tested.code;
-    }
     const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test) : test());
     return code;
   } finally {
     free();
   }
+}
+
+/**
+ * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
+ * can start several runs at once. While a dispatcher runs, they all go to it, in
+ * a queue of the routine's own, and otherwise they go one after another, always
+ * here. Each is logged as the routine's and has its output kept, with one line
+ * printed that says how it ended and where that is.
+ */
+async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Promise<number> {
+  const done = noteTester(checkout);
+  try {
+    // Asked only now, so that no run begins that the routine doesn't know of as it stops them.
+    if (routineIn(checkout)?.over) throw new HiveError("The routine has ended, so its checkout gets no more runs of the tests.");
+    const dispatcher = dispatcherHere();
+    const free = dispatcher === null ? await whenFree(() => lockTests(checkout), LOOK) : null;
+    try {
+      const { tested, run } = await keepRun(checkout, kept, (out) =>
+        logTests(checkout, null, name, async () => counted(checkout, await (dispatcher === null ? testNoted(checkout, out) : testThrough(dispatcher, checkout, `routine ${name}`, out)))),
+      );
+      if (run !== null) console.log(`Run ${run.n} ${howEnded(run)}. All that it printed is in ${RUNS_FOLDER}/${outputOf(run.n)}.`);
+      return tested.code;
+    } finally {
+      free?.();
+    }
+  } finally {
+    done();
+  }
+}
+
+/** Counts a run in hive compute, unless it was stopped, and gives it back. */
+function counted(checkout: string, tested: Tested, card?: Use["card"]): Tested {
+  const { code, stopped, on, waited, seconds, cpu } = tested;
+  if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), card });
+  return tested;
 }
 
 /** The machines that HIVE_TESTS_ON names. */
@@ -152,11 +187,14 @@ async function ask(machine: string, signal?: AbortSignal, readings = false): Pro
 /**
  * Hands them in to the dispatcher, in the queue called `queue`, as the checkout
  * stands now, and shows what its worker tells of them. The dispatcher cancels
- * the run when this ends its request, or is killed.
+ * the run when this ends its request, or is killed. With `out`, all of that goes
+ * to this open file, and other runs of the same checkout may go on meanwhile. So
+ * this one then notes what it does and how far it is only while it is the one on
+ * this computer, for the Herdr panel.
  */
-async function testThrough(dispatcher: Dispatcher, folder: string, queue: string): Promise<Tested> {
+async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, out?: number): Promise<Tested> {
   const since = Date.now();
-  noteTests(folder, "waiting to run the tests");
+  if (out === undefined) noteTests(folder, "waiting to run the tests");
   let files: Buffer;
   try {
     files = pack(folder);
@@ -170,24 +208,40 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
   for (const name of STOPS) process.on(name, onStop);
   const printed = new PassThrough();
   let cpu: number | undefined;
-  show(printed, folder, (times) => (cpu = cpuIn(times)));
+  let tests = 0;
+  let on: string | undefined;
+  let complaint = ""; // The end of what came on stderr, which says why the tests couldn't be run.
+  const took = (times: string) => (cpu = cpuIn(times));
+  const count = (counts: Counts) => {
+    tests = counts.passed + counts.failed;
+    if (out === undefined || on === undefined) reportTests(folder, counts);
+  };
+  show(printed, took, count, out);
   let began = since;
   let code: number | null = null;
-  const tested = (code: number) => ({ code, stopped: signal.aborted, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu });
+  const tested = (code: number) => ({ code, stopped: signal.aborted, on, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu, tests });
   try {
     const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder }, signal);
     request.end(files);
     const [answer] = (await once(request, "response")) as [IncomingMessage];
     if (answer.statusCode !== 200) throw new HiveError(`The dispatcher didn't take the tests. It answered with ${answer.statusCode}.`);
     for await (const line of linesFrom(answer)) {
-      if ("waiting" in line) console.error("Waiting for this run's turn.");
-      else if ("running" in line) {
+      if ("waiting" in line) {
+        if (out === undefined) console.error(WAITING);
+        else writeSync(out, `${WAITING}\n`);
+      } else if ("running" in line) {
         began = Date.now();
-        noteTests(folder, "running the tests");
+        on = line.on === undefined ? undefined : plain(line.on);
+        if (out === undefined) noteTests(folder, `running the tests${on === undefined ? "" : ` on ${on}`}`);
+        else if (on === undefined) noteIfPossible(folder, "running the tests");
       } else if ("out" in line) {
         if (!printed.write(Buffer.from(line.out, "base64"))) await once(printed, "drain", { signal });
       } else if ("err" in line) {
-        if (!process.stderr.write(Buffer.from(line.err, "base64"))) await once(process.stderr, "drain", { signal });
+        const said = Buffer.from(line.err, "base64");
+        if (out !== undefined) {
+          writeSync(out, said);
+          complaint = (complaint + said.toString()).slice(-MOST_COMPLAINT);
+        } else if (!process.stderr.write(said)) await once(process.stderr, "drain", { signal });
       } else if ("failed" in line) throw new HiveError(line.failed);
       else code = line.code;
     }
@@ -201,8 +255,17 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
     if (!signal.aborted) await finished(printed);
   }
   if (code === null) throw new HiveError("The dispatcher has ended, and so the tests were stopped. Run them again.");
-  if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
+  if (code === NOT_RUN) throw new HiveError(complaint.trim() || "The tests couldn't be run."); // Without `out`, why is printed already.
   return tested(code);
+}
+
+/** Notes it as noteTests does, when that can be. Another run of the same checkout may be noting what it does just then, and the tests count for more than the note. */
+function noteIfPossible(folder: string, doing: string): void {
+  try {
+    noteTests(folder, doing);
+  } catch {
+    // As above, or such as a disk that is full.
+  }
 }
 
 /** Runs them here, with no other machine named, and so at once and with no line to wait in. `out` is as in testHere. */
@@ -407,7 +470,7 @@ async function testOn(machine: string, folder: string): Promise<Tested | null> {
   const ssh = spawn("ssh", takeTests(machine), { stdio: ["pipe", "pipe", "inherit"], detached: true });
   ssh.stdin.on("error", () => {}); // ssh may end without reading it all. How it ended says why.
   let cpu: number | undefined;
-  show(ssh.stdout, folder, (times) => (cpu = cpuIn(times)));
+  show(ssh.stdout, (times) => (cpu = cpuIn(times)), (counts) => reportTests(folder, counts));
   ssh.stdin.write(`${files.length}\n`);
   ssh.stdin.write(files);
   // The tests there stop when this ends, which it also does if hive is killed. A second stop doesn't wait for them.
@@ -415,25 +478,37 @@ async function testOn(machine: string, folder: string): Promise<Tested | null> {
   return tested.stopped || (ssh.exitCode !== null && ssh.exitCode !== NOT_RUN) ? { ...tested, on: machine, cpu } : null;
 }
 
-/** Shows what the tests of `folder` print on another machine, as it comes, and takes out the marks: a count goes in their report here, and the processor time to `took`. */
-function show(output: Readable, folder: string, took: (times: string) => void): void {
+/** How many tests have ended, and how many there are in all, or 0 when they don't say. */
+interface Counts {
+  passed: number;
+  failed: number;
+  total: number;
+}
+
+/** Shows what tests print elsewhere, as it comes, or puts it in the open file `out`, and takes out the marks: the counts go to `count`, and the processor time to `took`. */
+function show(output: Readable, took: (times: string) => void, count: (counts: Counts) => void, out?: number): void {
+  const print = (text: string) => {
+    if (out === undefined) return process.stdout.write(text, "latin1");
+    writeSync(out, text, null, "latin1");
+    return true;
+  };
   let part = "";
   output.on("data", (chunk: Buffer) => {
     const text = (part + chunk.toString("latin1")).replaceAll(MARK, (_, passed, failed, total, times) => { // latin1 keeps each byte as it is.
       try {
         if (times !== undefined) took(times);
-        else reportTests(folder, { passed: Number(passed), failed: Number(failed), total: Number(total) });
+        else count({ passed: Number(passed), failed: Number(failed), total: Number(total) });
       } catch {
         // Such as a disk that is full. The tests count for more than how far they are.
       }
       return "";
     });
     part = MARK_IN_PART.exec(text)?.[0] ?? "";
-    if (process.stdout.write(text.slice(0, text.length - part.length), "latin1")) return;
+    if (print(text.slice(0, text.length - part.length))) return;
     output.pause(); // Whoever reads this is slower than the tests.
     process.stdout.once("drain", () => output.resume());
   });
-  output.on("end", () => process.stdout.write(part, "latin1")); // It was the tests' own after all.
+  output.on("end", () => print(part)); // It was the tests' own after all.
   output.resume();
 }
 

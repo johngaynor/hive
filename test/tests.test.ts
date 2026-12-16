@@ -859,11 +859,19 @@ test("the log says which machine a step's tests ran on", (t) => {
   );
 });
 
-test("the hook takes any time limit off a command, and keeps it in the foreground", (t) => {
-  setEnv(t, "BASH_MAX_TIMEOUT_MS", "2147483647");
-  const tool_input = { command: "git status && hive test", description: "Run the tests", timeout: 5000, run_in_background: true };
-  const { stdout } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/no-limit.ts")], { input: JSON.stringify({ tool_input }), encoding: "utf8" });
-  assert.deepEqual(JSON.parse(stdout), {
-    hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: tool_input.command, description: tool_input.description, timeout: 2147483647 } },
+/** Each row is where the hook has a command run that an agent starts in the background, whose agent that is, what the hook is given for it, and what the command then keeps. */
+const HOOKS: [where: string, whose: string, args: string[], keeps: object][] = [
+  ["in the foreground", "a card", [], {}],
+  ["in the background", "a routine", ["background"], { run_in_background: true }],
+];
+
+for (const [where, whose, args, keeps] of HOOKS) {
+  test(`the hook takes any time limit off a command of ${whose}'s agent, and keeps it ${where}`, (t) => {
+    setEnv(t, "BASH_MAX_TIMEOUT_MS", "2147483647");
+    const tool_input = { command: "git status && hive test", description: "Run the tests", timeout: 5000, run_in_background: true };
+    const { stdout } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/no-limit.ts"), ...args], { input: JSON.stringify({ tool_input }), encoding: "utf8" });
+    assert.deepEqual(JSON.parse(stdout), {
+      hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: tool_input.command, description: tool_input.description, timeout: 2147483647, ...keeps } },
+    });
   });
-});
+}
