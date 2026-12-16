@@ -41,9 +41,14 @@ export function dispatcherHere(): Dispatcher | null {
   }
 }
 
-/** Begins a request to the dispatcher. It isn't a fetch, which gives up on an answer that is silent for 5 minutes, as slow tests can be. */
+/**
+ * Begins a request to the dispatcher. It isn't a fetch, which gives up on an answer that is silent for 5 minutes, as slow tests can be.
+ * When the connection breaks or `signal` stops it, whoever waits for the answer or reads it gets the error.
+ */
 export function ask({ port, token }: Dispatcher, method: "GET" | "POST", route: string, query: Record<string, string>, signal?: AbortSignal): ClientRequest {
-  return request({ host: HOST, port, method, path: `${route}?${new URLSearchParams(query)}`, headers: { authorization: `Bearer ${token}` }, agent: false, signal });
+  const made = request({ host: HOST, port, method, path: `${route}?${new URLSearchParams(query)}`, headers: { authorization: `Bearer ${token}` }, agent: false, signal });
+  made.on("error", () => {}); // Once the answer has begun, no one else here listens for it, and a version of node that gives one then would end this process.
+  return made;
 }
 
 /**

@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { test } from "node:test";
+import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../src/dispatcher.ts";
-import { lockRun, noteRoutine, saveRun } from "../src/store.ts";
+import { DISPATCHING, HOST, asText, dispatcherFile } from "../src/reach.ts";
+import { lock, lockRun, noteRoutine, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, RUNS_HERE, WAITS, hiveTest, logOf, ownHome, repoWithFile, startDispatcher, startTest, uses } from "./dispatching.ts";
+import { CLI, LIMIT, RUNS_HERE, WAITS, hiveTest, logOf, ownHome, repoWithFile, startDispatcher, startTest, uses } from "./dispatching.ts";
 import type { Started } from "./dispatching.ts";
 import { KEY, commitAll, newRun, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
+
+/** A test that fails when it isn't done in time. Each one here waits for other processes, and one that never did what it waits for would hold up the whole run. */
+const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
 
 /**
  * Tests that say in the home folder that they began, with a process that they
@@ -114,7 +121,7 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   }
   assert.doesNotMatch(environment, /LINEAR_API_KEY/, "nor a key that no agent is given");
 
-  const second = spawnSync(process.execPath, [CLI, "dispatcher"], { cwd: home, encoding: "utf8" });
+  const second = spawnSync(process.execPath, [CLI, "dispatcher"], { cwd: home, encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
   assert.equal(second.status, 1);
   assert.match(second.stderr, /^A dispatcher is running already on this computer/);
   assert.equal(dispatcher.exitCode, null);
@@ -139,6 +146,7 @@ test("a worker that was told that nothing waits yet asks again, and gets a run a
   const home = ownHome(t, "exit 0");
   const stop = new AbortController();
   let port = 0;
+  t.after(() => stop.abort()); // Or it would keep this file's process going when the test fails.
   const running = dispatch(0, { listening: (own) => (port = own) }, stop.signal, 50);
   await until("it can take runs", () => port > 0);
   await setTimeout(1500); // It has asked many times.
@@ -165,7 +173,9 @@ for (const [signal, which] of CUT_SHORT) {
     const [own, others] = which === "runs" ? [a, [b, c]] : [b, [a, c]];
     remember();
     own.process.kill(signal);
-    assert.notEqual(await own.ended, 0);
+    assert.equal(await own.ended, signal === "SIGTERM" ? 1 : null);
+    assert.equal(own.said().replace(WAITS, ""), "", "it ends with no error of its own");
+    if (signal === "SIGTERM") assert.ok(!existsSync(path.join(own.repo, ".git/worktrees/a-card/hive-tests.lock")), "it has cleared up after itself");
     if (which === "runs") await until("its tests have stopped", () => !isGoing(startedBy(home, "a")));
     for (const { name, ended, said } of others) {
       await until(`${name} runs`, () => existsSync(path.join(home, name)));
@@ -209,6 +219,52 @@ for (const [how, end, code] of ENDS) {
     assert.deepEqual(hiveTest(runs[0]!.checkout), { status: 0, stdout: "a is done\n", stderr: RUNS_HERE });
   });
 }
+
+/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer and then does `then`. */
+async function standIn(t: TestContext, begins: string, then: (answer: ServerResponse) => void): Promise<void> {
+  const home = ownHome(t, "exit 0");
+  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+  const server = createServer((request, answer) => {
+    request.resume().on("end", () => {
+      answer.writeHead(200, { "x-run": "1", "x-checkout": "here" });
+      answer.write(begins);
+      then(answer);
+    });
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await once(server.listen(0, HOST), "listening");
+  writeFileSync(dispatcherFile("token"), "a token");
+  writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
+}
+
+test("a connection to the dispatcher that is reset partway counts as its end", async (t) => {
+  let reset = () => {};
+  await standIn(t, asText({ waiting: true }), (answer) => (reset = () => void answer.socket!.resetAndDestroy()));
+  const { said, ended } = startTest(t);
+  await until("it has heard of its run", () => said() === WAITS);
+  reset();
+  assert.equal(await ended, 1);
+  assert.equal(said(), `${WAITS}The dispatcher has ended, and so the tests were stopped. Run them again.\n`);
+});
+
+test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {
+  let sending = false;
+  await standIn(t, "half of the files", () => (sending = true));
+  const worker = spawn(process.execPath, [path.join(import.meta.dirname, "../src/worker.ts")], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  let said = "";
+  for (const output of [worker.stdout!, worker.stderr!]) output.on("data", (chunk: Buffer) => (said += chunk));
+  // Not its own "close", which node never gives when it is this side that disconnects.
+  const ended = Promise.all([once(worker, "exit"), once(worker.stdout!, "close"), once(worker.stderr!, "close")]);
+  await until("it is being sent a run", () => sending);
+  await setTimeout(500); // It has the start of the answer.
+  worker.disconnect();
+  const [how] = await ended;
+  assert.deepEqual([how, said], [[0, null], ""]);
+});
 
 test("when the worker dies, its run fails with why, and another worker goes on to the next", async (t) => {
   const { home, said, worker } = await startDispatcher(t, NAMED);
@@ -292,7 +348,7 @@ for (const [what, port, says] of PORTS) {
     const taken = Number(readFileSync(path.join(home, ".hive/dispatcher/port"), "utf8"));
     setEnv(t, "HOME", ownHome(t, "exit 0"));
     setEnv(t, "HIVE_DISPATCHER_PORT", port(taken));
-    const { status, stderr } = spawnSync(process.execPath, [CLI, "dispatcher"], { encoding: "utf8" });
+    const { status, stderr } = spawnSync(process.execPath, [CLI, "dispatcher"], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
     assert.equal(status, 1);
     assert.match(stderr, says);
   });

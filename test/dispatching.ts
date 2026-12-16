@@ -15,6 +15,9 @@ import { clonedRepo, commands, setEnv, until } from "./fake-claude.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 
+/** How long a test can wait for a hive to end, in milliseconds. It is far more than any takes, also on a busy machine. */
+export const LIMIT = 60_000;
+
 /** What hive test says first when no dispatcher runs, with no other machine in HIVE_TESTS_ON, and with one. */
 export const RUNS_HERE = "No dispatcher is running, so the tests run here.\n";
 export const NONE_RUNS = "No dispatcher is running.\n";
@@ -42,7 +45,7 @@ export function repoWithFile(t: TestContext): { checkout: string } {
 }
 
 export const hiveTest = (checkout: string) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" }); // No test's own limit can end a wait that blocks its process.
   return { status, stdout, stderr };
 };
 
