@@ -6,7 +6,7 @@ The human is not watching while it runs. They read the commits and the hand-off 
 
 The build step ends with commits on the card's branch. Push nothing and open no pull request. The review step, pushing and the pull request come after this step.
 
-`hive test` runs all of the repo's tests, and it is the one command that does: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. It has no time limit, so wait for it, however long it takes.
+`hive test` runs all of the repo's tests, and it is the one command that does: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. Wait for it, however long it takes. When the tests report as they end, hive ends a run that hangs by itself, as failed: once no test has reported for 10 minutes, or when the run still goes on a minute after the last one. It then says which, and lists the processes that it stopped.
 
 ## Before you change anything
 
@@ -47,6 +47,8 @@ Stay inside the Plan. Build this Plan, not a better one you could write now:
 When every Done when item has its change, run `hive test`. The build step is done only when the tests pass. Make every change before your last run, so that it tests what you commit.
 
 If a test fails, find out why and fix it. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
+
+If hive ended the run because no test had reported for 10 minutes, or because it still went on after the last one, don't just run the tests again, since the next run is likely to hang in the same way. Look for the cause by reading first: start from the processes that hive says it stopped and the tests that hadn't reported, and then read what your change did to them.
 
 ## 4. Commit
 
