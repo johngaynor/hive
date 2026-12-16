@@ -60,8 +60,8 @@ export function repoWithFile(t: TestContext): { checkout: string } {
   return { checkout };
 }
 
-export const hiveTest = (checkout: string) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" }); // No test's own limit can end a wait that blocks its process.
+export const hiveTest = (checkout: string, ...areas: string[]) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test", ...areas], { cwd: checkout, encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" }); // No test's own limit can end a wait that blocks its process.
   return { status, stdout, stderr };
 };
 

@@ -321,6 +321,9 @@ export function commands(t: TestContext, scripts: Record<string, string>): strin
   return folder;
 }
 
+/** What a stand-in for just does first, for hive to see that its just test takes areas. */
+export const TAKES_AREAS = `[ "$1" != --dump ] || { echo '{"recipes":{"test":{"parameters":[{"kind":"star","name":"areas"}]}}}'; exit; }\n`;
+
 /** Has ps fail from here on, as when the computer can start no more processes. */
 export function breakPs(t: TestContext): void {
   commands(t, { ps: 'echo "ps: no more processes" >&2; exit 1' });

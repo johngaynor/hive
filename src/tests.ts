@@ -59,7 +59,7 @@ const MARK = /\x1e(?:(\d+) (\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s))\x1e/g;
 const MARK_IN_PART = /\x1e[\dms., ]*$/;
 
 /**
- * Runs just test, then says on 3 how much processor time that took, which only
+ * Runs just test with the areas it is given, then says on 3 how much processor time that took, which only
  * the process that waited for it can ask. It stays when Ctrl-C reaches it and
  * the tests, until they have ended, and starts none after that. With no just,
  * it says nothing.
@@ -67,7 +67,7 @@ const MARK_IN_PART = /\x1e[\dms., ]*$/;
 const MEASURED = `stopped=
 trap stopped=yes INT TERM HUP
 command -v just > /dev/null || exit 127
-[ -n "$stopped" ] || just test 3>&-
+[ -n "$stopped" ] || just test "$@" 3>&-
 code=$?
 times >&3
 exit $code`;
@@ -87,9 +87,16 @@ exit $code`;
  * running there, the run is logged as that step's. Every run counts in hive
  * compute, with the card when it was a step's, but for one that someone stopped
  * or that the dispatcher ended. The checkout of a routine is for testForRoutine.
+ * With `areas`, it runs only those, or throws why it can't, before it runs anything.
  */
-export async function runTests(checkout: string): Promise<number> {
+export async function runTests(checkout: string, areas: string[] = []): Promise<number> {
   const routine = routineIn(checkout);
+  const machines = otherMachines();
+  const dispatcher = dispatcherHere(); // Asked only once, so that areas never go to one that starts just now.
+  if (areas.length > 0) {
+    const why = whyNoAreas(checkout, areas, { routine, dispatcher, machines });
+    if (why !== null) throw new HiveError(why);
+  }
   if (routine !== null) return testForRoutine(checkout, routine);
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
@@ -97,22 +104,49 @@ export async function runTests(checkout: string): Promise<number> {
     const run = readRun(checkout);
     const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
-    const machines = otherMachines();
-    const dispatcher = dispatcherHere();
+    const some = areas.length > 0 ? areas : undefined;
     const sayNone = () => console.error(`No dispatcher is running${machines.length > 0 ? "" : ", so the tests run here"}.`);
     if (dispatcher === null) sayNone();
     const test = async () => {
       const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`);
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
-      const tested = through ?? (await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout)));
-      return counted(checkout, tested, card);
+      const tested = through ?? (await (machines.length > 0 ? testInTurn(checkout, machines) : testNoted(checkout, { areas })));
+      return counted(checkout, tested, { card, areas: some });
     };
-    const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test) : test());
+    const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test, some) : test());
     return code;
   } finally {
     free();
   }
 }
+
+/** What the name of an area can be. It reaches a shell through the repo's justfile, so it has nothing in it that means something there, and can't be taken for an option. */
+const AREA = /^[\w./][\w./-]*$/;
+
+/** Why the tests of `checkout` can't be run by area, or null when they can. just is asked last, so that it runs only when nothing else is in the way. */
+function whyNoAreas(checkout: string, areas: string[], { routine, dispatcher, machines }: { routine: RoutineNote | null; dispatcher: Dispatcher | null; machines: string[] }): string | null {
+  const odd = areas.find((area) => !AREA.test(area));
+  if (odd !== undefined) return `${JSON.stringify(odd)} can't be the name of a test area. It can have only letters, digits, _, -, . and /, with no - at its start.`;
+  if (routine !== null) return "The tests of a routine can't be run by area. Run hive test with no areas.";
+  if (dispatcher !== null) return "The dispatcher can't run the tests by area yet. Run hive test with no areas, or stop the dispatcher first.";
+  if (machines.length > 0) return "Other machines can't run the tests by area yet. Run hive test with no areas, or without HIVE_TESTS_ON.";
+  if (!takesAreas(checkout)) return "This repo's just test takes no areas. Run hive test with none, which runs all the tests.";
+  return null;
+}
+
+/** Whether the test recipe in the justfile of `checkout` takes any number of arguments. */
+function takesAreas(checkout: string): boolean {
+  let dump: string;
+  try {
+    dump = execFileSync("just", ["--dump", "--dump-format", "json"], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
+  } catch (error) {
+    throw new HiveError((error as NodeJS.ErrnoException).code === "ENOENT" ? NO_JUST : `just can't say whether this repo's just test takes areas: ${saidBy(error)}`);
+  }
+  const { recipes } = JSON.parse(dump) as { recipes: Record<string, { parameters: { kind: string }[] }> };
+  return recipes.test?.parameters.some(({ kind }) => kind === "star" || kind === "plus") ?? false;
+}
+
+const NO_JUST = "just isn't installed, or isn't on your PATH";
 
 /**
  * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
@@ -136,7 +170,7 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, out));
+            return counted(checkout, await testNoted(checkout, { out }));
           } finally {
             if (free === null) own?.();
           }
@@ -152,10 +186,10 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
   }
 }
 
-/** Counts a run in hive compute, unless it was stopped, and gives it back. */
-function counted(checkout: string, tested: Tested, card?: Use["card"]): Tested {
+/** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. */
+function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas"> = {}): Tested {
   const { code, stopped, on, waited, seconds, cpu } = tested;
-  if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), card });
+  if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), ...of });
   return tested;
 }
 
@@ -379,9 +413,15 @@ function noteIfPossible(folder: string, doing: string): void {
   }
 }
 
-/** Runs them here, with no other machine named, and so at once and with no line to wait in. `out` is as in testHere. */
-async function testNoted(folder: string, out?: number): Promise<Tested> {
-  return { ...(await noting(folder, () => testHere(folder, out))), waited: 0 };
+/** What a run here can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
+interface Here {
+  out?: number | undefined;
+  areas?: string[];
+}
+
+/** Runs them here, with no other machine named, and so at once and with no line to wait in. */
+async function testNoted(folder: string, here: Here): Promise<Tested> {
+  return { ...(await noting(folder, () => testHere(folder, here))), waited: 0 };
 }
 
 /**
@@ -422,9 +462,9 @@ export async function noting<T>(folder: string, work: () => Promise<T>): Promise
  * only some of a long run that failed. So the output is then kept until the run
  * ends, and the middle of it left out when it is too long.
  */
-async function testHere(folder: string, out?: number): Promise<Tested> {
+async function testHere(folder: string, { out, areas = [] }: Here = {}): Promise<Tested> {
   if (out !== undefined || process.env.HIVE_FOR_AGENT !== "yes") {
-    const tested = await testInto(folder, out ?? "inherit");
+    const tested = await testInto(folder, out ?? "inherit", areas);
     const part = tested.code === 0 ? "" : failedPart(folder);
     if (out === undefined) process.stdout.write(part);
     else writeSync(out, part);
@@ -433,7 +473,7 @@ async function testHere(folder: string, out?: number): Promise<Tested> {
   const file = fileOf(folder, OUTPUT);
   const kept = openSync(file, "w"); // One file for all of it, as in keepRun.
   try {
-    const tested = await testInto(folder, kept);
+    const tested = await testInto(folder, kept, areas);
     process.stdout.write(tested.code === 0 ? readFileSync(file) : forAgent(readFileSync(file, "utf8"), failedPart(folder)));
     return tested;
   } finally {
@@ -443,17 +483,17 @@ async function testHere(folder: string, out?: number): Promise<Tested> {
 }
 
 /** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. */
-async function testInto(folder: string, out: number | "inherit"): Promise<Tested> {
-  noteTests(folder, "running the tests");
+async function testInto(folder: string, out: number | "inherit", areas: string[]): Promise<Tested> {
+  noteTests(folder, "running the tests", areas);
   const report = testsReport(folder);
   const watch = await watchRun(report, out);
-  const tests = spawn("/bin/sh", ["-c", MEASURED], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
+  const tests = spawn("/bin/sh", ["-c", MEASURED, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
   watch.begin(tests);
   let times = "";
   tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
   const tested = await end(tests, (signal) => stopUnder(tests, signal));
   const overdue = await watch.end();
-  if (tested.code === 127 && times === "") throw new HiveError("just isn't installed, or isn't on your PATH");
+  if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
   return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
 }
 
