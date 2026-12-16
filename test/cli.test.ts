@@ -51,6 +51,7 @@ function twoSlices(t: TestContext, { needs = [1], times = 1 }: { needs?: number[
 
 /** Waits until the card in `folder`, which hive has started apart from itself, has stopped, so that the test leaves none running. */
 async function stops(folder: string): Promise<void> {
+  assert.ok(existsSync(folder), `hive hasn't started ${path.basename(folder)}`);
   const runner = runnerOf(folder);
   if (runner !== null) remember(runner);
   await until(`the card in ${folder} has stopped`, () => !isLocked(folder));
