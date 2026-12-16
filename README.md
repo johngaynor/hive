@@ -71,7 +71,7 @@ hive goes by the sub-issues and the blocking links that GitHub and Linear keep, 
 
 The run goes from step to step as the spec says, and prints what each one hands off.
 While a step runs, it prints a short line for each thing the agent says or does, such as a file it reads, a command it runs, or one that failed. `hive watch` leaves these out, since it runs several cards at once.
-A control character in anything that hive prints, such as a hand-off, one of these lines, what `hive watch` lists or an error, shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard. Only what a repo's tests print comes through `hive test` as it is.
+A control character in anything that hive prints, such as a hand-off, one of these lines, what `hive watch` lists or an error, shows as a sign, such as `␛` for escape, so that it can't hide any of the text from you or set your clipboard. Only what a repo's tests print comes through `hive test` as it is, but not [the failed tests](#the-tests) that hive lists after it.
 The run stops for you only when a step needs you, with a question and the answer it recommends.
 Answer [in Herdr](#your-cards-in-herdr) or from the card's worktree, and the step runs again with what you wrote:
 
@@ -485,6 +485,24 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
   - **Every test has reported, and the run still hasn't ended a minute later,** such as when a test left a process running.
 - **A run that reports nothing has no limit.** When its tests hang, they are yours to stop, with Ctrl-C in the terminal that the card runs in, or `hive stop` in its worktree.
 
+After a run on your own machine in which tests failed, the last thing that `hive test` prints is which ones, each with its file and its error when [the repo reports them](#how-far-the-tests-are):
+
+```
+The tests that failed:
+  a card that asks something shows as Asking
+    test/card.test.ts:12
+    Expected values to be strictly equal:
+
+    'Working' !== 'Asking'
+And 3 more failed.
+```
+
+It has about 5,000 characters at most, and cuts a long error short. So when many failed, it has the first of them and says how many more there are. A run that passed, or that names no failed test, gets nothing more. A run [on another machine](#running-the-tests-on-other-machines) doesn't have it yet.
+
+**An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run on your machine fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. An agent's run that passed, and any run of yours, has all that the tests printed.
+
+So an agent has no reason to run only some of the tests. hive tells it never to change how the repo runs them, such as the `test` script, to run fewer.
+
 You can run it yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 
@@ -502,7 +520,19 @@ build is running the tests, since 14:05: 143 of 185, 1 failed, none since 14:12
 To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` names:
 
 - **Before the first test ends,** `total 185`, with how many there are. It can be left out.
-- **As each test ends,** a line that starts with `passed` or `failed`. hive reads nothing else in it.
+- **As each test ends,** a line that starts with `passed` or `failed`.
+- **For each test that failed,** its name after `failed`, and below that its file and its error, with two spaces before each line. `hive test` [prints these last](#the-tests). All of it can be left out: with only names, it prints those, and with none, it prints nothing more.
+
+```
+passed a card that has ended shows as Finished
+failed a card that asks something shows as Asking
+  test/card.test.ts:12
+  Expected values to be strictly equal:
+  
+  'Working' !== 'Asking'
+```
+
+Add a failed test's lines in one write, so that those of another test don't come in between. hive reads nothing else in the file.
 
 Several test runners can add to the same file, each with a total of its own, which hive adds up, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
 
@@ -662,7 +692,7 @@ blueprint:
 
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
-In a routine's checkout, `hive test` prints only one line, which says how the run ended and which it was. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
+In a routine's checkout, `hive test` prints only one line, which says how the run ended and which it was. All that the tests printed is in `.hive-runs/` there, as `run-1.txt` and on, with [the tests that failed](#the-tests) at the end. Git ignores that folder, through a line that hive adds to git's own `info/exclude`, so that each run is logged as on the same code.
 
 ### The log
 
