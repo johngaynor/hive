@@ -29,7 +29,7 @@ import type { Kept } from "./kept.ts";
 import { everyTick } from "./lease.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, areasIn, dispatcherFile, isName, linesFrom, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
 import { lock, save } from "./store.ts";
 
@@ -55,6 +55,9 @@ const MOST_REFUSED = 100;
 
 /** Why a worker gets no runs whose PROTOCOL is another. */
 const NO_MATCH = "its hive doesn't match the dispatcher's. Update hive on both computers, then start both again.";
+
+/** Why a worker gets no runs that has the name of this computer. */
+const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/name. Give this worker another, after the address.";
 
 /** Why a run starts from the beginning after a start, when the dispatcher's own worker had it, and when another one did whose hive can't go on with it. */
 const RESTARTED = "The dispatcher was started again, and its own worker had stopped with it, so the run starts from the beginning.";
@@ -133,6 +136,7 @@ export function portIn(env: NodeJS.ProcessEnv): number {
 
 /** Runs the dispatcher of this computer until `stop`, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
 export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
+  checkOwnName();
   mkdirSync(path.dirname(dispatcherFile("lock")), { recursive: true, mode: 0o700 });
   const free = lock(dispatcherFile("lock"), DISPATCHING);
   if (free === null) throw new HiveError("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
@@ -401,8 +405,20 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     }
   };
 
+  /** Takes each worker out that has the name of this computer, which may have got it only now. One that has a run ends that first. One that waits for a run asks again at once, and hears why it gets none. */
+  const dropNamesakes = () => {
+    const own = ownName();
+    const busy = new Set([...takes.values()].map(({ worker }) => worker));
+    for (const name of [...workers.keys()]) {
+      if (name === OWN || busy.has(name) || !isOwnName(name, own)) continue;
+      workers.delete(name);
+      dismiss(name);
+    }
+  };
+
   const settle = () => {
     if (closed) return;
+    dropNamesakes();
     giveOut();
     giveUp();
     tellPlaces();
@@ -575,6 +591,12 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       if (!name || !id || (name !== OWN && !isName(name))) return refuse(to, 400);
       if (closed) return refuse(to, 204);
       const before = workers.get(name);
+      if (name !== OWN && isOwnName(name)) {
+        refuseOnce(name, NAME_TAKEN);
+        refuse(to, 409, NAME_TAKEN);
+        if (before?.id === id) takeBack(name, `The connection to the worker on ${name} broke`); // It asks anew, so it has no run any more.
+        return settle();
+      }
       if (before !== undefined && !before.isGone && before.id !== id) {
         const why = "another worker has this name. Give one of them another, after the address.";
         refuseOnce(name, why);
@@ -663,6 +685,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       refuse(to, 204);
     },
     tellState: (to) => {
+      dropNamesakes();
       const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },

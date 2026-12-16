@@ -5,7 +5,7 @@ import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { hostname } from "node:os";
 import { HiveError } from "./error.ts";
-import { OWN, ask, dispatcherHere } from "./reach.ts";
+import { OWN, ask, bare, dispatcherHere } from "./reach.ts";
 import type { State, WorkerState } from "./reach.ts";
 
 /** How long the dispatcher has to answer, in milliseconds. */
@@ -59,9 +59,4 @@ export function standsIn({ workers, waiting }: State, host = hostname()): Stands
     .sort((a, b) => (a.name < b.name ? -1 : 1))
     .map((worker) => ({ ...worker, isOwn: false }));
   return { machines: [here, ...others], waiting: waiting.length };
-}
-
-/** A computer's name in lower case, without the user in front and the .local after it, which a Mac's hostname may have or not. */
-function bare(name: string): string {
-  return name.split("@").at(-1)!.toLowerCase().replace(/\.local$/, "");
 }

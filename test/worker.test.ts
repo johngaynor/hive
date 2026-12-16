@@ -286,6 +286,11 @@ for (const [how, lose, why, find] of LOST) {
 
 const NO_TOKEN = "The dispatcher refuses this machine, whose token in ~/.hive/dispatcher/token is missing or wrong.";
 
+const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/name. Give this worker another, after the address.";
+
+/** Names the dispatcher's own computer. */
+const nameThisMac = (name: string) => writeFileSync(path.join(process.env.HOME!, ".hive/name"), `${name}\n`);
+
 /** Each row is why a worker can't do runs, what makes it so, what it says, and what the dispatcher says. */
 const UNABLE: [why: string, set: (mini: Computer) => void, says: string, dispatcherSays: string, change?: (text: string) => string][] = [
   ["it has no just", ({ env, home, put }) => (put("no-just", "exit 1"), (env.SHELL = path.join(home, "bin/no-just"))), "This machine can't run the tests: just isn't installed", "just isn't installed"],
@@ -293,6 +298,7 @@ const UNABLE: [why: string, set: (mini: Computer) => void, says: string, dispatc
   ["it has no token", ({ home }) => rmSync(path.join(home, ".hive/dispatcher/token")), NO_TOKEN, "it has no token."],
   ["its token is wrong", ({ home }) => writeFileSync(path.join(home, ".hive/dispatcher/token"), "another"), NO_TOKEN, "its token isn't this dispatcher's."],
   ["its hive doesn't match", () => {}, "The dispatcher refuses this machine: its hive doesn't match the dispatcher's.", "its hive doesn't match the dispatcher's.", (text) => text.replace(/version=\d+/, "version=0")],
+  ["the dispatcher's own computer has its name, with a user, .local and capitals", () => nameThisMac("You@Mini.local"), `The dispatcher refuses this machine: ${NAME_TAKEN}`, NAME_TAKEN],
 ];
 
 for (const [why, set, says, dispatcherSays, change] of UNABLE) {
@@ -312,6 +318,34 @@ for (const [why, set, says, dispatcherSays, change] of UNABLE) {
     await finish(b, home);
   });
 }
+
+test("a worker whose name the dispatcher's own computer gets is no longer among the machines and gets no more runs, but ends the one it has", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  const a = await keepBusy(t, home);
+  const mini = otherComputer(t, tokenOf(home));
+  const worker = startWorker(mini, portOf(home), "you@Mini.local");
+  const takes = "you@Mini.local: takes runs.\n";
+  await until("it takes runs", () => said().includes(takes));
+  await setTimeout(1000); // It has asked for a run, and waits for one.
+  nameThisMac("mini");
+  const b = startNamed(t, "b");
+  await until("b waits", () => b.said() === WAITS);
+  assert.deepEqual(await names(), ["this Mac"]);
+  await until("both say why", () => worker.said().includes(`The dispatcher refuses this machine: ${NAME_TAKEN}`) && said().includes(`you@Mini.local: can't run the tests: ${NAME_TAKEN}\n`));
+  assert.deepEqual([hasBegun(mini.home, "b"), b.said()], [false, WAITS]);
+
+  rmSync(path.join(home, ".hive/name"));
+  await until("it takes b", () => hasBegun(mini.home, "b"));
+  nameThisMac("mini");
+  const c = startNamed(t, "c");
+  await until("c waits", () => c.said() === WAITS);
+  assert.deepEqual(await names(), ["this Mac", "you@Mini.local"]);
+  await finish(b, mini.home);
+  assert.deepEqual(await names(), ["this Mac"]);
+  await finish(a, home);
+  await finish(c, home);
+  assert.deepEqual(uses().map(({ on }) => on), ["you@Mini.local", undefined, undefined]);
+});
 
 test("a worker that can't reach the dispatcher says so, and takes runs once it can, under its hostname when it is given no name", async (t) => {
   const taken = createServer().listen(0);
