@@ -12,7 +12,11 @@ import type { State, WorkerState } from "./reach.ts";
 const LIMIT = 5000;
 
 /** A machine. No one knows since when this computer is idle until its own worker has asked for a run. */
-export type Stand = Omit<WorkerState, "since"> & { since: number | null };
+export type Stand = Omit<WorkerState, "since"> & {
+  since: number | null;
+  /** Whether the dispatcher's own worker stands so, and not one that was started with hive worker, on this computer or another. */
+  isOwn: boolean;
+};
 
 export interface Stands {
   /** This computer, and then the others by name. */
@@ -46,11 +50,14 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
 
 /** The machines of the dispatcher on the computer whose hostname is `host`. A worker that was started there too has that name, and is no other machine: it only counts when it alone has a run. */
 export function standsIn({ workers, waiting }: State, host = hostname()): Stands {
-  const own: Stand = workers.find(({ name }) => name === OWN) ?? { name: OWN, state: "idle", why: null, since: null, checkout: null };
+  const own: Stand = { name: OWN, state: "idle", why: null, since: null, checkout: null, ...workers.find(({ name }) => name === OWN), isOwn: true };
   const isHere = ({ name }: WorkerState) => bare(name) === bare(host);
   const beside = workers.find((worker) => isHere(worker) && worker.state === "busy");
-  const here = own.state !== "busy" && beside !== undefined ? { ...beside, name: OWN } : own;
-  const others = workers.filter((worker) => worker.name !== OWN && !isHere(worker)).sort((a, b) => (a.name < b.name ? -1 : 1));
+  const here = own.state !== "busy" && beside !== undefined ? { ...beside, name: OWN, isOwn: false } : own;
+  const others = workers
+    .filter((worker) => worker.name !== OWN && !isHere(worker))
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .map((worker) => ({ ...worker, isOwn: false }));
   return { machines: [here, ...others], waiting: waiting.length };
 }
 

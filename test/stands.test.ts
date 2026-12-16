@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { takeMachine } from "../src/line.ts";
 import { DISPATCHING, HOST, OWN, dispatcherFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
 import { standsHere, standsIn } from "../src/stands.ts";
-import { lock } from "../src/store.ts";
+import { lock, noteRoutine, reportTests } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { clonedRepo, fakeGh, setEnv } from "./fake-claude.ts";
 
@@ -35,6 +37,23 @@ for (const [what, workers, machines] of MACHINES) {
   });
 }
 
+/** Has something that answers so pass for the dispatcher, in a home folder of its own. */
+async function fakeDispatcher(t: TestContext, answer: (to: ServerResponse) => void): Promise<void> {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
+  t.after(() => rmSync(home, { recursive: true }));
+  setEnv(t, "HOME", home);
+  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+  const server = createServer((_, to) => answer(to));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await once(server.listen(0, HOST), "listening");
+  writeFileSync(dispatcherFile("token"), "a token");
+  writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
+}
+
 /** Each row is how what listens on the dispatcher's port answers, or null when it doesn't, and what is said then. */
 const ANSWERS: [what: string, answer: { status: number; body?: string } | null, says: RegExp][] = [
   ["is of an older hive", { status: 404 }, /^The dispatcher is of an older hive, so it can't say which machines run the tests\. Stop it, then start it again\.$/],
@@ -44,20 +63,7 @@ const ANSWERS: [what: string, answer: { status: number; body?: string } | null, 
 
 for (const [what, answer, says] of ANSWERS) {
   test(`a dispatcher that ${what} is told of, and the watch goes on`, async (t) => {
-    const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
-    t.after(() => rmSync(home, { recursive: true }));
-    setEnv(t, "HOME", home);
-    mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
-    t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
-    const server = createServer((_, to) => void (answer !== null && to.writeHead(answer.status).end(answer.body)));
-    t.after(() => {
-      server.closeAllConnections();
-      server.close();
-    });
-    await once(server.listen(0, HOST), "listening");
-    writeFileSync(dispatcherFile("token"), "a token");
-    writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
-
+    await fakeDispatcher(t, (to) => answer !== null && to.writeHead(answer.status).end(answer.body));
     await assert.rejects(standsHere(500), (error: Error) => says.test(error.message));
     if (answer === null) return; // The watch would wait for 5 seconds.
     fakeGh(t);
@@ -67,17 +73,27 @@ for (const [what, answer, says] of ANSWERS) {
   });
 }
 
+/** Each row is whose run the only busy worker has, its name, and whether its row has the count that is kept in the checkout. */
+const COUNTED: [whose: string, isRoutine: boolean, worker: string, hasCount: boolean][] = [
+  ["a routine's run on the dispatcher's own worker", true, OWN, true],
+  ["a routine's run on another worker of this computer", true, hostname(), false],
+  ["a run by hand on another worker of this computer", false, hostname(), true],
+  ["a run by hand on another computer", false, "mini", true],
+];
+
+for (const [whose, isRoutine, worker, hasCount] of COUNTED) {
+  test(`the row of ${whose} has ${hasCount ? "its count" : "no count, since the one in the checkout may be another run's"}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...busy(worker), checkout }], waiting: [] })));
+    if (isRoutine) noteRoutine(checkout, { name: "flaky-tests", kept: checkout });
+    reportTests(checkout, { passed: 2, failed: 1, total: 9 });
+    const { rows } = await lineNow([]);
+    assert.deepEqual(rows.find(({ state }) => state === "busy")!.tests, hasCount ? { ended: 3, failed: 1, all: 9 } : null);
+  });
+}
+
 test("while the dispatcher's own worker is idle, this computer's row is busy with the tests of a routine that began before the dispatcher did and run here", async (t) => {
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
-  t.after(() => rmSync(home, { recursive: true }));
-  setEnv(t, "HOME", home);
-  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
-  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
-  const server = createServer((_, to) => void to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN)], waiting: [] })));
-  t.after(() => void server.close());
-  await once(server.listen(0, HOST), "listening");
-  writeFileSync(dispatcherFile("token"), "a token");
-  writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN)], waiting: [] })));
   const { checkout } = clonedRepo(t);
   const shows = async () => (await lineNow([])).rows.map(({ name, state, more, since }) => [name, state, more, since === 5]);
   const free = takeMachine(null, checkout)!;

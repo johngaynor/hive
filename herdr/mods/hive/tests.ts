@@ -15,7 +15,7 @@ import { OWN } from "../../../src/reach.ts";
 import { position } from "../../../src/run.ts";
 import { standsHere } from "../../../src/stands.ts";
 import type { Stand } from "../../../src/stands.ts";
-import { isLocked, readRun } from "../../../src/store.ts";
+import { isLocked, readRun, routineIn } from "../../../src/store.ts";
 import type { Mac } from "./macs.ts";
 
 /** How long after a run of ours a machine's own answer may still be about that run, in milliseconds. */
@@ -56,8 +56,8 @@ export async function lineNow(macs: SeenMac[], now = Date.now()): Promise<Line> 
 }
 
 /** The row of a machine that the dispatcher has. */
-function rowIn({ name, state, why, since, checkout }: Stand, now: number): Row {
-  if (checkout !== null) return { name, state, since, ...runIn(checkout) };
+function rowIn({ name, state, why, since, checkout, isOwn }: Stand, now: number): Row {
+  if (checkout !== null) return { name, state, since, ...runIn(checkout, isOwn) };
   if (state === "unreachable") return { name, state, text: "unreachable", more: `can't run the tests: ${why}`, since, tests: null };
   // The tests of a routine that began before the dispatcher did run here without it.
   const here = name === OWN ? rowOf(null, now) : null;
@@ -85,15 +85,17 @@ function rowOf(mac: SeenMac | null, now: number): Row {
 
 const UNNAMED = { text: "running tests", more: null, tests: null };
 
-/** What the run of the tests of `checkout` is for, and how far it is. A run by hand has no step. */
-function runIn(checkout: string): Pick<Row, "text" | "more" | "tests" | "id"> {
+/** What the run of the tests of `checkout` is for, and how far it is. A run by hand has no step. `isOwn` is false for a run of a worker that was started with hive worker. */
+function runIn(checkout: string, isOwn = true): Pick<Row, "text" | "more" | "tests" | "id"> {
   const name = path.basename(checkout);
   const doing = (text: string, tests: Row["tests"], id: string | null = null) => ({ text, more: `${text}, in ${checkout}`, tests, ...(id === null ? {} : { id }) });
   try {
     const run = readRun(checkout);
     const { ended, failed, all } = countOf(checkout);
+    // A routine's runs share their checkout, and the count in it is only of the one that isn't a worker's.
+    const tests = isOwn || routineIn(checkout) === null ? { ended, failed, all } : null;
     const inStep = run !== null && isLocked(checkout);
-    return doing(inStep ? `${name} · ${position(readFactory(run.factory), run).next}` : name, { ended, failed, all }, inStep ? headOf(run.card).id : null); // A run by hand in a card's worktree is no step's.
+    return doing(inStep ? `${name} · ${position(readFactory(run.factory), run).next}` : name, tests, inStep ? headOf(run.card).id : null); // A run by hand in a card's worktree is no step's.
   } catch {
     return doing(name, null); // Such as a checkout that is being removed.
   }

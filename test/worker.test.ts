@@ -12,7 +12,7 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { workerReadings } from "../herdr/mods/hive/macs.ts";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { addressIn } from "../src/reach.ts";
-import { lockWatch } from "../src/store.ts";
+import { lockWatch, noteRoutine } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { HERE, LIMIT, NAMED, WAITS, dispatchHere, hasBegun, isGoing, letEnd, logOf, network, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Computer, Named } from "./dispatching.ts";
@@ -121,6 +121,31 @@ test("the panel and the watch say whose tests each machine runs, how far they ar
   for (const run of [a, c, d, again]) await finish(run, home);
   const { waiting, rows } = await lineNow([]);
   assert.deepEqual([waiting, rows.map(({ state, text, tests }) => [state, text, tests])], [0, [["idle", "idle", null]]]);
+});
+
+test("while a routine's runs go on two machines at once, this Mac's row counts its own tests, and the other's has no count, also once this Mac's run has ended", async (t) => {
+  const tests = (count: string) => `printf "${count}" >> "$HIVE_TESTS_REPORT"; ${NAMED}`;
+  const { home, said } = await startDispatcher(t, tests("total 3\\npassed\\n"));
+  const { checkout } = repoWithFile(t);
+  writeFileSync(path.join(checkout, "name"), "a");
+  noteRoutine(checkout, { name: "flaky-tests", kept: home });
+  const here = startTest(t, checkout);
+  await until("one runs here", () => hasBegun(home, "a"));
+  const mini = otherComputer(t, tokenOf(home));
+  mini.put("just", tests("total 5\\npassed\\nfailed\\n"));
+  startWorker(mini, portOf(home), "mini");
+  await until("mini takes runs", () => said().includes(TAKES));
+  const there = startTest(t, checkout);
+  await until("the other runs on mini", () => hasBegun(mini.home, "a"));
+
+  const shows = async () => (await lineNow([])).rows.map(({ name, state, tests }) => [name, state, tests]);
+  await until("this Mac's has told of its first test", async () => (await lineNow([])).rows[0]!.tests?.ended === 1);
+  assert.deepEqual(await shows(), [["this Mac", "busy", { ended: 1, failed: 0, all: 3 }], ["mini", "busy", null]]);
+  letEnd(home, "a");
+  assert.equal(await here.ended, 0, here.said());
+  assert.deepEqual(await shows(), [["this Mac", "idle", null], ["mini", "busy", null]]);
+  letEnd(mini.home, "a");
+  assert.equal(await there.ended, 0, there.said());
 });
 
 test("the panel reads how busy each worker's machine is over SSH by its name, and one that SSH can't read still shows its run", async (t) => {

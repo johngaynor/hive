@@ -381,7 +381,7 @@ A new version of the panel shows by itself within seconds of a pull in that chec
 In the sidebar, below your spaces, **Tests** has a row for your own computer, as `this Mac`, and for each of the other machines that run your tests. While [a dispatcher](#taking-turns-with-the-tests) runs on your computer, those are [its workers](#running-the-tests-on-other-machines), by name. One that starts shows by itself, and one that is stopped with Ctrl-C goes. With no dispatcher, they are the machines that [`HIVE_TESTS_ON` names](#other-machines-without-a-dispatcher), and the rows show once it names any:
 
 - **At the top** it says how many are busy, and how many runs are in the queue.
-- **A machine that runs tests** shows the card and its step, or the folder when you ran `hive test` yourself, with a bar for how many tests have ended. The bar is striped while hive doesn't know [how many there are](#how-far-the-tests-are).
+- **A machine that runs tests** shows the card and its step, or the folder when you ran `hive test` yourself, with a bar for how many tests have ended. The bar is striped while hive doesn't know [how many there are](#how-far-the-tests-are). It stays so for a routine's run on a `hive worker`, whose tests aren't counted.
 - **One that can't be reached** has a dulled bar. Point at it to see why. So does a worker that can't take runs, such as when `just` isn't installed there. A worker that has vanished stays in the list until it is back or the dispatcher is stopped.
 - **The time** is how long the run has gone on, or how long the machine has been idle or out of reach.
 
