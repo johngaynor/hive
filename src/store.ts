@@ -146,7 +146,7 @@ export function readTests(checkout: string): { doing: string; since: Date } | nu
   return since === undefined ? null : { doing: readFileSync(file, "utf8"), since };
 }
 
-/** The file where the tests that run in `checkout` can add a line such as `total 185` before the first one ends, and one as each ends, which starts with `passed` or `failed`. They can also add `started <file>` and `ended <file>` as each test file does so, which only overdue.sh reads. */
+/** The file where the tests that run in `checkout` can add a line such as `total 185` before the first one ends, and one as each ends, which starts with `passed` or `failed`. Below `failed <name>`, lines indented by two spaces can say more of that test: its file, then its error. They can also add `started <file>` and `ended <file>` as each test file does so, which only overdue.sh reads. */
 export function testsReport(checkout: string): string {
   return fileOf(checkout, TESTS_REPORT);
 }
@@ -165,6 +165,21 @@ export function countTests(checkout: string): { ended: number; failed: number; l
   const failed = lines.filter((line) => line.startsWith("failed")).length;
   const total = lines.reduce((sum, line) => sum + Number(/^total (\d+)$/.exec(line)?.[1] ?? 0), 0); // Each test runner may add its own.
   return { ended: failed + lines.filter((line) => line.startsWith("passed")).length, failed, last: statSync(file).mtime, total: total || null };
+}
+
+/** The tests that failed in `checkout` by their report, in the order they ended, each with what the lines below it say, which may be nothing. One that it doesn't name is left out. */
+export function failedTests(checkout: string): { name: string; about: string }[] {
+  const failed: { name: string; about: string[] }[] = [];
+  let last: string[] | undefined; // What is said of the test that the line above is of, when that one is in `failed`.
+  for (const line of (read(testsReport(checkout)) ?? "").split("\n")) {
+    if (line.startsWith("  ")) last?.push(line.slice(2));
+    else {
+      const name = line.startsWith("failed ") ? line.slice("failed ".length).trim() : "";
+      last = name === "" ? undefined : [];
+      if (last !== undefined) failed.push({ name, about: last });
+    }
+  }
+  return failed.map(({ name, about }) => ({ name, about: about.join("\n") }));
 }
 
 /** The routine that a throwaway checkout is of. */

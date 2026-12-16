@@ -11,38 +11,48 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 test("waits", async () => {
   for (let i = 0; i < 200; i++) {
-    if (readFileSync(process.env.HIVE_TESTS_REPORT, "utf8").includes("started test/second.test.ts\\n")) return;
+    if (readFileSync(process.env.HIVE_TESTS_REPORT, "utf8").includes("started test/b-second.test.ts\\n")) return;
     await setTimeout(50);
   }
   throw new Error("the second file isn't reported as started");
 });`;
 
-/** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report between its start and its end. */
-const FILES: [file: string, holds: string, reports: string[]][] = [
-  ["test/first.test.ts", WAITS, ["passed waits"]],
-  ["test/second.test.ts", 'import { test } from "node:test"; test("one", () => {}); test("two", () => { throw new Error("no"); }); test("three", { skip: true }, () => {});', ["passed one", "failed two", "passed three"]],
-  ["test/third.test.ts", 'import "./gone.ts";', ["failed test/third.test.ts"]],
+const MIXED = `import { test } from "node:test";
+test("one", () => {});
+test("two", () => { throw new Error("no\\n\\nfailed to say more"); });
+test("three", { skip: true }, () => {});
+test("four", () => { throw "only text"; });`;
+
+/** Each row is a test file, in the order that node starts them, what it holds, and what it adds to the report for each test. */
+const FILES: [name: string, text: string, reports: (string | RegExp)[]][] = [
+  ["a-first.test.ts", WAITS, ["passed waits"]],
+  ["b-second.test.ts", MIXED, ["passed one", "failed two\n  test/b-second.test.ts:3\n  no\n  \n  failed to say more", "passed three", "failed four\n  test/b-second.test.ts:5\n  only text"]],
+  ["c-crashes.test.ts", 'import "./gone.ts";', [/^failed test\/c-crashes\.test\.ts\n  test\/c-crashes\.test\.ts:1\n  test failed\n(?!.*^ +at )(  .*\n)*.*Cannot find module '.*gone\.ts'/ms]],
 ];
 
-test("hive's own tests report how many there are, then each one that has ended, a file that crashed, and each file as it starts and ends", (t) => {
+test("hive's own tests report how many there are, then each one that has ended, with the file and error of one that failed, and a file that crashed, and each file as it starts and ends", (t) => {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(folder, { recursive: true }));
   mkdirSync(path.join(folder, "test"));
   const report = path.join(folder, "report.txt");
   writeFileSync(report, "passed before\n");
   const { NODE_TEST_CONTEXT: _, ...env } = process.env; // With it, node takes this for a test file of the run that it is in.
-  for (const [file, holds] of FILES) writeFileSync(path.join(folder, file), holds);
+  for (const [name, text] of FILES) writeFileSync(path.join(folder, "test", name), text);
   const node = (...args: string[]) => spawnSync(process.execPath, args, { cwd: folder, env: { ...env, HIVE_TESTS_REPORT: report }, encoding: "utf8" });
   const { status, stdout, stderr } = node(path.join(import.meta.dirname, "count.ts"));
   assert.deepEqual([status, stdout, stderr], [0, "", ""]);
-  const total = `total ${FILES.flatMap(([, , reports]) => reports).length}`;
-  assert.equal(readFileSync(report, "utf8"), `passed before\n${total}\n`);
+  const tests = FILES.flatMap(([, , reports]) => reports);
+  const before = `passed before\ntotal ${tests.length}\n`;
+  assert.equal(readFileSync(report, "utf8"), before);
   // Two files at a time, so that the third has to wait for one to end.
   assert.equal(node("--test", "--test-concurrency=2", `--test-reporter=${path.join(import.meta.dirname, "report.ts")}`, "--test-reporter-destination=stdout", "test/*.test.ts").stdout, "");
-
-  const lines = readFileSync(report, "utf8").trim().split("\n");
-  const ofFiles = FILES.map(([file, , reports]) => [`started ${file}`, ...reports, `ended ${file}`]);
-  assert.deepEqual([...lines].sort(), ["passed before", total, ...ofFiles.flat()].sort());
-  for (const expected of ofFiles) assert.deepEqual(lines.filter((line) => expected.includes(line)), expected);
-  assert.ok(lines.indexOf("started test/third.test.ts") > lines.findIndex((line) => line.startsWith("ended ")), lines.join("\n"));
+  const text = readFileSync(report, "utf8");
+  assert.ok(text.startsWith(before) && text.endsWith("\n"), text);
+  const reported = text.slice(before.length, -1).split(/\n(?! {2})/); // Each test, and each file as it starts and ends, with the lines below it.
+  const files = FILES.flatMap(([name]) => [`started test/${name}`, `ended test/${name}`]);
+  assert.equal(reported.length, tests.length + files.length, text);
+  for (const expected of [...tests, ...files]) assert.ok(reported.some((one) => (typeof expected === "string" ? one === expected : expected.test(one))), `${expected} isn't in:\n${text}`);
+  for (const [name] of FILES) assert.ok(reported.indexOf(`started test/${name}`) < reported.indexOf(`ended test/${name}`), `${name} ends before it starts:\n${text}`);
+  // The first file waits for the second to start, so a start isn't held back, and the third starts when a file has ended, not when it is queued.
+  assert.ok(reported.indexOf("started test/c-crashes.test.ts") > Math.min(...FILES.map(([name]) => reported.indexOf(`ended test/${name}`))), text);
 });

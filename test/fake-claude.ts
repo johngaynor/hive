@@ -14,6 +14,7 @@ import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 
 delete process.env.HIVE_TESTS_ON; // Whoever runs the tests may have it set, and no test should reach a real machine.
+delete process.env.HIVE_FOR_AGENT; // An agent may run them, and a hive test that a test starts is as one by hand.
 delete process.env.HIVE_CHAT; // They may be run from a chat, and a hive that a test starts is to stay with the test.
 
 // hive counts every run of the tests in the home folder, and those that a test makes aren't real ones.
@@ -185,9 +186,10 @@ function changesIn(requests: { init: RequestInit }[]): object[] {
  * Stands in for Linear with all of `issues`, each asked for by its name or its
  * id. An issue blocks those that name it in their `blockers`, and once it is
  * closed, it is closed wherever it is named. A sub-issue that it is asked to
- * make gets the next number after theirs. The queries that `fails` finds,
- * each with its variables after it as JSON, get an error. `requests` and
- * `changes` are as in closingLinear.
+ * make gets the next number after theirs, is in the backlog, and can be asked
+ * for from then on. The queries that `fails` finds, each with its variables
+ * after it as JSON, get an error. `requests` and `changes` are as in
+ * closingLinear.
  */
 export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { requests: object[]; changes: () => object[] } {
   const done = new Set(issues.filter(({ closed }) => closed).map(({ number }) => number));
@@ -196,18 +198,33 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
     const closed = done.has(told.number) ? { closed: true, state: "completed" } : {};
     return { ...told, ...closed, blockers: blockers.map(now), subIssues: subIssues.map(now), ...(parent === undefined ? {} : { parent: now(parent) }) };
   };
-  let newest = Math.max(...issues.map(({ number }) => number));
+  const newest = Math.max(...issues.map(({ number }) => number));
+  const made: (Told & { parent: Told; blockers: Told[] })[] = [];
+  const withMade = (told: Told): Told => {
+    const own = made.filter(({ parent }) => parent.number === told.number).map(({ parent, ...sub }) => sub); // With its parent, it would go round for ever.
+    return { ...told, subIssues: [...(told.subIssues ?? []), ...own] };
+  };
   const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
     if (fails?.test(`${query} ${JSON.stringify(variables)}`)) return { errors: [{ message: "It is down." }] };
-    if (query.includes("issueCreate")) return { data: { issueCreate: { issue: linearIssue({ number: ++newest, title: variables.title! }) } } };
-    if (query.includes("issueRelationCreate")) return { data: { issueRelationCreate: { success: true } } };
+    const known = [...issues, ...made];
+    const named = (id = "") => known.find((issue) => issue.number === Number(/\d+$/.exec(id)?.[0]));
+    if (query.includes("issueCreate")) {
+      const { title, text, parent } = variables as { title: string; text: string; parent: string };
+      const sub = { number: newest + made.length + 1, title, text, state: "backlog", parent: named(parent)!, blockers: [] };
+      made.push(sub);
+      return { data: { issueCreate: { issue: linearIssue(sub) } } };
+    }
+    if (query.includes("issueRelationCreate")) {
+      made.find(({ number }) => number === named(variables.issue)!.number)!.blockers.push(named(variables.blocker)!);
+      return { data: { issueRelationCreate: { success: true } } };
+    }
     const number = Number(/\d+$/.exec(variables.issue ?? variables.id ?? "")?.[0]);
     if (variables.state === "done") done.add(number);
-    const told = issues.find((issue) => issue.number === number);
+    const told = named(variables.id);
     if (told === undefined || variables.issue !== undefined) return closing(issues[0]!)(query, variables);
-    const blocked = issues.filter(({ blockers = [] }) => blockers.some((blocker) => blocker.number === number));
+    const blocked = known.filter(({ blockers = [] }) => blockers.some((blocker) => blocker.number === number));
     const relations = [{ type: "related", relatedIssue: { ...OTHER, team: { id: "home" } } }, ...blocked.map((issue) => ({ type: "blocks", relatedIssue: linearIssue(now(issue)) }))];
-    return { data: { issue: { ...linearIssue(now(told)), relations: all(relations) } } };
+    return { data: { issue: { ...linearIssue(now(withMade(told))), relations: all(relations) } } };
   });
   return { requests, changes: () => changesIn(requests) };
 }
@@ -296,15 +313,18 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * tells of the issues that `tell` was last given, each by its number or its id.
  * As in linearWith, an issue blocks those that name it in their `blockers`, and
  * once it is closed, it is closed wherever it is named. `closes` is the id of
- * each that it was asked to close, which is the one change it makes to them.
+ * each that it was asked to close. It makes sub-issues as linearWith does, and
+ * `makes` is what each of those, and each blocking link, was asked for with.
  */
-export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; tell: (issues: Told[]) => void; closes: () => string[] } {
+export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; tell: (issues: Told[]) => void; closes: () => string[]; makes: () => object[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const file = path.join(folder, "pulls.json");
   const log = path.join(folder, "merges.jsonl");
   const issues = path.join(folder, "issues.json");
   const closed = path.join(folder, "closed.txt");
+  const made = path.join(folder, "made.jsonl");
   const merges = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { asked: string; at: number }) : []);
+  const makes = () => (existsSync(made) ? readFileSync(made, "utf8").trim().split("\n").map((line) => JSON.parse(line) as object) : []);
   const set = (pulls: Record<string, object | string>) => writeFileSync(file, JSON.stringify(pulls));
   const closes = () => readFileSync(closed, "utf8").split("\n").slice(0, -1);
   const tell = (known: Told[]) => {
@@ -322,8 +342,36 @@ const fs = require("node:fs");
 const [pr, command, which, ...options] = process.argv.slice(2);
 if (pr === "api") {
   const given = Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+  if (/(createIssue|addBlockedBy)\\(/.test(given.query)) {
+    const { query, ...asked } = given;
+    fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");
+    const known = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
+    const change = (id, by) => {
+      const { data } = JSON.parse(known.answers[id]);
+      by(data.repository.issueOrPullRequest, data.node.blocking.nodes);
+      known.answers[id] = JSON.stringify({ data });
+    };
+    const read = (id) => JSON.parse(known.answers[id]).data.repository.issueOrPullRequest;
+    if (query.includes("createIssue(")) {
+      const parent = { ...read(asked.parent), subIssues: { nodes: [] } };
+      const number = Math.max(...Object.keys(known.answers).map((id) => Number(id.slice(3)))) + 1;
+      const issue = { ...parent, id: "id-" + number, number, title: asked.title, body: asked.text, url: parent.url.replace(/\\d+$/, number), blockedBy: { nodes: [] }, parent: null };
+      change(asked.parent, ({ subIssues }) => subIssues.nodes.push(issue));
+      const blocking = { nodes: [], pageInfo: { hasNextPage: false } };
+      known.answers[issue.id] = JSON.stringify({ data: { repository: { issueOrPullRequest: { ...issue, parent } }, node: { blocking } } });
+      console.log(JSON.stringify({ data: { createIssue: { issue } } }));
+    } else {
+      const [issue, blocker] = [read(asked.issue), read(asked.blocker)];
+      change(asked.issue, ({ blockedBy }) => blockedBy.nodes.push(blocker));
+      change(asked.blocker, (_, blocking) => blocking.push(issue));
+      change(issue.parent.id, ({ subIssues }) => subIssues.nodes.find(({ id }) => id === issue.id).blockedBy.nodes.push(blocker));
+      console.log("{}");
+    }
+    fs.writeFileSync(${JSON.stringify(issues)}, JSON.stringify(known));
+    process.exit();
+  }
   if (given.query.startsWith("mutation")) {
-    if (!given.query.includes("closeIssue(")) throw new Error("this gh can only close an issue");
+    if (!given.query.includes("closeIssue(")) throw new Error("this gh can only close an issue, or make a sub-issue and block it");
     fs.appendFileSync(${JSON.stringify(closed)}, given.issue + "\\n");
     console.log("{}");
     process.exit();
@@ -368,7 +416,7 @@ if (typeof answer === "string") {
     process.env.PATH = before;
     rmSync(folder, { recursive: true });
   });
-  return { set, merges, tell, closes };
+  return { set, merges, tell, closes, makes };
 }
 
 /** An open pull request that is ready to merge, opened just now, as gh prints it, changed by `change`. */

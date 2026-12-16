@@ -206,19 +206,36 @@ function leftSliced(t: TestContext) {
   return { ...two, folder, noPull: new Error("no pull requests found for branch") };
 }
 
-test("the watch prints the sub-issues that it broke a card down into, and how to start those that nothing blocks", async (t) => {
+test("the watch prints the sub-issues that it broke a card down into, which of them it started, and what the others wait for", async (t) => {
   const { gh, checkout, folder, orders, csv, filters, link, made, noPull } = leftSliced(t);
-  gh.answers = [noPull, ghIssue(orders), made(csv), made(filters), "{}"];
+  fakeClaude(t, [asks]);
+  gh.answers = [noPull, ghIssue(orders), made(csv), made(filters), "{}", ghIssue({ ...csv, parent: orders }), noPull];
   const watching = spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => watching.kill("SIGKILL")); // A watch that is left running would keep the tests from ending.
   let printed = "";
   watching.stdout.setEncoding("utf8").on("data", (text) => (printed += text));
-  await until("the watch has broken the card down", () => printed.includes(" <link>\n"));
+  await until("the watch has broken the card down, and lists what it started", () => /was broken down[^]*plan asks you: /.test(printed));
   watching.kill("SIGINT");
   await once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
-  assert.ok(printed.includes("\n12-export-orders was broken down. Start what nothing blocks yourself.\n"), printed);
-  assert.ok(printed.includes(`Nothing blocks:\n- #13 Download a CSV, ${link(13)}\n\nBlocked:\n- #14 Keep the filters, ${link(14)}\n  It waits for #13 Download a CSV.`), printed);
-  assert.ok(printed.includes(`This card's own worktree and branch are gone. Start the others from the repo:\n  cd "${checkout}"\n  node ${CLI} run "${FACTORY}" <link>\n`), printed);
+  const own = path.join(`${checkout}-worktrees`, "13-download-a-csv");
+  assert.ok(printed.includes(`\n#13 has started, since #12 was broken down and nothing blocks it. It runs in ${own}, on the branch card/13-download-a-csv.\n`), printed);
+  const stands = `
+12-export-orders was broken down.
+
+#12 Export orders is broken down into sub-issues, so hive runs those as cards, and never the issue itself. Closed so far: 0 of 2.
+
+Nothing blocks:
+- #13 Download a CSV, ${link(13)}
+  It has started.
+
+Blocked:
+- #14 Keep the filters, ${link(14)}
+  It waits for #13 Download a CSV.
+
+This card's own worktree and branch are gone.
+`;
+  assert.ok(printed.includes(stands), printed);
+  assert.ok(!printed.includes("<link>"), "nothing is left for the human to start");
   assert.equal(existsSync(folder), false);
 });
 
