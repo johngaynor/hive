@@ -607,9 +607,9 @@ export function onMachine(machine: string, script: string): string[] {
   return [...SSH, "--", machine, `exec bash -c ${[script, "hive"].map(quoted).join(" ")}`];
 }
 
-/** Quotes it for any shell that the other machine may have. */
-function quoted(text: string): string {
-  return `'${text.replaceAll("'", "'\\''")}'`;
+/** Quotes it for any shell that a machine may have. A \ goes outside the quotes too, since fish gives it a meaning inside them. */
+export function quoted(text: string): string {
+  return `'${text.replace(/['\\]/g, (mark) => `'\\${mark}'`)}'`;
 }
 
 /** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */
