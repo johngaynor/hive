@@ -436,7 +436,7 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 
 **Block Chains**, the tab between Agents and Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in four sections, one over the other, each with the newest first. A section with no issues isn't there.
 
-- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too. Each has **Start**.
+- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too. Each has **Start**, and the heading has **Start all**.
 - **Blocked,** under it, has each issue with a blocker that is listed too, unless it has sub-issues.
 - **Unblocked,** under that, has every other issue without sub-issues: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
 - **Has sub-issues, never built,** at the bottom, has each issue with a sub-issue that is listed too, whether or not something blocks it. Its rows are dulled, since hive builds the sub-issues and never the issue itself. One whose sub-issues are all closed or in another team is in Blocked or Unblocked, as any other issue.
@@ -452,6 +452,12 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
 - **Start is dimmed, and says why when you point at it,** with no repo, when the repo's cards couldn't be read, and for a moment after you go to another space, until the panel has read that space's repo.
 - **It runs by way of your login shell,** with what that shell's own files set, so `node`, `git`, `claude` and `gh` have to be on the `PATH` there.
+
+**Start all**, in the heading of Ready to start, starts each issue that the section shows, as its own Start does, also with no confirmation. With a search, it starts only those that the search finds. An issue that is starting already isn't started twice.
+
+- **They start one after the other,** in the order shown, and each row says from the click on that it is starting. If you close Herdr meanwhile, those that still wait for their turn aren't started.
+- **One that can't start doesn't stop the rest.** Its own row says why. Start all then tries it again, as its own Start does.
+- **It is dimmed** while every issue in the section is starting, and when Start is dimmed on the rows, for the reason that it gives when you point at it.
 
 The gear at the end of the row of tabs opens the settings, which have two sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set.
 
