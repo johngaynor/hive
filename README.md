@@ -666,7 +666,7 @@ Each machine needs:
   scp -p ~/.hive/dispatcher/token mini-1:.hive/dispatcher/token
   ```
 
-- **To stay awake.** hive keeps a Mac from falling asleep only while it runs tests, and one that sleeps takes no runs.
+- **To stay awake,** since a machine that sleeps takes no runs. `hive worker` keeps its Mac from falling asleep by idling for as long as it runs, with no change to the energy settings. The Mac still sleeps when you have it sleep or close its lid. A computer without `caffeinate`, such as one with Linux, has to be kept awake by its own settings. The dispatcher's own computer is kept awake only while it runs tests.
 
 When macOS on the dispatcher's computer asks whether `node` may accept incoming connections, allow it, or no other machine can reach it.
 

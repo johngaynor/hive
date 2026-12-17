@@ -52,6 +52,16 @@ export interface Worker {
   stop: AbortSignal;
 }
 
+/**
+ * Keeps this Mac from falling asleep by idling until this process has ended,
+ * also when it is killed. It is for hive worker only, and so not in work, which
+ * the dispatcher's own computer has too. That one is kept awake by worker.sh,
+ * for as long as a run goes on.
+ */
+export function keepAwake(): void {
+  spawn("caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" }).on("error", () => {}); // Only a Mac has it.
+}
+
 /** Does one run after another until `stop`, and then until the tests have stopped. Its run goes back in the queue then. */
 export async function work({ name, reach, say, stop }: Worker): Promise<void> {
   if (stop.aborted) return;
