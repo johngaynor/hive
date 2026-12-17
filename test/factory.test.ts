@@ -35,6 +35,18 @@ test("the pr step gives a pull request's description on stdin, and writes no fil
   assert.doesNotMatch(prompt, /--body-file <file>|Write the description to a file/, "a file left in the worktree would keep it there after the merge");
 });
 
+/** Each row is a step of the default factory, and its rule for a fix of a test that never ends, which would hold a machine if it ran unchanged. */
+const NEVER_ENDS: [step: string, rule: RegExp][] = [
+  ["plan", /\*\*When the card records a test that never ends,\*\* [^\n]*the card's record of the hang shows that it failed before the change/],
+  ["build", /\*\*When the card records a test that never ends,\*\* don't run that test unchanged/],
+  ["review", /\*\*When the card records a test that never ends,\*\* take that record as the failure before the change/],
+];
+for (const [step, rule] of NEVER_ENDS) {
+  test(`the ${step} step takes the card's record of a test that never ends as its failure before the change`, () => {
+    assert.match(readFactory(DEFAULT).steps[step]!.prompt, rule);
+  });
+}
+
 /** Each row is the labels of a card, and the step of the default factory that it starts at. */
 const FIRST: [labels: string[], step: string][] = [
   [["Flow/research"], "research"],

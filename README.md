@@ -356,14 +356,22 @@ Below that list, **Routines** has a row for each [routine](#routines) that runs 
 
 That row goes once the routine has ended or was killed. No routine needs anything from you, so none counts in the Dashboard's tab.
 
-After those, **Routines** has each routine that ended with a report on the repo, the newest first. These rows stay. Each has the routine's name, when it ended, how many of its runs of the tests passed and failed, and what became of its card:
+After those, **Routines** has each routine that ended on the repo, the newest first. These rows stay. One that ended with a report has the routine's name, when it ended, how many of its runs of the tests passed and failed, and what became of its card:
 
 - **The issue that hive made or added a comment to,** by its name, with **Open issue**, which opens it in the browser. When the card of a new issue couldn't be started, it says why.
 - **That there was no card to make,** or that the card was only printed, since `hive.yaml` [names no place for it](#where-a-routines-card-goes).
 - **Why the card is in no issue,** when hive couldn't put it in one.
 - **Why there is no report from the agent,** when it gave none. The report then has only hive's own counts.
 
-Click a row to read the whole report there, and again to put it away. When you have deleted the report, it says that it is gone. The newest 100 are listed, also after Herdr starts again. A routine that was stopped, or failed with no report, has no row, and neither has one that ended before hive kept [the record](#what-a-routine-does-and-keeps) of them.
+Click a row to read the whole report there, and again to put it away. When you have deleted the report, it says that it is gone.
+
+A routine that ended with no report has a row there too, which has nothing to click. It says how many of its runs of the tests had ended by then, and one of these:
+
+- **Stopped,** when Ctrl-C or Stop ended it.
+- **Killed,** when anything else did, such as `kill`, or closing its terminal. When hive had no chance to note the end, as with `kill -9` or a restart of the computer, the row says since when the routine ran, and not when it ended or how many runs had.
+- **Failed,** with why, such as that the tests can't be run.
+
+The newest 100 are listed, also after Herdr starts again. A routine that ended before hive kept [the record](#what-a-routine-does-and-keeps) of them has no row.
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
@@ -430,7 +438,7 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 
 **Block Chains**, the tab between Agents and Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in four sections, one over the other, each with the newest first. A section with no issues isn't there.
 
-- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too. Each has **Start**.
+- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too. Each has **Start**, and the heading has **Start all**.
 - **Blocked,** under it, has each issue with a blocker that is listed too, unless it has sub-issues.
 - **Unblocked,** under that, has every other issue without sub-issues: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
 - **Has sub-issues, never built,** at the bottom, has each issue with a sub-issue that is listed too, whether or not something blocks it. Its rows are dulled, since hive builds the sub-issues and never the issue itself. One whose sub-issues are all closed or in another team is in Blocked or Unblocked, as any other issue.
@@ -446,6 +454,12 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
 - **Start is dimmed, and says why when you point at it,** with no repo, when the repo's cards couldn't be read, and for a moment after you go to another space, until the panel has read that space's repo.
 - **It runs by way of your login shell,** with what that shell's own files set, so `node`, `git`, `claude` and `gh` have to be on the `PATH` there.
+
+**Start all**, in the heading of Ready to start, starts each issue that the section shows, as its own Start does, also with no confirmation. With a search, it starts only those that the search finds. An issue that is starting already isn't started twice.
+
+- **They start one after the other,** in the order shown, and each row says from the click on that it is starting. If you close Herdr meanwhile, those that still wait for their turn aren't started.
+- **One that can't start doesn't stop the rest.** Its own row says why. Start all then tries it again, as its own Start does.
+- **It is dimmed** while every issue in the section is starting, and when Start is dimmed on the rows, for the reason that it gives when you point at it.
 
 The gear at the end of the row of tabs opens the settings, which have two sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set.
 
@@ -479,7 +493,7 @@ The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the check
 - **× ends a chat,** and so does `/exit` in it.
 - **A card that a chat started runs on when the chat is closed.** In a chat, `hive run`, `hive answer` and `hive resume` end as soon as the card's first step starts, and the run goes on by itself. So does the card that [a routine](#where-a-routines-card-goes) starts, in a chat or not. The chat isn't told when the run stops or asks something, but the Dashboard shows it. A card that can't start says why in the chat, as it does in a terminal. To stop such a card, use Stop in Agents, or `hive stop` in its worktree, since it has no terminal for Ctrl-C.
 - **What such a run prints is in a file,** `hive-output.txt` in git's own folder for the card's worktree, and the command prints where that is. The next `hive answer` or `hive resume` from a chat that starts a step replaces it, and so does `hive watch` when it runs the card. It goes when the worktree does. When the card is [broken down](#breaking-a-card-down), the file is kept as `hive-output-<card>.txt` in the repo's `.git` folder, since it says which sub-issues were started and why one couldn't be. The command prints that path too. Nothing clears these files away.
-- **A [routine](#routines) that a chat started runs on too.** In a chat, `hive do` ends as soon as the routine's agent has started, and prints two things: [the file](#what-a-routine-does-and-keeps) that the rest of its output goes to, and the `kill` command that stops the routine. The Dashboard has a row for the routine under Routines while it runs, whose Stop ends it too. The chat isn't told when the routine is done. One that ended with a report then has a row there that says how it ended, with its report and what became of its card. One that was stopped, or that failed with no report, has no row, so read in the file how it ended. The Dashboard also shows the card that the routine starts. When no agent can start, `hive do` says why in the chat, as it does in a terminal.
+- **A [routine](#routines) that a chat started runs on too.** In a chat, `hive do` ends as soon as the routine's agent has started, and prints two things: [the file](#what-a-routine-does-and-keeps) that the rest of its output goes to, and the `kill` command that stops the routine. The Dashboard has a row for the routine under Routines while it runs, whose Stop ends it too. The chat isn't told when the routine is done. One that ended with a report then has a row there that says how it ended, with its report and what became of its card. One that was stopped, was killed or failed with no report has a row that says so. The Dashboard also shows the card that the routine starts. When no agent can start, `hive do` says why in the chat, as it does in a terminal.
 - **To start Linear cards from a chat,** save your key in the keychain first, as it says above about Linear.
 
 Each space has its own chats, and shows the one you picked there last. They go on when you close Herdr's window, but not after a restart of the computer: `/resume` in a new chat gets an old one back. Claude Code asks once whether you trust a folder that it hasn't been in before. A space on another computer has no chats.
@@ -609,7 +623,7 @@ Agents run a repo's tests with `hive test`, which runs the repo's `just test` an
 - **A run through [the dispatcher](#taking-turns-with-the-tests) can take 1 hour.** Then it is ended with all that it started, `hive test` says so, and the run has failed. Its wait in the queue doesn't count, and has no limit.
 - **Any other run can take as long as it needs while its tests [report](#how-far-the-tests-are),** since a busy machine can make any run a long one. Claude Code's own limit holds for other commands, and not for `hive test`.
 - **hive also ends any run in two cases,** with the dispatcher or without. It then stops all that the run started, prints why and which processes those were, and the run has failed, even if every test that reported passed:
-  - **No test has reported for 10 minutes,** such as when one hangs. hive then also names the test files that were still running, when the tests [report their files](#how-far-the-tests-are).
+  - **No test has reported for 5 minutes,** such as when one hangs. hive then also names the test files that were still running, when the tests [report their files](#how-far-the-tests-are).
   - **Every test has reported, and the run still hasn't ended a minute later,** such as when a test left a process running.
 - **With no dispatcher, hive never ends a run that reports nothing.** When its tests hang, they are yours to stop, with Ctrl-C in the terminal that the card runs in, or `hive stop` in its worktree.
 
@@ -667,7 +681,7 @@ build is running the tests, since 14:05: 143 of 185, 1 failed, none since 14:12
 ```
 
 - **The total is what the tests report as they start.** When they don't, it says `143 of about 185`, which is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`. A run of only [some areas](#the-tests) says that too when it reports no total, and never counts as the last run for another.
-- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. When the tests report their files, as below, a file that starts or ends on your own machine also moves that time, but not yet in a run [through the dispatcher](#taking-turns-with-the-tests). After 10 minutes with no test, [hive ends the run as failed](#the-tests).
+- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. When the tests report their files, as below, a file that starts or ends on your own machine also moves that time, but not yet in a run [through the dispatcher](#taking-turns-with-the-tests). After 5 minutes with no test, [hive ends the run as failed](#the-tests).
 
 To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` names:
 
@@ -692,10 +706,10 @@ hive reads nothing else in the file.
 
 Several test runners can add to the same file, each with a total of its own, which hive adds up, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
 
-**Once a `total`, `passed` or `failed` line is in the file, no more than 10 minutes may go by without a new one.** After that, [hive ends the run as failed](#the-tests). The lines on files don't count for this. **With a total, `just test` also has only a minute to end** once that many tests have reported. Both times are fixed, so see to these:
+**Once a `total`, `passed` or `failed` line is in the file, no more than 5 minutes may go by without a new one.** After that, [hive ends the run as failed](#the-tests). The lines on files don't count for this. **With a total, `just test` also has only a minute to end** once that many tests have reported. Both times are fixed, so see to these:
 
-- **A single test that takes longer than 10 minutes** gets the run ended, when no other test reports meanwhile. Split it up, or have the run report nothing. Through [the dispatcher](#taking-turns-with-the-tests), such a run also has 1 hour at most.
-- **Work after the last test,** such as a coverage report, may take longer than a minute. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out. Either way, it has 10 minutes.
+- **A single test that takes longer than 5 minutes** gets the run ended, when no other test reports meanwhile. Split it up, or have the run report nothing. Through [the dispatcher](#taking-turns-with-the-tests), such a run also has 1 hour at most.
+- **Work after the last test,** such as a coverage report, may take longer than a minute. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out. Either way, it has 5 minutes.
 - **Runners that go one after another** should all have their totals in the file before the first test ends. Otherwise, the first one's tests look like all there are while the next one starts.
 
 Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](test/report.ts), which [`test/run.sh`](test/run.sh) gives to Node's. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](test/count.ts) counts them first.
@@ -964,12 +978,12 @@ The card to make, with the label Flow/research:
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs go through [the dispatcher](#taking-turns-with-the-tests) while that runs,** in a queue under the routine's name. So a card's run that comes meanwhile waits for one of them to end, and not for all. With no dispatcher, they are all on your own machine, one after another. They then don't wait for the runs of your cards, and can run beside one. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
-- **A record of the routines that ended is kept beside it,** `hive-routines.jsonl`, for [the Dashboard in Herdr](#your-cards-in-herdr). A routine that ends with a report adds a line with the time, its name, how many runs passed and failed, why the agent gave no report if so, and `id`, the name of the report's folder. Another line with the same `id` has what became of its card, and the last such line counts. Deleting a report leaves its lines there.
+- **A record of the routines is kept beside it,** `hive-routines.jsonl`, for [the Dashboard in Herdr](#your-cards-in-herdr). Each routine adds a line as it begins, with the time, its name, the name that its report's folder is to have, as `id`, and the process that does it, as `by`. One that ends with no report adds a line with `how`, which is `stopped`, `killed` or `failed`, how many `runs` of the tests had ended, and `why` when it failed. One that has no line for its end, and whose process is gone, was killed with no chance to add it. A routine that ends with a report adds a line with the time, its name, how many runs passed and failed, and why the agent gave no report if so. Another line with the same `id` has what became of its card, and the last such line counts. Deleting a report leaves its lines there.
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in in [Subscription mode](#hive), and on your Anthropic API key in API mode. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, in Subscription mode, or when the keychain has no key, in API mode, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
-- **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before. Stop on the routine's row [in Herdr's Dashboard](#your-cards-in-herdr) does the same.
-- **In a chat, the routine runs on by itself,** also once [the chat](#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there how the routine ended, or in the Dashboard when it ended with a report, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, Stop on the routine's row in the Dashboard ends it, and so does the `kill` with the routine's process that the command also prints.
+- **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before, only the line in the record that it was stopped, and after how many runs. Stop on the routine's row [in Herdr's Dashboard](#your-cards-in-herdr) does the same. So does `kill`, but the line then says that it was killed. `kill -9` ends only the hive that does the routine, so the routine's checkout stays, and its agent can go on.
+- **In a chat, the routine runs on by itself,** also once [the chat](#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there or in the Dashboard how the routine ended, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, Stop on the routine's row in the Dashboard ends it, and so does the `kill` with the routine's process that the command also prints.
 
 To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 
@@ -1212,4 +1226,4 @@ Each step [names its model](#setting-a-steps-model): research, plan, build and r
 The session changes its model only once, from build to pr.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
-Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. Once it is built, all the tests run twice: at the end of the build step, and as a check on the pull request.
+Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. A fix for a test that never ends is the exception: when the card says which test hangs and how that was seen, that counts as the failure, and the test first runs after the change. Once it is built, all the tests run twice: at the end of the build step, and as a check on the pull request.

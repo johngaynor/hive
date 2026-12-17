@@ -1,6 +1,6 @@
 # Ends a run of the tests that won't end by itself: a minute after every test has
 # reported, as when a test left a process behind that the test runner waits for,
-# or once no test has reported for 10 minutes, as when one hangs. Here, one that is
+# or once no test has reported for 5 minutes, as when one hangs. Here, one that is
 # still reporting goes on, and so does one that reports nothing at all. Only the
 # dispatcher has another limit: it ends each of its runs after 1 hour.
 #
@@ -8,7 +8,7 @@
 # and worker.ts puts this file before worker.sh, which goes by the rest, for one
 # through the dispatcher. So it has to work in any sh, and in the old bash of a Mac.
 #
-# It says on 5 which processes it stops, and after 10 minutes without a report
+# It says on 5 which processes it stops, and after 5 minutes without a report
 # also which test files were still running, when the tests report those.
 
 # The process of the shell that runs just test, and its process group.
@@ -22,7 +22,7 @@ ours=
 counted=
 since=
 # Why the run is overdue, as stop_run says it, and yes when that is that no test
-# has reported for 10 minutes.
+# has reported for 5 minutes.
 why=
 hung=
 
@@ -82,7 +82,7 @@ look() {
 
 # Looks at the run once, whose tests have reported $1, as counts says it. It
 # succeeds when nothing has changed for a minute and they have all ended, or for
-# 10 minutes and they haven't, and sets why and hung. More that have ended than
+# 5 minutes and they haven't, and sets why and hung. More that have ended than
 # there are means that the total is wrong, so that is no sign that they have all
 # ended.
 is_overdue() {
@@ -98,8 +98,8 @@ is_overdue() {
     [ $((now - since)) -ge 60 ]
   else
     hung=yes
-    why="No test has reported for 10 minutes. So hive ends the run as failed, and stops these processes:"
-    [ $((now - since)) -ge 600 ]
+    why="No test has reported for 5 minutes. So hive ends the run as failed, and stops these processes:"
+    [ $((now - since)) -ge 300 ]
   fi
 }
 

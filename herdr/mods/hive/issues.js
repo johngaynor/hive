@@ -10,6 +10,7 @@
 //
 // Each row of Ready to start has Start at its end, which agents.js runs. The row
 // says under its title that the issue is starting, or why it couldn't be started.
+// The section's heading has Start all, which starts each issue that shows there.
 //
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
 // one read for both tabs. They are read whichever tab shows, since Issues always
@@ -75,13 +76,15 @@ export const SAMPLE_STARTS = { cant: null, of: (identifier) => startOf(SAMPLE_PR
 /**
  * What `herdr-app check` draws, so that a mistake in any of the states fails it: the tab, the issues, and the search.
  * Herdr's check gives all the samples together little time, so only what the tabs draw differently is here for each of
- * them: all the issues, and a search that finds a sub-issue without its parent and its blockers.
+ * them: all the issues, a search that finds a sub-issue without its parent and its blockers, and one that finds only the
+ * issue that is starting, which dims Start all.
  */
 export const SAMPLES = [
   ["issues", STALE, ""],
   ["chains", STALE, ""],
   ["issues", READ, "csv"],
   ["chains", READ, "csv"],
+  ["chains", READ, "count the orders"],
   ["issues", STALE, "no such issue"],
   ["chains", { ...READ, list: [] }, ""],
   ["issues", { ...READ, list: null }, ""],
@@ -146,7 +149,7 @@ export function body(t, state, search, cards) {
   return found(t, state, search, "issues", (shown) => groupsOf(shown, cards));
 }
 
-/** The Block Chains tab, with the issues that are ready to start, the blocked ones, each under its blocker, the unblocked ones, and those with sub-issues. `cards` are the repo's. `starts` is for Start: why nothing can be started, or null, as `cant`, how the start `of` an issue stands by its identifier, as startOf in starting.js gives it, and what a click does, as `start`. */
+/** The Block Chains tab, with the issues that are ready to start, the blocked ones, each under its blocker, the unblocked ones, and those with sub-issues. `cards` are the repo's. `starts` is for Start and Start all: why nothing can be started, or null, as `cant`, how the start `of` an issue stands by its identifier, as startOf in starting.js gives it, and what a click does with the identifiers of the issues to start, as `start`. */
 export function chainsBody(t, state, search, cards, starts) {
   return found(t, state, search, "chains", (shown, all) => chainsOf(shown, all, cards), starts);
 }
@@ -163,19 +166,28 @@ function found(t, { team, list, problem }, search, id, grouped, starts) {
     .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(grouped(shown, list ?? []).flatMap((one) => group(t, one, starts))));
 }
 
-/** A group's name as a heading, and its rows. Only a section of Block Chains can be `dulled`. */
+/** A group's name as a heading, and its rows. Only a section of Block Chains can be `dulled`. The heading of Ready to start, whose rows are all `ready`, has Start all at its end. */
 function group(t, { name, dulled = false, rows }, starts) {
   return [
-    div().flex_none().px(10).pt(8).pb(2).truncate().text_size(11).font_semibold().text_color(t.muted).child(name),
+    h_flex().flex_none().w_full().px(10).pt(8).pb(2).gap(10).items_center().text_size(11)
+      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.muted).child(name))
+      .when(rows[0].ready === true, (el) => el.child(startAll(t, rows.map(({ issue }) => issue.identifier), starts))),
     ...rows.map((one) => row(t, one, dulled, starts)),
   ];
+}
+
+/** Start all, which starts the issues of the section's rows, dimmed while they are all starting, or with why none can be. */
+function startAll(t, identifiers, { cant, of, start }) {
+  const starting = identifiers.every((identifier) => of(identifier).starting);
+  const does = starting ? [] : cant !== null ? [cant] : ["Start each issue that shows here, one after the other", (_event, cx) => start(identifiers, cx)];
+  return div().flex_none().text_size(12).child(small(t, "start-all", "Start all", ...does));
 }
 
 function line(text, color) {
   return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
 }
 
-/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has Start. The elements of both have ids of their own, since the issue has a row in Unblocked too. */
+/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has a Start of its own. The elements of both have ids of their own, since the issue has a row in Unblocked too. */
 function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false }, dulled, starts) {
   const { starting, why } = ready ? starts.of(identifier) : { starting: false, why: null };
   const names = blockers.map((blocker) => blocker.identifier);
@@ -196,7 +208,7 @@ function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, 
 
 /** Start, dimmed while the issue is starting, or with why it can't be. The box keeps a click from the row, also one on the dimmed button, such as the second of a double click. */
 function startButton(t, identifier, starting, { cant, start }) {
-  const does = starting ? [] : cant !== null ? [cant] : ["Start its card, as hive run does", (_event, cx) => start(identifier, cx)];
+  const does = starting ? [] : cant !== null ? [cant] : ["Start its card, as hive run does", (_event, cx) => start([identifier], cx)];
   return div().id(`start-box-${identifier}`).flex_none().on_click((_event, cx) => cx.stop_propagation())
     .child(small(t, `start-${identifier}`, "Start", ...does));
 }
