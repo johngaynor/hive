@@ -65,6 +65,8 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 security add-generic-password -U -s hive-anthropic -a "$USER" -w
 ```
 
+Or paste it in the Claude section of [Herdr's settings](#your-cards-in-herdr), and press Enter or **Save**. hive then keeps it in the same item, and gets it there as it does Linear's key, which is told above. It doesn't check the key with Anthropic, only that it has no spaces or other characters that no key has.
+
 Then choose the mode with a click, under **Billing** in [Herdr's settings](#your-cards-in-herdr). Or do it in the file that keeps it, `~/.hive/billing`, which holds `api` or `subscription`:
 
 ```sh
@@ -74,7 +76,7 @@ mkdir -p ~/.hive && echo api > ~/.hive/billing
 To go back, put `subscription` there in the same way, or remove the file.
 
 - **It holds for every card and routine on this computer,** from the next step that starts, with no restart of the watch. A step that is running finishes on what it started with. Chats in Herdr stay on your Claude Code sign-in.
-- **In API mode, the agent can read the key, and so can what it runs,** such as the repo's tests, since it gets the key as `ANTHROPIC_API_KEY`. hive itself doesn't save the key, print it or log it: where the agent's answer has it, hive puts `<the key>`.
+- **In API mode, the agent can read the key, and so can what it runs,** such as the repo's tests, since it gets the key as `ANTHROPIC_API_KEY`. Other than when you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
 
@@ -450,14 +452,15 @@ The gear at the end of the row of tabs opens the settings, which have two sectio
 - **Each section says whether its key is in the macOS keychain,** in the item `hive-linear` or `hive-anthropic`, also with no space open. It never shows any of the key, and when it can't tell, it says why in red. It looks each time you open the settings.
 - **`LINEAR_API_KEY` goes before the keychain's key,** and the Linear section says so when that is set in the environment that Herdr runs programs with.
 - **To set or replace the Linear key,** paste it in the box under **Linear key**, which hides it, and press Enter or **Save**. hive checks it with Linear, also when `LINEAR_API_KEY` is set, and then keeps it in the keychain in place of any before it. When Linear refuses the key or can't be reached, the dialog says so, and the key from before stays. What it says further up about Linear has how the key gets to the keychain, and how to set it from a terminal.
-- **You add the Anthropic key from a terminal,** with the command further up, where it says what API mode needs.
+- **To set or replace the Anthropic key,** paste it in the box under **Anthropic key**, which hides it too, and press Enter or **Save**. hive keeps it in the keychain in place of any before it, and doesn't check it with Anthropic. When what is in the box can't be a key, or the keychain doesn't take it, the dialog says so, and the key from before stays. Saving a key doesn't change the choice under **Billing**. What it says further up about API mode has how to set the key from a terminal.
+- **Only one key is saved at a time.** Until that has ended, both **Save** buttons are dimmed.
 - **Each key that is set can be removed,** with the **Remove** button beside it. A click takes it out of the keychain, under every account name that it is kept there. When the keychain doesn't let it go, the dialog says why in red. A `LINEAR_API_KEY` in the environment stays.
 
 Each space has a team of its own. In the Linear section, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
 Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
-**Billing**, in the Claude section of the same settings, is a choice of **Subscription** or **API** for what hive's agents are billed to. The one that is on is marked, and a click on the other sets it. It is one choice for this computer, whichever space you are in. It covers the agents of cards and routines from their next step on, with no restart of the watch, and not chats. When the choice can't be read or saved, the dialog says why. API needs an Anthropic API key in the macOS keychain, and the line below the choice says whether there is one.
+**Billing**, in the Claude section of the same settings, is a choice of **Subscription** or **API** for what hive's agents are billed to. The one that is on is marked, and a click on the other sets it. It is one choice for this computer, whichever space you are in. It covers the agents of cards and routines from their next step on, with no restart of the watch, and not chats. When the choice can't be read or saved, the dialog says why. API needs an Anthropic API key in the macOS keychain. You can set it right below the choice, under **Anthropic key**, where the dialog also says whether there is one.
 
 **Chat**, below Agents, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 

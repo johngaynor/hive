@@ -201,99 +201,117 @@ for (const [what, space, answer, linear, anthropic] of KEY_LINES) {
   });
 }
 
-/** A key as it is pasted into the box, and the file that it goes through. */
-const PASTED = "lin_api_pasted";
-const FILE_FOR_IT = "/home/.hive/keys/linear";
+/** Each key that the dialog can save: what it calls it, its item in the keychain, the key as it is pasted into the box, the file that it goes through, the button that saves it, and what is said meanwhile. */
+const SAVED = {
+  linear: { name: "Linear", item: "hive-linear", pasted: "lin_api_pasted", file: "/home/.hive/keys/linear", button: "settings-key-save", saving: "Checking the key with Linear…" },
+  anthropic: { name: "Anthropic", item: "hive-anthropic", pasted: "sk-ant-pasted", file: "/home/.hive/keys/anthropic", button: "settings-anthropic-key-save", saving: "Saving the key…" },
+};
+type Key = keyof typeof SAVED;
+const BOTH: Key[] = ["linear", "anthropic"];
+const otherThan = (key: Key): Key => (key === "linear" ? "anthropic" : "linear");
 const KEYS_SCRIPT = "/home/herdr/mods/hive/keys.ts";
-const READY = { code: 0, stdout: `${FILE_FOR_IT}\n`, stderr: "" };
+const READY = (key: Key) => ({ code: 0, stdout: `${SAVED[key].file}\n`, stderr: "" });
 /** The button beside a key that is set. */
 const REMOVE = ["Remove", "foreground"];
 
-/** Opens the dialog with the key pasted, and no key in the keychain so far. */
-async function openWithKey() {
+/** Opens the dialog with a key pasted in the box of `key`, and no key in the keychain so far. */
+async function openWithKey(key: Key) {
   const { settings, opened } = await open();
   world.reads.shift()(BILLED("subscription"));
   await Promise.all(opened.spawned);
   world.asked = [];
-  settings.keyBox.set_value(PASTED);
-  /** What the Linear section shows below the box of its key, and whether Save is dimmed. */
-  const shows = () => {
+  settings.keyBoxes[key].set_value(SAVED[key].pasted);
+  /** What is shown below the box of a key, in its section, and whether its Save is dimmed. */
+  const shows = (of = key) => {
     const { texts, ids } = read(settings.draw(THEME));
-    const said = texts.slice(texts.findIndex(({ text }) => text === "Save") + 1, texts.findIndex(({ text }) => text === "Claude"));
-    return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get("settings-key-save").alpha === 0.5 };
+    const claude = texts.findIndex(({ text }) => text === "Claude");
+    const section = of === "linear" ? texts.slice(0, claude) : texts.slice(claude);
+    const said = section.slice(section.findIndex(({ text }) => text === "Save") + 1);
+    return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get(SAVED[of].button).alpha === 0.5 };
   };
   return { settings, shows };
 }
 
-/** Each row is a way to save the key. */
-const SAVES: [how: string, save: (settings: any, cx: object) => void][] = [
-  ["Enter", (settings, cx) => settings.keyBox.handlers.submit({}, cx)],
-  ["a click on Save", (settings, cx) => read(settings.draw(THEME)).ids.get("settings-key-save").click({}, cx)],
+/** Each row is a way to save a key. */
+const SAVES: [how: string, save: (settings: any, key: Key, cx: object) => void][] = [
+  ["Enter", (settings, key, cx) => settings.keyBoxes[key].handlers.submit({}, cx)],
+  ["a click on Save", (settings, key, cx) => read(settings.draw(THEME)).ids.get(SAVED[key].button).click({}, cx)],
 ];
-for (const [how, save] of SAVES) {
-  test(`${how} saves the pasted key through a file, and the box is then empty and the dialog says that a key is set`, async () => {
-    const { settings, shows } = await openWithKey();
-    assert.equal(settings.keyBox.masked, true, "the box hides what is typed");
+for (const key of BOTH) for (const [how, save] of SAVES) {
+  const { name, pasted, file, saving } = SAVED[key];
+  const other = otherThan(key);
+  test(`${how} saves the pasted ${name} key through a file, and the box is then empty and the dialog says that a key is set`, async () => {
+    const { settings, shows } = await openWithKey(key);
+    settings.keyBoxes[other].set_value(SAVED[other].pasted);
+    assert.equal(settings.keyBoxes[key].masked, true, "the box hides what is typed");
     const cx = context();
-    save(settings, cx);
+    save(settings, key, cx);
     cx.open = false;
-    save(settings, context()); // It can come before the button is drawn as dimmed.
-    assert.deepEqual(world.asked, [["node", [KEYS_SCRIPT, "--ready", "linear"]]]);
-    assert.deepEqual(shows(), { said: [["Checking the key with Linear…", "muted"], UNSET("Linear")], dimmed: true });
+    for (const again of BOTH) save(settings, again, context()); // It can come before the buttons are drawn as dimmed.
+    assert.deepEqual(world.asked, [["node", [KEYS_SCRIPT, "--ready", key]]], "only one key is saved at a time");
+    assert.deepEqual(shows(), { said: [[saving, "muted"], UNSET(name)], dimmed: true });
+    const untouched = [UNSET(SAVED[other].name)];
+    assert.deepEqual(shows(other), { said: untouched, dimmed: true });
 
-    world.reads.shift()(READY);
+    world.reads.shift()(READY(key));
     await setImmediate();
-    assert.deepEqual(world.written, [[FILE_FOR_IT, PASTED, null]]);
-    assert.deepEqual(world.asked[1].slice(0, 2), ["node", [KEYS_SCRIPT, "--save", "linear"]]);
+    assert.deepEqual(world.written, [[file, pasted, null]]);
+    assert.deepEqual(world.asked[1].slice(0, 2), ["node", [KEYS_SCRIPT, "--save", key]]);
 
     world.reads.shift()({ code: 0, stdout: "", stderr: "" });
     await setImmediate();
     assert.deepEqual(world.asked[2].slice(0, 2), ["node", [KEYS_SCRIPT]], "the keychain is looked at again");
-    assert.deepEqual(shows(), { said: [["Looking for the Linear key in the macOS keychain…", "muted"]], dimmed: true });
-    world.reads.shift()(KEYS({ linear: { set: true } }));
+    assert.deepEqual(shows(), { said: [[`Looking for the ${name} key in the macOS keychain…`, "muted"]], dimmed: true });
+    assert.deepEqual(shows(other), { said: untouched, dimmed: true });
+    world.reads.shift()(KEYS({ [key]: { set: true } }));
     await Promise.all(cx.spawned);
-    assert.equal(settings.keyBox.value(), "");
-    assert.deepEqual(shows(), { said: [SET("Linear"), REMOVE], dimmed: false });
+    assert.deepEqual([settings.keyBoxes[key].value(), settings.keyBoxes[other].value()], ["", SAVED[other].pasted]);
+    assert.deepEqual(shows(), { said: [SET(name), REMOVE], dimmed: false });
+    assert.deepEqual(shows(other), { said: untouched, dimmed: false });
     assert.equal(world.asked.length, 3);
-    assert.ok(!JSON.stringify(world.asked).includes(PASTED), "the key is in no command's arguments");
+    assert.ok(!JSON.stringify(world.asked).includes(pasted), "the key is in no command's arguments");
   });
 }
 
-/** Each row is why the key isn't kept, what Herdr fails to write the file with, what its calls end with in turn before the keychain is looked at again, what is said, and whether the file is to be deleted. */
-const UNSAVED: [what: string, unwritable: string | null, ends: object[], said: string, deleted: boolean][] = [
-  ["Linear refuses it", null, [READY, { code: 1, stdout: "", stderr: "(node:1) Warning: x\nError: Linear refused the key in the box.\n" }, {}], "Linear refused the key in the box.", true],
-  ["the script that saves it can't start", null, [READY, Promise.reject(new Error("No such program: node")), {}], "No such program: node", true],
-  ["the file can't be written, and Herdr quotes it", `can't write ${PASTED}`, [READY, {}], "hive couldn't write the key to the file /home/.hive/keys/linear, which its script reads it from.", true],
-  ["the folder for the file can't be made", null, [{ code: 1, stdout: "", stderr: "Error: EACCES: permission denied\n" }], "EACCES: permission denied", false],
+/** Each row is why a key isn't kept, which key, what Herdr fails to write the file with, what its calls end with in turn before the keychain is looked at again, what is said, and whether the file is to be deleted. */
+const UNSAVED: [what: string, key: Key, unwritable: string | null, ends: object[], said: string, deleted: boolean][] = [
+  ["Linear refuses it", "linear", null, [READY("linear"), { code: 1, stdout: "", stderr: "(node:1) Warning: x\nError: Linear refused the key in the box.\n" }, {}], "Linear refused the key in the box.", true],
+  ["the script that saves it can't start", "linear", null, [READY("linear"), Promise.reject(new Error("No such program: node")), {}], "No such program: node", true],
+  ["the file can't be written, and Herdr quotes it", "linear", `can't write ${SAVED.linear.pasted}`, [READY("linear"), {}], "hive couldn't write the key to the file /home/.hive/keys/linear, which its script reads it from.", true],
+  ["the folder for the file can't be made", "linear", null, [{ code: 1, stdout: "", stderr: "Error: EACCES: permission denied\n" }], "EACCES: permission denied", false],
+  ["what is in Anthropic's box isn't a key", "anthropic", null, [READY("anthropic"), { code: 1, stdout: "", stderr: "Error: What is in the box isn't a key.\n" }, {}], "What is in the box isn't a key.", true],
 ];
-for (const [what, unwritable, ends, said, deleted] of UNSAVED) {
+for (const [what, key, unwritable, ends, said, deleted] of UNSAVED) {
+  const { name, pasted, file } = SAVED[key];
   for (const end of ends) if (end instanceof Promise) end.catch(() => {}); // It is only awaited once its test runs.
   test(`when ${what}, the dialog says why in red, keeps the box as it was, and shows none of the key`, async () => {
-    const { settings, shows } = await openWithKey();
+    const { settings, shows } = await openWithKey(key);
     world.unwritable = unwritable;
     const cx = context();
-    settings.saveKey(cx);
+    settings.saveKey(key, cx);
     cx.open = false;
     for (const end of ends) {
       world.reads.shift()(end);
       await setImmediate();
     }
-    assert.deepEqual(world.asked.filter(([command]: [string]) => command === "rm"), deleted ? [["rm", ["-f", FILE_FOR_IT]]] : []);
-    world.reads.shift()(KEYS({ linear: { set: true } }));
+    assert.deepEqual(world.asked.filter(([command]: [string]) => command === "rm"), deleted ? [["rm", ["-f", file]]] : []);
+    world.reads.shift()(KEYS({ [key]: { set: true } }));
     await Promise.all(cx.spawned);
-    assert.deepEqual(shows(), { said: [[said, "ansi1"], SET("Linear"), REMOVE], dimmed: false });
-    assert.equal(settings.keyBox.value(), PASTED);
-    assert.ok(!JSON.stringify([world.asked, read(settings.draw(THEME)).texts]).includes(PASTED));
+    assert.deepEqual(shows(), { said: [[said, "ansi1"], SET(name), REMOVE], dimmed: false });
+    assert.equal(settings.keyBoxes[key].value(), pasted);
+    assert.ok(!JSON.stringify([world.asked, read(settings.draw(THEME)).texts]).includes(pasted));
   });
 }
 
-test("saving an empty box says so, and runs nothing", async () => {
-  const { settings, shows } = await openWithKey();
-  settings.keyBox.set_value(" ");
-  settings.saveKey(context());
-  assert.deepEqual(shows(), { said: [["The box is empty. Paste a key to save it.", "ansi1"], UNSET("Linear")], dimmed: false });
-  assert.deepEqual([world.asked, world.written], [[], []]);
-});
+for (const key of BOTH) {
+  test(`saving an empty box for the ${SAVED[key].name} key says so, and runs nothing`, async () => {
+    const { settings, shows } = await openWithKey(key);
+    settings.keyBoxes[key].set_value(" ");
+    settings.saveKey(key, context());
+    assert.deepEqual(shows(), { said: [["The box is empty. Paste a key to save it.", "ansi1"], UNSET(SAVED[key].name)], dimmed: false });
+    assert.deepEqual([world.asked, world.written], [[], []]);
+  });
+}
 
 /** The dialog's keys: what is said of them, each with its colour, how opaque each Remove button is, and a click on one as it is drawn now. */
 function removal(settings: any) {
@@ -411,8 +429,8 @@ for (const [what, security, set, prints] of KEYCHAINS) {
   });
 }
 
-/** An item of the service hive-linear: the account it is under, and its key. */
-type Item = [account: string, key: string];
+/** An item of the keychain: the service it is of, the account it is under, and its key. */
+type Item = [service: string, account: string, key: string];
 const ME = userInfo().username;
 const HANDOVER = path.join(HIVE, "keys");
 
@@ -438,19 +456,19 @@ const end = (code, text = "") => {
   process.exit(code);
 };
 if (args[0] === "-i") {
-  const [, account, hex] = /^add-generic-password -U -s hive-linear -a "(.+)" -X ([0-9a-f]+)\\n$/.exec(stdin) ?? end(2);
+  const [, service, account, hex] = /^add-generic-password -U -s (\\S+) -a "(.+)" -X ([0-9a-f]+)\\n$/.exec(stdin) ?? end(2);
   const key = Buffer.from(hex, "hex").toString();
-  const same = items.find((item) => item[0] === account);
-  if (same === undefined) items.push([account, key]);
-  else same[1] = key;
+  const same = items.find((item) => item[0] === service && item[1] === account);
+  if (same === undefined) items.push([service, account, key]);
+  else same[2] = key;
   end(0);
 }
 const [command, , service, ...more] = args;
 const account = more[0] === "-a" ? more[1] : undefined;
-const at = service === "hive-linear" ? items.findIndex((item) => account === undefined || item[0] === account) : -1;
+const at = items.findIndex((item) => item[0] === service && (account === undefined || item[1] === account));
 if (at === -1) end(44);
 if (command === "delete-generic-password") items.splice(at, 1);
-end(0, command === "find-generic-password" && more.includes("-w") ? items[at][1] + "\\n" : "");
+end(0, command === "find-generic-password" && more.includes("-w") ? items[at][2] + "\\n" : "");
 `,
     { mode: 0o755 },
   );
@@ -484,56 +502,69 @@ globalThis.fetch = async (_, { headers }) => {
 
 const OWNER = { data: { viewer: { id: "u1" } } };
 
-/** Saves `text` as the dialog does, or with no file written when that is null, and checks that the key is left nowhere. */
-function saveKey(text: string | null, asked: () => { args: string[] }[]) {
-  const ready = runScript("keys.ts", "--ready", "linear");
-  assert.deepEqual(ready, { code: 0, stdout: `${path.join(HANDOVER, "linear")}\n`, stderr: "" });
+/** Saves `text` as the dialog does, as `key`, or with no file written when that is null, and checks that the key is left nowhere. */
+function saveKey(key: Key, text: string | null, asked: () => { args: string[] }[]) {
+  const ready = runScript("keys.ts", "--ready", key);
+  assert.deepEqual(ready, { code: 0, stdout: `${path.join(HANDOVER, key)}\n`, stderr: "" });
   if (text !== null) writeFileSync(ready.stdout.trim(), text);
-  const saved = runScript("keys.ts", "--save", "linear");
+  const saved = runScript("keys.ts", "--save", key);
   assert.ok(!existsSync(HANDOVER), "no file has the key any more");
   const shown = JSON.stringify([saved, asked().map(({ args }) => args)]);
-  for (const form of [PASTED, Buffer.from(PASTED).toString("hex")]) assert.ok(!shown.includes(form), "the key is in no argument, and isn't printed");
+  const { pasted } = SAVED[key];
+  for (const form of [pasted, Buffer.from(pasted).toString("hex")]) assert.ok(!shown.includes(form), "the key is in no argument, and isn't printed");
   return saved;
 }
 
-/** Each row is what the keychain holds in hive-linear before. */
-const BEFORE: [what: string, items: Item[]][] = [
-  ["no key", []],
-  ["a key", [[ME, "lin_api_old"]]],
-  ["a key under another account name", [["someone", "lin_api_old"]]],
-  ["keys under two other account names and this one", [["someone", "lin_api_old"], ["another", "lin_api_older"], [ME, "lin_api_oldest"]]],
+/** Each row is which key is saved, and the accounts that the keychain has a key under in its item before. */
+const BEFORE: [what: string, key: Key, accounts: string[]][] = [
+  ["no key", "linear", []],
+  ["a key", "linear", [ME]],
+  ["a key under another account name", "linear", ["someone"]],
+  ["keys under two other account names and this one", "linear", ["someone", "another", ME]],
+  ["no key", "anthropic", []],
+  ["keys under two other account names and this one", "anthropic", ["someone", "another", ME]],
 ];
-for (const [what, items] of BEFORE) {
-  test(`keys.ts keeps a key that Linear takes when the keychain has ${what}, in its place, though LINEAR_API_KEY is set`, (t) => {
-    const keychain = holding(t, items);
+for (const [what, key, accounts] of BEFORE) {
+  const { name, item, pasted } = SAVED[key];
+  test(`keys.ts keeps a good key for ${name} when its item in the keychain has ${what}, in its place, and leaves the other item, though LINEAR_API_KEY is set`, async (t) => {
+    const other: Item = [SAVED[otherThan(key)].item, "someone", "the-other-key"];
+    const keychain = holding(t, [other, ...accounts.map((account): Item => [item, account, `old-of-${account}`])]);
     const got = linearSays(t, 200, OWNER);
-    assert.deepEqual(saveKey(`${PASTED}\n`, keychain.asked), { code: 0, stdout: "", stderr: "" });
-    assert.deepEqual(keychain.items(), [[ME, PASTED]]);
-    assert.deepEqual(got(), [PASTED]);
+    assert.deepEqual(saveKey(key, `${pasted}\n`, keychain.asked), { code: 0, stdout: "", stderr: "" });
+    assert.deepEqual(keychain.items(), [other, [item, ME, pasted]]);
+    assert.deepEqual(got(), key === "linear" ? [pasted] : [], "only Linear's key is checked with Linear");
+    setBilling(t, "api");
+    assert.equal(await keyToBill(), key === "anthropic" ? pasted : "the-other-key", "what the next step is billed to");
   });
 }
 
 /** What `security` does when it can't add, and quotes the command that it was given, with the key in it. */
 const QUOTES = `if (args[0] === "-i") { console.log(stdin, Buffer.from(stdin.trim().split(" ").at(-1), "hex").toString()); console.error(stdin); process.exit(1); }`;
 const REFUSES = { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] };
-/** Each row is why a key isn't kept, the text in the file, or null for no file, how Linear answers, what is said, and what is wrong with the keychain, which is else not even asked. */
-const NOT_KEPT: [what: string, text: string | null, status: number, body: object, says: RegExp, spoil?: string][] = [
-  ["Linear refuses it", PASTED, 400, REFUSES, /^Error: Linear refused the key in the box\. Create a new one in Linear's settings, under Security & access, and put it in the box\.$/],
-  ["Linear can't be reached", PASTED, 0, {}, /^Error: Couldn't reach Linear\./],
-  ["Linear is down and quotes it", PASTED, 503, { errors: [{ message: `No ${PASTED}` }] }, /^Error: Linear couldn't say whose key this is: No <the key> /],
-  ["it is empty", " \n", 200, OWNER, /^Error: There is no key in the box\./],
-  ["it has a space", `${PASTED} ${PASTED}`, 200, OWNER, /^Error: What is in the box isn't a key/],
-  ["it has a character that no key has", `${PASTED}é`, 200, OWNER, /^Error: What is in the box isn't a key/],
-  ["its file isn't there", null, 200, OWNER, /^Error: The key didn't arrive\. Save it again\.$/],
-  ["the keychain doesn't take it", PASTED, 200, OWNER, /^Error: The key is good, but the macOS keychain didn't take it/, QUOTES],
-  ["the keychain says that it took it and didn't", PASTED, 200, OWNER, /^Error: The key is good, but the macOS keychain didn't take it/, `if (args[0] === "-i") process.exit(0);`],
+const [PASTED, FOR_ANTHROPIC] = [SAVED.linear.pasted, SAVED.anthropic.pasted];
+/** Each row is why a key isn't kept, which key, the text in the file, or null for no file, how Linear answers, what is said, and what is wrong with the keychain, which is else not even asked. */
+const NOT_KEPT: [what: string, key: Key, text: string | null, status: number, body: object, says: RegExp, spoil?: string][] = [
+  ["Linear refuses it", "linear", PASTED, 400, REFUSES, /^Error: Linear refused the key in the box\. Create a new one in Linear's settings, under Security & access, and put it in the box\.$/],
+  ["Linear can't be reached", "linear", PASTED, 0, {}, /^Error: Couldn't reach Linear\./],
+  ["Linear is down and quotes it", "linear", PASTED, 503, { errors: [{ message: `No ${PASTED}` }] }, /^Error: Linear couldn't say whose key this is: No <the key> /],
+  ["it is empty", "linear", " \n", 200, OWNER, /^Error: There is no key in the box\./],
+  ["it has a space", "linear", `${PASTED} ${PASTED}`, 200, OWNER, /^Error: What is in the box isn't a key/],
+  ["it has a character that no key has", "linear", `${PASTED}é`, 200, OWNER, /^Error: What is in the box isn't a key/],
+  ["its file isn't there", "linear", null, 200, OWNER, /^Error: The key didn't arrive\. Save it again\.$/],
+  ["the keychain doesn't take it", "linear", PASTED, 200, OWNER, /^Error: The key is good, but the macOS keychain didn't take it/, QUOTES],
+  ["the keychain says that it took it and didn't", "linear", PASTED, 200, OWNER, /^Error: The key is good, but the macOS keychain didn't take it/, `if (args[0] === "-i") process.exit(0);`],
+  ["it is empty", "anthropic", " \n", 200, OWNER, /^Error: There is no key in the box\. Create one in the Claude Console/],
+  ["it has a space", "anthropic", `${FOR_ANTHROPIC} ${FOR_ANTHROPIC}`, 200, OWNER, /^Error: What is in the box isn't a key.* in the Claude Console/],
+  ["it has a character that no key has", "anthropic", `${FOR_ANTHROPIC}é`, 200, OWNER, /^Error: What is in the box isn't a key.* in the Claude Console/],
+  ["the keychain doesn't take it", "anthropic", FOR_ANTHROPIC, 200, OWNER, /^Error: The key isn't kept, since the macOS keychain didn't take it\./, QUOTES],
 ];
-for (const [what, text, status, body, says, spoil] of NOT_KEPT) {
-  test(`when ${what}, keys.ts says so in a line, and the keys from before stay`, (t) => {
-    const items: Item[] = [["someone", "lin_api_old"], [ME, "lin_api_older"]];
+for (const [what, key, text, status, body, says, spoil] of NOT_KEPT) {
+  const { name, item } = SAVED[key];
+  test(`when ${what}, keys.ts says so of the ${name} key in a line, and the keys from before stay`, (t) => {
+    const items: Item[] = [[item, "someone", "old"], [item, ME, "older"]];
     const keychain = holding(t, items, spoil);
     linearSays(t, status, body);
-    const { code, stdout, stderr } = saveKey(text, keychain.asked);
+    const { code, stdout, stderr } = saveKey(key, text, keychain.asked);
     assert.deepEqual([code, stdout], [1, ""]);
     assert.match(stderr.trim(), says);
     assert.equal(stderr.trim().split("\n").length, 1, "no stack trace");
