@@ -10,6 +10,7 @@ import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown
 import { headOf, linked, putInIssue, readCard } from "./card.ts";
 import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
+import { startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { CARRY_ON, isInChat, keepOutput, startApart, takeHanded, underWay } from "./detach.ts";
@@ -19,6 +20,7 @@ import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
+import { install, uninstall } from "./launchd.ts";
 import { plain } from "./plain.ts";
 import { HOST, addressIn, isName, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
@@ -62,6 +64,10 @@ const USAGE = `Usage:
   hive worker <address> [<name>]
                               On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
                               The name is what ssh knows this computer by, when that isn't its hostname
+  hive install worker <address> [<name>]
+                              On a Mac, have that worker start now, at each login and again each time that it ends,
+                              in place of the one that was installed before
+  hive uninstall worker       Stop the worker that was installed, and have it start no more
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
                               It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
                               or add to the open one it made before.
@@ -88,6 +94,8 @@ try {
   else if (command === "test") process.exitCode = await runTests(checkout(), [...new Set(args)]);
   else if (command === "dispatcher" && args.length === 0) await dispatcher();
   else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
+  else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await installWorker(args[1]!, args[2]);
+  else if (command === "uninstall" && args[0] === "worker" && args.length === 1) await uninstallWorker();
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
@@ -349,24 +357,40 @@ async function watch(): Promise<void> {
   } finally {
     free(); // Also before it starts again, since the new code would take the lock for that of another watch.
   }
-  // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
-  if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
+  if (again) startAgain();
   process.exit(130);
 }
 
-/** Runs the dispatcher until it is stopped, and then until its tests have stopped. */
+/** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. */
 async function dispatcher(): Promise<void> {
   const port = portIn(process.env);
-  await untilStopped((stop) =>
-    dispatch(
-      port,
-      {
-        listening: (own, address) => say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`),
-        says: complain,
-      },
-      stop,
-    ),
-  );
+  await untilStopped(async (stop) => {
+    let again = false;
+    const ending = new AbortController();
+    stop.addEventListener("abort", () => ending.abort());
+    const looking = whenChanged(() => {
+      say("\nhive itself has changed, so the dispatcher starts again.");
+      again = true;
+      ending.abort();
+    }, ending.signal);
+    try {
+      await dispatch(
+        port,
+        {
+          listening: (own, address) => {
+            say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
+            if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
+          },
+          says: complain,
+        },
+        ending.signal,
+      );
+    } finally {
+      ending.abort(); // It may have failed, and then nothing else ends the looking.
+      await looking;
+    }
+    return again;
+  });
 }
 
 /** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, or on every network when that is null. */
@@ -378,17 +402,38 @@ function othersAt(port: number, address: string | null): string {
 }
 
 /** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. */
-async function worker(address: string, name = hostname()): Promise<void> {
-  const at = addressIn(address);
-  if (!isName(name)) throw new HiveError(`A worker can't be called ${name}. Give it a name with no spaces, such as the one that ssh knows this computer by, after the address.`);
+async function worker(address: string, given?: string): Promise<void> {
+  const { at, name } = workerIn(address, given);
   await untilStopped((stop) => {
     keepAwake();
     return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop });
   });
 }
 
-/** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. */
-async function untilStopped(work: (stop: AbortSignal) => Promise<void>): Promise<never> {
+/** The dispatcher and the name that a worker is given, which is its hostname when that is none. It throws when either can't be. */
+function workerIn(address: string, name = hostname()): { at: ReturnType<typeof addressIn>; name: string } {
+  const at = addressIn(address);
+  if (!isName(name)) throw new HiveError(`A worker can't be called ${name}. Give it a name with no spaces, such as the one that ssh knows this computer by, after the address.`);
+  return { at, name };
+}
+
+/** Has the worker start by itself from now on. With no name given, it looks up its hostname at each start. */
+async function installWorker(address: string, given?: string): Promise<void> {
+  const { name } = workerIn(address, given);
+  const { starts, log } = await install({ kind: "worker", args: ["worker", address, ...(given === undefined ? [] : [given])], folder: homedir(), keepAlive: true });
+  const how =
+    starts === "now" ? `The worker ${name} has started, and starts again at each login and each time that it ends.`
+    : `Nobody is signed in on this computer's screen, so the worker ${name} starts at the next login, and again each time that it ends.`;
+  say(`${how} What it says goes to ${log}. To stop it and have it start no more:\n  ${HIVE} uninstall worker`);
+}
+
+async function uninstallWorker(): Promise<void> {
+  await uninstall("worker");
+  say("The worker has stopped, and doesn't start by itself any more.");
+}
+
+/** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. When `work` gives back true, hive starts again, unless it was stopped meanwhile. */
+async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>): Promise<never> {
   const stop = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
@@ -397,7 +442,9 @@ async function untilStopped(work: (stop: AbortSignal) => Promise<void>): Promise
     });
   }
   process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
-  await work(stop.signal);
+  const again = await work(stop.signal);
+  if (again) await hearInterrupt(); // Nothing may come between this and the new code, which wouldn't know of a stop.
+  if (again && !stop.signal.aborted) startAgain();
   process.exit(130);
 }
 

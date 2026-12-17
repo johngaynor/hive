@@ -4,10 +4,10 @@
 // repo you are in that is working, or stuck, and then the bee is furious. There
 // is one for each, up to 8, the furious ones first.
 //
-// The layout has a stack there, with the terminals and this. The tabs above it,
-// which views.js draws, switch between the two, and so does the word hive in the
-// sidebar. Going to another tab of Herdr closes this, so that it is never over
-// something that you went to look at.
+// The layout has a stack there, with the terminals, the pages and this. The bee
+// in the row above it, which views.js draws, shows this, and so does the word hive
+// in the sidebar, which also puts it away. Going to another tab of Herdr closes
+// this, so that it is never over something that you went to look at.
 import { div, image } from "gpui-kit";
 import { spaces } from "herdr";
 import { PICTURE, PIECES, moodCounts, piecesOf, scaleFor } from "./pieces.js";
