@@ -66,7 +66,7 @@ exit $code`;
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that. Otherwise they run here at once. However long
  * a run takes, it goes on while its tests report, since a busy machine can make
- * any run a long one. It is ended, as failed, when no test has reported for 10
+ * any run a long one. It is ended, as failed, when no test has reported for 5
  * minutes, or when it hasn't ended a minute after its last test did. The
  * dispatcher also ends one, as failed, once its worker has had it for 1 hour.
  * With no dispatcher, one that reports nothing goes on until someone stops it.
