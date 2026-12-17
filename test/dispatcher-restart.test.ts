@@ -120,14 +120,34 @@ for (const [how, end] of ENDS) {
   });
 }
 
-test("a line of the log that the dispatcher was killed partway through is dropped, and only the output of the last worker counts", async (t) => {
+test("a line of the log that the dispatcher was killed partway through is dropped, and only the output of the last worker counts, with the tests that have ended by it", async (t) => {
   ownHome(t, "exit 0");
   const before = keep(1, Buffer.from("files"));
-  const lines: Line[] = [{ running: true }, { out: "YQ==" }, { back: "why" }, { running: true, on: "mini" }, { out: "Yg==" }, { err: "Yw==" }];
-  for (const line of lines) before.add(line);
+  const out = (text: string): Line => ({ out: Buffer.from(text).toString("base64") });
+  const none = { ended: 0, failed: 0, total: null };
+  // The marks of a count, which come split too, also where a worker is lost or the dispatcher is killed.
+  const first: Line[] = [{ running: true }, out("a\x1e4 2 9\x1eb\x1e5 ")];
+  const again: Line = { running: true, on: "mini" };
+  const then: Line[] = [out("2 9\x1e"), out("\x1e1 0 0\x1ec\x1e2 "), { err: "Yw==" }, out("1 5\x1e"), out("d\x1e3 1")];
+  const lines: Line[] = [...first, { back: "why" }, again, ...then];
+  assert.deepEqual(before.tests(), none);
+  for (const line of first) before.add(line);
+  assert.deepEqual(before.tests(), { ended: 6, failed: 2, total: 9 });
+  before.add({ back: "why" });
+  before.add(again);
+  assert.deepEqual(before.tests(), none);
+  const counts = then.map((line) => {
+    before.add(line);
+    return before.tests();
+  });
+  const [one, three] = [{ ended: 1, failed: 0, total: null }, { ended: 3, failed: 1, total: 5 }];
+  assert.deepEqual(counts, [none, one, one, three, three]);
   appendFileSync(path.join(dispatcherFile("runs"), "1", "log"), '{"out":"cut o');
   const kept = keptOf(1)!;
-  assert.deepEqual([kept.size(), kept.printed(), kept.ended()], [before.size(), 2, null]);
+  assert.deepEqual([kept.size(), kept.printed(), kept.ended(), kept.tests()], [before.size(), 5, null, three]);
+  lines.push(out(" 5\x1e"));
+  kept.add(lines.at(-1)!);
+  assert.deepEqual(kept.tests(), { ended: 4, failed: 1, total: 5 });
   kept.add({ code: 0 });
   assert.equal(kept.read(0).toString(), [...lines, { code: 0 }].map((line) => `${JSON.stringify(line)}\n`).join(""));
   assert.deepEqual([keptOf(1)!.ended(), kept.files().toString()], [{ code: 0 }, "files"]);
