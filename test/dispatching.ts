@@ -1,6 +1,7 @@
 // Runs hive test for the tests, as a person or a card's step does, and the
 // dispatcher that takes the runs.
 
+import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -10,18 +11,26 @@ import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
+import { lineNow } from "../herdr/mods/hive/tests.ts";
 import type { Use } from "../src/compute.ts";
 import { dispatch } from "../src/dispatcher.ts";
 import type { Entry } from "../src/log.ts";
 import { git, lockRun, readTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until } from "./fake-claude.ts";
+import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 
 /** How long a test can wait for a hive to end, in milliseconds. It is far more than any takes, also on a busy machine. */
 export const LIMIT = 60_000;
+
+/** Each test of the workers starts many processes, which takes long on a busy machine. */
+export const until = (what: string, isSo: () => boolean | Promise<boolean>, seconds = 30) => untilIn(what, isSo, seconds);
+
+/** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
+export const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
 
 /** What hive test says first when no dispatcher runs. */
 export const RUNS_HERE = "No dispatcher is running, so the tests run here.\n";
@@ -39,6 +48,9 @@ export const RESTARTED = "The dispatcher was started again, and its own worker h
 /** What it says when its run starts, on the dispatcher's own computer and on another one. */
 export const HERE = "Running the tests here.\n";
 export const runsOn = (name: string) => `Running the tests on ${name}.\n`;
+
+/** What the dispatcher says once a worker called mini can do runs. */
+export const TAKES = "mini: takes runs.\n";
 
 export const logOf = (checkout: string) => {
   const file = path.join(checkout, ".git/hive-log.jsonl");
@@ -110,12 +122,12 @@ export async function startDispatcher(t: TestContext, just: string): Promise<Dis
   return dispatcherIn(ownHome(t, just));
 }
 
-/** Starts hive dispatcher as startDispatcher does, in a home folder that may have had one before, on the port it had when it is given. */
-export async function dispatcherIn(home: string, port?: number): Promise<Dispatching> {
+/** Starts hive dispatcher as startDispatcher does, in a home folder that may have had one before, on the port it had when it is given. With a `checkout` of hive, it is that hive's, by its path from there. */
+export async function dispatcherIn(home: string, port?: number, checkout?: string): Promise<Dispatching> {
   const env = { ...process.env, ...(port === undefined ? {} : { HIVE_DISPATCHER_PORT: String(port) }) };
-  const running = spawn(process.execPath, [CLI, "dispatcher"], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const running = spawn(process.execPath, [checkout === undefined ? CLI : "src/cli.ts", "dispatcher"], { cwd: checkout ?? home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const said = heard(running);
-  await until("the dispatcher can take runs", () => said().includes("Ctrl-C") || running.exitCode !== null);
+  await untilIn("the dispatcher can take runs", () => said().includes("Ctrl-C") || running.exitCode !== null);
   const worker = () => Number(spawnSync("pgrep", ["-P", String(running.pid)], { encoding: "utf8" }).stdout.trim());
   return { process: running, home, said, worker };
 }
@@ -137,7 +149,7 @@ export async function dispatchHere(t: TestContext, times: { hold?: number; lease
     return running;
   };
   t.after(stop); // Or it would keep the test file's process going when the test fails.
-  await until("it can take runs", () => own > 0);
+  await untilIn("it can take runs", () => own > 0);
   return { port: own, said: () => said, stop };
 }
 
@@ -186,6 +198,18 @@ export const startedBy = (home: string, name: string) => readFileSync(path.join(
 
 export const letEnd = (home: string, name: string) => writeFileSync(path.join(home, `go-${name}`), "");
 
+/** Starts a run called "a" and waits until a worker has it, so that the next one is for another. With only the dispatcher's own there, that has it. */
+export async function keepBusy(t: TestContext, ...homes: string[]): Promise<Named> {
+  const a = startNamed(t, "a");
+  await until("a runs", () => homes.some((home) => hasBegun(home, "a")));
+  return a;
+}
+
+export async function finish({ name, ended, said }: Named, home: string): Promise<void> {
+  letEnd(home, name);
+  assert.equal(await ended, 0, said());
+}
+
 /** Opens the dispatcher's table in that home folder. The dispatcher may be writing to it just then, which locks it for a moment, so this waits as long as openQueue does. */
 export function tableIn(home: string, readOnly: boolean): DatabaseSync {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
@@ -201,6 +225,11 @@ export function rowsIn(home: string): string[][] {
     table.close();
   }
 }
+
+export const statuses = (home: string) => rowsIn(home).map(([, status]) => status);
+
+/** The names in the rows of the panel's Tests section. */
+export const names = async () => (await lineNow()).rows.map(({ name }) => name);
 
 /** The port that the dispatcher of that home folder listens on, and its token. */
 export const portOf = (home: string) => Number(readFileSync(path.join(home, ".hive/dispatcher/port"), "utf8"));
@@ -237,9 +266,9 @@ export interface Working {
   ended: Promise<number | null>;
 }
 
-/** Runs hive worker on that computer, in a process group of its own, as in a terminal. */
-export function startWorker({ home, env }: Computer, port: number, ...name: string[]): Working {
-  const running = spawn(process.execPath, [CLI, "worker", `127.0.0.1:${port}`, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+/** Runs hive worker on that computer, in a process group of its own, as in a terminal. `at` is the dispatcher's whole address, or only its port. */
+export function startWorker({ home, env }: Computer, at: number | string, ...name: string[]): Working {
+  const running = spawn(process.execPath, [CLI, "worker", typeof at === "number" ? `127.0.0.1:${at}` : at, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   return { process: running, said: heard(running), ended: once(running, "close").then(([code]) => code as number | null) };
 }
 

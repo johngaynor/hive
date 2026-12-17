@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { dispatcherTip, heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
+import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
 const API = "/code/api";
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
@@ -53,8 +55,8 @@ const ago = (seconds: number) => NOW - seconds * 1000;
 const RUNNING = "running since 14:02 · looked 20s ago";
 const OFF = "off, so pull requests aren't looked at";
 
-/** Each row is the repo as the panel read it, what was pressed, and then the words of the Dashboard's Watch row, its button, whether that can be pressed, and what is below. With no words there is no row. */
-const LINES: [what: string, at: object, presses: object, words: string | null, button?: string | null, can?: boolean, below?: RegExp][] = [
+/** Each row is the repo as the panel read it, what was pressed, and then the words of the Watch tab's status, its button, whether that can be pressed, and what is below. */
+const LINES: [what: string, at: object, presses: object, words: string, button?: string | null, can?: boolean, below?: RegExp][] = [
   ["runs and has looked", runs(ago(20)), {}, RUNNING, "Stop", true],
   ["looked minutes ago", runs(ago(190)), {}, "running since 14:02 · looked 3m ago", "Stop", true],
   ["has yet to look", runs(null), {}, "running since 14:02 · hasn't looked yet", "Stop", true],
@@ -70,21 +72,21 @@ const LINES: [what: string, at: object, presses: object, words: string | null, b
   ["was told to start a while ago", off(null), { starts: { [API]: ago(10) } }, OFF, "Start", true],
   ["of another repo was told to start", off(null), { starts: { "/code/web": ago(1) } }, OFF, "Start", true],
   ["runs, just after it was told to start", runs(ago(20)), { starts: { [API]: ago(9) } }, RUNNING, "Stop", true],
-  ["couldn't be read", { repo: API, watch: null, problem: "node ended with 1" }, {}, "unknown, since the cards couldn't be read", null],
-  ["has no repo", { repo: null, watch: null }, {}, null],
-  ["is not known yet", {}, {}, null],
+  ["couldn't be read", { repo: API, watch: null, problem: "node ended with 1" }, {}, "unknown", null, false, /^Couldn't read the watch: node ended with 1$/],
+  ["couldn't be read at the first look", { repo: null, watch: null, problem: "node ended with 1" }, {}, "unknown", null, false, /^Couldn't read the watch: node ended with 1$/],
+  ["has no repo", { repo: null, watch: null }, {}, "no repo", null, false, /^Open a terminal in a repo to watch it\.$/],
+  ["is not known yet", {}, {}, "Looking…"],
 ];
 for (const [what, at, presses, words, button = null, can = false, below] of LINES) {
-  test(`the Dashboard says ${words === null ? "nothing of" : `"${words}" of`} a watch that ${what}`, () => {
+  test(`the Watch tab says "${words}" of a watch that ${what}`, () => {
     const line: any = watchLine(at, { starts: {}, stops: {}, ...presses }, NOW);
-    if (words === null) return assert.equal(line, null);
     assert.deepEqual([line.words, line.button, line.can], [words, button, can]);
     if (below === undefined) assert.equal(line.below, null);
     else assert.match(line.below, below);
   });
 }
 
-/** Each row is when a watch did something, here in this computer's time, and how the Dashboard says that at 18:00 on January 5. */
+/** Each row is when a watch did something, here in this computer's time, and how the Watch tab says that at 18:00 on January 5. */
 const WHENS: [at: Date, when: string][] = [
   [new Date(2026, 0, 5, 14, 2), "14:02"],
   [new Date(2026, 0, 5, 0, 0), "00:00"],
@@ -108,3 +110,124 @@ const TIPS: [what: string, at: object | null, tip: string][] = [
 for (const [what, at, tip] of TIPS) {
   test(`hovering the status says "${tip}" while the watch ${what}`, () => assert.equal(tipOf(at), tip));
 }
+
+/** The Watch tab as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `press` clicks its button as it was `drawn`, and `timer` is the one that draws it again. */
+async function tab(t: TestContext, seen: object) {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  fakeHerdr();
+  newWorld({ layout: { id: "right-body", active: "watches", children: [] }, tabs: [{ id: "t1", active: true }], kept: { "hive-seen": seen } });
+  const { WatchView } = await import("../herdr/mods/hive/watches.js");
+  const start = context();
+  const view = new WatchView(start);
+  const draw = () => read((view as any).draw(THEME));
+  return {
+    draw,
+    words: () => draw().texts.map(({ text }) => text),
+    press: (drawn = draw()) => {
+      const cx = context();
+      drawn.ids.get("watches-button").click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+    timer: start.timers[0]!,
+  };
+}
+
+const DID = [
+  { time: new Date(2026, 0, 5, 14, 31).toISOString(), name: "LAB-2", text: "Merged, #29. Its worktree and branch are gone.", pull: "#29" },
+  { time: new Date(2026, 0, 5, 14, 2).toISOString(), name: "api", text: "The watch started" },
+];
+const LISTED = ["14:31", "LAB-2", "Merged, ", "#29", ". Its worktree and branch are gone.", "14:02", "api", "The watch started"];
+
+/** Each row is a repo, and then what its Watch tab says, and how clear its list is. */
+const DREW: [what: string, at: any, words: string[], opacity: number | undefined][] = [
+  ["runs", runs(ago(20)), [RUNNING, "Stop"], undefined],
+  ["is off", off(null), [OFF, "Start"], 0.45],
+];
+for (const [what, at, words, opacity] of DREW) {
+  test(`the Watch tab lists what the watches did below the status, the newest first, ${opacity === undefined ? "and not dimmed" : "dimmed"} while the watch ${what}`, async (t) => {
+    const { draw, words: says } = await tab(t, { ...at, watch: { ...at.watch, did: DID } });
+    assert.deepEqual(says(), ["Watch", ...words, ...LISTED]);
+    const list = draw().ids.get("watches-did");
+    assert.equal("alpha" in list ? list.alpha : undefined, opacity);
+  });
+}
+
+/** Each row is what the panel read when there is nothing to start or stop, and all that the tab says then. */
+const NOTHING: [what: string, at: object, words: string[]][] = [
+  ["there is no repo", { repo: null, cards: [], watch: null }, ["no repo", "Open a terminal in a repo to watch it."]],
+  ["the space is on another computer", { repo: null, cards: [], watch: null, problem: "this space is on another computer" }, ["unknown", "Couldn't read the watch: this space is on another computer"]],
+  ["the panel has yet to look", {}, ["Looking…"]],
+];
+for (const [what, at, words] of NOTHING) {
+  test(`the Watch tab says so and has no button when ${what}`, async (t) => {
+    const { draw, words: says } = await tab(t, at);
+    assert.deepEqual(says(), ["Watch", ...words]);
+    assert.equal(draw().ids.has("watches-button"), false);
+  });
+}
+
+test("Start in the Watch tab runs the watch in one new tab, however often it is clicked, and can be pressed again if none came to run", async (t) => {
+  const { draw, words, press } = await tab(t, { repo: API, watch: { running: null, looked: null, start: ["node", "cli.ts", "watch"] } });
+  const before = draw();
+  const { timers } = press(before);
+  press(before); // It can come before the button is drawn as dimmed.
+  assert.deepEqual(world.runs, [["tab.new", { name: "hive watch", folder: API, argv: ["node", "cli.ts", "watch"], focus: false }]]);
+  assert.deepEqual(words(), ["Watch", "starting…", "Start"]);
+  assert.equal("click" in draw().ids.get("watches-button"), false);
+
+  t.mock.timers.setTime(NOW + timers[0].ms);
+  const later = context();
+  timers[0].tick(later);
+  assert.equal(later.notified, 1);
+  assert.equal("click" in draw().ids.get("watches-button"), true);
+});
+
+test("Stop in the Watch tab interrupts the watch once, however often it is clicked, and says why when it couldn't", async (t) => {
+  const { draw, words, press } = await tab(t, runs(ago(20)));
+  const before = draw();
+  const { spawned } = press(before);
+  press(before); // A second Ctrl-C would end the watch without waiting for its sessions.
+  assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/stop.ts", "7"]]]);
+  assert.deepEqual(words(), ["Watch", "stopping…", "Stop"]);
+  assert.equal("click" in draw().ids.get("watches-button"), false);
+
+  world.reads.shift()({ code: 1, stdout: "", stderr: "Couldn't stop it: no" });
+  await Promise.all(spawned);
+  assert.deepEqual(words(), ["Watch", RUNNING, "Stop", "Couldn't stop it: no"]);
+  assert.equal("click" in draw().ids.get("watches-button"), true);
+});
+
+test("the Watch tab is drawn again every 10 seconds only while it shows, and gives way to the terminals when you go to another of Herdr's tabs", async (t) => {
+  const { draw, timer } = await tab(t, runs(ago(20)));
+  const ticks = () => {
+    const cx = context();
+    timer.tick(cx);
+    return cx.notified;
+  };
+  assert.equal(timer.ms, 10_000);
+  assert.equal(ticks(), 1);
+  world.visible = false;
+  assert.equal(ticks(), 0);
+  world.visible = true;
+  draw();
+  assert.deepEqual(world.runs, []);
+  world.tabs = [{ id: "t2", active: true }];
+  draw();
+  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "work" }]]);
+  world.layout.active = "work";
+  assert.equal(ticks(), 0);
+});
+
+test("the Dashboard has what the watch says needs you, and counts it, and nothing else of the watch", async (t) => {
+  const needs = [{ kind: "repo", name: "api", text: "main is on mine" }, { kind: "machine", name: "mini-3", text: "timed out" }];
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  fakeHerdr();
+  newWorld({ kept: { "hive-seen": { repo: API, cards: [], watch: { running: PID, looked: ago(20), needs, did: DID } } } });
+  const { Dashboard } = await import("../herdr/mods/hive/dashboard.js");
+  const { texts } = read((new Dashboard(context()) as any).draw(THEME));
+  assert.deepEqual(texts.map(({ text }) => text), ["Also needs you", "api", "Can't be brought up to date", "Stuck", "main is on mine", "mini-3", "Can't run the tests", "Unreachable", "timed out"]);
+
+  const { ViewsHead } = await import("../herdr/mods/hive/views.js");
+  assert.deepEqual(read(read((new ViewsHead() as any).draw(THEME)).ids.get("view-dashboard")).texts.map(({ text }) => text), ["Dashboard", "2"]);
+});

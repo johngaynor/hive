@@ -18,7 +18,7 @@ import { RUNS_FOLDER, RUNS_LIST, count, lineOf, outputOf, readRuns } from "./run
 import type { Ended } from "./runs.ts";
 import { routinePrompt } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { ignoreFolder, noteRoutine, routineIn, sharedFile, testersIn } from "./store.ts";
+import { ignoreFolder, lockRoutine, noteRoutine, routineIn, sharedFile, testersIn } from "./store.ts";
 import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "./worktree.ts";
 
 const ROUTINES = path.join(import.meta.dirname, "../routines");
@@ -88,6 +88,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
   for (const signal of STOPS) process.on(signal, onStop);
   let made: string | null = null;
   let kept: string | null = null;
+  let free: (() => void) | null = null;
   let report: Report | null = null;
   try {
     const latest = latestOf(checkout);
@@ -98,6 +99,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     makeThrowaway(checkout, made, commit);
     kept = sharedFile(checkout, `hive-reports/${routine.name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
     noteRoutine(made, { name: routine.name, kept });
+    free = lockRoutine(made);
     ignoreFolder(made, RUNS_FOLDER); // So that each run is logged as on the same code as the first.
     await hearInterrupt(); // One that came meanwhile is heard only now.
     if (stop.signal.aborted) return null;
@@ -114,6 +116,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     throw error;
   } finally {
     const why = made === null ? null : removeThrowaway(checkout, made);
+    free?.(); // The checkout may still be there, and this process goes on to make the card.
     if (report === null && kept !== null) dropReport(kept);
     await hearInterrupt(); // One that came while git removed the checkout would otherwise end hive, with its report not printed.
     for (const signal of STOPS) process.off(signal, onStop);

@@ -1,5 +1,5 @@
 // How high the Watch and Dispatcher sections are, as the layout has them, what
-// each says when hovered, and what the Dashboard says of the watch. It imports
+// each says when hovered, and what the Watch tab says of the watch. It imports
 // nothing of Herdr's, so that the tests can run it.
 //
 // Each section is one row in every state, so that it never changes height. What
@@ -13,9 +13,9 @@ export function heightOf(_at, _narrow) {
   return ROW;
 }
 
-/** How long Start reads as starting at most, in those sections and the Dashboard. The panel sees what was started within five seconds. */
+/** How long Start reads as starting at most, in those sections and the Watch tab. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the Dashboard gives a watch to end, before Stop can be pressed again. It waits for its sessions, and a second Ctrl-C has it quit without that. */
+/** How long the Watch tab gives a watch to end, before Stop can be pressed again. It waits for its sessions, and a second Ctrl-C has it quit without that. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch or a dispatcher from any other, as its pid and when it started, since a pid comes again. */
@@ -32,16 +32,18 @@ export function age(since, now = Date.now()) {
 }
 
 /**
- * The Dashboard's Watch row: its dot's colour in the theme, its words, its
- * button and whether that can be pressed, and what is said below it, with
- * whether that is a fault. `at` is what the panel last read, and `presses` what
- * was pressed, as seen.js has them. Null when there is no repo to watch, or
- * before the first look.
+ * The Watch tab's status: its dot's colour in the theme, its words, its button
+ * and whether that can be pressed, and what is said below it, with whether that
+ * is a fault. `at` is what the panel last read, and `presses` what was pressed,
+ * as seen.js has them. There is no button when there is nothing to start or
+ * stop: before the first look, with no repo, and when the watch can't be read.
  */
 export function watchLine(at, presses, now) {
   const { repo, watch, problem } = at;
-  if (problem) return { color: "ansi1", words: "unknown, since the cards couldn't be read", button: null, can: false, below: null, fault: false };
-  if (!repo || !watch) return null;
+  const none = { button: null, can: false, fault: false };
+  if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the watch: ${problem}`, fault: true }; // It comes first, since a first look that fails has no repo.
+  if (repo === null) return { ...none, color: "dim", words: "no repo", below: tipOf(at) };
+  if (!watch) return { ...none, color: "dim", words: "Looking…", below: null };
   // A watch that an older panel read says nothing of when it looked.
   const looked = watch.looked == null ? null : `looked ${now - watch.looked < 60_000 ? `${Math.max(0, Math.floor((now - watch.looked) / 1000))}s` : age(watch.looked, now)} ago`;
   if (watch.running) {

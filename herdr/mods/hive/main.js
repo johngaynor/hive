@@ -1,24 +1,24 @@
 // The word hive at the top of the sidebar, as wide as that is, over the version
 // of the hive that the panel is linked from. wordmark.js has their sizes.
 //
-// This also reads the cards and the watch of the repo you are in, for the other
-// sections. The repo is that of the terminal you are in, or else of another one
+// This also reads the cards, the watch and the running routines of the repo you
+// are in, for the other sections. The repo is that of the terminal you are in, or else of another one
 // in the space. A space's own folder comes last, since it may be no checkout at
 // all. cards.ts works out how each card stands, with hive's own code, and reads
 // the version, and whether this computer's dispatcher runs. Those two are of no
 // repo, so they are read also where the cards can't be.
 //
-// The layout has this mod fourteen times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod fifteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space: for the word, the
 // Agents section, which agents.js draws, with the Issues and Block Chains tabs that issues.js draws,
 // the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Dispatcher
 // section, which dispatcher.js draws, the Usage
 // section, which limits.js draws, the grid of Machines, which grid.js
-// draws, the Dashboard, which dashboard.js draws, the pixel hive, which pixel.js
-// draws, the Tests tab, which runs.js draws, the Machines tab, which machines.js
-// draws, and the tabs that switch between those four and your terminals, which
-// views.js draws.
+// draws, the Dashboard, which dashboard.js draws, the Watch tab, which watches.js
+// draws, the pixel hive, which pixel.js draws, the Tests tab, which runs.js
+// draws, the Machines tab, which machines.js draws, and the row of tabs and icons
+// that switches between those five and your terminals, which views.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -37,6 +37,7 @@ import { closeIdle } from "./tabs.js";
 import { TestsSection, samples as testsSamples } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
 import { WatchSection, samples as watchSamples } from "./watch.js";
+import { WatchView, samples as watchesSamples } from "./watches.js";
 import { GAP, PIXEL, ROWS, SIDE, TOP, WORD, pixelsOf } from "./wordmark.js";
 
 const READ_MS = 5000;
@@ -54,6 +55,7 @@ const SECTIONS = {
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
+  watches: (cx) => new WatchView(cx),
   pixel: () => new PixelHive(),
   runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
@@ -125,7 +127,7 @@ export default class Hive extends View {
     if (this.busy || hidden) return;
     this.busy = true;
     const space = activeSpace();
-    const { repo = null, cards = [] } = space?.id === this.space?.id ? this.read : {};
+    const { repo = null, cards = [], routines } = space?.id === this.space?.id ? this.read : {};
     this.space = space;
     cx.spawn(async (cx) => {
       let read;
@@ -133,7 +135,7 @@ export default class Hive extends View {
         read = await readCards(space);
       } catch (error) {
         // What the last look at this space found still shows.
-        read = { repo, cards, watch: null, problem: error.message, ...(await readRest()) };
+        read = { repo, cards, routines, watch: null, problem: error.message, ...(await readRest()) };
       }
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
@@ -155,7 +157,7 @@ export default class Hive extends View {
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...dispatcherSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...runsSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...dispatcherSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...watchesSamples(t),...runsSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { routinesOf } from "../herdr/mods/hive/cards.ts";
 import type { Use } from "../src/compute.ts";
 import { readLines, readLog } from "../src/log.ts";
 import { plain } from "../src/plain.ts";
@@ -563,11 +564,15 @@ for (const [how, when, stop] of STOPS) {
     const [ran, atOnce] = [when !== AGENT, DOES[when] === "once"];
     const before = stateOf(checkout);
     const counted = uses().length;
+    const began = Date.now();
     const apart = stop === null ? await doneApart(checkout) : null;
     const running = apart === null ? spawn(process.execPath, [CLI, "do", "flaky-tests"], { cwd: checkout, stdio: "ignore", detached: true }) : null;
     await until(when, () => existsSync(path.join(folder, "began")));
     if (atOnce) await until("the third run waits", () => lockedIn(checkout) === 2 && (dispatching === null || rowsIn(dispatching.home).length === 3));
     assert.notDeepEqual(stateOf(checkout), before, "it has a checkout of its own meanwhile");
+    const { running: shown } = await routinesOf(checkout);
+    assert.deepEqual(shown.map(({ since: _, ...rest }) => rest), [{ name: "flaky-tests", pid: running?.pid ?? apart!.pid, ended: ran ? 1 : 0, waiting: atOnce ? 1 : 0 }], "the panel has it");
+    assert.ok(shown[0]!.since >= began && shown[0]!.since <= Date.now(), "since when it runs");
     remember();
     if (running !== null) {
       stop!(running.pid!);
@@ -587,6 +592,7 @@ for (const [how, when, stop] of STOPS) {
     assert.equal(existsSync(path.join(folder, "stopped")), ran, "it waited for the tests to stop, if any ran here");
     assert.equal(existsSync(path.join(folder, "runs")) ? readFileSync(path.join(folder, "runs"), "utf8") : "", ran ? "run\nrun\n" : "", "no other run started");
     assert.deepEqual(stateOf(checkout), before);
+    assert.deepEqual(await routinesOf(checkout), { running: [] }, "the panel has it no more");
     assert.ok(!existsSync(path.join(checkout, ".git/hive-reports")));
     assert.deepEqual(logOf(checkout).map(({ step, event }) => `${step} ${event}`).sort(), LOGGED[when]!.map((event) => `flaky-tests/tests ${event}`));
     assert.deepEqual(uses().slice(counted).map(({ repo }) => repo), ran ? [path.basename(checkout)] : []);

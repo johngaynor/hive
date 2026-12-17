@@ -27,6 +27,8 @@ process.on("exit", () => rmSync(home, { recursive: true }));
 const bin = path.join(home, "bin");
 mkdirSync(bin);
 writeFileSync(path.join(bin, "security"), "#!/bin/sh\necho 'security: The specified item could not be found in the keychain.' >&2\nexit 44\n", { mode: 0o755 });
+// Nor is any test to change what starts by itself on the computer that runs it, which a home folder of its own wouldn't prevent.
+writeFileSync(path.join(bin, "launchctl"), "#!/bin/sh\necho 'This launchctl is a stand-in that does nothing.' >&2\nexit 1\n", { mode: 0o755 });
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
 export async function until(what: string, isSo: () => boolean | Promise<boolean>, seconds = 10): Promise<void> {
@@ -56,7 +58,7 @@ export async function fromChat(cwd: string, ...args: string[]) {
   return { chat, printed };
 }
 
-/** What the watches of the repo did, as the Dashboard is told of it, in the order they did it. */
+/** What the watches of the repo did, as Herdr's Watch tab is told of it, in the order they did it. */
 export function didOf(checkout: string): string[] {
   return readDid(checkout).map(({ name, text }) => `${name}: ${text}`);
 }
