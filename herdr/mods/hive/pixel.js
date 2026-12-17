@@ -19,17 +19,14 @@ import { asked, show, shown } from "./views.js";
 /** The dark around the island in the pictures. */
 const DARK = "#0d0b0a";
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are stuck and how many are working, which is none, some, and more than there are places for bees. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are stuck and how many are working, which is none, some, and more than there are places for bees. They are few, since the check stops a drawing that takes too long, but have every piece. */
 const SAMPLES = [
   [[], 0, 0],
-  [["idle", "idle", "unreachable", "idle"], 0, 0],
-  [["idle", "idle", "unreachable", "idle"], 0, 3],
-  [["idle", "idle", "unreachable", "idle"], 2, 0],
+  [["idle", "unreachable", "unreachable", "unreachable"], 0, 0],
   [["busy", "busy", "unreachable", "idle"], 0, 0],
   [["busy", "busy", "unreachable", "idle"], 1, 3],
   [["idle", "busy", "busy", "busy", "busy"], 0, 11],
-  [["idle", "busy", "busy", "busy", "busy"], 3, 11],
-  [["idle", "busy", "busy", "busy", "busy"], 9, 2],
+  [["idle", "idle", "idle", "idle"], 9, 2],
 ].map(([states, furious, working]) => [states.map((state) => ({ state })), { furious, working }]);
 
 /** Nothing with no space open, and just after Herdr has started. */

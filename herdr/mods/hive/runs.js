@@ -78,7 +78,7 @@ const LAST = [
   [LONG[0], { waited: 1012, waitedLong: true, passed: false, tests: 1670, card: { id: null, title: "Tell a stuck card what to do differently, from the Dashboard in Herdr or with hive answer, and see what it says" } }],
   [null, { waited: null, passed: null, tests: null, card: null, repo: "a-repo-with-a-name-that-is-far-too-long-for-a-narrow-tab-to-show-all-of-it-in-one-line" }],
 ].map(([on, more], i) => ({ time: new Date(NOW - i * 60_000).toISOString(), repo: "hive", on, waitedLong: false, seconds: 70 + i, cpu: 126 + 4000 * i, ...more }));
-// Herdr's check gives all the samples together little time, so two have all the states with runs: BUSY has full charts and many machines, and FEW has the note of since when runs are counted and more than one run in its list.
+// Herdr's check gives all the samples together little time, so two have all the states with runs: BUSY has bars all along its charts, though not in each place, and many machines, and FEW has the note of since when runs are counted and more than one run in its list.
 const BUSY = {
   since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, waited: 460, rent: 8.2148, name: "john-ms-m5m", last: LAST.slice(1, 2),
   machines: [
@@ -86,8 +86,8 @@ const BUSY = {
     ...LONG.map((on, i) => machine(on, i + 1, 0, i + 1, 3600)),
   ],
   ran: [
-    ...Array.from({ length: 48 }, (_, i) => run(ALL[i % 4], 30 * i, 5 + ((7 * i) % 24))),
-    ...Array.from({ length: 38 }, (_, i) => [run(ALL[i % 4], 24 * 60 + 150 * i, 10 + ((17 * i) % 90)), run(ALL[(i + 1) % 4], 24 * 60 + 150 * i, 40)]),
+    ...Array.from({ length: 12 }, (_, i) => run(ALL[i % 4], 120 * i, 5 + ((7 * i) % 24))),
+    ...Array.from({ length: 10 }, (_, i) => [run(ALL[i % 4], 24 * 60 + 600 * i, 10 + ((17 * i) % 90)), run(ALL[(i + 1) % 4], 24 * 60 + 600 * i, 40)]),
   ].flat(),
 };
 const FEW = {

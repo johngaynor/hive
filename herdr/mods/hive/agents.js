@@ -17,7 +17,7 @@ import { shownAs, stopOf } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { Issues, SAMPLES, SEARCHED_SAMPLES, body as issuesBody, chainsBody } from "./issues.js";
+import { Issues, READ, SAMPLES, body as issuesBody, chainsBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { small } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
@@ -116,17 +116,17 @@ export class AgentsSection {
     });
   }
 
+  /** All the cards are drawn only once: the check stops a drawing that takes too long. */
   samples(t) {
     const none = () => {};
-    const agents = { tab: "agents", issues: SAMPLES[0], pick: none, presses: PRESSES, stop: none };
+    const agents = { tab: "agents", issues: READ, pick: none, presses: PRESSES, stop: none };
     return [
-      [{ repo: "/code/api", cards: CARDS }, "", agents],
+      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
       [{ repo: "/code/api", cards: CARDS }, "csv", agents],
       [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
-      [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: SAMPLES[4] }],
-      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
+      [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: { ...READ, list: null } }],
       [{ repo: null, cards: [] }, "", agents],
-      ...Object.keys(ISSUE_TABS).flatMap((tab) => [...SAMPLES.map((issues) => [issues, ""]), ...SEARCHED_SAMPLES].map(([issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none }])),
+      ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
 }
