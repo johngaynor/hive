@@ -68,7 +68,7 @@ const ISSUES = [
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, ...issue }));
 /** A team's issues as they were read, and the same when a later read failed. */
 export const READ = { team: "LAB", list: ISSUES, problem: null };
-const STALE = { ...READ, list: ISSUES.slice(-1), problem: "Couldn't reach Linear. Check your connection, and try again." }; // One is enough below the problem: the check stops a drawing that takes too long.
+const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
 const SAMPLE_PRESSES = { "LAB-1237": {}, "LAB-1238": { ended: 1, why: "LAB-1238 Round the prices is blocked, so hive doesn't start it yet. It waits for:\n- OPS-7 Agree on the rounding, https://linear.app/acme/issue/OPS-7" } };
 /** How the starts of those issues stand, as `chainsBody` takes them. */
 export const SAMPLE_STARTS = { cant: null, of: (identifier) => startOf(SAMPLE_PRESSES[identifier], 2), start() {} };
