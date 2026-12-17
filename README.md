@@ -149,7 +149,7 @@ Some things hold however the card was broken down:
 
 ### Watching the cards
 
-Nothing starts the watch for you. Leave this open in a terminal, from any checkout of the repo, or [start it from Herdr](#your-cards-in-herdr):
+Nothing starts the watch for you, unless you have it [start at login](#a-watch-that-starts-at-login). Leave this open in a terminal, from any checkout of the repo, or [start it from Herdr](#your-cards-in-herdr):
 
 ```sh
 hive watch
@@ -171,7 +171,7 @@ For each card's pull request, it does what GitHub's answer calls for:
 It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
 
 - **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you). The watch then has GitHub merge each one once its required checks pass.
-- **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
+- **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr or [at login](#a-watch-that-starts-at-login) has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent with another open sub-issue stays open, and so does all above it.
@@ -187,6 +187,31 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict and no failed check.
+
+#### A watch that starts at login
+
+On a Mac, one command has launchd start a watch at each login for each repo that you name, by any folder in it:
+
+```sh
+hive install watch ~/projects/api ~/projects/web
+```
+
+Each watch runs in its repo's main folder. None starts until the next login, so start one now as above if you want it before that. Another command has them start no more, for the repos that you name, or for all when you name none:
+
+```sh
+hive uninstall watch ~/projects/api
+hive uninstall watch
+```
+
+A watch that runs goes on after either command.
+
+- **It starts only at login.** Once it has ended, also by a crash, it stays off until the next login or until you start it.
+- **Stop it from [Herdr](#your-cards-in-herdr),** which shows it as running, with Stop and no Show, since it has no terminal. Its steps stop too, as with Ctrl-C.
+- **It reads Linear's key from the keychain,** unless your login shell sets `LINEAR_API_KEY`, so save the key there first, as shown further up. hive puts no key in the file that launchd reads.
+- **`node`, `claude`, `gh` and `git` have to be on the `PATH` of a login shell,** which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`. The install checks only `node`, and says so when it isn't there.
+- **The repo and the checkout of hive have to stay where they are.** Once you have moved the repo, uninstall its watch by the old folder and install it by the new one. Once you have moved hive, install the watches again.
+
+What a watch prints goes to a file of its own in `~/.hive`, such as `~/.hive/watch.api-1a2b3c4d.log`, which only you can read. The install says which file is whose.
 
 #### What a merge starts
 
@@ -459,7 +484,7 @@ Further down, **Watch** says whether `hive watch` is running for that repo. The 
 - **Off:** Start runs it in a new tab called `hive watch`, with the hive that the panel is linked from.
 - **Running:** hover the status for the repo and since when it runs. **Show** goes to its tab. **Stop** interrupts the watch as Ctrl-C does, on the first click and with no confirmation, and the section turns to Off once it has ended. A step it was running stops too, and the next watch runs it again. The tab stays, with a shell. A watch that runs outside Herdr has no tab, so it has Stop only.
 
-The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
+The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer, unless you have it [start at login](#a-watch-that-starts-at-login).
 
 Below it, **Dispatcher** says whether [`hive dispatcher`](#taking-turns-with-the-tests) is running on your computer. It looks and works as Watch does, but there is one dispatcher for the computer, so it is the same in every space, also in one with no repo.
 
