@@ -397,23 +397,24 @@ The panel closes the tabs called `hive: <card>` that it opened, once nothing run
 
 The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
-**Issues**, the tab beside Agents, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
+**Issues**, the last of the three tabs, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
 
 - **They are grouped by status:** the started ones first, then to do, the backlog and triage. Several statuses of one kind, such as In Progress and In Review, are in the team's own order. In a group, the newest issue is first.
 - **A sub-issue is indented under its parent,** in the parent's group, whatever its own status. One whose parent isn't listed, such as a closed one, shows as any other issue.
 - **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
-- **The search box is for the list that shows,** Agents, Issues or Block Chains, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
+- **The search box is for the list that shows,** Agents, Block Chains or Issues, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
 
-**Block Chains**, the tab after Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in three sections, one over the other, each with the newest first. A section with no issues isn't there.
+**Block Chains**, the tab between Agents and Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in four sections, one over the other, each with the newest first. A section with no issues isn't there.
 
-- **Blocked** has each issue with a blocker that is listed too, unless it has sub-issues.
-- **Unblocked,** under it, has every other issue without sub-issues: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
-- **Has sub-issues, never built,** under both, has each issue with a sub-issue that is listed too, whether or not something blocks it. Its rows are dulled, since hive builds the sub-issues and never the issue itself. One whose sub-issues are all closed or in another team is in Blocked or Unblocked, as any other issue.
+- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too.
+- **Blocked,** under it, has each issue with a blocker that is listed too, unless it has sub-issues.
+- **Unblocked,** under that, has every other issue without sub-issues: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
+- **Has sub-issues, never built,** at the bottom, has each issue with a sub-issue that is listed too, whether or not something blocks it. Its rows are dulled, since hive builds the sub-issues and never the issue itself. One whose sub-issues are all closed or in another team is in Blocked or Unblocked, as any other issue.
 - **A blocked issue's row names what blocks it,** such as `by LAB-130`. One with several listed blockers names the first of them, in Linear's order, and says how many more there are, such as `by LAB-130 +1`. Point at that to see them all.
 - **A blocked issue is indented under the blocker that its row names,** to any depth. One whose named blocker has sub-issues is at the top level, since that blocker is in the last section.
-- **The head of a chain is in Blocked too,** over the issues that are indented under it, though nothing blocks it. Its title is semi-bold there and its row names no blocker. It stays in Unblocked, since it can start now.
+- **The head of a chain is in Blocked too,** over the issues that are indented under it, though nothing blocks it. Its title is semi-bold there and its row names no blocker. It stays in Unblocked, and in Ready to start when it belongs there, since it can start now.
 - **Issues that block each other in a loop** are all in Blocked, other than those with sub-issues. With none of those in the loop, the newest is at the top level, with the others under it.
-- **A search moves no issue to another section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it. The head of a chain is only in Unblocked when the search finds none of the issues right under it. An issue with sub-issues stays in its section when the search leaves them all out.
+- **A search moves no issue to another section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it. The head of a chain isn't in Blocked when the search finds none of the issues right under it. An issue with sub-issues stays in its section when the search leaves them all out.
 
 The gear at the end of the row of tabs opens the settings, which have two sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set.
 
@@ -535,9 +536,9 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 Below it, **Dispatcher** says whether [`hive dispatcher`](#taking-turns-with-the-tests) is running on your computer. It looks and works as Watch does, but there is one dispatcher for the computer, so it is the same in every space, also in one with no repo.
 
 - **Off:** Start runs it in a new tab called `hive dispatcher`, with the hive that the panel is linked from. The tab opens in the space you are in, or in another one when that space is on another computer. When all of them are, Start is dimmed. Until the dispatcher runs, `hive test` runs the tests at once on your Mac, as hovering the status says.
-- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation. The tests that your computer runs for it stop too, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). One that runs outside Herdr has no tab, so it has Stop only.
+- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation. The tests that your computer runs for it stop too, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). One that runs outside Herdr has no tab, so it has Stop only. So does one that [starts by itself](#a-dispatcher-that-starts-by-itself), which then stays off until the next login or until you start it.
 
-It goes on when you close Herdr's window, and doesn't come back by itself after a restart of the computer either.
+It goes on when you close Herdr's window. After a restart of the computer it comes back only when you [installed it](#a-dispatcher-that-starts-by-itself).
 
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
@@ -683,14 +684,37 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. Once your computer [has a name](#running-the-tests-on-other-machines), that is there in place of `this Mac`. The place goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
 - **A run of only [some areas](#the-tests) keeps them,** also when it goes back in its queue or [the dispatcher starts again](#when-the-dispatcher-stops). A dispatcher that still runs an older hive would run all the tests instead. So `hive test` with areas then cancels its run, and says to start the dispatcher again.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
-- **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
+- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without the key that hive reads Linear with.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
 - **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
 - **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
 
-There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on, unless you [name one address](#listening-on-one-address) in `~/.hive/address`. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
+There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on, unless you [name one address](#listening-on-one-address) in `~/.hive/address`. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
 The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
+
+#### A dispatcher that starts by itself
+
+On a Mac, one command has launchd start the dispatcher at once, at each login, and again about 10 seconds after it crashes, is killed or ends with an error:
+
+```sh
+hive install dispatcher
+```
+
+Another command stops that one, [with no run lost](#when-the-dispatcher-stops), and has it start no more:
+
+```sh
+hive uninstall dispatcher
+```
+
+- **Once you stop it, it stays off** until the next login, or until you start it, such as with Start in [Herdr](#your-cards-in-herdr). To have launchd start it at once, run `hive install dispatcher` again.
+- **One that runs already goes on,** such as one in a terminal, and the install says so. Once that one ends, launchd starts none before the next login or another install.
+- **What it says goes to `~/.hive/dispatcher.log`,** which only you can read. When it doesn't run, such as when something else listens on its port, the reason is there.
+- **Set `HIVE_DISPATCHER_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_DISPATCHER_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
+- **`node` has to be on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there.
+- **The checkout of hive has to stay where it is,** since that is the one that starts. Once you have moved it, install the dispatcher again.
+
+When nobody is signed in on the Mac's screen, as when you install it over SSH, it starts at the next login there, and hive says so.
 
 #### When the dispatcher stops
 
