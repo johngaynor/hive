@@ -22,7 +22,7 @@ export function stopWatch(repo, running) {
   return stopNoted(repo, running);
 }
 
-const WORDS = { title: "Watch", tip: tipOf, start: "Run hive watch in a tab of its own" };
+const WORDS = { title: "Watch", icon: "eye", tip: tipOf, start: "Run hive watch in a tab of its own" };
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const [API, SINCE] = ["/code/api", new Date(2026, 0, 5, 14, 2).getTime()];
@@ -44,10 +44,10 @@ export class WatchSection extends Switch {
   }
 
   draw(t, narrow) {
-    const { repo, watch, problem } = seen();
+    const { repo, watch, problem, away } = seen();
     if (repo === undefined) return this.row(t, narrow, null);
     // Each repo has a watch of its own, so what was started is kept for each.
-    return this.row(t, narrow, { repo, problem, running: watch?.running }, { of: repo, start: () => startWatch(repo, watch), stop: (running) => stopWatch(repo, running) });
+    return this.row(t, narrow, { repo, problem, away, running: watch?.running }, { of: repo, start: () => startWatch(repo, watch), stop: (running) => stopWatch(repo, running) });
   }
 }
 
