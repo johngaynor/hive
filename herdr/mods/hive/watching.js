@@ -15,10 +15,10 @@ export function heightOf(_at, _narrow) {
 
 /** How long Start reads as starting at most, in those sections and tabs. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the tabs give a watch or a dispatcher to end, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
+/** How long the tabs give a watch or a dispatcher to end, and the Dashboard a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
 export const STOPS_MS = 20_000;
 
-/** Tells a watch or a dispatcher from any other, as its pid and when it started, since a pid comes again. */
+/** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */
 export function keyOf({ pid, since }) {
   return `${pid} ${since}`;
 }

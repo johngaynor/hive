@@ -63,7 +63,7 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 security add-generic-password -U -s hive-anthropic -a "$USER" -w
 ```
 
-Then choose the mode in the file `~/.hive/billing`, which holds `api` or `subscription`:
+Then choose the mode with a click, under **Billing** in [Herdr's settings](#your-cards-in-herdr). Or do it in the file that keeps it, `~/.hive/billing`, which holds `api` or `subscription`:
 
 ```sh
 mkdir -p ~/.hive && echo api > ~/.hive/billing
@@ -348,6 +348,8 @@ Below that list, **Routines** has a row for each [routine](#routines) that runs 
 - **How many of its runs of the tests have ended.**
 - **How many wait for their turn,** behind its own runs or those of your cards. A run that goes on is in neither number. When [the dispatcher](#taking-turns-with-the-tests) can't say which go on, this number is left out.
 
+**Stop** on a row ends that routine, wherever it was started. It interrupts the routine as Ctrl-C does in its terminal, [with what that does to its agent, its tests and its report](#what-a-routine-does-and-keeps). The button can't be pressed again while the routine ends. If it hasn't ended after about 20 seconds, the row says so, and Stop can be pressed again. If it can't be interrupted, the row says why in red. Like Ctrl-C, Stop reaches all that was started together: when one script has started several routines in the background, Stop on any of them ends them all. In a chat, each routine runs apart from the others, so Stop ends only the one.
+
 A row needs nothing from you, so it doesn't count in the Dashboard's tab. It goes once the routine has ended or was killed.
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
@@ -418,7 +420,9 @@ Each space has a team of its own. Click the gear at the end of the row of tabs, 
 
 Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
-**Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
+**Billing**, in the same settings that the gear opens, is a choice of **Subscription** or **API** for what hive's agents are billed to. The one that is on is marked, and a click on the other sets it. It is one choice for this computer, whichever space you are in. It covers the agents of cards and routines from their next step on, with no restart of the watch, and not chats. When the choice can't be read or saved, the dialog says why. API needs an Anthropic API key in the macOS keychain, in an item called `hive-anthropic`. You add it from a terminal, as it says above, right after the Linear key.
+
+**Chat**, below Agents, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
 The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. It also asks before it runs a [routine](#routines) that can make a card and start it, unless you asked for that routine by name.
 
@@ -435,6 +439,7 @@ The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the check
 - **× ends a chat,** and so does `/exit` in it.
 - **A card that a chat started runs on when the chat is closed.** In a chat, `hive run`, `hive answer` and `hive resume` end as soon as the card's first step starts, and the run goes on by itself. So does the card that [a routine](#where-a-routines-card-goes) starts, in a chat or not. The chat isn't told when the run stops or asks something, but the Dashboard shows it. A card that can't start says why in the chat, as it does in a terminal. To stop such a card, use Stop in Agents, or `hive stop` in its worktree, since it has no terminal for Ctrl-C.
 - **What such a run prints is in a file,** `hive-output.txt` in git's own folder for the card's worktree, and the command prints where that is. The next `hive answer` or `hive resume` from a chat that starts a step replaces it, and so does `hive watch` when it runs the card. It goes when the worktree does. When the card is [broken down](#breaking-a-card-down), the file is kept as `hive-output-<card>.txt` in the repo's `.git` folder, since it says which sub-issues were started and why one couldn't be. The command prints that path too. Nothing clears these files away.
+- **A [routine](#routines) that a chat started runs on too.** In a chat, `hive do` ends as soon as the routine's agent has started, and prints two things: [the file](#what-a-routine-does-and-keeps) that the rest of its output goes to, and the `kill` command that stops the routine. The Dashboard has a row for the routine under Routines while it runs, whose Stop ends it too. The chat isn't told when the routine is done, and the row then goes without saying how it ended, so read that in the file. The Dashboard also shows the card that the routine starts. When no agent can start, `hive do` says why in the chat, as it does in a terminal.
 - **To start Linear cards from a chat,** save your key in the keychain first, as it says above about Linear.
 
 Each space has its own chats, and shows the one you picked there last. They go on when you close Herdr's window, but not after a restart of the computer: `/resume` in a new chat gets an old one back. Claude Code asks once whether you trust a folder that it hasn't been in before. A space on another computer has no chats.
@@ -452,15 +457,16 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, as
 
 When the dispatcher can't say how its machines stand, the section says why in place of the rows. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Watch**, **Dispatcher**, **Tests** and **Machines**, and at its right end three icons: a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are three kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Watch**, **Dispatcher**, **Tests** and **Machines**, and at its right end three icons: a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
 
 - **A calm bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, and it flies in a smooth loop.
+- **An agitated bee around the hive is a card that waits for your answer,** in the repo you are in. There is one for each card with the status **Asking** or **Approve?**. It is a little flushed, with a furrowed brow, and wobbles on its loop. Once you answer the card, a calm bee takes its place.
 - **A furious bee around the hive is a card that is stuck,** in the repo you are in. There is one for each card with the status **Stuck**. It is red in the face, with angry brows and a puff of steam, and flies in a zigzag. Once you resume the card or answer it, a calm bee takes its place.
 - **A bee that flies to a mini is a test run that went there.** The bees and the path to a mini show while it runs tests. One that can't be reached is dark.
 
-Up to 8 bees fly around the hive. With more cards than that, the furious bees show first, then the calm ones. They follow the cards within 5 seconds, which is how often the panel reads them.
+Up to 8 bees fly around the hive. With more cards than that, the furious bees show first, then the agitated ones, then the calm ones. They follow the cards within 5 seconds, which is how often the panel reads them.
 
-The hive sleeps only while no card is working or stuck and none of the machines runs tests.
+The hive sleeps only while no card is working, stuck or waiting for your answer and none of the machines runs tests.
 
 It never opens by itself. The terminal icon closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
@@ -861,6 +867,8 @@ LAB-123 is now In Progress.
 Running research, with foreman. This can take a few minutes.
 ```
 
+In a chat, `hive do` has ended by then, so all that this section says it prints is in [the file that it named](#what-a-routine-does-and-keeps).
+
 - **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
@@ -897,7 +905,8 @@ The card to make, with the label Flow/research:
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in in [Subscription mode](#hive), and on your Anthropic API key in API mode. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, in Subscription mode, or when the keychain has no key, in API mode, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
-- **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before.
+- **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before. Stop on the routine's row [in Herdr's Dashboard](#your-cards-in-herdr) does the same.
+- **In a chat, the routine runs on by itself,** also once [the chat](#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there how the routine ended, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, Stop on the routine's row in the Dashboard ends it, and so does the `kill` with the routine's process that the command also prints.
 
 To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 

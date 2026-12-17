@@ -9,9 +9,9 @@
 // repo, so they are read also where the cards can't be.
 //
 // The layout has this mod sixteen times, and Herdr shows it once more as the settings dialog,
-// which settings.js draws, with the Linear team of each space: for the word, the
-// Agents section, which agents.js draws, with the Block Chains and Issues tabs that issues.js draws,
-// the two parts of the Chat section, which chat.js draws, the Tests section,
+// which settings.js draws, with the Linear team of each space and how hive's agents
+// are billed: for the word, the Agents section, which agents.js draws, with the
+// Block Chains and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Dispatcher
 // section, which dispatcher.js draws, the Usage
 // section, which limits.js draws, the grid of Machines, which grid.js
@@ -63,7 +63,7 @@ const SECTIONS = {
   runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
   views: () => new ViewsHead(),
-  settings: () => new Settings(),
+  settings: (cx) => new Settings(cx),
 };
 
 /** The orange of hive.svg's middle, for the version under it. */
@@ -117,7 +117,7 @@ export default class Hive extends View {
     if (checking()) {
       this.version = "10.23.456789";
       this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can the settings' box.
-      this.settings = new Settings();
+      this.settings = new Settings(cx);
       return;
     }
     cx.timer.every(READ_MS, (cx) => this.look(cx));
