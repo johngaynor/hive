@@ -2,9 +2,9 @@
 // first, each with its steps, the model of the step it is on, how it stands and
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
-// in the Dashboard, and one on a stuck card why it is stuck. The Issues tab beside it lists the open issues of the
-// space's Linear team by status, and the Block Chains tab by what blocks them.
-// issues.js reads and draws both.
+// in the Dashboard, and one on a stuck card why it is stuck. The Block Chains tab beside it lists the open issues of the
+// space's Linear team by what blocks them, with those that are ready to start at the top, and the Issues tab after that
+// by status. issues.js reads and draws both.
 //
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
@@ -169,12 +169,12 @@ function pill(t, name, shows, count, click) {
     .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
 }
 
-/** The three tabs, and the search box, which is for the list that shows. What is typed in it stays when another one is picked. Block Chains has no count, since it lists as many issues as Issues does. */
+/** The three tabs, Agents, Block Chains and Issues, and the search box, which is for the list that shows. What is typed in it stays when another one is picked. Block Chains has no count, since it lists as many issues as Issues does. */
 function head(t, box, count, issues, search, clear, { tab, pick }) {
   return h_flex().h(40).flex_none().pl(besideLights()).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
     .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
-    .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
     .child(pill(t, "Block Chains", tab === "chains", 0, (cx) => pick("chains", cx)))
+    .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
     .child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
       .on_key_down((event, cx) => {
         if (event.key !== "escape" || search === "") return;

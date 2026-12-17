@@ -11,7 +11,7 @@
 // The layout has this mod sixteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space and how hive's agents
 // are billed: for the word, the Agents section, which agents.js draws, with the
-// Issues and Block Chains tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
+// Block Chains and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Dispatcher
 // section, which dispatcher.js draws, the Usage
 // section, which limits.js draws, the grid of Machines, which grid.js
