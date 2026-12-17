@@ -473,6 +473,50 @@ test("Ctrl-C on a worker that waits for a dispatcher that doesn't answer ends it
   assert.ok(!said().includes("mini"), said());
 });
 
+/** Each row is how a worker ends, also with no chance to do anything first. */
+const ENDS: [how: string, end: (pid: number) => void][] = [
+  ["Ctrl-C", (pid) => process.kill(-pid, "SIGINT")],
+  ["SIGKILL", (pid) => process.kill(pid, "SIGKILL")],
+];
+
+for (const [how, end] of ENDS) {
+  test(`a worker keeps its Mac awake while it has no run and while it can't reach the dispatcher, until ${how} ends it`, async (t) => {
+    const { process: dispatcher, home, said } = await startDispatcher(t, NAMED);
+    const mini = otherComputer(t, tokenOf(home));
+    mini.put("caffeinate", 'echo "$$ $*" >> "$HOME/caffeinated"; while kill -0 "$3" 2> /dev/null; do sleep 0.1; done');
+    const worker = startWorker(mini, portOf(home), "mini");
+    await until("it takes runs", () => said().includes(TAKES));
+    const started = () => (hasBegun(mini.home, "caffeinated") ? readFileSync(path.join(mini.home, "caffeinated"), "utf8") : "");
+    await until("its Mac is kept awake", () => started().endsWith("\n"));
+    const [awake] = started().split(" ");
+    const onlyOne = `${awake} -i -w ${worker.process.pid}\n`;
+    assert.equal(started(), onlyOne);
+
+    remember();
+    process.kill(-dispatcher.pid!, "SIGINT");
+    await until("it can't reach the dispatcher", () => worker.said().includes("The dispatcher can't be reached: "));
+    assert.equal(started(), onlyOne);
+    assert.ok(isGoing(awake!));
+
+    remember();
+    end(worker.process.pid!);
+    await worker.ended;
+    await until("nothing keeps its Mac awake", () => !isGoing(awake!), 5);
+  });
+}
+
+test("a worker on a computer with no caffeinate takes runs, and says nothing of it", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  const mini = otherComputer(t, tokenOf(home));
+  for (const name of ["just", "git"]) mini.put(name, "exit 0");
+  mini.env.PATH = `${path.join(mini.home, "bin")}${path.delimiter}/bin`; // A Mac has its caffeinate in /usr/bin.
+  const worker = startWorker(mini, portOf(home), "mini");
+  await until("it takes runs", () => said().includes(TAKES));
+  await setTimeout(1000); // It has asked for a run, and waits for one.
+  assert.equal(worker.process.exitCode, null);
+  assert.match(worker.said(), /^Taking runs of the tests, as mini\. .*\n$/);
+});
+
 /** Each row is an address for hive worker, and the host and port that it is, or null when it is none. */
 const ADDRESSES: [text: string, is: [host: string, port: number] | null][] = [
   ["mac.local", ["mac.local", 4483]],

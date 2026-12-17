@@ -34,7 +34,7 @@ import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
 import type { IssueName } from "./trackers/tracker.ts";
-import { work } from "./worker.ts";
+import { keepAwake, work } from "./worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -378,7 +378,10 @@ async function dispatcher(): Promise<void> {
 /** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. */
 async function worker(address: string, given?: string): Promise<void> {
   const { at, name } = workerIn(address, given);
-  await untilStopped((stop) => work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop }));
+  await untilStopped((stop) => {
+    keepAwake();
+    return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop });
+  });
 }
 
 /** The dispatcher and the name that a worker is given, which is its hostname when that is none. It throws when either can't be. */
