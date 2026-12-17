@@ -21,7 +21,7 @@ import type { Handoff } from "../src/step.ts";
 import { agentNote, fileOf, git, lock, lockRoutine, lockRun, lockTests, lockWatch, noteRoutine, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../src/worktree.ts";
-import { all, clonedRepo, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { all, clonedRepo, commands, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -642,7 +642,30 @@ for (const [what, file, has] of ENDED) {
   });
 }
 
-for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {
+/** Each row is how the process stands that a routine's line has as it starts, given a lock of this one, what a ps of the test's own does, if it has one, given the record, and how the panel has the routine, or null when it doesn't. */
+const BEGAN: [what: string, by: (own: string) => string, ps: ((record: string) => string) | null, how: "stopped" | "killed" | null][] = [
+  ["still goes on, though its checkout is gone", (own) => own, null, null],
+  ["has ended", () => `${spawnSync("true").pid} Thu Jan  1 00:00:00 2026`, null, "killed"],
+  ["went with a restart, and whose id another has by now", () => `${process.pid} Thu Jan  1 00:00:00 2026`, null, "killed"],
+  ["ends with a line just as the panel looks", (own) => own, (record) => `echo '${JSON.stringify({ time: "2026-01-05T12:30:00.000Z", id: "cut", name: "flaky-tests", how: "stopped", runs: 4 })}' >> "${record}"; exit 1`, "stopped"],
+  ["ps can't tell of", (own) => own, () => "echo no >&2; exit 2", null],
+];
+for (const [what, by, ps, how] of BEGAN) {
+  test(`the panel has ${how === null ? "no" : `as ${how} a`} routine with no line for its end, whose hive ${what}, beside the one that ended after it`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const [record, held] = [path.join(checkout, ".git/hive-routines.jsonl"), path.join(checkout, ".git/held")];
+    t.after(lock(held, "this test runs")!);
+    const began = "2026-01-05T12:00:00.000Z";
+    writeFileSync(record, `${ends("a")}${JSON.stringify({ time: began, id: "cut", name: "flaky-tests", by: by(readFileSync(held, "utf8")) })}\n`);
+    if (ps !== null) commands(t, { ps: ps(record) });
+    const [first, ...others] = (await routinesOf(checkout)).ended;
+    assert.equal(first?.id, "a");
+    const [time, runs] = how === "killed" ? [null, null] : ["2026-01-05T12:30:00.000Z", 4];
+    assert.deepEqual(others, how === null ? [] : [{ id: "cut", name: "flaky-tests", how, began, time, runs, why: null }]);
+  });
+}
+
+for (const [what, line] of [["is still being written",'{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {
   test(`a line of the log that ${what} does not get in the panel's way`, async (t) => {
     const { checkout } = clonedRepo(t);
     const { run } = cardAt(checkout, "A card", []);
