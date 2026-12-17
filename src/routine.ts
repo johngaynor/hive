@@ -10,7 +10,7 @@ import { setTimeout } from "node:timers/promises";
 import { TESTS, runSession } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import type { Settings } from "./commands.ts";
-import { REPORT, REPORTS, noteEnded } from "./ended.ts";
+import { REPORT, REPORTS, noteBegan, noteCutShort, noteEnded } from "./ended.ts";
 import { HiveError } from "./error.ts";
 import { readRoutine } from "./factory.ts";
 import type { Routine, Step } from "./factory.ts";
@@ -77,14 +77,12 @@ type Answer = { text: string; card?: Pick<ReportCard, "title" | "text" | "label"
  * Does the routine in `folder` on the repo that `checkout` is of, at the newest
  * commit of origin's default branch. Gives back its report, or null when it was
  * stopped. Either way, and when it fails, its checkout is gone by then. Only a
- * report, its line in the record of the routines that ended, the lines that each
+ * report, its lines in the record of the repo's routines, the lines that each
  * run of the tests adds to the log, and the line that has git ignore RUNS_FOLDER
  * stay in git's own folder.
  */
 export async function runRoutine(folder: string, checkout: string, on: Told = {}): Promise<Report | null> {
   const routine = readRoutine(folder);
-  if (!hasOrigin(checkout)) throw new HiveError("A routine works on the default branch of the repo's origin, and this repo has no remote called origin.");
-
   const stop = new AbortController();
   const onStop = (signal: NodeJS.Signals) => stop.abort(signal);
   for (const signal of STOPS) process.on(signal, onStop);
@@ -92,14 +90,17 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
   let kept: string | null = null;
   let free: (() => void) | null = null;
   let report: Report | null = null;
+  let failure: string | null = null;
   try {
+    kept = sharedFile(checkout, `${REPORTS}/${routine.name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+    noteBegan(kept, routine.name);
+    if (!hasOrigin(checkout)) throw new HiveError("A routine works on the default branch of the repo's origin, and this repo has no remote called origin.");
     const latest = latestOf(checkout);
     const { commit } = latest;
     const { settings, issues } = readRepo(checkout, latest); // First, since no agent could start with what hive can't take.
     const about = { place: issues, from: `Made by hive's routine ${routine.name}, in the repo ${path.basename(worktreesOf(checkout).repo)}.` };
     made = throwawayOf(checkout, `${routine.name}-${process.pid}`);
     makeThrowaway(checkout, made, commit);
-    kept = sharedFile(checkout, `${REPORTS}/${routine.name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
     noteRoutine(made, { name: routine.name, kept });
     free = lockRoutine(made);
     ignoreFolder(made, RUNS_FOLDER); // So that each run is logged as on the same code as the first.
@@ -117,14 +118,29 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
   } catch (error) {
     await hearInterrupt(); // It may be why this failed.
     if (stop.signal.aborted) return null;
+    failure = (error as Error).message;
     throw error;
   } finally {
+    const runs = made === null ? 0 : runsEndedIn(made);
     const why = made === null ? null : removeThrowaway(checkout, made);
     free?.(); // The checkout may still be there, and this process goes on to make the card.
-    if (report === null && kept !== null) dropReport(kept);
+    if (report === null && kept !== null) {
+      dropReport(kept);
+      const how = failure !== null ? "failed" : stop.signal.reason === "SIGINT" ? "stopped" : "killed";
+      noteCutShort(kept, { name: routine.name, how, runs, why: failure }); // Only now, as the panel has it as running until its lock is free.
+    }
     await hearInterrupt(); // One that came while git removed the checkout would otherwise end hive, with its report not printed.
     for (const signal of STOPS) process.off(signal, onStop);
     if (why !== null) on.left?.(made!, why);
+  }
+}
+
+/** How many runs of the tests ended in a routine's checkout, or null when that can't be read, as when git was stopped while it made the checkout. */
+function runsEndedIn(folder: string): number | null {
+  try {
+    return readRuns(folder).ended.length;
+  } catch {
+    return null;
   }
 }
 

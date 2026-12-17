@@ -145,7 +145,7 @@ export interface RunningRoutine {
 
 export interface Routines {
   running: RunningRoutine[];
-  /** Those that ended with a report, the newest first. */
+  /** Those that ended, with a report or without one, the newest first. */
   ended: EndedRoutine[];
 }
 
