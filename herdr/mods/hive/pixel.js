@@ -1,8 +1,9 @@
 // The pixel hive: a picture of the machines that run tests, over the side that
 // your terminals are on. The hive is this computer, with the minis around it,
 // and bees fly to those that run tests. A bee around the hive is a card in the
-// repo you are in that is working, or stuck, and then the bee is furious. There
-// is one for each, up to 8, the furious ones first.
+// repo you are in that is working, or one that asks you, and then the bee is
+// agitated, or one that is stuck, and then it is furious. There is one for each,
+// up to 8, the furious ones first, then the agitated ones.
 //
 // The layout has a stack there, with the terminals, the pages and this. The bee
 // in the row above it, which views.js draws, shows this, and so does the word hive
@@ -19,15 +20,15 @@ import { asked, show, shown } from "./views.js";
 /** The dark around the island in the pictures. */
 const DARK = "#0d0b0a";
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are stuck and how many are working, which is none, some, and more than there are places for bees. They are few, since the check stops a drawing that takes too long, but have every piece. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are stuck, how many ask you and how many are working, which is none, some, and more than there are places for bees. They are few, since the check stops a drawing that takes too long, but have every piece. */
 const SAMPLES = [
-  [[], 0, 0],
-  [["idle", "unreachable", "unreachable", "unreachable"], 0, 0],
-  [["busy", "busy", "unreachable", "idle"], 0, 0],
-  [["busy", "busy", "unreachable", "idle"], 1, 3],
-  [["idle", "busy", "busy", "busy", "busy"], 0, 11],
-  [["idle", "idle", "idle", "idle"], 9, 2],
-].map(([states, furious, working]) => [states.map((state) => ({ state })), { furious, working }]);
+  [[], 0, 0, 0],
+  [["idle", "unreachable", "unreachable", "unreachable"], 0, 0, 0],
+  [["busy", "busy", "unreachable", "idle"], 0, 2, 0],
+  [["busy", "busy", "unreachable", "idle"], 1, 1, 3],
+  [["idle", "busy", "busy", "busy", "busy"], 0, 0, 11],
+  [["idle", "idle", "idle", "idle"], 3, 8, 2],
+].map(([states, furious, agitated, working]) => [states.map((state) => ({ state })), { furious, agitated, working }]);
 
 /** Nothing with no space open, and just after Herdr has started. */
 const activeTab = () => spaces().find((space) => space.active)?.tabs.find((tab) => tab.active)?.id;

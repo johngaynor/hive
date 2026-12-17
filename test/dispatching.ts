@@ -241,6 +241,8 @@ export interface Computer {
   /** Puts a command first on its PATH. */
   put: (name: string, script: string) => void;
   env: NodeJS.ProcessEnv;
+  /** The command line of the hive that it runs, when that isn't this one. */
+  cli?: string;
 }
 
 /** Another computer, as far as hive can tell: a home folder of its own, with the token in it when there is one. */
@@ -267,8 +269,8 @@ export interface Working {
 }
 
 /** Runs hive worker on that computer, in a process group of its own, as in a terminal. `at` is the dispatcher's whole address, or only its port. */
-export function startWorker({ home, env }: Computer, at: number | string, ...name: string[]): Working {
-  const running = spawn(process.execPath, [CLI, "worker", typeof at === "number" ? `127.0.0.1:${at}` : at, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+export function startWorker({ home, env, cli = CLI }: Computer, at: number | string, ...name: string[]): Working {
+  const running = spawn(process.execPath, [cli, "worker", typeof at === "number" ? `127.0.0.1:${at}` : at, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   return { process: running, said: heard(running), ended: once(running, "close").then(([code]) => code as number | null) };
 }
 

@@ -7,25 +7,19 @@
 // the Watch tab too, which watches.js draws and which goes by what was pressed
 // in either. The section itself goes only by its own buttons.
 import { run } from "herdr";
-import { presses, seen, tellPresses } from "./seen.js";
-import { Switch, interrupt, samplesOf } from "./switch.js";
-import { keyOf, tipOf } from "./watching.js";
+import { seen } from "./seen.js";
+import { Switch, noteStart, samplesOf, stopNoted } from "./switch.js";
+import { tipOf } from "./watching.js";
 
 /** Runs a watch over the repo in a tab of its own, as `watch`, which cards.ts gave, says to. The Watch tab's Start does this too. */
 export function startWatch(repo, watch) {
   run("tab.new", { name: "hive watch", folder: repo, argv: watch.start, focus: false });
-  const { starts, stops } = presses();
-  tellPresses({ starts: { ...starts, [repo]: Date.now() }, stops });
+  noteStart(repo);
 }
 
 /** Interrupts the repo's watch, as Ctrl-C does, and gives back why it couldn't, or null. The Watch tab's Stop does this too. */
-export async function stopWatch(repo, running) {
-  const { starts: { [repo]: _started, ...starts }, stops } = presses();
-  const pressed = { at: Date.now() };
-  tellPresses({ starts, stops: { ...stops, [keyOf(running)]: pressed } });
-  const why = await interrupt(running.pid);
-  if (why !== null) tellPresses({ ...presses(), stops: { ...presses().stops, [keyOf(running)]: { ...pressed, why } } });
-  return why;
+export function stopWatch(repo, running) {
+  return stopNoted(repo, running);
 }
 
 const WORDS = { title: "Watch", tip: tipOf, start: "Run hive watch in a tab of its own" };

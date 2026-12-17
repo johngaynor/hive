@@ -28,10 +28,11 @@ export function tellSent(answers) {
 const PRESSES = "hive-watch-presses";
 
 /**
- * When Start was last pressed, by the repo, and Stop, by watching.js's keyOf,
- * with why it failed if it did. Only the Watch tab goes by these, for a press
- * in the Watch section too. watching.js says for how long each counts, so
- * nothing has to clear them.
+ * When Start was last pressed, by the repo of the watch or as `dispatcher`, and
+ * Stop, by watching.js's keyOf, with why it failed if it did. The Watch and
+ * Dispatcher tabs go by these, for a press in the sidebar's sections too, and so
+ * do the Dashboard's routines, which have only Stop.
+ * watching.js says for how long each counts, so nothing has to clear them.
  */
 export function presses() {
   return shared(PRESSES) ?? { starts: {}, stops: {} };

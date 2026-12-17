@@ -14,7 +14,8 @@
 // All else of the watch is in the Watch tab, which watches.js draws.
 //
 // Last, Routines has a row for each routine that runs on the repo, while it does,
-// with the words of routines.js. After those it has the ones that ended with a
+// with a Stop that interrupts it as Ctrl-C does. routines.js has its words, and
+// when Stop can be pressed. After those it has the ones that ended with a
 // report, the newest first, each with what became of its card, in the words of
 // ended.js. A click on one of these shows its report, which is read only then,
 // and another puts it away. Routines need nothing from you, so they don't count
@@ -40,10 +41,11 @@ import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResu
 import { endedLine, reportOf } from "./ended.js";
 import { lineOf } from "./find.js";
 import { routineRows } from "./routines.js";
-import { seen, sent, tellSent } from "./seen.js";
-import { small } from "./switch.js";
+import { presses, seen, sent, tellSent } from "./seen.js";
+import { small, stopRunning } from "./switch.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
+import { STOPS_MS, keyOf } from "./watching.js";
 
 /** How long hive has to take an answer, before the card can be answered again. */
 const TAKES_MS = 20_000;
@@ -120,16 +122,14 @@ const REPORTS = new Map([
   ["flaky-tests-3", { note: "Couldn't read the report: cat: report.md: Permission denied", fault: true }],
 ]);
 const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
-/** Routines that run: one since today, one since the day before, one where the dispatcher can't say how many runs wait, and one with a long name. */
-const RUNNING = [
-  {},
-  { since: NOW - 26 * 3_600_000, ended: 1, waiting: 1 },
-  { waiting: null },
-  { name: "a-routine-with-a-long-name-".repeat(8) },
-].map((more, i) => ({ name: "flaky-tests", pid: 11 + i, since: NOW - 29 * 60_000, ended: 4, waiting: 2, ...more }));
+/** Routines that run: one where the dispatcher can't say how many runs wait, and has a long name, one since the day before, and one that is stopping, one that hasn't stopped in time, and one that couldn't be stopped. */
+const FLAKY = { name: "flaky-tests", pid: 11, since: new Date(2026, 0, 5, 14, 2).getTime(), ended: 4, waiting: 2 };
+const STOPPED = [13, 14, 15].map((pid) => ({ ...FLAKY, pid }));
+const STOPS = Object.fromEntries([{ at: NOW - 1000 }, { at: NOW - 30_000 }, { at: NOW - 1000, why: "Couldn't stop it: kill EPERM" }].map((press, i) => [keyOf(STOPPED[i]), press]));
+const RUNNING = [{ ...FLAKY, waiting: null, name: "a-routine-with-a-long-name-".repeat(8) }, { ...FLAKY, pid: 12, since: NOW - 26 * 3_600_000, ended: 1, waiting: 1 }, ...STOPPED];
 /** Herdr's check gives all the samples together little time, so each state is in one of these, with no more cards around it than it needs. */
 const SAMPLES = [
-  [{ ...API, cards: [], routines: { running: RUNNING, ended: ENDED } }, { reports: REPORTS }],
+  [{ ...API, cards: [], routines: { running: RUNNING, ended: ENDED } }, { reports: REPORTS, presses: { starts: {}, stops: STOPS } }],
   [{ ...ALSO, watch: { needs: NEEDS } }, {}],
   [API, {}],
   [{ ...API, cards: CARDS.slice(0, 2) }, { sent: { q1: "approve", q2: "Name the columns" }, first: "/code/export" }],
@@ -144,7 +144,7 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), reports: new Map(), now: NOW, ...state })));
+  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), reports: new Map(), presses: { starts: {}, stops: {} }, now: NOW, ...state })));
 }
 
 export class Dashboard {
@@ -286,7 +286,7 @@ export class Dashboard {
     // Herdr opens on this, and can know the space before the tab. The first tab after none isn't you going to another.
     const wentOn = over.tab !== undefined && over.tab !== now.tab && !closedHere(over.tab);
     if (shown() === "dashboard" && over.asked === asked && over.space === now.space && wentOn) show("work");
-    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, reports: this.reports, first, now: Date.now(), toggle: this.toggle.bind(this), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
+    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, reports: this.reports, first, presses: presses(), now: Date.now(), toggle: this.toggle.bind(this), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
 
@@ -306,7 +306,7 @@ function page(t, at, on) {
   const found = needing(at.cards ?? [], new Set(Object.keys(on.sent)), at.watch?.needs);
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
-  const routines = routineRows(at, on.now);
+  const routines = routineRows(at, on.presses, on.now);
   const ended = at.routines?.ended ?? []; // An older cards.ts gives none.
   const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
@@ -367,12 +367,29 @@ function endedBox(t, ended, on) {
 /** How much room these times need. With a day in front of some, all need more. */
 const widthOf = (whens) => (whens.some((when) => when.includes(" ")) ? 92 : 60);
 
-/** A routine that runs, as routineRows says it. */
-function routineRow(t, { key, name, words }) {
-  return h_flex().id(`routine-${key}`).flex_none().w_full().gap(8).items_center()
-    .child(div().flex_none().size(8).rounded_full().bg(t.ansi2))
-    .child(div().id(`routine-name-${key}`).min_w(0).truncate().font_semibold().tooltip(name).child(name))
-    .child(div().flex_none().text_size(12).text_color(t.dim).child(words));
+/** A routine that runs, as routineRows says it, with its Stop. */
+function routineRow(t, { key, name, words, can, below, fault }) {
+  const click = can ? ["Interrupt it, as Ctrl-C does", (_event, cx) => stopRoutine(key, cx)] : [];
+  return v_flex().id(`routine-${key}`).flex_none().w_full().gap(4)
+    .child(h_flex().w_full().gap(8).items_center()
+      .child(div().flex_none().size(8).rounded_full().bg(t.ansi2))
+      .child(div().id(`routine-name-${key}`).min_w(0).truncate().font_semibold().tooltip(name).child(name))
+      .child(div().flex_none().text_size(12).text_color(t.dim).child(words))
+      .child(div().flex_1())
+      .child(div().flex_none().child(small(t, `routine-stop-${key}`, "Stop", ...click))))
+    .when(below !== null, (el) => el.child(div().text_size(12).text_color(fault ? t.ansi1 : t.muted).child(below)));
+}
+
+/** Interrupts the routine with this key, unless it has ended or its Stop was pressed a moment ago, since a click can come before the button is drawn as dimmed. */
+function stopRoutine(key, cx) {
+  const row = routineRows(seen(), presses(), Date.now()).find((row) => row.key === key);
+  if (!row?.can) return;
+  cx.spawn(async (cx) => {
+    await stopRunning(row.running); // Why it couldn't is among the presses.
+    cx.notify();
+  });
+  cx.notify();
+  cx.timer.after(STOPS_MS, (cx) => cx.notify());
 }
 
 /** A box on the page, also for the Watch tab. */

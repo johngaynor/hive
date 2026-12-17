@@ -10,10 +10,10 @@ import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown
 import { headOf, linked, putInIssue, readCard } from "./card.ts";
 import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
-import { startAgain, whenChanged } from "./code.ts";
+import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
-import { CARRY_ON, isInChat, keepOutput, startApart, takeHanded, underWay } from "./detach.ts";
+import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./detach.ts";
 import type { Apart, Kept } from "./detach.ts";
 import { dispatch, portIn } from "./dispatcher.ts";
 import { noteCard } from "./ended.ts";
@@ -150,7 +150,7 @@ function show(factory: Factory): string {
   return lines.join("\n");
 }
 
-/** Does `work` on a card here, or in a chat, has a hive do it that goes on when the chat is closed. */
+/** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */
 async function outliving(work: () => Promise<void>): Promise<void> {
   if (!isInChat()) return work();
   checkout(); // Or it fails here, and says so.
@@ -167,8 +167,9 @@ function tellApart(apart: Apart): number {
   return apart.code;
 }
 
-/** Says that a card that was started apart goes on, and where to read how. */
-function runsOn({ file, after }: Kept): string {
+/** Says that a card or a routine that was started apart goes on, and where to read how. */
+function runsOn({ file, after, routine }: Kept): string {
+  if (routine !== undefined) return `The routine runs on by itself from here, also once this chat is closed. What it prints is kept in ${file}\nIt isn't done yet. To stop it before it is:\n  kill ${routine}`;
   const moves = after === undefined ? "" : `\nIf the card is broken down, its worktree goes, and the file is then ${after}`;
   return `The card runs on by itself from here, also once this chat or terminal is closed. What it prints is kept in ${file}${moves}`;
 }
@@ -249,10 +250,17 @@ async function doRoutine(name?: string): Promise<void> {
   const folder = routines().find((folder) => path.basename(folder) === name);
   if (name === undefined) return say(listRoutines());
   if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
+  await outliving(() => runToReport(folder, name));
+}
+
+/** Does the routine called `name`, in `folder`, prints its report, and sees to its card. */
+async function runToReport(folder: string, name: string): Promise<void> {
+  const from = checkout();
   let left = "";
   try {
-    const report = await runRoutine(folder, checkout(), {
+    const report = await runRoutine(folder, from, {
       start: ({ step, agent }) => say(`Running ${step.name}, with ${agent.name}. This can take a while, since the agent may run the tests many times.`),
+      started: () => routineUnderWay(from, name),
       doing: showDoing,
       left: (own, why) => (left = `The routine's own checkout is still there, since it can't be removed: ${why}\nTo remove it:\n  git worktree remove --force --force "${own}"`),
     });
@@ -424,13 +432,23 @@ function othersAt(port: number, address: string | null): string {
   return `${and} ${isIPv6(address) ? `[${address}]` : address}:${port}. It listens on that address alone, and on ${HOST} for this computer.`;
 }
 
-/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. */
+/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. Once it has updated its hive, it starts again with that. */
 async function worker(address: string, given?: string): Promise<void> {
   const { at, name } = workerIn(address, given);
+  const hive = ownCode();
   await untilStopped((stop) => {
     keepAwake();
-    return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop });
+    return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop, hive });
   });
+}
+
+/** The code that this worker runs, or null when its hive isn't in a checkout of its own, or git can't say, so that it can't update it. */
+function ownCode(): ReturnType<typeof codeIn> | null {
+  try {
+    return checkoutOf(THIS_HIVE) === THIS_HIVE ? codeIn(THIS_HIVE) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The dispatcher and the name that a worker is given, which is its hostname when that is none. It throws when either can't be. */

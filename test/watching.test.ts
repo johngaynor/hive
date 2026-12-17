@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { dispatcherTip, heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
+import { dispatcherLine, dispatcherTip, heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
 const API = "/code/api";
@@ -86,6 +86,34 @@ for (const [what, at, presses, words, button = null, can = false, below] of LINE
   });
 }
 
+const DISPATCHES = { running: PID };
+const IDLE = { running: null };
+const AT_ONCE = "off, so hive test runs the tests at once on this Mac";
+const ELSEWHERE = "Open a space on this computer to start it in.";
+
+/** Each row is the dispatcher as the panel read it, what was pressed, and then the words of the Dispatcher tab's status, its button, whether that can be pressed, what is below, whether that is a fault, and what is so of this computer. */
+const DISPATCHER_LINES: [what: string, at: object | undefined, presses: object, words: string, button?: string | null, can?: boolean, below?: string | null, fault?: boolean, here?: object][] = [
+  ["is not known yet", undefined, {}, "Looking…"],
+  ["couldn't be read", { problem: "node ended with 1" }, {}, "unknown", null, false, "Couldn't read the dispatcher: node ended with 1", true],
+  ["is off", IDLE, {}, AT_ONCE, "Start", true],
+  ["is off, on a computer with a name", IDLE, {}, "off, so hive test runs the tests at once on john-ms-m5m", "Start", true, null, false, { name: "john-ms-m5m" }],
+  ["can't be started from here", IDLE, {}, AT_ONCE, "Start", false, ELSEWHERE, false, { cant: ELSEWHERE }],
+  ["was told to start", IDLE, { starts: { dispatcher: ago(9) } }, "starting…", "Start", false],
+  ["was told to start a while ago", IDLE, { starts: { dispatcher: ago(10) } }, AT_ONCE, "Start", true],
+  ["is off, just after a watch was told to start", IDLE, { starts: { [API]: ago(1) } }, AT_ONCE, "Start", true],
+  ["runs since today", DISPATCHES, {}, "running since 14:02", "Stop", true],
+  ["runs since an earlier day", { running: { pid: 7, since: new Date(2026, 0, 4, 18, 0).getTime() } }, {}, "running since Jan 4 18:00", "Stop", true],
+  ["was told to stop", DISPATCHES, { stops: { [KEY]: { at: ago(19) } } }, "stopping…", "Stop", false],
+  ["was told to stop a while ago", DISPATCHES, { stops: { [KEY]: { at: ago(20) } } }, "running since 14:02", "Stop", true, "It hasn't stopped yet. Stop again ends it at once, without waiting for its tests to stop."],
+  ["couldn't be stopped", DISPATCHES, { stops: { [KEY]: { at: ago(1), why: "Couldn't stop it: no" } } }, "running since 14:02", "Stop", true, "Couldn't stop it: no", true],
+];
+for (const [what, at, presses, words, button = null, can = false, below = null, fault = false, here] of DISPATCHER_LINES) {
+  test(`the Dispatcher tab says "${words}" of a dispatcher that ${what}`, () => {
+    const line: any = dispatcherLine(at, { starts: {}, stops: {}, ...presses }, NOW, here);
+    assert.deepEqual([line.words, line.button, line.can, line.below, line.fault], [words, button, can, below, fault]);
+  });
+}
+
 /** Each row is when a watch did something, here in this computer's time, and how the Watch tab says that at 18:00 on January 5. */
 const WHENS: [at: Date, when: string][] = [
   [new Date(2026, 0, 5, 14, 2), "14:02"],
@@ -111,21 +139,20 @@ for (const [what, at, tip] of TIPS) {
   test(`hovering the status says "${tip}" while the watch ${what}`, () => assert.equal(tipOf(at), tip));
 }
 
-/** The Watch tab as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `press` clicks its button as it was `drawn`, and `timer` is the one that draws it again. */
-async function tab(t: TestContext, seen: object) {
+/** The Watch tab, or the Dispatcher tab as `part`, as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `press` clicks its button as it was `drawn`, and `timer` is the one that draws it again. */
+async function tab(t: TestContext, seen: object, part: "watches" | "dispatchers" = "watches") {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   fakeHerdr();
-  newWorld({ layout: { id: "right-body", active: "watches", children: [] }, tabs: [{ id: "t1", active: true }], kept: { "hive-seen": seen } });
-  const { WatchView } = await import("../herdr/mods/hive/watches.js");
+  newWorld({ layout: { id: "right-body", active: part, children: [] }, tabs: [{ id: "t1", active: true }], kept: { "hive-seen": seen } });
   const start = context();
-  const view = new WatchView(start);
+  const view = part === "watches" ? new (await import("../herdr/mods/hive/watches.js")).WatchView(start) : new (await import("../herdr/mods/hive/dispatchers.js")).DispatcherView(start);
   const draw = () => read((view as any).draw(THEME));
   return {
     draw,
     words: () => draw().texts.map(({ text }) => text),
     press: (drawn = draw()) => {
       const cx = context();
-      drawn.ids.get("watches-button").click({}, cx);
+      drawn.ids.get(`${part}-button`).click({}, cx);
       cx.open = false;
       return cx;
     },
@@ -198,26 +225,28 @@ test("Stop in the Watch tab interrupts the watch once, however often it is click
   assert.equal("click" in draw().ids.get("watches-button"), true);
 });
 
-test("the Watch tab is drawn again every 10 seconds only while it shows, and gives way to the terminals when you go to another of Herdr's tabs", async (t) => {
-  const { draw, timer } = await tab(t, runs(ago(20)));
-  const ticks = () => {
-    const cx = context();
-    timer.tick(cx);
-    return cx.notified;
-  };
-  assert.equal(timer.ms, 10_000);
-  assert.equal(ticks(), 1);
-  world.visible = false;
-  assert.equal(ticks(), 0);
-  world.visible = true;
-  draw();
-  assert.deepEqual(world.runs, []);
-  world.tabs = [{ id: "t2", active: true }];
-  draw();
-  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "work" }]]);
-  world.layout.active = "work";
-  assert.equal(ticks(), 0);
-});
+for (const [name, part, seen] of [["Watch", "watches", runs(ago(20))], ["Dispatcher", "dispatchers", { dispatcher: DISPATCHES }]] as const) {
+  test(`the ${name} tab is drawn again every 10 seconds only while it shows, and gives way to the terminals when you go to another of Herdr's tabs`, async (t) => {
+    const { draw, timer } = await tab(t, seen, part);
+    const ticks = () => {
+      const cx = context();
+      timer.tick(cx);
+      return cx.notified;
+    };
+    assert.equal(timer.ms, 10_000);
+    assert.equal(ticks(), 1);
+    world.visible = false;
+    assert.equal(ticks(), 0);
+    world.visible = true;
+    draw();
+    assert.deepEqual(world.runs, []);
+    world.tabs = [{ id: "t2", active: true }];
+    draw();
+    assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "work" }]]);
+    world.layout.active = "work";
+    assert.equal(ticks(), 0);
+  });
+}
 
 test("the Dashboard has what the watch says needs you, and counts it, and nothing else of the watch", async (t) => {
   const needs = [{ kind: "repo", name: "api", text: "main is on mine" }, { kind: "machine", name: "mini-3", text: "timed out" }];
