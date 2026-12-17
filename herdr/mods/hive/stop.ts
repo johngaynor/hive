@@ -1,5 +1,6 @@
 // Interrupts the process group of a pid, as Ctrl-C does in its terminal, so that
-// a watch and the sessions it runs hear it. The panel runs this for Stop.
+// a watch or a routine and the sessions it runs hear it. The panel runs this for
+// Stop.
 
 import { interrupt } from "../../../src/stop.ts";
 

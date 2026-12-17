@@ -16,6 +16,7 @@ import { git, isLocked, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName } from "../src/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
 import { API_KEY, KEY, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
+import { STOP } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
@@ -529,6 +530,7 @@ const STOPS: [how: string, when: string, stop: ((pid: number) => void) | null][]
   ["Ctrl-C", AGENT, (pid) => process.kill(-pid, "SIGINT")],
   ["Ctrl-C", AT_ONCE, (pid) => process.kill(-pid, "SIGINT")],
   ["Ctrl-C", QUEUED, (pid) => process.kill(-pid, "SIGINT")],
+  ["the panel's script for Stop", QUEUED, (pid) => void spawnSync(process.execPath, [STOP, String(pid)])],
   ["the command that a chat is told", QUEUED, null],
 ];
 
