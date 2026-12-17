@@ -11,11 +11,12 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
+import type { Row } from "../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../src/in-use.ts";
 import { DISPATCHING, HOST, OWN, dispatcherFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
 import { standsHere, standsIn } from "../src/stands.ts";
-import { lock, noteRoutine, readLook, reportTests } from "../src/store.ts";
+import { lock, lockTests, noteRoutine, noteTests, readLook, reportTests } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { clonedRepo, didOf, fakeGh, setEnv } from "./fake-claude.ts";
 
@@ -109,22 +110,41 @@ test("the Watch tab isn't told that a machine can run the tests again when the d
   assert.deepEqual(didOf(checkout), ["mini: Can't run the tests"]);
 });
 
-/** Each row is whose run the only busy worker has, its name, and whether its row has the count that is kept in the checkout. */
-const COUNTED: [whose: string, isRoutine: boolean, worker: string, hasCount: boolean][] = [
-  ["a routine's run on the dispatcher's own worker", true, OWN, true],
-  ["a routine's run on another worker of this computer", true, hostname(), false],
-  ["a run by hand on another worker of this computer", false, hostname(), true],
-  ["a run by hand on another computer", false, "mini", true],
+/** Each is whose run the only busy worker has, with what is noted in the checkout for that. */
+const ROUTINE = (checkout: string) => noteRoutine(checkout, { name: "flaky-tests", kept: checkout });
+const BY_HAND = () => {};
+/** The last run of a card that passed had 8 tests. */
+const AFTER_ONE = (checkout: string) => writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${JSON.stringify({ time: new Date().toISOString(), card: "a-card", step: "build/tests", event: "passed", tests: 8 })}\n`);
+const OF_AREAS = (checkout: string, t: TestContext) => {
+  AFTER_ONE(checkout);
+  t.after(lockTests(checkout)!);
+  noteTests(checkout, "running the tests on mini", ["one"]);
+};
+
+/** The count that is kept in the checkout, as the panel has it. */
+const KEPT = { ended: 3, failed: 1, all: 9 };
+
+/** Each row is whose run the only busy worker has, its name, what the dispatcher says of its tests, which one of an older hive doesn't, and the count that its row has. */
+const COUNTED: [whose: string, set: (checkout: string, t: TestContext) => void, worker: string, says: WorkerState["tests"], has: Row["tests"]][] = [
+  ["a routine's run on the dispatcher's own worker", ROUTINE, OWN, undefined, KEPT],
+  ["a routine's run on another worker of this computer", ROUTINE, hostname(), undefined, null], // The one in the checkout may be another run's.
+  ["a run by hand on another worker of this computer", BY_HAND, hostname(), undefined, KEPT],
+  ["a run by hand on another computer", BY_HAND, "mini", undefined, KEPT],
+  ["a routine's run on the dispatcher's own worker", ROUTINE, OWN, { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }],
+  ["a routine's run on another computer", ROUTINE, "mini", { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }],
+  ["a run by hand on another computer", BY_HAND, "mini", { ended: 5, failed: 2, total: 7 }, { ended: 5, failed: 2, all: 7 }],
+  ["a run that reports no total, after one of a card that passed", AFTER_ONE, "mini", { ended: 5, failed: 2, total: null }, { ended: 5, failed: 2, all: 8 }],
+  ["a run of some areas that reports no total, after one of a card that passed", OF_AREAS, "mini", { ended: 5, failed: 2, total: null }, { ended: 5, failed: 2, all: null }],
 ];
 
-for (const [whose, isRoutine, worker, hasCount] of COUNTED) {
-  test(`the row of ${whose} has ${hasCount ? "its count" : "no count, since the one in the checkout may be another run's"}`, async (t) => {
+for (const [whose, set, worker, says, has] of COUNTED) {
+  test(`the row of ${whose} has ${has === null ? "no count" : has === KEPT ? "the count in the checkout" : "the dispatcher's count"} when the dispatcher gives ${says === undefined ? "none" : "one"}`, async (t) => {
     const { checkout } = clonedRepo(t);
-    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...busy(worker), checkout }], waiting: [] })));
-    if (isRoutine) noteRoutine(checkout, { name: "flaky-tests", kept: checkout });
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...busy(worker), checkout, tests: says }], waiting: [] })));
+    set(checkout, t);
     reportTests(checkout, { passed: 2, failed: 1, total: 9 });
     const { rows } = await lineNow();
-    assert.deepEqual(rows.find(({ state }) => state === "busy")!.tests, hasCount ? { ended: 3, failed: 1, all: 9 } : null);
+    assert.deepEqual(rows.find(({ state }) => state === "busy")!.tests, has);
   });
 }
 
