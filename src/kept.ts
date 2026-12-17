@@ -5,8 +5,10 @@
 
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { markReader } from "./marks.ts";
+import type { MarkReader } from "./marks.ts";
 import { asText, dispatcherFile } from "./reach.ts";
-import type { Line } from "./reach.ts";
+import type { Line, Tally } from "./reach.ts";
 
 /** How much of a log is read at a time, in bytes. */
 const PART = 1024 * 1024;
@@ -28,6 +30,8 @@ export interface Kept {
   size: () => number;
   /** How many lines of output the log has from the worker that has the run now, or had it last. */
   printed: () => number;
+  /** How far the tests are that this worker has run, by the marks in that output. */
+  tests: () => Tally;
   /** How the run ended, as the log has it, or null when it hasn't. */
   ended: () => Line | null;
   remove: () => void;
@@ -45,7 +49,7 @@ export function keep(id: number, files: Buffer): Kept {
     rmSync(folder, { recursive: true, force: true });
     throw error;
   }
-  return open(folder, { size: 0, printed: 0, last: null });
+  return open(folder, { size: 0, printed: 0, last: null, counter: newCounter() });
 }
 
 /** What an earlier dispatcher kept of the run, or null when it kept nothing. */
@@ -80,9 +84,34 @@ interface Log {
   size: number;
   printed: number;
   last: Line | null;
+  counter: Counter;
 }
 
-function open(folder: string, { size, printed, last }: Log): Kept {
+/** Counts the tests of a run by the lines of its log. */
+interface Counter {
+  hear: (line: Line) => void;
+  tests: () => Tally;
+}
+
+function newCounter(): Counter {
+  let tests: Tally;
+  let reader: MarkReader;
+  /** For each start of the tests. A mark of the one before may have come only in part. */
+  const begin = () => {
+    tests = { ended: 0, failed: 0, total: null };
+    reader = markReader({ count: ({ passed, failed, total }) => (tests = { ended: passed + failed, failed, total: total || null }) });
+  };
+  begin();
+  return {
+    hear: (line) => {
+      if ("running" in line) begin();
+      else if ("out" in line) reader.read(Buffer.from(line.out, "base64"));
+    },
+    tests: () => tests,
+  };
+}
+
+function open(folder: string, { size, printed, last, counter }: Log): Kept {
   const log = path.join(folder, "log");
   /** The last line, when the disk didn't take it. */
   let more = Buffer.alloc(0);
@@ -102,6 +131,7 @@ function open(folder: string, { size, printed, last }: Log): Kept {
     last = line;
     if ("running" in line) printed = 0;
     else if ("out" in line || "err" in line) printed++;
+    counter.hear(line);
   };
   return {
     files: () => readFileSync(path.join(folder, "checkout.tgz")),
@@ -117,6 +147,7 @@ function open(folder: string, { size, printed, last }: Log): Kept {
     read: (from) => (from < size ? readPart(log, from, Math.min(PART, size - from)) : more.subarray(from - size)),
     size: () => size + more.length,
     printed: () => printed,
+    tests: counter.tests,
     ended: () => (last !== null && ("code" in last || "failed" in last) ? last : null),
     remove: () => rmSync(folder, { recursive: true, force: true }),
   };
@@ -134,7 +165,8 @@ function readPart(file: string, from: number, most: number): Buffer {
 
 /** Goes through a log, up to the end of its last whole line. */
 function look(file: string): Log {
-  const found: Log = { size: 0, printed: 0, last: null };
+  const found: Log = { size: 0, printed: 0, last: null, counter: newCounter() };
+  const lineIn = (text: string) => JSON.parse(Buffer.from(text, "latin1").toString()) as Line;
   let last = "";
   let begun = "";
   for (let at = 0; ; ) {
@@ -145,11 +177,14 @@ function look(file: string): Log {
     begun = lines.pop()!;
     for (const line of lines) {
       found.size += line.length + 1;
-      if (line.startsWith(STARTED)) found.printed = 0;
-      else if (PRINTED.some((start) => line.startsWith(start))) found.printed++;
+      const isStart = line.startsWith(STARTED);
+      const isPrinted = PRINTED.some((start) => line.startsWith(start));
+      if (isStart) found.printed = 0;
+      else if (isPrinted) found.printed++;
+      if (isStart || isPrinted) found.counter.hear(lineIn(line));
       last = line;
     }
   }
-  if (last !== "") found.last = JSON.parse(Buffer.from(last, "latin1").toString()) as Line;
+  if (last !== "") found.last = lineIn(last);
   return found;
 }
