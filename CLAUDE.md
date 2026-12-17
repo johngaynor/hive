@@ -12,15 +12,15 @@ A test file that you add or change is an area of its own. For any other file, fi
 
 | What changed | Its areas |
 |---|---|
-| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `dispatcher-refuses` `worker`, and for `stands.ts` also `herdr` |
+| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `dispatcher-refuses` `worker-updates` `worker`, and for `stands.ts` also `herdr` |
 | In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `install` `dispatcher-refuses` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `dispatcher-refuses` `worker`, and for `runs.ts` also `herdr` |
 | `src/launchd.ts` | `install` |
 | In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests` |
 | `src/billing.ts` | `step` `routine` `cli-picks-up` |
-| In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch-main` `watch-automerge` `watch-automerge-off` `watch-protected` |
+| In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch-main` `watch-automerge` `watch-automerge-off` `watch-protected` `worker-updates` |
 | `src/factory.ts`, and all in `factories/`, `routines/` and `schemas/` | `factory` `step` `run` `routine` `cli` |
-| In `src/`: `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts` | `run` `cli` `cli-breakdown` `cli-chat` `cli-cut-short` `cli-goes-round` `cli-killed` `cli-locks` `cli-picks-up` `cli-restart` `cli-starts` `cli-stop` `cli-stop-holds` `cli-terminal` `cli-watch`, for `cli.ts` also `install` and `dispatcher-restart`, and for `hold.ts` also `watch-automerge` `watch-automerge-off` `watch-protected` |
-| `src/code.ts` | `cli-restart` `dispatcher-restart` `watch-main` `watch-restart` |
+| In `src/`: `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts` | `run` `cli` `cli-breakdown` `cli-chat` `cli-cut-short` `cli-goes-round` `cli-killed` `cli-locks` `cli-picks-up` `cli-restart` `cli-starts` `cli-stop` `cli-stop-holds` `cli-terminal` `cli-watch`, for `cli.ts` also `install`, `dispatcher-restart` and `worker-updates`, and for `hold.ts` also `watch-automerge` `watch-automerge-off` `watch-protected` |
+| `src/code.ts` | `cli-restart` `dispatcher-restart` `watch-main` `watch-restart` `worker-updates` |
 | In `src/`: `watch.ts`, `breakdown.ts`, `github.ts` | `watch` `watch-automerge` `watch-automerge-off` `watch-breakdown` `watch-breakdown-restart` `watch-carries-on` `watch-fixes` `watch-leaves` `watch-limit` `watch-main` `watch-merged` `watch-parent-frees` `watch-parents` `watch-protected` `watch-restart` `watch-rounds` `watch-starts` `watch-stops` `watch-trouble` `watch-updates` `watch-upwards` `cli-breakdown` `cli-watch` `github` `stands` `tests-panel` |
 | `src/card.ts`, and all in `src/trackers/` | `card` `cli` `cli-starts` `cli-breakdown` `watch-breakdown` `watch-parents` `watch-starts` `routine` `herdr` |
 | `src/compute.ts` | `compute` `tests-saved` |

@@ -4,16 +4,17 @@
 
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { git } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { NAMED, TAKES, WAITS, finish, hasBegun, keepBusy, letEnd, names, network, otherComputer, ownHome, portOf, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
+import { NAMED, TAKES, WAITS, finish, hasBegun, keepBusy, letEnd, names, otherComputer, ownHome, portOf, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
-import { fakeGh, setEnv } from "./fake-claude.ts";
+import { clonedHive, fakeGh, setEnv } from "./fake-claude.ts";
 import "./leftovers.ts";
 
 const NO_TOKEN = "The dispatcher refuses this machine, whose token in ~/.hive/dispatcher/token is missing or wrong.";
@@ -24,28 +25,32 @@ const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/
 const nameThisMac = (name: string) => writeFileSync(path.join(process.env.HOME!, ".hive/name"), `${name}\n`);
 
 /** Each row is why a worker can't do runs, what makes it so, what it says, and what the dispatcher says. */
-const UNABLE: [why: string, set: (mini: Computer) => void, says: string, dispatcherSays: string, change?: (text: string) => string][] = [
+const UNABLE: [why: string, set: (mini: Computer) => void, says: string, dispatcherSays: string][] = [
   ["it has no just", ({ env, home, put }) => (put("no-just", "exit 1"), (env.SHELL = path.join(home, "bin/no-just"))), "This machine can't run the tests: just isn't installed", "just isn't installed"],
   ["its git doesn't work", ({ put }) => put("git", "echo 'xcrun: error' >&2; exit 1"), "This machine can't run the tests: git doesn't work: xcrun: error", "git doesn't work: xcrun: error"],
   ["it has no token", ({ home }) => rmSync(path.join(home, ".hive/dispatcher/token")), NO_TOKEN, "it has no token."],
   ["its token is wrong", ({ home }) => writeFileSync(path.join(home, ".hive/dispatcher/token"), "another"), NO_TOKEN, "its token isn't this dispatcher's."],
-  ["its hive doesn't match", () => {}, "The dispatcher refuses this machine: its hive doesn't match the dispatcher's.", "its hive doesn't match the dispatcher's.", (text) => text.replace(/version=\d+/, "version=0")],
   ["the dispatcher's own computer has its name, with a user, .local and capitals", () => nameThisMac("You@Mini.local"), `The dispatcher refuses this machine: ${NAME_TAKEN}`, NAME_TAKEN],
 ];
 
-for (const [why, set, says, dispatcherSays, change] of UNABLE) {
-  test(`a worker takes no runs when ${why}, and says so in its own terminal and in the dispatcher's, once`, async (t) => {
+for (const [why, set, says, dispatcherSays] of UNABLE) {
+  test(`a worker takes no runs when ${why}, and says so in its own terminal and in the dispatcher's, once, and doesn't update its hive`, async (t) => {
     const { home, said } = await startDispatcher(t, NAMED);
     const a = await keepBusy(t, home);
-    const mini = otherComputer(t, tokenOf(home));
+    const { checkout, commitToOrigin } = clonedHive(t);
+    const before = git(checkout, "rev-parse", "HEAD");
+    commitToOrigin("src/new.ts", "");
+    const mini = { ...otherComputer(t, tokenOf(home)), cli: path.join(checkout, "src/cli.ts") };
+    mini.put("npm", 'touch "$HOME/npm-ran"');
     set(mini);
-    const worker = startWorker(mini, (await network(t, portOf(home), change)).port, "mini");
+    const worker = startWorker(mini, portOf(home), "mini");
     await until("both say so", () => worker.said().includes(says) && said().includes(`mini: can't run the tests: ${dispatcherSays}`));
     const b = startNamed(t, "b");
     await until("b waits", () => b.said() === WAITS);
     await setTimeout(6000); // It has tried again.
     assert.deepEqual([hasBegun(mini.home, "b"), b.said()], [false, WAITS]);
     assert.deepEqual([worker.said().split(says).length, said().split("mini: ").length], [2, 2]);
+    assert.deepEqual([git(checkout, "rev-parse", "HEAD"), existsSync(path.join(mini.home, "npm-ran"))], [before, false]);
     await finish(a, home);
     await finish(b, home);
   });

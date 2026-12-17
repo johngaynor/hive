@@ -10,7 +10,7 @@ import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown
 import { headOf, linked, putInIssue, readCard } from "./card.ts";
 import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
-import { startAgain, whenChanged } from "./code.ts";
+import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { CARRY_ON, isInChat, keepOutput, startApart, takeHanded, underWay } from "./detach.ts";
@@ -408,13 +408,23 @@ function othersAt(port: number, address: string | null): string {
   return `${and} ${isIPv6(address) ? `[${address}]` : address}:${port}. It listens on that address alone, and on ${HOST} for this computer.`;
 }
 
-/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. */
+/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. Once it has updated its hive, it starts again with that. */
 async function worker(address: string, given?: string): Promise<void> {
   const { at, name } = workerIn(address, given);
+  const hive = ownCode();
   await untilStopped((stop) => {
     keepAwake();
-    return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop });
+    return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop, hive });
   });
+}
+
+/** The code that this worker runs, or null when its hive isn't in a checkout of its own, or git can't say, so that it can't update it. */
+function ownCode(): ReturnType<typeof codeIn> | null {
+  try {
+    return checkoutOf(THIS_HIVE) === THIS_HIVE ? codeIn(THIS_HIVE) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The dispatcher and the name that a worker is given, which is its hostname when that is none. It throws when either can't be. */
