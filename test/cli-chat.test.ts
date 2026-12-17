@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
-import { isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../src/store.ts";
+import { git, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, newRun, setEnv, until } from "./fake-claude.ts";
@@ -115,6 +115,18 @@ const NO_STEP: [what: string, args: string[], where: (t: TestContext, checkout: 
     /^This card is running already/,
   ],
   ["resume of a card that waits for an answer", ["resume"], (_, _checkout, folder) => folder, 0, /^Which\?\n[^]*answer yes\n/],
+  [
+    "do in a repo with no origin",
+    ["do", "flaky-tests"],
+    (_, checkout) => {
+      git(checkout, "remote", "remove", "origin");
+      return checkout;
+    },
+    1,
+    /this repo has no remote called origin\.\n$/,
+  ],
+  ["do with a name that is no routine's", ["do", "nope"], (_, checkout) => checkout, 1, /^There is no routine nope\.\n/],
+  ["do with no name, outside a checkout", ["do"], (_, checkout) => path.dirname(checkout), 0, /^The routines, /],
 ];
 for (const [what, args, where, code, says] of NO_STEP) {
   test(`hive ${what} says the same in a chat as outside one, and fails in the same way`, (t) => {
