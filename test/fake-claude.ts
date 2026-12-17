@@ -13,6 +13,7 @@ import type { Slice } from "../src/card.ts";
 import { readDid } from "../src/log.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
+import "./leftovers.ts";
 
 process.env.HIVE_DISPATCHER_PORT = "0"; // Any that is free, since test files run at once, and whoever runs them may have a dispatcher on the usual one.
 delete process.env.HIVE_FOR_AGENT; // An agent may run them, and a hive test that a test starts is as one by hand.

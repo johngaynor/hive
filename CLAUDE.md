@@ -42,7 +42,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 
 These need all the tests, so run `hive test` with no areas:
 
-- `test/run.sh`, `test/count.ts`, `test/report.ts` and every other helper in `test/` whose name doesn't end in `.test.ts`.
+- `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper in `test/` whose name doesn't end in `.test.ts`.
 - `package.json`, `package-lock.json` and `justfile`.
 - `src/store.ts`, `src/error.ts`, `src/log.ts` and `src/worktree.ts`, which nearly all of hive uses.
 - Any file whose areas you can't tell, such as one that isn't here.
