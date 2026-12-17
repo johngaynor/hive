@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { until } from "./fake-claude.ts";
+import { remember } from "./leftovers.ts";
 
 // With NODE_TEST_CONTEXT, node takes what is run here for a test file of the run that it is in. CI sets TEST_SHARD, which would have run.sh run only some of the tests here. Only the tests of the limit set TEST_TIMEOUT.
 const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, ...env } = process.env;
@@ -53,7 +56,7 @@ const LIMITED: [what: string, text: string, status: number, reports: string[]][]
     1,
     ["passed before", `failed hangs\n  test/one.test.ts:4\n  test timed out after ${LIMIT}ms`, "passed after"],
   ]),
-  ["a file of many quick tests reports each of them", 'for (let i = 1; i <= 2000; i++) test(`quick ${i}`, () => {});\n', 0, Array.from({ length: 2000 }, (_, i) => `passed quick ${i + 1}`)],
+  ["a file of many quick tests that leaves a timer open reports each of them", 'setInterval(() => {}, 1000);\nfor (let i = 1; i <= 2000; i++) test(`quick ${i}`, () => {});\n', 0, Array.from({ length: 2000 }, (_, i) => `passed quick ${i + 1}`)],
   ["a file that takes longer than that passes", 'for (const name of ["a", "b", "c", "d", "e"]) test(name, () => setTimeout(1000));\n', 0, ["a", "b", "c", "d", "e"].map((name) => `passed ${name}`)],
 ];
 for (const [what, text, expected, reports] of LIMITED) {
@@ -71,6 +74,48 @@ for (const [what, text, expected, reports] of LIMITED) {
     assert.match(stdout, new RegExp(`^ℹ tests ${reports.length}$`, "m"), "it prints them all too");
     assert.throws(() => process.kill(Number(readFileSync(path.join(folder, "pid"), "utf8")), "SIGKILL"), { code: "ESRCH" }, "the file's process has ended");
   });
+}
+
+test("a file of hive's own tests that crashes fails by its name, with why", (t) => {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  mkdirSync(path.join(folder, "test"));
+  writeFileSync(path.join(folder, "test/one.test.ts"), 'import "./gone.ts";');
+  const report = path.join(folder, "report.txt");
+  writeFileSync(report, "");
+  const { status } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh")], { cwd: folder, env: { ...env, HIVE_TESTS_REPORT: report }, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+  const text = readFileSync(report, "utf8");
+  assert.equal(status, 1, text);
+  assert.match(text, /^total 1\nstarted test\/one\.test\.ts\nended test\/one\.test\.ts\nfailed test\/one\.test\.ts\n  test\/one\.test\.ts:1\n  test failed\n(  .*\n)*.*Cannot find module '.*gone\.ts'/);
+});
+
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+  test(`hive's own tests fail and leave no test file running when only what runs them gets a ${signal}`, async (t) => {
+    const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(folder, { recursive: true }));
+    mkdirSync(path.join(folder, "test"));
+    // It notes its process in the test, since count.ts loads the file too.
+    writeFileSync(path.join(folder, "test/one.test.ts"), `import { writeFileSync } from "node:fs";\nimport { test } from "node:test";\ntest("goes on", () => { writeFileSync("pid", process.pid + "\\n"); return new Promise((done) => setTimeout(done, 60_000)); });\n`);
+    const running = spawn("sh", [path.join(import.meta.dirname, "run.sh")], { cwd: folder, env: { ...env, HIVE_TESTS_REPORT: undefined }, stdio: "ignore" }); // Or it would report in the file of the run that this is in.
+    const ended = once(running, "exit", { signal: AbortSignal.timeout(20_000) });
+    const noted = path.join(folder, "pid");
+    await until("the test runs", () => existsSync(noted) && readFileSync(noted, "utf8").endsWith("\n"));
+    const file = Number(readFileSync(noted, "utf8"));
+    remember();
+    running.kill(signal);
+    const [code] = (await ended) as [number | null];
+    await until("the test file has ended", () => !isGoing(file));
+    assert.notEqual(code, 0);
+  });
+}
+
+/** Whether there is such a process. */
+function isGoing(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
 }
 
 /** Passes once the report says that the second file has started and the third has ended, and fails when it doesn't within 10 seconds. */
