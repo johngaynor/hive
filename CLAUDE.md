@@ -12,7 +12,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 
 | What changed | Its areas |
 |---|---|
-| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `worker` |
+| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `worker`, and for `stands.ts` also `herdr` |
 | In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `worker` |
 | In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests` |
 | In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch-main` `watch-automerge` `watch-automerge-off` `watch-protected` |
@@ -22,7 +22,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | `src/card.ts`, and all in `src/trackers/` | `card` `cli` `cli-starts` `cli-breakdown` `watch-breakdown` `watch-parents` `watch-starts` `routine` `herdr` |
 | `src/compute.ts` | `compute` `tests-saved` |
 | `src/plain.ts` | `plain` `cli-terminal` `tests` `routine` |
-| In `herdr/mods/hive/`: `cards.ts` | `herdr` `tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `worker` |
+| In `herdr/mods/hive/`: `cards.ts` | `herdr` `routine` `tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `worker` |
 | In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `in-use` `stands` `tests-panel` `worker` |
 | In `herdr/mods/hive/`: `machine.ts`, `read-machine.sh` | `machine` |
 | In `herdr/mods/hive/`: `issues.ts` | `herdr` |
@@ -30,7 +30,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | In `herdr/mods/hive/`: `idle.ts` | `closing` |
 | In `herdr/mods/hive/`: `stop.ts` | `cli-stop` `cli-stop-holds` |
 | In `herdr/mods/hive/`: `runs.ts` | `compute` |
-| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `settings` `switches` `teams` `tests-section` `used` `watching` `wordmark` |
+| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `wordmark` |
 | `hive.yaml` | `commands` |
 | `README.md`, this file | None |
 

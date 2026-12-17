@@ -298,7 +298,15 @@ After the cards, the same list has what `hive watch` says needs you that isn't a
 
 Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
 
-Below that list, **Watch** says whether a watch runs for the repo, since when, and how long ago it last looked. It has one button:
+Below that list, **Routines** has a row for each [routine](#routines) that runs on the repo, whether you started it in a terminal or a chat did. It is there only while one runs, and follows within about five seconds. Each row says:
+
+- **The routine's name,** and since when it runs. Two that run at once have a row each.
+- **How many of its runs of the tests have ended.**
+- **How many wait for their turn,** behind its own runs or those of your cards. A run that goes on is in neither number. When [the dispatcher](#taking-turns-with-the-tests) can't say which go on, this number is left out.
+
+A row needs nothing from you, so it doesn't count in the Dashboard's tab. It goes once the routine has ended or was killed.
+
+Below that, **Watch** says whether a watch runs for the repo, since when, and how long ago it last looked. It has one button:
 
 - **Start** shows when none runs. It runs `hive watch` in a new tab, as the Start further down the sidebar does.
 - **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the Dashboard says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the Dashboard says why.

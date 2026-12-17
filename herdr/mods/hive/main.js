@@ -1,8 +1,8 @@
 // The word hive at the top of the sidebar, as wide as that is, over the version
 // of the hive that the panel is linked from. wordmark.js has their sizes.
 //
-// This also reads the cards and the watch of the repo you are in, for the other
-// sections. The repo is that of the terminal you are in, or else of another one
+// This also reads the cards, the watch and the running routines of the repo you
+// are in, for the other sections. The repo is that of the terminal you are in, or else of another one
 // in the space. A space's own folder comes last, since it may be no checkout at
 // all. cards.ts works out how each card stands, with hive's own code, and reads
 // the version, and whether this computer's dispatcher runs. Those two are of no
@@ -125,7 +125,7 @@ export default class Hive extends View {
     if (this.busy || hidden) return;
     this.busy = true;
     const space = activeSpace();
-    const { repo = null, cards = [] } = space?.id === this.space?.id ? this.read : {};
+    const { repo = null, cards = [], routines } = space?.id === this.space?.id ? this.read : {};
     this.space = space;
     cx.spawn(async (cx) => {
       let read;
@@ -133,7 +133,7 @@ export default class Hive extends View {
         read = await readCards(space);
       } catch (error) {
         // What the last look at this space found still shows.
-        read = { repo, cards, watch: null, problem: error.message, ...(await readRest()) };
+        read = { repo, cards, routines, watch: null, problem: error.message, ...(await readRest()) };
       }
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.

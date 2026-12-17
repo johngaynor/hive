@@ -11,6 +11,10 @@
 // isn't a card: the repo's main folder, when its default branch can't be brought
 // up to date, and each machine that can't run the tests.
 //
+// Below those, Routines has a row for each routine that runs on the repo, while
+// any does. routines.js has its words. It needs nothing from you, so it doesn't
+// count in the Dashboard's tab.
+//
 // Last, Watch says whether the repo has a watch, since when, and when it last
 // looked, with Start or Stop, which do what the Watch section's do. watching.js
 // has its words, and when each can be pressed. Under it is what the repo's
@@ -35,6 +39,7 @@ import { appHome, checking, exec, spaces, window } from "herdr";
 import { COLORS, unreadNote } from "./agents.js";
 import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
 import { lineOf } from "./find.js";
+import { routineRows } from "./routines.js";
 import { presses, seen, sent, tellSent } from "./seen.js";
 import { small } from "./switch.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
@@ -138,7 +143,16 @@ const OLD = [
 ];
 const watched = (watch, more = {}) => ({ repo: "/code/api", cards: [], ...more, watch: { running: RUNS, looked: NOW - 20_000, needs: [], start: [], ...watch } });
 const stopped = (seconds, why) => ({ presses: { starts: {}, stops: { [keyOf(RUNS)]: { at: NOW - seconds * 1000, why } } } });
+const FLAKY = { name: "flaky-tests", pid: 11, since: RUNS.since, ended: 4, waiting: 2 };
+const doing = (...running) => ({ routines: { running } });
 const SAMPLES = [
+  [watched({}, doing(FLAKY)), {}],
+  [watched({}, doing(FLAKY, { ...FLAKY, pid: 12, since: NOW - 26 * 3600_000, ended: 1, waiting: 1 })), {}],
+  [watched({}, doing({ ...FLAKY, waiting: null })), {}],
+  [watched({}, doing({ ...FLAKY, name: "a-routine-with-a-long-name-".repeat(8) })), {}],
+  [watched({}, doing()), {}],
+  [watched({ needs: NEEDS, did: DID }, { cards: ALSO.cards, ...doing(FLAKY) }), {}],
+  [{ ...API, ...doing(FLAKY), problem: "node ended with 1" }, {}],
   [watched({ needs: NEEDS }), {}],
   [watched({ needs: NEEDS }, { cards: ALSO.cards }), {}],
   [watched({}), {}],
@@ -338,6 +352,7 @@ function page(t, at, on) {
   const all = [...found.questions, ...found.also];
   const line = watchLine(at, on.presses, on.now);
   const did = at.watch?.did ?? []; // An older cards.ts gives none.
+  const routines = routineRows(at, on.now);
   const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
@@ -349,6 +364,8 @@ function page(t, at, on) {
     .children(questions.map((card) => question(t, card, on)))
     .when(also.length + needs.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you"))
       .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))))
+    .when(routines.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Routines"))
+      .children(routines.map((routine) => routineRow(t, routine))))
     .when(line !== null, (el) => el.child(watchRow(t, line, on)))
     .when(did.length > 0, (el) => el.child(didBox(t, did, at.watch.running !== null, on.now)));
 }
@@ -362,6 +379,14 @@ function notACard(t, { kind, name, text }) {
       .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(title))
       .child(div().flex_none().font_semibold().text_color(t[COLORS.Stuck]).child(status)))
     .child(div().id(`need-text-${kind}-${name}`).text_color(t.muted).tooltip(text).child(text));
+}
+
+/** A routine that runs, as routineRows says it. */
+function routineRow(t, { key, name, words }) {
+  return h_flex().id(`routine-${key}`).flex_none().w_full().gap(8).items_center()
+    .child(div().flex_none().size(8).rounded_full().bg(t.ansi2))
+    .child(div().id(`routine-name-${key}`).min_w(0).truncate().font_semibold().tooltip(name).child(name))
+    .child(div().flex_none().text_size(12).text_color(t.dim).child(words));
 }
 
 /** Whether the repo has a watch, as watchLine says it, with the button that starts or stops it. */
