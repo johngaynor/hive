@@ -9,8 +9,12 @@
 // has Resume, and one that `hive answer` does has a box for what its step is to do
 // differently. After those it has what the watch that runs says needs you that
 // isn't a card: the repo's main folder, when its default branch can't be brought
-// up to date, and each machine that can't run the tests. All else of the watch is
-// in the Watch tab, which watches.js draws.
+// up to date, and each machine that can't run the tests.
+//
+// Last, Routines has a row for each routine that runs on the repo, while any
+// does. routines.js has its words. It needs nothing from you, so it doesn't
+// count in the Dashboard's tab. All else of the watch is in the Watch tab, which
+// watches.js draws.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -20,16 +24,17 @@
 // looks mean. The Dashboard's tab counts the questions and all of Also needs
 // you, less the cards whose answer or resume is on its way.
 //
-// views.js switches to this. A click on a card that asks you something or is
-// stuck, in the Agents section, does too, and puts that card first. Going to
-// another tab of the same space shows your terminals again. Another space has its
-// own questions here.
+// Herdr opens on this, and views.js switches to it. A click on a card that asks
+// you something or is stuck, in the Agents section, does too, and puts that card
+// first. Going to another tab of the same space shows your terminals again.
+// Another space has its own questions here.
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces } from "herdr";
 import { COLORS, unreadNote } from "./agents.js";
 import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
 import { lineOf } from "./find.js";
+import { routineRows } from "./routines.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { small } from "./switch.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
@@ -91,7 +96,17 @@ const NEEDS = [
   { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" },
   { kind: "machine", name: "mini-3", text: "ssh: connect to host mini-3 port 22: Operation timed out" },
 ];
+const NOW = new Date(2026, 0, 5, 14, 31).getTime();
+const FLAKY = { name: "flaky-tests", pid: 11, since: new Date(2026, 0, 5, 14, 2).getTime(), ended: 4, waiting: 2 };
+const doing = (...running) => ({ routines: { running } });
 const SAMPLES = [
+  [{ ...API, cards: [], ...doing(FLAKY) }, {}],
+  [{ ...API, cards: [], ...doing(FLAKY, { ...FLAKY, pid: 12, since: NOW - 26 * 3600_000, ended: 1, waiting: 1 }) }, {}],
+  [{ ...API, cards: [], ...doing({ ...FLAKY, waiting: null }) }, {}],
+  [{ ...API, cards: [], ...doing({ ...FLAKY, name: "a-routine-with-a-long-name-".repeat(8) }) }, {}],
+  [{ ...API, cards: [], ...doing() }, {}],
+  [{ ...ALSO, watch: { needs: NEEDS }, ...doing(FLAKY) }, {}],
+  [{ ...API, ...doing(FLAKY), problem: "node ended with 1" }, {}],
   [{ ...API, cards: [], watch: { needs: NEEDS } }, {}],
   [{ ...ALSO, watch: { needs: NEEDS } }, {}],
   [API, {}],
@@ -115,7 +130,7 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), ...state })));
+  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), now: NOW, ...state })));
 }
 
 export class Dashboard {
@@ -238,8 +253,10 @@ export class Dashboard {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over } = this;
     this.over = now;
-    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
-    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, first, send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
+    // Herdr opens on this, and can know the space before the tab. The first tab after none isn't you going to another.
+    const wentOn = over.tab !== undefined && over.tab !== now.tab && !closedHere(over.tab);
+    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && wentOn) show("work");
+    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, first, now: Date.now(), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
 
@@ -259,6 +276,7 @@ function page(t, at, on) {
   const found = needing(at.cards ?? [], new Set(Object.keys(on.sent)), at.watch?.needs);
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
+  const routines = routineRows(at, on.now);
   const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
@@ -269,7 +287,9 @@ function page(t, at, on) {
     .when(first !== null, (el) => el.child(first.asks ? question(t, first, on) : other(t, first, on)))
     .children(questions.map((card) => question(t, card, on)))
     .when(also.length + needs.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you"))
-      .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))));
+      .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))))
+    .when(routines.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Routines"))
+      .children(routines.map((routine) => routineRow(t, routine))));
 }
 
 /** A machine that can't run the tests, or the repo's main folder that can't be brought up to date, and why. */
@@ -281,6 +301,14 @@ function notACard(t, { kind, name, text }) {
       .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(title))
       .child(div().flex_none().font_semibold().text_color(t[COLORS.Stuck]).child(status)))
     .child(div().id(`need-text-${kind}-${name}`).text_color(t.muted).tooltip(text).child(text));
+}
+
+/** A routine that runs, as routineRows says it. */
+function routineRow(t, { key, name, words }) {
+  return h_flex().id(`routine-${key}`).flex_none().w_full().gap(8).items_center()
+    .child(div().flex_none().size(8).rounded_full().bg(t.ansi2))
+    .child(div().id(`routine-name-${key}`).min_w(0).truncate().font_semibold().tooltip(name).child(name))
+    .child(div().flex_none().text_size(12).text_color(t.dim).child(words));
 }
 
 /** A box on the page, also for the Watch tab. */

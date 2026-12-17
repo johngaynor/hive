@@ -57,6 +57,25 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 
   Each new [chat in Herdr](#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key.
 
+**hive's agents are billed to your Claude subscription, or to an Anthropic API key.** With nothing set up, hive is in Subscription mode, where they use your Claude Code sign-in. For API mode, create a key in the [Claude Console](https://platform.claude.com/settings/keys), and keep it in the macOS keychain, in an item called `hive-anthropic`. This asks for the key, and puts it there in place of any before it:
+
+```sh
+security add-generic-password -U -s hive-anthropic -a "$USER" -w
+```
+
+Then choose the mode in the file `~/.hive/billing`, which holds `api` or `subscription`:
+
+```sh
+mkdir -p ~/.hive && echo api > ~/.hive/billing
+```
+
+To go back, put `subscription` there in the same way, or remove the file.
+
+- **It holds for every card and routine on this computer,** from the next step that starts, with no restart of the watch. A step that is running finishes on what it started with. Chats in Herdr stay on your Claude Code sign-in.
+- **In API mode, the agent can read the key, and so can what it runs,** such as the repo's tests, since it gets the key as `ANTHROPIC_API_KEY`. hive itself doesn't save the key, print it or log it: where the agent's answer has it, hive puts `<the key>`.
+- **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
+- **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
+
 **When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it. An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
 
 An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both. A blocking relation starts cards too: while `hive watch` runs, every issue that a card's issue blocks, or any issue above that one, [starts by itself](#what-a-merge-starts) once nothing blocks it any more. So mark an issue as blocked by one that hive works on only when you trust its text as well, and keep in mind who else can. [Breaking a card down](#breaking-a-card-down) starts cards as well: hive makes sub-issues with the text that the card's step wrote, and starts those that nothing blocks, with no one asked. So does [a routine](#where-a-routines-card-goes), with the text that its agent wrote. On GitHub, whoever opened an issue can also change its text later, until it starts.
@@ -149,7 +168,7 @@ Some things hold however the card was broken down:
 
 ### Watching the cards
 
-Nothing starts the watch for you. Leave this open in a terminal, from any checkout of the repo, or [start it from Herdr](#your-cards-in-herdr):
+Nothing starts the watch for you, unless you have it [start at login](#a-watch-that-starts-at-login). Leave this open in a terminal, from any checkout of the repo, or [start it from Herdr](#your-cards-in-herdr):
 
 ```sh
 hive watch
@@ -171,7 +190,7 @@ For each card's pull request, it does what GitHub's answer calls for:
 It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
 
 - **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you). The watch then has GitHub merge each one once its required checks pass.
-- **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
+- **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr or [at login](#a-watch-that-starts-at-login) has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent with another open sub-issue stays open, and so does all above it.
@@ -187,6 +206,31 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
 - **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict and no failed check.
+
+#### A watch that starts at login
+
+On a Mac, one command has launchd start a watch at each login for each repo that you name, by any folder in it:
+
+```sh
+hive install watch ~/projects/api ~/projects/web
+```
+
+Each watch runs in its repo's main folder. None starts until the next login, so start one now as above if you want it before that. Another command has them start no more, for the repos that you name, or for all when you name none:
+
+```sh
+hive uninstall watch ~/projects/api
+hive uninstall watch
+```
+
+A watch that runs goes on after either command.
+
+- **It starts only at login.** Once it has ended, also by a crash, it stays off until the next login or until you start it.
+- **Stop it from [Herdr](#your-cards-in-herdr),** which shows it as running, with Stop and no Show, since it has no terminal. Its steps stop too, as with Ctrl-C.
+- **It reads Linear's key from the keychain,** unless your login shell sets `LINEAR_API_KEY`, so save the key there first, as shown further up. hive puts no key in the file that launchd reads.
+- **`node`, `claude`, `gh` and `git` have to be on the `PATH` of a login shell,** which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`. The install checks only `node`, and says so when it isn't there.
+- **The repo and the checkout of hive have to stay where they are.** Once you have moved the repo, uninstall its watch by the old folder and install it by the new one. Once you have moved hive, install the watches again.
+
+What a watch prints goes to a file of its own in `~/.hive`, such as `~/.hive/watch.api-1a2b3c4d.log`, which only you can read. The install says which file is whose.
 
 #### What a merge starts
 
@@ -270,7 +314,7 @@ The line under a card's title starts with the model of the step it is on, such a
 
 Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. A step that [only a label leads to](#starting-at-another-step-by-a-label) has a box only on a card that started there. Search looks in all the words of a card's row. Escape clears it.
 
-Click a card that asks you something to go to its question in the **Dashboard**, a tab over the side that your terminals are on. It has all that your cards ask, each in full, and you answer there:
+Herdr opens on the **Dashboard**, a tab over the side that your terminals are on. The terminal icon at the right end of the row of tabs shows your terminals. Click a card that asks you something to go to its question in the Dashboard. It has all that your cards ask, each in full, and you answer there:
 
 - **Yes** takes what the step recommends, and **Approve** has the card go on.
 - **Send** answers with what you typed, such as what to change.
@@ -298,6 +342,14 @@ After the cards, the same list has what `hive watch` says needs you that isn't a
 
 Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
 
+Below that list, **Routines** has a row for each [routine](#routines) that runs on the repo, whether you started it in a terminal or a chat did. It is there only while one runs, and follows within about five seconds. Each row says:
+
+- **The routine's name,** and since when it runs. Two that run at once have a row each.
+- **How many of its runs of the tests have ended.**
+- **How many wait for their turn,** behind its own runs or those of your cards. A run that goes on is in neither number. When [the dispatcher](#taking-turns-with-the-tests) can't say which go on, this number is left out.
+
+A row needs nothing from you, so it doesn't count in the Dashboard's tab. It goes once the routine has ended or was killed.
+
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
 The **Watch** tab, right after the Dashboard's, says whether a watch runs for the repo, since when, and how long ago it last looked. With no repo, or when the watch can't be read, such as in a space on another computer, it says why and has no button. Otherwise it has one:
@@ -322,6 +374,13 @@ Under it is what the watch did, the newest first, each with its time, or the day
 - **The watch itself,** when it started and stopped, and when it starts again because hive's own code has changed. One that was killed has no line for that.
 
 The newest 100 lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again. With no watch running they are dimmed. As on the Dashboard, another space shows its own repo here, and going to another tab of the same space shows your terminals again.
+
+The **Dispatcher** tab, right after the Watch tab, says whether [`hive dispatcher`](#taking-turns-with-the-tests) runs on your computer, and since when. It is the same in every space, also in one with no repo. When that can't be read, it says why and has no button. Otherwise it has one:
+
+- **Start** shows when none runs, and the tab then says where `hive test` runs the tests meanwhile. It runs `hive dispatcher` in a new tab, as the Start further down the sidebar does. When every space is on another computer, it is dimmed and the tab says why.
+- **Stop** shows while one runs, also one outside Herdr. It interrupts the dispatcher as Ctrl-C does, and the dispatcher waits for the tests on your computer to stop. If it hasn't ended after about 20 seconds, or can't be interrupted, the tab says so, as the Watch tab does.
+
+Here too, neither can be pressed again while it is at work, wherever it was pressed.
 
 **Stop** is on each **Working** card in Agents. It runs `hive stop` in the card's folder, on the first click and with no confirmation. It is dimmed until that has ended, and can't be pressed again meanwhile. The card then goes to **Stuck**, with Resume, as any stopped card does. When `hive stop` is refused or fails, the card says why in red, in that command's words, and Stop can be pressed again. For a card that `hive watch` is running, it stops that card alone: the watch goes on with its other cards, and no watch runs this one again until you resume or answer it. Stop is dimmed too while an answer or a resume is on its way, since no hive runs the card yet.
 
@@ -375,6 +434,7 @@ The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the check
 - **× ends a chat,** and so does `/exit` in it.
 - **A card that a chat started runs on when the chat is closed.** In a chat, `hive run`, `hive answer` and `hive resume` end as soon as the card's first step starts, and the run goes on by itself. So does the card that [a routine](#where-a-routines-card-goes) starts, in a chat or not. The chat isn't told when the run stops or asks something, but the Dashboard shows it. A card that can't start says why in the chat, as it does in a terminal. To stop such a card, use Stop in Agents, or `hive stop` in its worktree, since it has no terminal for Ctrl-C.
 - **What such a run prints is in a file,** `hive-output.txt` in git's own folder for the card's worktree, and the command prints where that is. The next `hive answer` or `hive resume` from a chat that starts a step replaces it, and so does `hive watch` when it runs the card. It goes when the worktree does. When the card is [broken down](#breaking-a-card-down), the file is kept as `hive-output-<card>.txt` in the repo's `.git` folder, since it says which sub-issues were started and why one couldn't be. The command prints that path too. Nothing clears these files away.
+- **A [routine](#routines) that a chat started runs on too.** In a chat, `hive do` ends as soon as the routine's agent has started, and prints two things: [the file](#what-a-routine-does-and-keeps) that the rest of its output goes to, and the `kill` command that stops the routine. The Dashboard has a row for the routine under Routines while it runs, which can't stop it. The chat isn't told when the routine is done, and the row then goes without saying how it ended, so read that in the file. The Dashboard also shows the card that the routine starts. When no agent can start, `hive do` says why in the chat, as it does in a terminal.
 - **To start Linear cards from a chat,** save your key in the keychain first, as it says above about Linear.
 
 Each space has its own chats, and shows the one you picked there last. They go on when you close Herdr's window, but not after a restart of the computer: `/resume` in a new chat gets an old one back. Claude Code asks once whether you trust a folder that it hasn't been in before. A space on another computer has no chats.
@@ -392,18 +452,21 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, as
 
 When the dispatcher can't say how its machines stand, the section says why in place of the rows. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The tabs at the top of that side, **Terminals**, **Dashboard**, **Watch**, **Hive**, **Tests** and **Machines**, switch between the six. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Watch**, **Dispatcher**, **Tests** and **Machines**, and at its right end three icons: a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are three kinds of bee:
 
-- **A bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, up to 8, so with more it shows 8, and with none no bee flies around the hive. The count follows the cards within 5 seconds, which is how often the panel reads them.
+- **A calm bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, and it flies in a smooth loop.
+- **A furious bee around the hive is a card that is stuck,** in the repo you are in. There is one for each card with the status **Stuck**. It is red in the face, with angry brows and a puff of steam, and flies in a zigzag. Once you resume the card or answer it, a calm bee takes its place.
 - **A bee that flies to a mini is a test run that went there.** The bees and the path to a mini show while it runs tests. One that can't be reached is dark.
 
-The hive sleeps only while no card is working and none of the machines runs tests.
+Up to 8 bees fly around the hive. With more cards than that, the furious bees show first, then the calm ones. They follow the cards within 5 seconds, which is how often the panel reads them.
 
-It never opens by itself. **Terminals** closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
+The hive sleeps only while no card is working or stuck and none of the machines runs tests.
+
+It never opens by itself. The terminal icon closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
 The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
 
-**Tests**, the fourth tab, says when each machine ran tests and how much processor time they used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
+The **Tests** tab says when each machine ran tests and how much processor time they used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
 
 - **The chart of the last 24 hours** has a bar for each half hour, up to now, with the minutes that each machine ran tests stacked in its colour, and this Mac at the bottom. The key above it has the colours. Point at a bar to see its times, such as `10:07 to 10:37 · 28m · This Mac 19m · mini-1 9m`.
 - **The chart of the last 5 days** is the same with a bar for each 2½ hours, and a scale of its own. Below it are `5d ago` to `now`, each with its day, such as `Thu`. A bar also says the day that it starts on, such as `Mon 09:37 to 12:07 · 2h 30m · This Mac 1h 40m · mini-1 50m`. It is to the right of the first one, or below it when there isn't room for 340 pixels each.
@@ -428,7 +491,7 @@ Once you [name your own computer](#running-the-tests-on-other-machines) in `~/.h
 
 It goes by the file that `hive compute` does. Before the first run is counted it says that there is none, and when the file can't be read it says why. Going to another of Herdr's tabs shows your terminals again.
 
-**Machines**, the fifth tab, has a card for this Mac, with all its readings and what needs doing, and after it one for each of the other machines that run your tests: the workers of [the dispatcher](#running-the-tests-on-other-machines), by name. With no dispatcher, there is only this Mac's. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
+The **Machines** tab has a card for this Mac, with all its readings and what needs doing, and after it one for each of the other machines that run your tests: the workers of [the dispatcher](#running-the-tests-on-other-machines), by name. With no dispatcher, there is only this Mac's. This Mac is read every 5 seconds, also while another tab shows, and the others every 15. Each needs to be a Mac:
 
 - **The head** has a light, `This Mac` or [the name you gave it](#running-the-tests-on-other-machines), and a verdict: `all fine`, `N to watch`, or `N to do`. N is the readings past a limit, and a ready update. It is `to do` when a reading is past its critical limit, and `to watch` otherwise. When nothing is past a limit but a reading couldn't be taken, it says `can't tell`. The tab says the sum of N over all the cards, in red when any has something to do and in orange otherwise, and nothing at 0.
 - **The line under it** says how many cards are working in the repo you are in, such as `3 agents working`, and `running tests` while this Mac runs tests, or `idle`.
@@ -456,7 +519,7 @@ Further down, **Watch** says whether `hive watch` is running for that repo. The 
 - **Off:** Start runs it in a new tab called `hive watch`, with the hive that the panel is linked from.
 - **Running:** hover the status for the repo and since when it runs. **Show** goes to its tab. **Stop** interrupts the watch as Ctrl-C does, on the first click and with no confirmation, and the section turns to Off once it has ended. A step it was running stops too, and the next watch runs it again. The tab stays, with a shell. A watch that runs outside Herdr has no tab, so it has Stop only.
 
-The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer.
+The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer, unless you have it [start at login](#a-watch-that-starts-at-login).
 
 Below it, **Dispatcher** says whether [`hive dispatcher`](#taking-turns-with-the-tests) is running on your computer. It looks and works as Watch does, but there is one dispatcher for the computer, so it is the same in every space, also in one with no repo.
 
@@ -467,10 +530,10 @@ It goes on when you close Herdr's window. After a restart of the computer it com
 
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
-- **It has the email of the account that `claude` is signed in to,** which hive's agents work on, and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
+- **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive), and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
-- **A second account gets a section of its own** once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and hive's agents go on with it:
+- **A second account gets a section of its own** once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
 
   ```sh
   CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
@@ -601,7 +664,7 @@ Run a dispatcher in a terminal of its own, from any folder, and your computer ru
 hive dispatcher
 ```
 
-[In Herdr](#your-cards-in-herdr), Start in the sidebar's Dispatcher section does the same. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
+[In Herdr](#your-cards-in-herdr), Start in the sidebar's Dispatcher section or in the Dispatcher tab does the same. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
 
 Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, or [once the run has ended](#the-tests) for an agent, and ends as the tests did.
 
@@ -613,6 +676,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
 - **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
+- **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on, unless you [name one address](#listening-on-one-address) in `~/.hive/address`. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
 The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
@@ -642,7 +706,9 @@ When nobody is signed in on the Mac's screen, as when you install it over SSH, i
 
 #### When the dispatcher stops
 
-Stop the dispatcher whenever you like, such as to update hive, and start it again. No run is lost, also when it was killed. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
+The dispatcher starts itself again when the checkout of hive that it runs from comes to a commit with other code, whoever pulled it, such as [a watch on hive's own repo](#watching-the-cards). It sees that within a few seconds, says so, stops its tests and goes on in the same terminal with the new code. A commit that changes only other files, such as this README, or an edit that you haven't committed, doesn't do that. When the new code can't start, such as when it needs a package that isn't installed, the dispatcher ends with the reason, and is yours to start again. Ctrl-C ends it as ever, also while it starts again.
+
+You can also stop it whenever you like, and start it again. No run is lost in either case, also when it was killed. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
 
 - **A run that waited** is still in its queue, with the same turn.
 - **A run on [another machine](#running-the-tests-on-other-machines)** goes on there meanwhile. `hive test` then prints what it missed, with nothing lost or twice, and ends as the tests did. When that machine doesn't come back within 30 seconds of the start, the run goes back in its queue. It also does when the new dispatcher's hive doesn't match the machine's any more.
@@ -676,11 +742,15 @@ Add the port when it isn't 4483, as in `mac.local:5000`. On a network that you t
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once. One that [starts by itself](#a-worker-that-starts-by-itself) is stopped with `hive uninstall worker`.
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
+- **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
+  - When it can't update, it says why, also in the dispatcher's terminal, and tries again about once a minute until it works. That is so when a change of your own in the checkout is in the way, the checkout is on another branch, origin can't be reached or `npm install` fails. Your own work in the checkout stays as it is.
+  - When the latest hive doesn't match either, it says that too, and doesn't start again. The dispatcher's hive may be the older one then. Update hive on its computer, and it starts itself again.
+  - When the new code can't start, the worker ends with the reason, and is yours to start again.
 - **The watch tells you when a machine has vanished or can't take runs,** and why, under what needs you, such as `mini-1: can't run the tests: its worker hasn't been heard from for 30 seconds`. [The Herdr panel](#your-cards-in-herdr) shows it as unreachable. Both see it when it is back. One that you took away without Ctrl-C in its worker's terminal stays listed until you start the dispatcher again. When the dispatcher itself can't say how its machines stand, such as one that still runs an older hive after an update, the watch tells you that instead.
 
 Each machine needs:
 
-- **Node 24 or newer, and hive,** with `npm install` run in it once. The worker's hive has to match the dispatcher's, or it gets no runs and says so. Update hive on all of them together, then start the dispatcher and each worker again, which loses no run. Neither does that by itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
+- **Node 24 or newer, and hive,** with `npm install` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
 
@@ -814,6 +884,8 @@ LAB-123 is now In Progress.
 Running research, with foreman. This can take a few minutes.
 ```
 
+In a chat, `hive do` has ended by then, so all that this section says it prints is in [the file that it named](#what-a-routine-does-and-keeps).
+
 - **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
@@ -848,9 +920,10 @@ The card to make, with the label Flow/research:
 - **The runs go through [the dispatcher](#taking-turns-with-the-tests) while that runs,** in a queue under the routine's name. So a card's run that comes meanwhile waits for one of them to end, and not for all. With no dispatcher, they are all on your own machine, one after another. They then don't wait for the runs of your cards, and can run beside one. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
-- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
-- **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
+- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in in [Subscription mode](#hive), and on your Anthropic API key in API mode. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
+- **When the agent gives no answer,** such as when Claude Code isn't signed in, in Subscription mode, or when the keychain has no key, in API mode, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
 - **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before.
+- **In a chat, the routine runs on by itself,** also once [the chat](#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there how the routine ended, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, the command also prints a `kill` with the routine's process, which stops the routine in the same way.
 
 To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 
@@ -965,7 +1038,7 @@ When a command is refused, and a Done when item can't be shown without it, the s
 
 ### What an agent can do
 
-Each step runs in Claude Code with no one at the keyboard, and it uses your Claude Code sign-in.
+Each step runs in Claude Code with no one at the keyboard. It uses your Claude Code sign-in in [Subscription mode](#hive), and your Anthropic API key in API mode.
 The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run these commands:
 
 - **`hive test`**, for all the tests or with the [areas](#test-areas) to run.
@@ -990,7 +1063,7 @@ Sessions load the factory and these parts of the repo, and no settings of yours:
 Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.
 A script in the repo that one of those hooks runs, or a command in `hive.yaml`, is the card's own version of it, which an agent can have changed.
 
-The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, and follows `CLAUDE.md`, run `node test/real-claude.ts` in hive's own checkout. It starts two short sessions on your sign-in.
+The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, and follows `CLAUDE.md`, run `node test/real-claude.ts` in hive's own checkout. It starts two short sessions, on your sign-in in Subscription mode and on your key in API mode.
 
 ### Designs on claude.ai
 

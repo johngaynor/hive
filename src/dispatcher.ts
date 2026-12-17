@@ -9,7 +9,9 @@
 //
 // The dispatcher can stop at any moment, also by being killed, and the next one
 // goes on with its runs, from the queue and from what is kept of each. Each hive
-// test and each worker comes back by itself then, and says how far it got.
+// test and each worker comes back by itself then, and says how far it got. That is
+// also how hive goes on with new code of its own: it stops this dispatcher, and
+// starts again in the same process.
 //
 // It tells each hive test that waits its place in line, and whoever asks on this
 // computer how the workers stand, and how far the run of each is, as the marks in
@@ -31,7 +33,7 @@ import { FROM_LAUNCHD } from "./launchd.ts";
 import { everyTick } from "./lease.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
 import { lock, save } from "./store.ts";
 
@@ -139,7 +141,7 @@ export function portIn(env: NodeJS.ProcessEnv): number {
   return port;
 }
 
-/** Runs the dispatcher of this computer until `stop`, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
+/** Runs the dispatcher of this computer until `stop`, which also comes when hive's own code has changed, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
 export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
   checkOwnName();
   const address = ownAddress();
@@ -276,9 +278,9 @@ function serve(token: string, desk: Desk): Server {
   });
 }
 
-/** Answers with no more than `status`, and with `why` when there is something to say. */
-function refuse(to: ServerResponse, status: number, why?: string): void {
-  to.writeHead(status, { connection: "close" }).end(why);
+/** Answers with no more than `status`, and with `why` and `headers` when there is something to say. */
+function refuse(to: ServerResponse, status: number, why?: string, headers: Record<string, string> = {}): void {
+  to.writeHead(status, { connection: "close", ...headers }).end(why);
 }
 
 function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: number): Desk {
@@ -619,11 +621,13 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
         refuseOnce(name, why);
         return refuse(to, 409, why);
       }
-      const why = version === String(PROTOCOL) ? query.get("unable") : NO_MATCH;
+      const unable = query.get("unable");
+      const matches = version === String(PROTOCOL);
+      const why = matches ? unable : unable === null ? NO_MATCH : `${NO_MATCH} It says: ${unable}`; // Such as why it couldn't update itself.
       dismiss(name); // It asks anew, so its connection for an earlier request has broken.
       takeBack(name, `The connection to the worker on ${shownName(name)} broke`);
       note(name, id, why);
-      if (version !== String(PROTOCOL)) refuse(to, 409, NO_MATCH);
+      if (!matches) refuse(to, 409, NO_MATCH, { [OTHER_HIVE]: "yes" });
       else if (why !== null || !query.has("ready")) refuse(to, 204);
       else {
         const done = () => {

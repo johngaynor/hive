@@ -7,12 +7,16 @@ import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { text } from "node:stream/consumers";
-import { uninstall } from "../src/launchd.ts";
+import { END } from "../src/factory.ts";
+import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
 import { dispatcherOf } from "../src/reach.ts";
+import { git, isLocked, saveRun, watchOf } from "../src/store.ts";
+import { makeWorktree } from "../src/worktree.ts";
 import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
-import { TAKES_AREAS, setEnv, until } from "./fake-claude.ts";
+import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
+import { STOPS, workingClaude } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
 /** What the panel's Stop runs, with the pid. */
@@ -67,7 +71,7 @@ interface Mac extends Computer {
 }
 
 /** A Mac with a launchctl, and a login shell that alone sets the PATH on which node is, and a port for the dispatcher, which is any that is free. */
-function mac(t: TestContext, kind: Kind, token?: string): Mac {
+function mac(t: TestContext, kind: Kind = "worker", token?: string): Mac {
   const computer = otherComputer(t, token);
   const { home, env, put } = computer;
   const folder = path.join(home, "launchd");
@@ -97,23 +101,6 @@ function dispatcherMac(t: TestContext, just: string): Mac {
   return mini;
 }
 
-interface Launched {
-  pid: number;
-  ended: Promise<unknown[]>;
-}
-
-/** Starts what the plist has, as launchd does: with nothing of this environment, and in a process group of its own. */
-function launch(mini: Mac): Launched {
-  const plist = readFileSync(mini.plist, "utf8");
-  const plain = (text: string) => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-  const [shell, ...args] = [.../<array>(.*?)<\/array>/s.exec(plist)![1]!.matchAll(/<string>(.*?)<\/string>/gs)].map(([, text]) => plain(text!));
-  const own = /<key>EnvironmentVariables<\/key>\n<dict>(.*?)<\/dict>/s.exec(plist)![1]!.matchAll(/<key>(.*?)<\/key>\n<string>(.*?)<\/string>/gs);
-  const { username } = userInfo();
-  const env = { HOME: mini.home, USER: username, LOGNAME: username, PATH: BARE, ...Object.fromEntries([...own].map(([, name, value]) => [name!, plain(value!)])) };
-  const launched = spawn(shell!, args, { cwd: mini.home, env, stdio: "ignore", detached: true });
-  return { pid: launched.pid!, ended: once(launched, "close") };
-}
-
 /** Starts the dispatcher from the plist, and waits until it can take runs. */
 async function launchDispatcher(mini: Mac): Promise<Launched> {
   const launched = launch(mini);
@@ -128,13 +115,13 @@ async function remove({ home, env, kind }: Mac): Promise<{ status: number | null
   return { status: status as number | null, stdout, stderr };
 }
 
-/** The plist of a process that hive starts with `command`. Only a dispatcher's has launchd leave it off when it ends well, and tell it who started it. */
-const plistOf = ({ home, login, kind }: Mac, command: string) => `<?xml version="1.0" encoding="UTF-8"?>
+/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only the dispatcher's is told by an variable that launchd started it. */
+const agentOf = ({ home, login }: Mac, name: string, command: string, folder: string, keepAlive: string) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 <key>Label</key>
-<string>hive.${kind}</string>
+<string>hive.${name}</string>
 <key>ProgramArguments</key>
 <array>
 <string>${login}</string>
@@ -144,25 +131,52 @@ const plistOf = ({ home, login, kind }: Mac, command: string) => `<?xml version=
 <key>EnvironmentVariables</key>
 <dict>
 <key>SHELL</key>
-<string>${login}</string>${kind === "dispatcher" ? "\n<key>HIVE_FROM_LAUNCHD</key>\n<string>1</string>" : ""}
+<string>${login}</string>${name === "dispatcher" ? "\n<key>HIVE_FROM_LAUNCHD</key>\n<string>1</string>" : ""}
 </dict>
 <key>WorkingDirectory</key>
-<string>${home}</string>
+<string>${folder}</string>
 <key>StandardOutPath</key>
-<string>${home}/.hive/${kind}.log</string>
+<string>${home}/.hive/${name}.log</string>
 <key>StandardErrorPath</key>
-<string>${home}/.hive/${kind}.log</string>
+<string>${home}/.hive/${name}.log</string>
 <key>RunAtLoad</key>
 <true/>
-<key>KeepAlive</key>
-${kind === "dispatcher" ? "<dict>\n<key>SuccessfulExit</key>\n<false/>\n</dict>" : "<true/>"}
-<key>ProcessType</key>
+${keepAlive}<key>ProcessType</key>
 <string>Interactive</string>
 <key>ExitTimeOut</key>
 <integer>30</integer>
 </dict>
 </plist>
 `;
+const plistOf = (mini: Mac, command: string) => agentOf(mini, "worker", `worker ${command}`, mini.home, "<key>KeepAlive</key>\n<true/>\n");
+const dispatcherPlistOf = (mini: Mac) => agentOf(mini, "dispatcher", "dispatcher", mini.home, "<key>KeepAlive</key>\n<dict>\n<key>SuccessfulExit</key>\n<false/>\n</dict>\n");
+const watchPlistOf = (mini: Mac, name: string, repo: string) => agentOf(mini, name, "watch", repo, "");
+
+/** The files in the folder that launchd reads at login. */
+const installedOn = ({ plist }: Mac) => (existsSync(path.dirname(plist)) ? readdirSync(path.dirname(plist)).sort() : []);
+
+/** Starts what the plist says as launchd does: in a process group of its own, with nothing of this environment. */
+function startAsLaunchd({ home, login }: Mac, plist: string) {
+  const text = readFileSync(plist, "utf8");
+  const plain = (xml: string) => xml.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+  const strings = /<array>(.*?)<\/array>/s.exec(text)![1]!.matchAll(/<string>(.*?)<\/string>/gs);
+  const [shell, ...args] = [...strings].map(([, text]) => plain(text!));
+  const cwd = plain(/<key>WorkingDirectory<\/key>\n<string>(.*?)<\/string>/s.exec(text)![1]!);
+  const own = /<key>EnvironmentVariables<\/key>\n<dict>(.*?)<\/dict>/s.exec(text)![1]!.matchAll(/<key>(.*?)<\/key>\n<string>(.*?)<\/string>/gs);
+  const { username } = userInfo();
+  return spawn(shell!, args, { cwd, env: { HOME: home, USER: username, LOGNAME: username, SHELL: login, PATH: BARE, ...Object.fromEntries([...own].map(([, name, value]) => [name!, plain(value!)])) }, stdio: "ignore", detached: true });
+}
+
+interface Launched {
+  pid: number;
+  ended: Promise<unknown[]>;
+}
+
+/** Starts what the plist of the agent has, as launchd does. */
+function launch(mini: Mac): Launched {
+  const launched = startAsLaunchd(mini, mini.plist);
+  return { pid: launched.pid!, ended: once(launched, "close") };
+}
 
 test("hive install worker has launchd start the worker now, at login and each time that it ends, and one with another address and name takes its place", async (t) => {
   const mini = mac(t, "worker");
@@ -196,24 +210,119 @@ test("with nobody signed in on the screen, hive install worker says that the wor
   assert.ok(!existsSync(mini.plist));
 });
 
-/** Each row is why hive installs no worker, what makes it so, the address and name, what it says, and the calls that change something. */
-const REFUSED: [why: string, set: (mini: Mac) => void, args: [address: string, name: string], says: string, changes: (mini: Mac) => string[]][] = [
-  ["the address is none", () => {}, ["http://mac.local", "mini"], "http://mac.local is no address of a dispatcher.", () => []],
-  ["no worker can have the name", () => {}, ["mac.local", "my mini"], "A worker can't be called my mini.", () => []],
-  ["a login shell finds no node, though this terminal does", ({ put }) => put("login", 'PATH=/nowhere; eval "$2"'), ["mac.local", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
-  ["there is no launchctl", ({ home, env }) => (rmSync(path.join(home, "bin/launchctl")), (env.PATH = "/nowhere")), ["mac.local", "mini"], "there is no launchctl here", () => []],
-  ["launchctl can't load it", ({ note }) => note("broken"), ["mac.local", "mini"], "Bootstrap failed: 5: Input/output error", ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`]],
+/** Makes a repo in the home folder, where the tests run hive. */
+const withRepo = ({ home }: Mac) => void git(home, "init", "--quiet", "repo");
+
+const noNode = ({ put }: Mac) => put("login", 'PATH=/nowhere; eval "$2"');
+
+/** Has no launchctl on the PATH, only git. */
+function noLaunchctl({ home, env, put }: Mac): void {
+  rmSync(path.join(home, "bin/launchctl"));
+  put("git", `PATH='${process.env.PATH}' exec git "$@"`);
+  env.PATH = path.join(home, "bin");
+}
+
+/** Each row is what hive doesn't install, why, what makes it so, what it is given, what it says, and the calls that change something. */
+const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => void, args: string[], says: string, changes: (mini: Mac) => string[]][] = [
+  ["worker", "the address is none", () => {}, ["http://mac.local", "mini"], "http://mac.local is no address of a dispatcher.", () => []],
+  ["worker", "no worker can have the name", () => {}, ["mac.local", "my mini"], "A worker can't be called my mini.", () => []],
+  ["worker", "a login shell finds no node, though this terminal does", noNode, ["mac.local", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
+  ["worker", "there is no launchctl", noLaunchctl, ["mac.local", "mini"], "there is no launchctl here", () => []],
+  ["worker", "launchctl can't load it", ({ note }) => note("broken"), ["mac.local", "mini"], "Bootstrap failed: 5: Input/output error", ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`]],
+  ["watch", "a folder after a good one is in no checkout", withRepo, ["repo", "launchd"], "launchd is in no git checkout", () => []],
+  ["watch", "a folder doesn't exist", withRepo, ["repo", "gone"], "gone is in no git checkout", () => []],
+  ["watch", "a repo's main folder is bare", ({ home }, t) => void git(clonedRepo(t).origin, "worktree", "add", "--quiet", "--detach", path.join(home, "tree")), ["tree"], "origin.git, is no checkout", () => []],
+  ["watch", "a login shell finds no node, though this terminal does", (mini) => (withRepo(mini), noNode(mini)), ["repo"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
+  ["watch", "there is no launchctl", (mini) => (withRepo(mini), noLaunchctl(mini)), ["repo"], "there is no launchctl here", () => []],
 ];
 
-for (const [why, set, args, says, changes] of REFUSED) {
-  test(`hive install worker says why and installs nothing when ${why}`, async (t) => {
-    const mini = mac(t, "worker");
-    set(mini);
-    const { status, stdout, stderr } = mini.hive("install", "worker", ...args);
+for (const [kind, why, set, args, says, changes] of REFUSED) {
+  test(`hive install ${kind} says why and installs nothing when ${why}`, async (t) => {
+    const mini = mac(t);
+    set(mini, t);
+    const { status, stdout, stderr } = mini.hive("install", kind, ...args);
     assert.deepEqual([status, stdout], [1, ""]);
     assert.ok(stderr.includes(says) && !stderr.includes("    at "), stderr);
-    assert.ok(!existsSync(mini.plist));
+    assert.deepEqual(installedOn(mini), []);
     assert.deepEqual(mini.changes(), changes(mini));
+  });
+}
+
+test("hive install watch has launchd start a watch at login in the main folder of each repo, also of two with the same name, and starts none now", async (t) => {
+  const [one, two] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+  const inside = path.join(one, "docs");
+  mkdirSync(inside);
+  const { folder: card } = makeWorktree(one, "A card");
+  const mini = mac(t);
+  const { status, stdout, stderr } = mini.hive("install", "watch", inside, card, two);
+  assert.deepEqual([status, stderr], [0, ""]);
+
+  const files = installedOn(mini);
+  assert.equal(files.length, 2, files.join(", "));
+  const found = files.map((file) => {
+    const name = /^hive\.(watch\.repo-[0-9a-f]+)\.plist$/.exec(file)![1]!;
+    const text = readFileSync(path.join(path.dirname(mini.plist), file), "utf8");
+    const repo = text.includes(`<string>${one}</string>`) ? one : two;
+    assert.equal(text, watchPlistOf(mini, name, repo));
+    const log = path.join(mini.home, `.hive/${name}.log`);
+    assert.equal(statSync(log).mode & 0o777, 0o600);
+    assert.ok(stdout.includes(`${repo}: ${log}\n`), stdout);
+    return repo;
+  });
+  assert.deepEqual(found.sort(), [one, two].sort());
+  assert.deepEqual(mini.changes(), []);
+
+  assert.equal(mini.hive("install", "watch", one).status, 0);
+  assert.deepEqual([installedOn(mini), mini.changes()], [files, []], "installing one again takes the place of its own only");
+});
+
+test("hive uninstall watch removes it for the repos named, or for all, leaves what runs and the worker alone, and says when there is none", async (t) => {
+  const [one, two, three] = [clonedRepo(t).checkout, clonedRepo(t).checkout, clonedRepo(t).checkout];
+  const mini = mac(t);
+  assert.equal(mini.hive("install", "worker", "mac.local", "mini").status, 0);
+  const before = mini.changes();
+  assert.equal(mini.hive("install", "watch", one, two, three).status, 0);
+  const all = installedOn(mini);
+  const repos = () => installedOn(mini).flatMap((file) => [one, two, three].filter((repo) => readFileSync(path.join(path.dirname(mini.plist), file), "utf8").includes(`<string>${repo}</string>`))).sort();
+
+  const removed = mini.hive("uninstall", "watch", one);
+  assert.deepEqual([removed.status, removed.stderr], [0, ""]);
+  assert.deepEqual(repos(), [two, three].sort());
+  const none = mini.hive("uninstall", "watch", two, one);
+  assert.deepEqual([none.status, none.stdout, none.stderr], [1, "", `No watch is installed for ${one}, so nothing is removed.\n`]);
+  assert.deepEqual(repos(), [two, three].sort());
+
+  rmSync(two, { recursive: true });
+  assert.equal(mini.hive("uninstall", "watch", two).status, 0, "its folder has gone since");
+  assert.deepEqual(repos(), [three]);
+  assert.equal(mini.hive("install", "watch", one).status, 0);
+  const rest = mini.hive("uninstall", "watch");
+  assert.deepEqual([rest.status, rest.stderr], [0, ""]);
+  assert.ok(all.includes("hive.worker.plist"));
+  assert.deepEqual(installedOn(mini), ["hive.worker.plist"]);
+  const again = mini.hive("uninstall", "watch");
+  assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No watch is installed on this computer, so there is none to remove.\n"]);
+  assert.deepEqual(mini.changes(), before);
+});
+
+for (const [how, stop] of STOPS) {
+  test(`a watch that launchd started from its plist is stopped with its session by ${how}`, async (t) => {
+    const claude = workingClaude(t);
+    fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
+    const mini = mac(t);
+    assert.equal(mini.hive("install", "watch", checkout).status, 0);
+
+    const watch = startAsLaunchd(mini, path.join(path.dirname(mini.plist), installedOn(mini)[0]!));
+    const ended = once(watch, "close");
+    await until("the session is at work", () => existsSync(claude.started), 30);
+    assert.equal(watchOf(checkout)?.pid, watch.pid);
+    remember();
+    stop(watch.pid!);
+    assert.deepEqual(await ended, [130, null]);
+    assert.deepEqual([existsSync(claude.ended), isLocked(folder), watchOf(checkout)], [true, false, null]);
   });
 }
 
@@ -253,7 +362,7 @@ test("hive install dispatcher has launchd start the dispatcher now, at login and
   assert.deepEqual([status, stderr], [0, ""]);
   assert.match(stdout, /^The dispatcher has started, /);
   assert.ok(stdout.includes(path.join(mini.home, ".hive/dispatcher.log")), stdout);
-  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "dispatcher"));
+  assert.equal(readFileSync(mini.plist, "utf8"), dispatcherPlistOf(mini));
   assert.deepEqual(mini.changes(), [`bootstrap ${DOMAIN} ${mini.plist}`]);
 });
 
@@ -332,6 +441,6 @@ test("an agent that launchctl can't stop stays installed, and why is told", asyn
   assert.equal(mini.hive("install", "worker", "mac.local", "mini").status, 0);
   mini.note("stuck");
   for (const name of ["HOME", "PATH"]) setEnv(t, name, mini.env[name]);
-  await assert.rejects(uninstall("worker", 300), /Boot-out failed: 1: Operation not permitted/);
+  await assert.rejects(uninstallKind("worker", 300), /Boot-out failed: 1: Operation not permitted/);
   assert.ok(existsSync(mini.plist));
 });

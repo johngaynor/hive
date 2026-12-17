@@ -1,25 +1,28 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { cardsOf } from "../herdr/mods/hive/cards.ts";
-import type { Dispatcher } from "../herdr/mods/hive/cards.ts";
+import { cardsOf, routinesOf } from "../herdr/mods/hive/cards.ts";
+import type { Dispatcher, Routines } from "../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
 import { SessionError } from "../src/claude.ts";
 import { END } from "../src/factory.ts";
 import { appendLine, logStep, logTests } from "../src/log.ts";
-import { DISPATCHING, dispatcherFile } from "../src/reach.ts";
+import { DISPATCHING, OWN, dispatcherFile } from "../src/reach.ts";
+import type { WorkerState } from "../src/reach.ts";
 import { MOST_TIMES } from "../src/run.ts";
+import { keepRun } from "../src/runs.ts";
 import type { Handoff } from "../src/step.ts";
-import { agentNote, git, lock, lockRun, lockTests, lockWatch, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
+import { agentNote, fileOf, git, lock, lockRoutine, lockRun, lockTests, lockWatch, noteRoutine, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { makeWorktree } from "../src/worktree.ts";
+import { makeThrowaway, makeWorktree, throwawayOf } from "../src/worktree.ts";
 import { all, clonedRepo, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { fakeDispatcher } from "./fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
 
@@ -498,7 +501,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, routines: { running: [] }, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
 });
 
 test("the panel says whether this computer has a dispatcher, and how to start one", (t) => {
@@ -618,6 +621,78 @@ for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was 
     assert.deepEqual(only(checkout), [["Stuck", "plan stopped: Out of usage."]], "the other lines still count");
   });
 }
+
+/** The checkout of a routine in the repo, as runRoutine makes it, with no hive that does it yet. */
+function routineAt(checkout: string, name: string): string {
+  const folder = throwawayOf(checkout, name);
+  makeThrowaway(checkout, folder, "HEAD");
+  noteRoutine(folder, { name: "flaky-tests", kept: path.dirname(folder) });
+  return folder;
+}
+
+/** Has a process of its own hold the lock that `name` gives for it in `folder`. */
+function holding(t: TestContext, folder: string, name: (pid: number) => string) {
+  const holder = spawn("sleep", ["60"]);
+  t.after(() => holder.kill());
+  agentNote(folder)(holder.pid!); // The only lock that can be made for another process.
+  renameSync(fileOf(folder, "hive-agent.lock"), fileOf(folder, name(holder.pid!)));
+  return holder;
+}
+
+const worker = (name: string, checkout: string | null): WorkerState => ({ name, state: checkout === null ? "idle" : "busy", why: null, since: 5, checkout });
+
+test("the panel has each of two routines that run at once, until its hive is killed, though its checkout is still there", async (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  const [one, two] = [routineAt(checkout, "flaky-tests-1"), routineAt(checkout, "flaky-tests-2")];
+  const began = Date.now();
+  t.after(lockRoutine(one));
+  const other = holding(t, two, () => "hive-routine.lock");
+  await keepRun(two, path.dirname(two), async () => ({ code: 0, stopped: false, seconds: 1 }));
+  const { running } = await routinesOf(checkout);
+  assert.deepEqual(running.map(({ since: _, ...rest }) => rest), [
+    { name: "flaky-tests", pid: process.pid, ended: 0, waiting: 0 },
+    { name: "flaky-tests", pid: other.pid, ended: 1, waiting: 0 },
+  ]);
+  for (const { since } of running) assert.ok(Math.abs(since - began) < 10_000, String(since));
+  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running }, "it is printed so, from any checkout of the repo");
+
+  other.kill("SIGKILL");
+  await once(other, "exit");
+  assert.deepEqual((await routinesOf(checkout)).running.map(({ pid }) => pid), [process.pid]);
+});
+
+/** Each row is the workers of the dispatcher, given the routine's checkout, or null when it can't say, how many runs of that there are, whether one of them runs here without the dispatcher, and how many wait. */
+const WAITING: [what: string, workers: ((checkout: string) => WorkerState[]) | null, runs: number, here: boolean, waiting: number | null][] = [
+  ["several machines have one, with two workers on this computer", (checkout) => [OWN, hostname(), "mini"].map((name) => worker(name, checkout)), 5, false, 2],
+  ["a machine has a run of another checkout", () => [worker(OWN, null), worker("mini", "/code/other")], 2, false, 2],
+  ["one began here before the dispatcher did", () => [worker(OWN, null)], 3, true, 2],
+  ["a machine still has one whose hive test was killed", (checkout) => [worker("mini", checkout)], 0, false, 0],
+  ["the dispatcher can't say which go on", null, 3, false, null],
+];
+for (const [what, workers, runs, here, waiting] of WAITING) {
+  test(`the panel says that ${waiting ?? "an unknown number"} of a routine's ${runs} runs wait when ${what}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = routineAt(checkout, "flaky-tests-1");
+    await fakeDispatcher(t, (to) => void (workers === null ? to.writeHead(401).end() : to.writeHead(200).end(JSON.stringify({ workers: workers(folder), waiting: [] }))));
+    t.after(lockRoutine(folder));
+    if (here) t.after(lockTests(folder)!);
+    for (let i = 0; i < runs; i++) holding(t, folder, (pid) => `hive-tests-${pid}.lock`);
+    assert.deepEqual((await routinesOf(checkout)).running.map(({ name, waiting }) => [name, waiting]), [["flaky-tests", waiting]]);
+  });
+}
+
+test("the panel leaves out a routine whose checkout goes while it is read, and still has the other", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const [goes, stays] = [routineAt(checkout, "flaky-tests-1"), routineAt(checkout, "flaky-tests-2")];
+  t.after(lockRoutine(goes));
+  const other = holding(t, stays, () => "hive-routine.lock");
+  await fakeDispatcher(t, (to) => {
+    rmSync(path.join(goes, ".git"));
+    to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] }));
+  });
+  assert.deepEqual((await routinesOf(checkout)).running.map(({ pid }) => pid), [other.pid]);
+});
 
 test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
   const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };

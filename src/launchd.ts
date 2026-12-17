@@ -1,29 +1,38 @@
-// Has launchd, which starts what runs by itself on a Mac, keep a process of hive
-// running for whoever is signed in there, and takes that away again. Each kind of
-// process has one agent at most, which is a file that launchd reads at login.
+// Has launchd, which starts what runs by itself on a Mac, start a process of hive
+// for whoever is signed in there, and takes that away again. Each such process has
+// an agent, which is a file that launchd reads at login. There is one worker at
+// most, which launchd keeps running, one dispatcher, which it starts again after
+// an error, and a watch for each repo, which it starts at login and then leaves alone.
 //
 // launchctl is always called by its name alone, so that the tests can put a
 // stand-in for it on the PATH.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import { quoted } from "./tests.ts";
 
-/** Which process of hive an agent runs. */
+/** Which process of hive an agent runs, of which there is one at most: the worker or the dispatcher. */
 export type Kind = "worker" | "dispatcher";
 
-export interface Agent {
-  kind: Kind;
+/** Which process of hive an agent runs: one of those, or the watch of one repo. */
+type Name = Kind | `${typeof WATCH}${string}`;
+
+/** What the name of each watch starts with. */
+const WATCH = "watch.";
+
+interface Agent {
+  name: Name;
   /** What hive is given, as on its command line. */
   args: string[];
   /** Where it runs. */
   folder: string;
-  /** When launchd starts it again, beside at login: each time that it ends, or only when it crashes or ends with a code that isn't 0. Then FROM_LAUNCHD is in its environment, so that it can end with 0 when it is to stay off. */
-  again: "always" | "after an error";
+  /** When launchd starts it again, beside at login: each time that it ends, only when it crashes or ends with a code that isn't 0, or never. With the second, FROM_LAUNCHD is in its environment, so that it can end with 0 when it is to stay off. */
+  again: "always" | "after an error" | "never";
 }
 
 /** The variable that tells a process that launchd started it and goes by its exit code. */
@@ -42,48 +51,81 @@ const CHECK_LIMIT = 30_000;
 const BARE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 const domain = () => `gui/${process.getuid!()}`;
-const label = (kind: Kind) => `hive.${kind}`;
-const service = (kind: Kind) => `${domain()}/${label(kind)}`;
-const plistOf = (kind: Kind) => path.join(homedir(), "Library/LaunchAgents", `${label(kind)}.plist`);
+const label = (name: Name) => `hive.${name}`;
+const service = (name: Name) => `${domain()}/${label(name)}`;
+/** Where launchd looks for agents at login. */
+const agents = () => path.join(homedir(), "Library/LaunchAgents");
+const plistOf = (name: Name) => path.join(agents(), `${label(name)}.plist`);
 
-/** Installs the agent in place of the one of its kind, if any, and starts it. Gives back whether it runs now or only from the next login, and the file that gets its output. When it throws, nothing is installed, unless it is the agent before that can't be stopped. */
-export async function install(agent: Agent): Promise<{ starts: "now" | "at login"; log: string }> {
-  const { kind } = agent;
-  const shell = process.env.SHELL || userInfo().shell || "/bin/sh";
-  checkNode(shell);
-  const plist = plistOf(kind);
-  const log = path.join(homedir(), ".hive", `${kind}.log`);
-  await stop(kind, GONE); // First, since it also says when there is no launchctl.
+/** The name of the watch of the repo whose main folder is `repo`. Another repo can have a folder of the same name. */
+const watchNameOf = (repo: string): Name => `${WATCH}${path.basename(repo)}-${createHash("sha256").update(repo).digest("hex").slice(0, 8)}`;
 
+/** Installs the agent of this kind in place of the one before, if any, and starts it, with `args` after its command, which is its name. Gives back whether it runs now or only from the next login, and the file that gets its output. When it throws, nothing is installed, unless it is the one before that can't be stopped. */
+export async function installKind(name: Kind, args: string[], again: "always" | "after an error"): Promise<{ starts: "now" | "at login"; log: string }> {
+  const shell = loginShell();
+  await stop(name, GONE); // First, since it also says when there is no launchctl.
+  const { plist, log } = write({ name, args: [name, ...args], folder: homedir(), again }, shell);
+  const failed = launchctl("bootstrap", domain(), plist);
+  if (failed === null) return { starts: "now", log };
+  if (launchctl("print", domain()) !== null) return { starts: "at login", log }; // The domain is there only while the user is signed in on the screen.
+  rmSync(plist);
+  throw new HiveError(`launchd couldn't start the ${name}, so it isn't installed: ${failed}`);
+}
+
+/** Stops the agent of this kind that is installed, and removes it. `limit` is how long that can take to stop, in milliseconds. */
+export async function uninstallKind(name: Kind, limit = GONE): Promise<void> {
+  const plist = plistOf(name);
+  const wasLoaded = await stop(name, limit);
+  if (!wasLoaded && !existsSync(plist)) throw new HiveError(`No ${name} is installed on this computer, so there is none to remove.`);
+  rmSync(plist, { force: true });
+}
+
+/**
+ * Installs a watch for each of the repos, given by their main folders, and gives
+ * back the file that gets the output of each, in the same order. launchd isn't
+ * told, since it would start them at once. It finds them at the next login.
+ */
+export function installWatches(repos: string[]): string[] {
+  const shell = loginShell();
+  launchctl("print", domain()); // Only to say when there is no launchctl.
+  return repos.map((repo) => write({ name: watchNameOf(repo), args: ["watch"], folder: repo, again: "never" }, shell).log);
+}
+
+/** Removes the watches of these repos, given by their main folders, or all of them when there is none. launchd isn't told, since it would stop those that run. */
+export function uninstallWatches(repos: string[]): void {
+  const missing = repos.find((repo) => !existsSync(plistOf(watchNameOf(repo))));
+  if (missing !== undefined) throw new HiveError(`No watch is installed for ${missing}, so nothing is removed.`);
+  const plists = repos.length > 0 ? repos.map((repo) => plistOf(watchNameOf(repo))) : everyWatch();
+  if (plists.length === 0) throw new HiveError("No watch is installed on this computer, so there is none to remove.");
+  for (const plist of plists) rmSync(plist);
+}
+
+/** The files of all the watches that are installed. */
+function everyWatch(): string[] {
+  if (!existsSync(agents())) return [];
+  return readdirSync(agents()).filter((file) => file.startsWith(`hive.${WATCH}`) && file.endsWith(".plist")).map((file) => path.join(agents(), file));
+}
+
+/** Writes the agent's file for launchd, in place of the one before, and makes the file that gets its output. */
+function write(agent: Agent, shell: string): { plist: string; log: string } {
+  const plist = plistOf(agent.name);
+  const log = path.join(homedir(), ".hive", `${agent.name}.log`);
   mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
   writeFileSync(log, "", { flag: "a", mode: 0o600 }); // launchd would make one that all can read.
   chmodSync(log, 0o600);
   mkdirSync(path.dirname(plist), { recursive: true });
   writeFileSync(`${plist}.new`, asPlist(agent, shell, log), { mode: 0o644 });
   renameSync(`${plist}.new`, plist);
-
-  const failed = launchctl("bootstrap", domain(), plist);
-  if (failed === null) return { starts: "now", log };
-  if (launchctl("print", domain()) !== null) return { starts: "at login", log }; // The domain is there only while the user is signed in on the screen.
-  rmSync(plist);
-  throw new HiveError(`launchd couldn't start the ${kind}, so it isn't installed: ${failed}`);
+  return { plist, log };
 }
 
-/** Stops what the agent of this kind runs, and removes the agent. `limit` is how long that can take to stop, in milliseconds. */
-export async function uninstall(kind: Kind, limit = GONE): Promise<void> {
-  const plist = plistOf(kind);
-  const wasLoaded = await stop(kind, limit);
-  if (!wasLoaded && !existsSync(plist)) throw new HiveError(`No ${kind} is installed on this computer, so there is none to remove.`);
-  rmSync(plist, { force: true });
-}
-
-/** Has launchd stop the agent of this kind and waits until it is gone. Gives back whether launchd had it. */
-async function stop(kind: Kind, limit: number): Promise<boolean> {
-  const isLoaded = () => launchctl("print", service(kind)) === null;
+/** Has launchd stop the agent of this name and waits until it is gone. Gives back whether launchd had it. */
+async function stop(name: Name, limit: number): Promise<boolean> {
+  const isLoaded = () => launchctl("print", service(name)) === null;
   if (!isLoaded()) return false;
-  const failed = launchctl("bootout", service(kind)); // It can also fail since the process hasn't ended yet, so whether the agent goes is what counts.
+  const failed = launchctl("bootout", service(name)); // It can also fail since the process hasn't ended yet, so whether the agent goes is what counts.
   for (const end = Date.now() + limit; isLoaded(); await wait(100)) {
-    if (Date.now() > end) throw new HiveError(`launchd couldn't stop the ${kind} that is installed, so that one is still there: ${failed ?? `it still runs after ${limit / 1000} seconds`}`);
+    if (Date.now() > end) throw new HiveError(`launchd couldn't stop the ${name} that is installed, so that one is still there: ${failed ?? `it still runs after ${limit / 1000} seconds`}`);
   }
   return true;
 }
@@ -96,12 +138,13 @@ function launchctl(...args: string[]): string | null {
   return status === 0 ? null : stderr.trim() || `launchctl ${args[0]} ended with ${status}`;
 }
 
-/** Throws a HiveError when a login shell that launchd starts wouldn't find node. It has none of this terminal's environment, whose PATH may have more. */
-function checkNode(shell: string): void {
-  const { username } = userInfo();
+/** The user's login shell. Throws a HiveError when that wouldn't find node once launchd starts it. It has none of this terminal's environment then, whose PATH may have more. */
+function loginShell(): string {
+  const { username, shell: own } = userInfo();
+  const shell = process.env.SHELL || own || "/bin/sh";
   const env = { HOME: homedir(), USER: username, LOGNAME: username, SHELL: shell, PATH: BARE_PATH };
   const { status, error } = spawnSync(shell, ["-lc", "command -v node"], { env, stdio: "ignore", timeout: CHECK_LIMIT, killSignal: "SIGKILL" });
-  if (status === 0) return;
+  if (status === 0) return shell;
   const why =
     error === undefined ? "node isn't installed, or isn't on the PATH of a login shell, which on a Mac is set in ~/.zprofile"
     : (error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `the login shell ${shell} didn't say in ${CHECK_LIMIT / 1000} seconds whether it finds node`
@@ -116,18 +159,18 @@ type Value = string | number | boolean | string[] | { [key: string]: Value };
  * has the PATH that the user set, and launchd's signals reach hive itself. node
  * goes by its name, since the file that it is now can go with an update of it.
  */
-function asPlist({ kind, args, folder, again }: Agent, shell: string, log: string): string {
+function asPlist({ name, args, folder, again }: Agent, shell: string, log: string): string {
   const goesByCode = again === "after an error";
   const [command, ...own] = args; // The command is hive's own word, which needs no quotes.
   const agent: Value = {
-    Label: label(kind),
+    Label: label(name),
     ProgramArguments: [shell, "-lc", ["exec node", quoted(path.join(import.meta.dirname, "cli.ts")), command, ...own.map(quoted)].join(" ")],
     EnvironmentVariables: { SHELL: shell, ...(goesByCode ? { [FROM_LAUNCHD]: "1" } : {}) }, // worker.sh looks for just with SHELL.
     WorkingDirectory: folder,
     StandardOutPath: log,
     StandardErrorPath: log,
     RunAtLoad: true,
-    KeepAlive: goesByCode ? { SuccessfulExit: false } : true,
+    ...(again === "never" ? {} : { KeepAlive: goesByCode ? { SuccessfulExit: false } : true }),
     ProcessType: "Interactive", // Or launchd holds back its processor and disk, and so the tests.
     ExitTimeOut: ENDS,
   };

@@ -1,15 +1,15 @@
-// Has a card outlive the hive that starts it, in four cases. All that a chat in
-// Herdr started is killed when the chat is closed, so there hive starts itself
-// again, and that second hive does all of the work, from reading the card on, so
-// that the card has one hive throughout. Once a card is broken down, each
-// sub-issue that nothing blocks gets a hive of its own, which runs on when the
-// one that broke the card down has ended, and when its terminal is closed. So
-// does a card that hive do starts, wherever it was run. There, the second hive
-// takes up a run that the first one has made.
+// Has a card, or a routine, outlive the hive that starts it, in four cases. All
+// that a chat in Herdr started is killed when the chat is closed, so there hive
+// starts itself again, and that second hive does all of the work, from reading
+// the card or the routine on, so that it has one hive throughout. Once a card is
+// broken down, each sub-issue that nothing blocks gets a hive of its own, which
+// runs on when the one that broke the card down has ended, and when its terminal
+// is closed. So does a card that hive do starts, wherever it was run. There, the
+// second hive takes up a run that the first one has made.
 //
 // Each time, the new hive has a session and a process group of its own. The one
-// that started it only waits until the card is under way, and says what the new
-// one said.
+// that started it only waits until the card or the routine is under way, and says
+// what the new one said.
 //
 // The fourth is a watch, which gives each card whose steps it runs such a hive
 // too, so that the watch can start itself again while they go on. That hive only
@@ -33,7 +33,7 @@ const OUTPUT = "HIVE_OUTPUT";
 /** The command that a watch starts a card's own hive with. It is for no human, so the usage doesn't list it. */
 export const CARRY_ON = "carry-on";
 
-/** The file that this hive's output goes to, when another one started it and its card isn't under way yet. */
+/** The file that this hive's output goes to, when another one started it and its card or routine isn't under way yet. */
 let output = process.env[OUTPUT];
 delete process.env[OUTPUT]; // Or the agents would have it, and the tests that they run.
 
@@ -45,14 +45,16 @@ export function isInChat(): boolean {
   return Boolean(process.env[CHAT]);
 }
 
-/** Where the output of a hive is kept once its card is under way. */
+/** Where the output of a hive is kept once its card or routine is under way. */
 export interface Kept {
   file: string;
   /** Where that file goes if the card is broken down, when it can be. */
   after?: string;
+  /** The process of that hive when it does a routine, which has no worktree to stop it from. */
+  routine?: number;
 }
 
-/** What a hive that was started apart had said by the time that its card was under way, with where its output is kept, or by the time that it had ended, with its exit code. */
+/** What a hive that was started apart had said by the time that its card or routine was under way, with where its output is kept, or by the time that it had ended, with its exit code. */
 export type Apart = { said: string } & ({ kept: Kept } | { code: number });
 
 /** Starts a hive with these arguments to node, in `cwd`, that prints to the open file `to`. With `OUTPUT` in `more`, it has a channel to say that it is under way. */
@@ -63,8 +65,8 @@ function hiveApart(args: string[], to: number, cwd: string, more: NodeJS.Process
 
 /**
  * Starts another hive in `folder`, with `args`, that goes on once this one has
- * ended, also when what started this one is closed. Waits until its card is
- * under way, or it has ended before that. Call it for one after the other.
+ * ended, also when what started this one is closed. Waits until its card or
+ * routine is under way, or it has ended before that. Call it for one after the other.
  */
 export async function startApart(folder: string, args: string[]): Promise<Apart> {
   // A file, since a pipe would break once this hive has ended. The card may have no worktree yet to keep it with.
@@ -94,11 +96,20 @@ export async function startApart(folder: string, args: string[]): Promise<Apart>
 /** Tells the hive that started this one, if one did, that the card of `run` is under way. What this one prints is kept with that worktree from then on. Call it only with the run locked, since it takes the place of what an earlier hive printed. */
 export function underWay({ folder, issue }: Run): void {
   if (output === undefined) return;
-  const file = outputOf(folder);
-  renameSync(output, file);
-  output = undefined;
+  keepIn({ file: outputOf(folder), ...(issue === undefined ? {} : { after: outputAfter(folder) }) });
   isKept = true;
-  const kept: Kept = { file, ...(issue === undefined ? {} : { after: outputAfter(folder) }) };
+}
+
+/** The same for the routine called `name`, which this hive does on the repo that `checkout` is of. What it prints is kept with what all of the repo's worktrees share, since the routine's own checkout goes. */
+export function routineUnderWay(checkout: string, name: string): void {
+  if (output === undefined) return;
+  keepIn({ file: sharedFile(checkout, `hive-output-${name}-${process.pid}.txt`), routine: process.pid });
+}
+
+/** Moves this hive's output to where it is kept, and tells the hive that started this one. */
+function keepIn(kept: Kept): void {
+  renameSync(output!, kept.file);
+  output = undefined;
   // What started this may have been closed already. That is no fault here, so whether it got this isn't looked at.
   if (process.connected) process.send!(kept, () => process.connected && process.disconnect!());
 }
