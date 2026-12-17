@@ -1,10 +1,12 @@
 // The Issues tab of the Agents section: the open issues of the Linear team that
 // the space you are in has, by status, with the sub-issues under their parents.
 // One that has a card in the repo is marked. A click on one opens it in Linear.
-// The Block Chains tab has the same issues in three sections: the blocked ones,
-// each under what blocks it, over the unblocked ones, and under both, dulled, those
-// with sub-issues, which hive never builds. An unblocked one that blocks others is
-// in the first two.
+// The Block Chains tab has the same issues in four sections: at the top those that
+// are ready to start, then the blocked ones, each under what blocks it, then the
+// unblocked ones, and last, dulled, those with sub-issues, which hive never builds.
+// One that is ready to start is an unblocked one in the backlog with no card, and
+// is with the unblocked ones too. An unblocked one that blocks others is also with
+// the blocked ones.
 //
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
 // one read for both tabs. They are read whichever tab shows, since Issues always
@@ -49,8 +51,9 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. */
+/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5 is the one that is ready to start. */
 const ISSUES = [
+  { id: "i5", identifier: "LAB-1236", title: "Show the orders of a customer", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
   { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null, blockers: [{ id: "closed" }] },
   { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i2" }, blockers: [{ id: "i4" }, { id: "i1" }] },
   { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, blockers: [{ id: "i2" }] },
@@ -128,7 +131,7 @@ export function body(t, state, search, cards) {
   return found(t, state, search, "issues", (shown) => groupsOf(shown, cards));
 }
 
-/** The Block Chains tab, with the blocked issues, each under its blocker, over the unblocked ones, and those with sub-issues under both. */
+/** The Block Chains tab, with the issues that are ready to start, the blocked ones, each under its blocker, the unblocked ones, and those with sub-issues. `cards` are the repo's. */
 export function chainsBody(t, state, search, cards) {
   return found(t, state, search, "chains", (shown, all) => chainsOf(shown, all, cards));
 }
@@ -157,10 +160,10 @@ function line(text, color) {
   return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
 }
 
-/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold, and its elements have ids of their own, since it has a row in Unblocked too. */
-function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false }, dulled) {
+/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start. The elements of both have ids of their own, since the issue has a row in Unblocked too. */
+function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false }, dulled) {
   const names = blockers.map((blocker) => blocker.identifier);
-  const key = head ? `head-${id}` : id;
+  const key = ready ? `ready-${id}` : head ? `head-${id}` : id;
   return h_flex().id(`issue-${key}`).flex_none().w_full().min_h(36).pl(10 + depth * INDENT).pr(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .hover((s) => s.bg(t.hover))
     .on_click((_event, cx) => cx.open_url(url))

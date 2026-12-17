@@ -16,13 +16,10 @@ export function noteStart(of) {
 }
 
 /** Interrupts what runs for `of`, as noteStart has that, and notes it for those tabs. It gives back why it couldn't, or null. */
-export async function stopNoted(of, running) {
+export function stopNoted(of, running) {
   const { starts: { [of]: _started, ...starts }, stops } = presses();
-  const pressed = { at: Date.now() };
-  tellPresses({ starts, stops: { ...stops, [keyOf(running)]: pressed } });
-  const why = await interrupt(running.pid);
-  if (why !== null) tellPresses({ ...presses(), stops: { ...presses().stops, [keyOf(running)]: { ...pressed, why } } });
-  return why;
+  tellPresses({ starts, stops });
+  return stopRunning(running);
 }
 
 /** Interrupts the process, as Ctrl-C does, and gives back why it couldn't, or null. */
@@ -33,6 +30,16 @@ async function interrupt(pid) {
   } catch (error) {
     return `Couldn't stop it: ${error.message}`;
   }
+}
+
+/** Interrupts a watch or a routine, as its pid and since when it runs, and gives back why it couldn't, or null. The press is noted in seen.js, with that reason. */
+export async function stopRunning(running) {
+  const pressed = { at: Date.now() };
+  const note = (press) => tellPresses({ ...presses(), stops: { ...presses().stops, [keyOf(running)]: press } });
+  note(pressed);
+  const why = await interrupt(running.pid);
+  if (why !== null) note({ ...pressed, why });
+  return why;
 }
 
 /** One section. `words` has its `title`, its `icon` in the folded sidebar, as the name of its file without .svg, the `tip` of its status for what it draws, and what its Start says when hovered, as `start`. */
