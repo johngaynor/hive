@@ -33,7 +33,7 @@ import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
 import type { IssueName } from "./trackers/tracker.ts";
-import { work } from "./worker.ts";
+import { keepAwake, work } from "./worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -372,7 +372,10 @@ async function dispatcher(): Promise<void> {
 async function worker(address: string, name = hostname()): Promise<void> {
   const at = addressIn(address);
   if (!isName(name)) throw new HiveError(`A worker can't be called ${name}. Give it a name with no spaces, such as the one that ssh knows this computer by, after the address.`);
-  await untilStopped((stop) => work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop }));
+  await untilStopped((stop) => {
+    keepAwake();
+    return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop });
+  });
 }
 
 /** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. */

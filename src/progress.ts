@@ -2,6 +2,7 @@
 // the Herdr panel to show. hive knows it only when the repo's tests report it.
 
 import { testsBefore } from "./log.ts";
+import type { Tally } from "./reach.ts";
 import { countTests, readTests } from "./store.ts";
 
 /** How long no test has to have ended for it to be worth saying, in milliseconds. It may be a slow test, or one that hangs. */
@@ -12,9 +13,12 @@ const QUIET = 60_000;
  * last one ended, and how many there are. When they don't report that, it is
  * about as many as the last run that passed had. It is null when there was no
  * such run, when more have ended than that, or when only some areas run.
+ * `tally` is what the dispatcher says of one run, for a checkout that can have
+ * several at once. It goes before the checkout's own report, which then only says
+ * when the last test ended.
  */
-export function countOf(checkout: string): { ended: number; failed: number; last: Date; all: number | null; about: boolean } {
-  const { total, ...count } = countTests(checkout);
+export function countOf(checkout: string, tally?: Tally): { ended: number; failed: number; last: Date; all: number | null; about: boolean } {
+  const { total, ...count } = { ...countTests(checkout), ...tally };
   const all = total ?? (readTests(checkout)?.areas.length ? undefined : testsBefore(checkout));
   return { ...count, all: all === undefined || all < count.ended ? null : all, about: total === null };
 }
