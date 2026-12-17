@@ -8,12 +8,12 @@
 
 Run the areas of what you changed while you work, and all the tests as your last run before a commit, whatever you changed.
 
-A test file that you add or change is an area of its own. For any other file, find it here. Many tests run `src/cli.ts` as a process of its own, so what a test imports doesn't say all that it needs. When a change is to several files, run the areas of each. The area `worker` is slow, so leave it until the others pass.
+A test file that you add or change is an area of its own. For any other file, find it here. Many tests run `src/cli.ts` as a process of its own, so what a test imports doesn't say all that it needs. When a change is to several files, run the areas of each. The areas `worker` and `dispatcher-refuses` are slow, so leave them until the others pass.
 
 | What changed | Its areas |
 |---|---|
-| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `worker-updates` `worker` |
-| In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `install` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `worker` |
+| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `dispatcher-refuses` `worker-updates` `worker` |
+| In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `install` `dispatcher-refuses` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `dispatcher-refuses` `worker` |
 | `src/launchd.ts` | `install` |
 | In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests` |
 | In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch-main` `watch-automerge` `watch-automerge-off` `watch-protected` `worker-updates` |
@@ -24,8 +24,8 @@ A test file that you add or change is an area of its own. For any other file, fi
 | `src/card.ts`, and all in `src/trackers/` | `card` `cli` `cli-starts` `cli-breakdown` `watch-breakdown` `watch-parents` `watch-starts` `routine` `herdr` |
 | `src/compute.ts` | `compute` `tests-saved` |
 | `src/plain.ts` | `plain` `cli-terminal` `tests` `routine` |
-| In `herdr/mods/hive/`: `cards.ts` | `herdr` `tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `worker` |
-| In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `in-use` `stands` `tests-panel` `worker` |
+| In `herdr/mods/hive/`: `cards.ts` | `herdr` `tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `dispatcher-refuses` `worker` |
+| In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `in-use` `stands` `tests-panel` `dispatcher-refuses` `worker` |
 | In `herdr/mods/hive/`: `machine.ts`, `read-machine.sh` | `machine` |
 | In `herdr/mods/hive/`: `issues.ts` | `herdr` |
 | In `herdr/mods/hive/`: `limits.ts` | `limits` |
