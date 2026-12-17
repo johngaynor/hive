@@ -43,7 +43,7 @@ test("a worker whose hive doesn't match updates it, installs its packages, start
   await until("a runs", () => hasBegun(home, "a"));
   const { checkout, latest } = behindHive(t);
   const mini = otherComputer(t, tokenOf(home));
-  mini.put("npm", `echo "$PWD: $*, key: $LINEAR_API_KEY" >> "$HOME/npm-ran"`);
+  mini.put("npm", `echo "$PWD: $*, key: $LINEAR_API_KEY, awake: $HIVE_WORKER_AWAKE" >> "$HOME/npm-ran"`);
   mini.put("caffeinate", 'echo "$$ $*" >> "$HOME/caffeinated"; while kill -0 "$3" 2> /dev/null; do sleep 0.1; done');
   mini.env.LINEAR_API_KEY = "a secret";
   const worker = startWorker({ ...mini, cli: path.join(checkout, "src/cli.ts") }, portOf(home), "mini");
@@ -53,10 +53,11 @@ test("a worker whose hive doesn't match updates it, installs its packages, start
 
   assert.match(worker.said(), new RegExp(`^${REFUSED}Updating hive here, and then this worker starts again\\.\n${STARTS_AGAIN}\nTaking runs of the tests, as mini\\. .*\n$`));
   assert.equal(worker.process.exitCode, null);
-  assert.match(readFileSync(path.join(mini.home, "caffeinated"), "utf8"), new RegExp(`^\\d+ -i -w ${worker.process.pid}\\n$`), "the restart keeps the one Mac-awake process, and starts no second");
+  const awake = readFileSync(path.join(mini.home, "caffeinated"), "utf8").split("\n").filter((line) => line.endsWith(` -i -w ${worker.process.pid}`)); // worker.sh has one of its own for b.
+  assert.equal(awake.length, 1, "what keeps its Mac awake goes on after the restart, which starts no second one");
   assert.ok(isGoing(worker.process.pid!));
   assert.equal(git(checkout, "rev-parse", "HEAD"), latest);
-  assert.equal(readFileSync(path.join(mini.home, "npm-ran"), "utf8"), `${checkout}: install --no-save, key: \n`, "once, and with no tracker's key");
+  assert.equal(readFileSync(path.join(mini.home, "npm-ran"), "utf8"), `${checkout}: install --no-save, key: , awake: \n`, "once, with no tracker's key, and not as if it were the worker itself");
   assert.ok(said().endsWith(`mini: can't run the tests: ${NO_MATCH}\nmini: was stopped.\nmini: takes runs.\n`), said());
   for (const [run, on] of [[b, mini.home], [a, home]] as const) {
     letEnd(on, run.name);

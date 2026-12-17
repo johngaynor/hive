@@ -53,7 +53,7 @@ const RETRY = 1000;
 const ANSWERS = 10_000;
 const HOLDS = 40_000;
 
-/** What is in the environment of a worker whose Mac is kept awake already, so that a restart of it doesn't keep it awake twice. */
+/** Holds the process of a worker whose Mac is kept awake already, in its environment, so that a restart of it doesn't keep it awake twice. Another process that gets it, such as a worker that this one's tests start, isn't that one. */
 const AWAKE = "HIVE_WORKER_AWAKE";
 
 /** How long a worker that is stopped tries to tell the dispatcher, in milliseconds. */
@@ -82,9 +82,10 @@ export interface Worker {
  * the same process, which the first one still keeps awake, so it starts no second.
  */
 export function keepAwake(): void {
-  if (process.env[AWAKE] !== undefined) return;
-  process.env[AWAKE] = "yes"; // The restart keeps the environment.
-  spawn("caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" }).on("error", () => {}); // Only a Mac has it.
+  const own = String(process.pid);
+  if (process.env[AWAKE] === own) return;
+  process.env[AWAKE] = own; // The restart keeps the environment.
+  spawn("caffeinate", ["-i", "-w", own], { stdio: "ignore" }).on("error", () => {}); // Only a Mac has it.
 }
 
 /**
@@ -285,10 +286,10 @@ function runScript(): string {
   return scriptText("overdue.sh") + scriptText("worker.sh");
 }
 
-/** What the tests get of this process's environment. They are an agent's, and no agent is to have the keys of the trackers. */
+/** What the tests and npm get of this process's environment. The tests are an agent's, and no agent is to have the keys of the trackers. AWAKE is for this process alone. */
 function environment(): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
+  for (const key of [AWAKE, ...TRACKERS.flatMap(({ keys }) => keys)]) delete env[key];
   return env;
 }
 
