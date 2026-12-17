@@ -203,6 +203,11 @@ export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK), TESTING);
 }
 
+/** Whether a hive that is still going has locked the tests in `checkout`. In a routine's, it runs them here, with no dispatcher. */
+export function isTesting(checkout: string): boolean {
+  return isHeld(fileOf(checkout, TESTS_LOCK), TESTING);
+}
+
 /** Notes that this process has a run of the tests in a routine's checkout, which can have several at once, until the function it gives back is called. It keeps no other run from going on. */
 export function noteTester(checkout: string): () => void {
   return lock(fileOf(checkout, `hive-tests-${process.pid}.lock`), TESTING) ?? (() => {}); // No other process has that name for its lock.
@@ -228,7 +233,7 @@ export function noteTests(checkout: string, doing: string, areas: string[] = [])
 
 /** What hive does with the tests in `checkout`, which areas of them run, as in noteTests, and since when, or null when it isn't at them. */
 export function readTests(checkout: string): { doing: string; areas: string[]; since: Date } | null {
-  if (!isHeld(fileOf(checkout, TESTS_LOCK), TESTING)) return null;
+  if (!isTesting(checkout)) return null;
   const file = fileOf(checkout, TESTS_NOTE);
   const since = statSync(file, { throwIfNoEntry: false })?.mtime;
   if (since === undefined) return null;
@@ -295,6 +300,18 @@ export function noteRoutine(checkout: string, routine: RoutineNote): void {
 export function routineIn(checkout: string): RoutineNote | null {
   const note = read(fileOf(checkout, ROUTINE));
   return note === null ? null : (JSON.parse(note) as RoutineNote);
+}
+
+/** Notes that this process does the routine whose checkout `checkout` is, until the function it gives back is called. */
+export function lockRoutine(checkout: string): () => void {
+  return lock(fileOf(checkout, ROUTINE_LOCK), ROUTINE_RUNNING) ?? (() => {}); // No other process makes a checkout of that name.
+}
+
+/** The routine that runs in `checkout`, the process that does it, and since when, or null when none does, as once its hive was killed. */
+export function routineRunning(checkout: string): { name: string; pid: number; since: Date } | null {
+  const routine = routineIn(checkout);
+  const held = routine && heldSince(fileOf(checkout, ROUTINE_LOCK), ROUTINE_RUNNING);
+  return held && { name: routine.name, ...held };
 }
 
 /** Has git leave the folder called `name` at the root of `checkout` alone, so that it shows as no change. It does so in all of the repo's worktrees from then on. */
@@ -448,6 +465,7 @@ const RUNNING = "this card is running";
 const STARTING = "this card is being started";
 const TESTING = "the tests are running in this checkout";
 const WATCHING = "a hive watch is running for this repo";
+const ROUTINE_RUNNING = "a routine is running in this checkout";
 
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
@@ -460,6 +478,7 @@ const KEEPING_LOCK = "hive-routine-runs.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
 const ROUTINE = "hive-routine.txt";
+const ROUTINE_LOCK = "hive-routine.lock";
 const SEEN = "hive-pull.json";
 const LOOK = "hive-watch.json";
 /** What the name of each file that mergedIn reads starts with. */
