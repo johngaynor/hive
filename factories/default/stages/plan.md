@@ -50,7 +50,7 @@ A checklist of three to seven items. A small chore can have fewer. Each item is 
 - **Make each item checkable alone.** If two things have to be checked together, they are one item.
 - **Cover the unhappy path that matters.** Think about the empty state, bad input and someone without permission, and include the ones a user would actually hit.
 - **Turn needs like speed or access into items.** Agents build what the list says. A need that isn't on the list won't be met on purpose.
-- **A fix always includes** "A test fails before the fix and passes after." That is what shows the bug was real and is gone.
+- **A fix always includes** "A test fails before the fix and passes after." That is what shows the bug was real and is gone. For a test that never ends, section 6 says what shows that it failed.
 - **A change that shouldn't alter behaviour, such as a refactor, always includes** "Existing tests pass without being changed." That is what shows behaviour didn't move.
 - **Don't split by layer.** An API change and the screen that depends on it belong on the same card. A card that stops at the API can't be checked by anyone using the product.
 
@@ -102,6 +102,7 @@ Go back to the Done when list and add one line under each item, saying how it wi
 - Every Done when item gets a line. An item with no line is an item nobody will check.
 - An item that the human agreed to leave unshown has `Shown by: nobody`, with the command that is refused and what they answered, so that no later step asks again.
 - For a fix, the first test reproduces the bug and fails before the change.
+- **When the card records a test that never ends,** and that hang is the bug, the item's line names the test and says that it never ends, that the card's record of the hang shows that it failed before the change, and that the build step doesn't run it unchanged. The card records a hang only when it says which test hangs, by its case, file or area, and how that was seen, such as a run that hive ended or a count that stopped at 21 of 29. Otherwise, and for any other new test, the line above holds.
 - For a change that shouldn't alter behaviour, name the existing tests that cover it. No new ones are needed.
 - Cases that take the same path and differ only in an input, such as a step name, a command or a bad value, are one table-driven case with a row for each input, not a case for each. Where a case already takes that path, they are new rows of that case.
 - Each new case says, after its file, what it checks that no case already in the repo checks. A case that would check nothing new is left out.
