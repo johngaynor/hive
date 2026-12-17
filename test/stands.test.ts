@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
-import { hostname, tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -13,12 +9,13 @@ import { promisify } from "node:util";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import type { Row } from "../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../src/in-use.ts";
-import { DISPATCHING, HOST, OWN, dispatcherFile } from "../src/reach.ts";
+import { OWN, dispatcherFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
 import { standsHere, standsIn } from "../src/stands.ts";
-import { lock, lockTests, noteRoutine, noteTests, readLook, reportTests } from "../src/store.ts";
+import { lockTests, noteRoutine, noteTests, readLook, reportTests } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { clonedRepo, didOf, fakeGh, setEnv } from "./fake-claude.ts";
+import { clonedRepo, didOf, fakeGh } from "./fake-claude.ts";
+import { fakeDispatcher } from "./fake-dispatcher.ts";
 
 const idle = (name: string): WorkerState => ({ name, state: "idle", why: null, since: 5, checkout: null });
 const busy = (name: string): WorkerState => ({ ...idle(name), state: "busy", checkout: `/code/${name}` });
@@ -40,24 +37,8 @@ for (const [what, workers, machines, name = OWN] of MACHINES) {
   test(`this computer is the first machine, and only once, when ${what}`, () => {
     const stands = standsIn({ workers, waiting: ["/code/a", "/code/b"] }, "Studio.local", name);
     assert.deepEqual([stands.waiting, stands.machines.map(({ name, state, checkout }) => [name, state, checkout])], [2, machines]);
+    assert.deepEqual(stands.running, workers.filter(({ state }) => state === "busy").map(({ name }) => `/code/${name}`), "each run that goes on counts, also the second one on this computer");
   });
-}
-
-/** Has something that answers so pass for the dispatcher, in a home folder of its own. */
-async function fakeDispatcher(t: TestContext, answer: (to: ServerResponse) => void): Promise<void> {
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
-  t.after(() => rmSync(home, { recursive: true }));
-  setEnv(t, "HOME", home);
-  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
-  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
-  const server = createServer((_, to) => answer(to));
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  await once(server.listen(0, HOST), "listening");
-  writeFileSync(dispatcherFile("token"), "a token");
-  writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
 }
 
 /** Names this computer, in the home folder that fakeDispatcher made. */
