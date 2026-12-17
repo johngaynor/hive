@@ -97,7 +97,6 @@ const STUCK = [
   },
 ].map((card) => ({ ...CARDS[2], ...card, folder: `/code/${card.name}` }));
 const API = { repo: "/code/api", cards: CARDS };
-const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
 const FAILED = { repo: "/code/api", title: "Export orders as CSV", text: "Name the columns", why: "The card is gone." };
 const NOT_RESUMED = { repo: "/code/api", title: "Sort the orders", text: null, why: "hive hasn't resumed the card. Its tab, hive: sort, says why." };
 const NOT_TOLD = { ...NOT_RESUMED, text: "Sort by date", why: "hive hasn't taken the answer. Its tab, hive: sort, says why." };
@@ -161,40 +160,26 @@ const REPORTS = new Map([
 ]);
 const watched = (watch, more = {}) => ({ repo: "/code/api", cards: [], ...more, watch: { running: RUNS, looked: NOW - 20_000, needs: [], start: [], ...watch } });
 const stopped = (seconds, why) => ({ presses: { starts: {}, stops: { [keyOf(RUNS)]: { at: NOW - seconds * 1000, why } } } });
+/** Herdr's check gives all the samples together little time, so each state is in one of these, with no more cards or lines around it than it needs. */
 const SAMPLES = [
-  [watched({ needs: NEEDS }), {}],
-  [watched({ needs: NEEDS }, { cards: ALSO.cards }), {}],
-  [watched({}), {}],
-  [watched({ looked: null }), {}],
+  [watched({ needs: NEEDS, did: [...DID, ...OLD] }, { cards: [CARDS[2], ...OTHERS] }), {}],
+  [watched({ looked: null }, { routines: { ended: ENDED } }), { reports: REPORTS }],
   [watched({}), stopped(1)],
   [watched({}), stopped(30)],
   [watched({}), stopped(1, "Couldn't stop it: kill EPERM")],
-  [watched({ running: null }, { cards: CARDS.slice(0, 1) }), {}],
+  [watched({ running: null, did: DID.slice(0, 2) }), {}],
   [watched({ running: null, looked: null }), {}],
-  [watched({ did: DID }), {}],
-  [watched({ did: [...DID, ...OLD] }), {}],
-  [watched({ running: null, did: DID }), {}],
-  [watched({ did: [] }), {}],
   [watched({ running: null }), { presses: { starts: { "/code/api": NOW - 1000 }, stops: {} } }],
   [API, {}],
-  [API, { sent: { q1: "approve", q2: "Name the columns" } }],
-  [API, { failures: new Map([["q2", FAILED], ["gone", FAILED]]) }],
-  [{ ...API, problem: "node ended with 1" }, {}],
-  [{ ...API, cards: [] }, {}],
-  [{ ...API, cards: CARDS.slice(2) }, {}],
+  [{ ...API, cards: CARDS.slice(0, 2) }, { sent: { q1: "approve", q2: "Name the columns" }, first: "/code/export" }],
+  [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), first: "/code/sort" }],
+  [{ ...API, cards: [], problem: "node ended with 1" }, {}],
   [{ repo: null, cards: [] }, {}],
   [{}, {}],
-  [ALSO, {}],
-  [ALSO, { sent: { r1: null } }],
-  [ALSO, { sent: { r1: "Sort by date" } }],
-  [ALSO, { failures: new Map([["r1", NOT_TOLD]]) }],
+  [{ ...API, cards: CARDS.slice(2) }, { sent: { r1: null } }],
+  [{ ...API, cards: CARDS.slice(2) }, { sent: { r1: "Sort by date" } }],
+  [{ ...API, cards: CARDS.slice(2) }, { failures: new Map([["r1", NOT_TOLD], ["r0", NOT_RESUMED]]) }],
   [{ ...API, cards: STUCK }, {}],
-  [API, { first: "/code/sort" }],
-  [API, { first: "/code/export" }],
-  [ALSO, { failures: new Map([["r1", NOT_RESUMED]]) }],
-  [ALSO, { failures: new Map([["r0", NOT_RESUMED]]) }],
-  [{ ...API, cards: [OTHERS[3]] }, {}],
-  [{ ...API, cards: [], routines: { ended: ENDED } }, { reports: REPORTS }],
 ];
 
 export function samples(t) {
