@@ -1,7 +1,9 @@
-// The row of tabs over the right side, which switches between your terminals, the
-// Dashboard, the Watch tab, the pixel hive, the Tests tab and the Machines tab. That last one counts what needs
-// doing on all the machines, as machines.js works it out. It looks like the row of chats, which chat.js
-// draws. The gear at its end opens the settings, which settings.js draws.
+// The row of tabs over the right side, which switches between the Dashboard, the
+// Watch tab, the Tests tab and the Machines tab. That last one counts what needs
+// doing on all the machines, as machines.js works it out. It looks like the row of
+// chats, which chat.js draws. At its end are three icons: one shows your terminals,
+// the bee shows the pixel hive, and the gear opens the settings, which settings.js
+// draws.
 //
 // The layout has it above the stack with the six, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
@@ -15,8 +17,8 @@ import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
 const STACK = "right-body";
-/** Each view's part of the stack, and what its tab says. The Watch tab is `watches` and the Tests tab `runs`, since `watch` and `tests` are the sidebar's sections. */
-const VIEWS = { work: "Terminals", dashboard: "Dashboard", watches: "Watch", pixel: "Hive", runs: "Tests", machines: "Machines" };
+/** The part of the stack of each view with a tab, and what the tab says. The Watch tab is `watches` and the Tests tab `runs`, since `watch` and `tests` are the sidebar's sections. The terminals are `work` and the pixel hive is `pixel`, which have an icon each. */
+const VIEWS = { dashboard: "Dashboard", watches: "Watch", runs: "Tests", machines: "Machines" };
 
 /** The part of the stack that shows. */
 export const shown = () => find(layout(), STACK)?.active;
@@ -37,13 +39,11 @@ export class ViewsHead {
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, and the Machines tab at each level. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, and the Machines tab at each level. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
-  return [
-    ...Object.keys(VIEWS).map((view, i) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, i, none))),
-    ...[{ count: 1, level: "warning" }, { count: 3, level: "critical" }].map((machines) => div().id(`views-sample-machines-${machines.level}`).h(40).flex_none().child(head(t, "work", 0, machines))),
-  ];
+  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
+  return states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines)));
 }
 
 /** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, which the Machines tab says as its count. */
@@ -51,9 +51,17 @@ function head(t, view, waiting, machines) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, each === "dashboard" ? { count: waiting, color: t.blocked } : each === "machines" ? { count: machines.count, color: machines.level === "critical" ? t.ansi1 : t.blocked } : { count: 0 })))
     .child(div().flex_1())
-    .child(h_flex().id("view-settings").flex_none().size(24).items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
-      .hover((s) => s.text_color(t.foreground).bg(t.hover)).tooltip("Settings")
-      .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(openSettings).child(svg("mods/hive/cog.svg").size(15)));
+    .child(h_flex().flex_none().gap(4)
+      .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
+      .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel")))
+      .child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+}
+
+/** An icon at the end of the row, which is `file` with .svg after it. It is `lit` while what it shows does. A press on it is kept from the row, as on a tab. */
+function icon(t, id, file, tip, lit, click) {
+  return h_flex().id(id).flex_none().size(24).items_center().justify_center().rounded(6).text_color(lit ? t.foreground : t.muted).cursor_pointer()
+    .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.hover((s) => s.text_color(t.foreground).bg(t.hover))).tooltip(tip)
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(click).child(svg(`mods/hive/${file}.svg`).size(15));
 }
 
 /** The row also drags the window, so a press on a tab is kept from it. */

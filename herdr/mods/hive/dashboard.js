@@ -20,10 +20,10 @@
 // looks mean. The Dashboard's tab counts the questions and all of Also needs
 // you, less the cards whose answer or resume is on its way.
 //
-// views.js switches to this. A click on a card that asks you something or is
-// stuck, in the Agents section, does too, and puts that card first. Going to
-// another tab of the same space shows your terminals again. Another space has its
-// own questions here.
+// Herdr opens on this, and views.js switches to it. A click on a card that asks
+// you something or is stuck, in the Agents section, does too, and puts that card
+// first. Going to another tab of the same space shows your terminals again.
+// Another space has its own questions here.
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces } from "herdr";
@@ -238,7 +238,9 @@ export class Dashboard {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over } = this;
     this.over = now;
-    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
+    // Herdr opens on this, and can know the space before the tab. The first tab after none isn't you going to another.
+    const wentOn = over.tab !== undefined && over.tab !== now.tab && !closedHere(over.tab);
+    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && wentOn) show("work");
     return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, first, send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
