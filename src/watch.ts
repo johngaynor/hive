@@ -20,7 +20,7 @@
 // the new code, since the old may not be able to read what has come in. The
 // cards' own hives run on meanwhile, and the next watch follows them. Only when
 // the human stops the watch does it stop them too. It also notes what it did in
-// a file for the Dashboard in Herdr to list. Nothing here goes by that.
+// a file for the Watch tab in Herdr to list. Nothing here goes by that.
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -1020,7 +1020,7 @@ function leaveIssue(watch: Watch, { name, link }: IssueName, { after }: Cause, r
   tell(watch, name, `Not started ${after}, since ${reason}`, `hive didn't start ${name} ${after}, since ${reason}: ${link}`);
 }
 
-/** Says what became of the issue called `name`: `line` in the terminal, and `did` on the Dashboard. */
+/** Says what became of the issue called `name`: `line` in the terminal, and `did` in Herdr's Watch tab. */
 function tell(watch: Watch, name: string, did: string, line: string): void {
   watch.on.chained?.(line);
   noteDid(watch.repo, { name, text: did });

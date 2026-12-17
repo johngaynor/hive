@@ -2,7 +2,7 @@
 // or a routine runs the tests, with a line as each one starts and as it ends.
 // It is one file for the whole repo, inside git's own folder, so it stays when
 // a card's worktree or a routine's checkout goes. A second file beside it has
-// what the repo's watches did, for the Dashboard in Herdr, which shows only the
+// what the repo's watches did, for the Watch tab in Herdr, which shows only the
 // newest of that. hive goes by the log only to say why a card has stopped, and
 // leaves one whose hive was killed to the human. It decides nothing by the
 // second file.
@@ -159,14 +159,14 @@ export function linesOf(run: Run, log: Entry[]): Entry[] {
   return log.filter((line) => line.card === path.basename(run.folder) && line.run === run.started);
 }
 
-/** One thing that a watch did, for the Dashboard in Herdr to list. */
+/** One thing that a watch did, for the Watch tab in Herdr to list. */
 export interface Did {
   /** When, in UTC. */
   time: string;
   /** What it is about: the card, by its issue's name when it has one, or the machine, or the repo. */
   name: string;
   text: string;
-  /** The pull request that `text` names, such as #12, which the Dashboard draws brighter. */
+  /** The pull request that `text` names, such as #12, which the Watch tab draws brighter. */
   pull?: string | undefined;
 }
 
