@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { afterStarts, breakDown, closeIssue, putInIssue, readCard } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
-import { openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
+import { checkKey, openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
 import { cardName } from "../src/worktree.ts";
 import { KEY, OTHER, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, ghLink, linearIssue, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
@@ -663,18 +663,19 @@ for (const [what, card] of NO_ISSUE) {
   });
 }
 
-/** Each row is what LINEAR_API_KEY is, the key that Linear gets, and what the keychain is asked. */
-const KEYS: [what: string, set: string | null, key: string, asked: string[]][] = [
+/** Each row is what LINEAR_API_KEY is, the key that Linear gets, what the keychain is asked, and what has Linear asked when that isn't reading a card. */
+const KEYS: [what: string, set: string | null, key: string, asked: string[], ask?: () => Promise<unknown>][] = [
   ["isn't set", null, "lin_api_keychain", ["find-generic-password -s hive-linear -w"]],
   ["is blank", " ", "lin_api_keychain", ["find-generic-password -s hive-linear -w"]],
   ["is set", KEY, KEY, []],
+  ["is set, and another key is given to check", KEY, "lin_api_pasted", [], () => checkKey(" lin_api_pasted\n", "the box")],
 ];
 
-for (const [what, set, key, asked] of KEYS) {
+for (const [what, set, key, asked, ask = () => readCard(LINEAR)] of KEYS) {
   test(`when LINEAR_API_KEY ${what}, the keychain is asked ${asked.length === 0 ? "nothing" : "for the key"}`, async (t) => {
     const requests = fakeLinear(t, { data: { issue: ISSUE } }, 200, set);
     const keychain = fakeKeychain(t, "lin_api_keychain");
-    await readCard(LINEAR);
+    await ask();
     assert.deepEqual(requests.map(({ init }) => new Headers(init.headers).get("Authorization")), [key]);
     assert.deepEqual(keychain(), asked);
   });

@@ -495,13 +495,14 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   t.after(() => rmSync(nowhere, { recursive: true }));
   const read = (...folders: string[]) => printed<ReturnType<typeof cardsOf> & { version: string }>(...folders);
   const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8")) as { version: string };
-  const { repo, cards, watch, version, dispatcher } = read(path.join(nowhere, "gone"), nowhere, folder);
+  const { repo, cards, watch, start, version, dispatcher } = read(path.join(nowhere, "gone"), nowhere, folder);
   assert.equal(repo, checkout);
+  assert.deepEqual(start, ["node", path.join(import.meta.dirname, "../src/cli.ts"), "run", path.join(import.meta.dirname, "../factories/default")]);
   assert.equal(version, hive.version, "hive's own, whatever the repo");
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, routines: { running: [], ended: [] }, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, start: null, routines: { running: [], ended: [] }, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
 });
 
 test("the panel says whether this computer has a dispatcher, and how to start one", (t) => {

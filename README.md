@@ -53,7 +53,9 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
   security add-generic-password -U -s hive-linear -a "$USER" -w
   ```
 
-  Or set it in the environment variable `LINEAR_API_KEY`, which goes before the keychain. hive doesn't save the key, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, use the keychain, or set it only in the terminals you run hive in. An agent may not read the keychain itself, but a repo's tests run as you, so they could.
+  Or paste it in the Linear section of [Herdr's settings](#your-cards-in-herdr), and press Enter or **Save**. hive then checks the key with Linear first, and keeps it in the same item only when Linear takes it. Herdr can hand a key to hive only through a file, so for that moment it is in one in `~/.hive/keys`, a folder that only you can open. hive deletes the folder as soon as it has read the key, before it asks Linear. One that a crash left there goes when you next open the settings. The key is in no command's arguments, where a list of processes would show it.
+
+  Or set it in the environment variable `LINEAR_API_KEY`, which goes before the keychain. Other than when you save it in the settings, hive doesn't save the key, and it never prints it or passes it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, use the keychain, or set it only in the terminals you run hive in. An agent may not read the keychain itself, but a repo's tests run as you, so they could.
 
   Each new [chat in Herdr](#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key.
 
@@ -423,7 +425,7 @@ The panel closes the tabs called `hive: <card>` that it opened, once nothing run
 - **A new answer reuses the card's idle tab,** in place of opening another: it closes that tab and opens a new one, so a card has one idle tab at most.
 - **It never closes the `hive watch` tab,** or a tab with another name, or a tab in another computer's space.
 
-The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
+The list of cards starts none itself. **Start** in Block Chains does, as it says below. The list doesn't ask GitHub about pull requests either. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
 **Issues**, the last of the three tabs, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
 
@@ -434,7 +436,7 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 
 **Block Chains**, the tab between Agents and Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in four sections, one over the other, each with the newest first. A section with no issues isn't there.
 
-- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too.
+- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too. Each has **Start**.
 - **Blocked,** under it, has each issue with a blocker that is listed too, unless it has sub-issues.
 - **Unblocked,** under that, has every other issue without sub-issues: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
 - **Has sub-issues, never built,** at the bottom, has each issue with a sub-issue that is listed too, whether or not something blocks it. Its rows are dulled, since hive builds the sub-issues and never the issue itself. One whose sub-issues are all closed or in another team is in Blocked or Unblocked, as any other issue.
@@ -444,12 +446,20 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 - **Issues that block each other in a loop** are all in Blocked, other than those with sub-issues. With none of those in the loop, the newest is at the top level, with the others under it.
 - **A search moves no issue to another section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it. The head of a chain isn't in Blocked when the search finds none of the issues right under it. An issue with sub-issues stays in its section when the search leaves them all out.
 
+**Start** is on each row of Ready to start. It runs `hive run` for that issue in the repo's main folder, with hive's [`factories/default`](factories/default/factory.yaml), on the first click and with no confirmation. The card then runs on by itself, also once Herdr is closed. A click on the rest of the row still opens the issue in Linear.
+
+- **The row says that it is starting,** and Start can't be clicked again, until the card is in Agents. The row then leaves the section. If no card has come about 20 seconds after `hive run` ended well, Start can be clicked again.
+- **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
+- **Start is dimmed, and says why when you point at it,** with no repo, when the repo's cards couldn't be read, and for a moment after you go to another space, until the panel has read that space's repo.
+- **It runs by way of your login shell,** with what that shell's own files set, so `node`, `git`, `claude` and `gh` have to be on the `PATH` there.
+
 The gear at the end of the row of tabs opens the settings, which have two sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set.
 
 - **Each section says whether its key is in the macOS keychain,** in the item `hive-linear` or `hive-anthropic`, also with no space open. It never shows any of the key, and when it can't tell, it says why in red. It looks each time you open the settings.
 - **`LINEAR_API_KEY` goes before the keychain's key,** and the Linear section says so when that is set in the environment that Herdr runs programs with.
+- **To set or replace the Linear key,** paste it in the box under **Linear key**, which hides it, and press Enter or **Save**. hive checks it with Linear, also when `LINEAR_API_KEY` is set, and then keeps it in the keychain in place of any before it. When Linear refuses the key or can't be reached, the dialog says so, and the key from before stays. What it says further up about Linear has how the key gets to the keychain, and how to set it from a terminal.
+- **You add the Anthropic key from a terminal,** with the command further up, where it says what API mode needs.
 - **Each key that is set can be removed,** with the **Remove** button beside it. A click takes it out of the keychain, under every account name that it is kept there. When the keychain doesn't let it go, the dialog says why in red. A `LINEAR_API_KEY` in the environment stays.
-- **You add a key from a terminal,** with the commands further up, where it says what Linear and API mode need.
 
 Each space has a team of its own. In the Linear section, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 

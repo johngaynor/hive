@@ -1,6 +1,6 @@
 // Linear, read, added to, started and closed through its GraphQL API with a personal API
 // key. The key is taken from the environment for each request, or else from the
-// macOS keychain. It is never put in the environment, and no message ever holds
+// macOS keychain, unless it is given one to check. It is never put in the environment, and no message ever holds
 // it.
 
 import { execFile } from "node:child_process";
@@ -213,6 +213,13 @@ export async function teamOf(key: string): Promise<{ id: string; key: string; na
   return teams.nodes[0] ?? null;
 }
 
+/** Has Linear say whose the key `given` is, whatever key hive has itself. It throws a HiveError that says why when the key is no good or that can't be told, with `place` as where the key is. */
+export async function checkKey(given: string, place: string): Promise<void> {
+  const key = given.trim();
+  if (key === "") throw new HiveError(`There is no key in ${place}. Create one ${newKey(place)}`);
+  await ask("say whose key this is", () => "Try again in a while.", "query { viewer { id } }", {}, { key, place });
+}
+
 /** The id of the label `label`, written as an issue's `labels` are, that an issue of the team with the id `team` can have, or none when there is no such label. It is the team's own or the whole workspace's. */
 async function labelsOf(team: string, label: string): Promise<string[]> {
   const name = label.slice(label.indexOf("/") + 1); // Without its group, if it has one.
@@ -361,9 +368,9 @@ async function findKey(): Promise<{ key: string; place: string }> {
   return { key: await asked.then(({ stdout }) => stdout.trim(), () => ""), place: `the keychain item ${LINEAR_ITEM}` };
 }
 
-/** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. A variable that is undefined isn't sent. */
-async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | string[] | undefined>): Promise<T & { place: string }> {
-  const { key, place } = await findKey();
+/** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. A variable that is undefined isn't sent. `given` is a key to use in place of hive's own. */
+async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | string[] | undefined>, given?: { key: string; place: string }): Promise<T & { place: string }> {
+  const { key, place } = given ?? (await findKey());
   if (key === "") throw new HiveError(`${KEY} isn't set, and hive found no key in the macOS keychain either, in an item called ${LINEAR_ITEM}. It goes to Linear with one. Create a key ${newKey("either of the two")}`);
   if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`What is in ${place} isn't a key: it has spaces or other characters that no key has. Create a new one ${newKey(place)}`);
 
