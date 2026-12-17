@@ -166,17 +166,22 @@ const DID = [
 ];
 const LISTED = ["14:31", "LAB-2", "Merged, ", "#29", ". Its worktree and branch are gone.", "14:02", "api", "The watch started"];
 
-/** Each row is a repo, and then what its Watch tab says, and how clear its list is. */
-const DREW: [what: string, at: any, words: string[], opacity: number | undefined][] = [
-  ["runs", runs(ago(20)), [RUNNING, "Stop"], undefined],
-  ["is off", off(null), [OFF, "Start"], 0.45],
+/** Each row is a watch or a dispatcher, the tab that it is in, what the panel read with `did` as what it did, and then what the tab says above its list, and how clear that is. */
+const DREW: [what: string, part: "watches" | "dispatchers", seen: (did: object[]) => object, words: string[], opacity: number | undefined][] = [
+  ["a watch runs", "watches", (did) => ({ ...runs(ago(20)), watch: { ...runs(ago(20)).watch, did } }), ["Watch", RUNNING, "Stop"], undefined],
+  ["the watch is off", "watches", (did) => ({ ...off(null), watch: { ...off(null).watch, did } }), ["Watch", OFF, "Start"], 0.45],
+  ["the dispatcher runs", "dispatchers", (did) => ({ dispatcher: { ...DISPATCHES, did } }), ["Dispatcher", "running since 14:02", "Stop"], undefined],
+  ["the dispatcher is off", "dispatchers", (did) => ({ dispatcher: { ...IDLE, did } }), ["Dispatcher", AT_ONCE, "Start"], 0.45],
 ];
-for (const [what, at, words, opacity] of DREW) {
-  test(`the Watch tab lists what the watches did below the status, the newest first, ${opacity === undefined ? "and not dimmed" : "dimmed"} while the watch ${what}`, async (t) => {
-    const { draw, words: says } = await tab(t, { ...at, watch: { ...at.watch, did: DID } });
-    assert.deepEqual(says(), ["Watch", ...words, ...LISTED]);
-    const list = draw().ids.get("watches-did");
+for (const [what, part, seen, words, opacity] of DREW) {
+  test(`the tab lists what was done below the status, the newest first, ${opacity === undefined ? "and not dimmed" : "dimmed"} while ${what}, and has no list with nothing done`, async (t) => {
+    const { draw, words: says } = await tab(t, seen(DID), part);
+    assert.deepEqual(says(), [...words, ...LISTED]);
+    const list = draw().ids.get(`${part}-did`);
     assert.equal("alpha" in list ? list.alpha : undefined, opacity);
+
+    world.kept["hive-seen"] = seen([]);
+    assert.deepEqual([says(), draw().ids.has(`${part}-did`)], [words, false]);
   });
 }
 

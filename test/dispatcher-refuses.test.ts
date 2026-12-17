@@ -12,7 +12,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { git } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { NAMED, TAKES, WAITS, finish, hasBegun, keepBusy, letEnd, names, otherComputer, ownHome, portOf, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
+import { NAMED, TAKES, WAITS, didFor, finish, hasBegun, keepBusy, letEnd, names, otherComputer, ownHome, portOf, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
 import { clonedHive, fakeGh, setEnv } from "./fake-claude.ts";
 import "./leftovers.ts";
@@ -24,7 +24,7 @@ const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/
 /** Names the dispatcher's own computer. */
 const nameThisMac = (name: string) => writeFileSync(path.join(process.env.HOME!, ".hive/name"), `${name}\n`);
 
-/** Each row is why a worker can't do runs, what makes it so, what it says, and what the dispatcher says. */
+/** Each row is why a worker can't do runs, what makes it so, what it says, and what the dispatcher says. Only its terminal has the ones about the token, since anyone on the network can send those. */
 const UNABLE: [why: string, set: (mini: Computer) => void, says: string, dispatcherSays: string][] = [
   ["it has no just", ({ env, home, put }) => (put("no-just", "exit 1"), (env.SHELL = path.join(home, "bin/no-just"))), "This machine can't run the tests: just isn't installed", "just isn't installed"],
   ["its git doesn't work", ({ put }) => put("git", "echo 'xcrun: error' >&2; exit 1"), "This machine can't run the tests: git doesn't work: xcrun: error", "git doesn't work: xcrun: error"],
@@ -50,6 +50,8 @@ for (const [why, set, says, dispatcherSays] of UNABLE) {
     await setTimeout(6000); // It has tried again.
     assert.deepEqual([hasBegun(mini.home, "b"), b.said()], [false, WAITS]);
     assert.deepEqual([worker.said().split(says).length, said().split("mini: ").length], [2, 2]);
+    const did = didFor(home, "mini");
+    assert.deepEqual([did.length, did.every((line) => line.startsWith(`mini: Can't run the tests: ${dispatcherSays}`))], [says === NO_TOKEN ? 0 : 1, true], did.join("\n"));
     assert.deepEqual([git(checkout, "rev-parse", "HEAD"), existsSync(path.join(mini.home, "npm-ran"))], [before, false]);
     await finish(a, home);
     await finish(b, home);
@@ -123,6 +125,7 @@ test("a run that a worker can't start goes back, and not to that worker again", 
   await setTimeout(2000); // It has asked for another.
   assert.ok(b.said().endsWith(back), b.said());
   assert.equal(b.said().split(runsOn("mini")).length, 2);
+  assert.match(didFor(home, "a-card").slice(1).join("\n"), /^a-card: Started on mini\na-card: Back in the queue: The tests couldn't be run on mini: couldn't make a folder in [^\n]*$/);
   await finish(a, home);
   await finish(b, home);
   assert.deepEqual(statuses(home), ["passed", "passed"]);

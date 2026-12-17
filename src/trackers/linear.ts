@@ -12,7 +12,7 @@ import type { Issue, IssueName, Tracker } from "./tracker.ts";
 const API = "https://api.linear.app/graphql";
 const KEY = "LINEAR_API_KEY";
 /** The service name of the key's item in the keychain. */
-const ITEM = "hive-linear";
+export const LINEAR_ITEM = "hive-linear";
 const NAME = "fragment name on Issue { id identifier title url trashed state { type } }";
 const FRAGMENTS = `${NAME}
 fragment blockers on IssueRelationConnection { nodes { type issue { ...name } } pageInfo { hasNextPage } }`;
@@ -343,19 +343,28 @@ function allRelations({ identifier, inverseRelations: { nodes, pageInfo } }: Blo
   return nodes;
 }
 
+/** The key in the environment, which is empty when that has none. */
+function keyInEnvironment(): string {
+  return process.env[KEY]?.trim() ?? "";
+}
+
+/** Whether the environment has a key, which then goes before the one in the keychain. */
+export function hasKeyInEnvironment(): boolean {
+  return keyInEnvironment() !== "";
+}
+
 /** The key, and the place it was found in, to name in a message. It is empty when there is none. */
 async function findKey(): Promise<{ key: string; place: string }> {
-  const key = process.env[KEY]?.trim() ?? "";
-  if (key !== "") return { key, place: KEY };
+  if (hasKeyInEnvironment()) return { key: keyInEnvironment(), place: KEY };
   // Whatever goes wrong, there is no key to be had there, such as with no such item, or on a computer that isn't a Mac.
-  const asked = promisify(execFile)("security", ["find-generic-password", "-s", ITEM, "-w"], { timeout: PATIENCE });
-  return { key: await asked.then(({ stdout }) => stdout.trim(), () => ""), place: `the keychain item ${ITEM}` };
+  const asked = promisify(execFile)("security", ["find-generic-password", "-s", LINEAR_ITEM, "-w"], { timeout: PATIENCE });
+  return { key: await asked.then(({ stdout }) => stdout.trim(), () => ""), place: `the keychain item ${LINEAR_ITEM}` };
 }
 
 /** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. A variable that is undefined isn't sent. */
 async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | string[] | undefined>): Promise<T & { place: string }> {
   const { key, place } = await findKey();
-  if (key === "") throw new HiveError(`${KEY} isn't set, and hive found no key in the macOS keychain either, in an item called ${ITEM}. It goes to Linear with one. Create a key ${newKey("either of the two")}`);
+  if (key === "") throw new HiveError(`${KEY} isn't set, and hive found no key in the macOS keychain either, in an item called ${LINEAR_ITEM}. It goes to Linear with one. Create a key ${newKey("either of the two")}`);
   if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`What is in ${place} isn't a key: it has spaces or other characters that no key has. Create a new one ${newKey(place)}`);
 
   const { status, answer } = await send(key, JSON.stringify({ query, variables }));

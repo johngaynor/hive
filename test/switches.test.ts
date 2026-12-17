@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
@@ -16,9 +17,16 @@ async function section(file: "dispatcher" | "watch", seen: object, more: object 
   newWorld({ ...more, kept: { "hive-seen": seen } });
   fakeHerdr();
   const made = file === "dispatcher" ? new (await import("../herdr/mods/hive/dispatcher.js")).DispatcherSection() : new (await import("../herdr/mods/hive/watch.js")).WatchSection();
-  const draw = () => read((made as any).draw(THEME, false));
+  const draw = (folded = false) => read((made as any).draw(THEME, folded));
   return {
     draw,
+    /** The file, the colour and the tip of the icon that it is in the folded sidebar. */
+    icon: () => {
+      const { ids } = draw(true);
+      assert.ok(!ids.has(`${file}-dot`));
+      const { kids: [svg], color, tip } = ids.get(`${file}-icon`);
+      return [svg.file, color, tip];
+    },
     see: (seen: object) => void (world.kept["hive-seen"] = seen),
     /** The word of the status, and each button, with whether it can be pressed. */
     shows: () => {
@@ -208,6 +216,40 @@ for (const [where, more] of [["in a tab", IN_TAB], ["outside Herdr", ELSEWHERE]]
   });
 }
 
+const ICONS = { watch: "mods/hive/eye.svg", dispatcher: "mods/hive/queue.svg" };
+const WATCH_OFF = { repo: "/code/api", watch: { running: null, start: ["node", "cli.ts", "watch"] } };
+/** Each row is a section, how what it is for stands, what the panel read, and the colour and the tip of its icon in the folded sidebar. */
+const FOLDED: [file: "dispatcher" | "watch", how: string, seen: object, color: string, tip: string][] = [
+  ["watch", "runs", { repo: "/code/api", watch: { running: RUNNING } }, "ansi2", "Watch: Running. api, since 14:02"],
+  ["watch", "is off", WATCH_OFF, "dim", "Watch: Off. The pull requests of api wait until it runs."],
+  ["watch", "hasn't been looked at", {}, "dim", "Watch: Looking…. "],
+  ["watch", "can't be read", { repo: "/code/api", watch: null, problem: "Error: broken", away: false }, "ansi1", "Watch: Unknown. Error: broken"],
+  ["watch", "has no repo", { repo: null, watch: null }, "dim", "Watch: No repo. Open a terminal in a repo to watch it."],
+  ["watch", "is in a space on another computer", { ...UNREAD, away: true }, "dim", "Watch: Unknown. this space is on another computer"],
+  ["dispatcher", "runs", { dispatcher: dispatcher(RUNNING) }, "ansi2", "Dispatcher: Running. Since 14:02"],
+  ["dispatcher", "is off", { dispatcher: dispatcher(null) }, "dim", "Dispatcher: Off. hive test runs the tests at once on this Mac until it runs."],
+  ["dispatcher", "hasn't been looked at", {}, "dim", "Dispatcher: Looking…. "],
+  ["dispatcher", "can't be read from a space on another computer", { ...UNREAD, away: true, dispatcher: { problem: "Error: broken" } }, "ansi1", "Dispatcher: Unknown. Error: broken"],
+];
+for (const [file, how, seen, color, tip] of FOLDED) {
+  test(`in the folded sidebar, a ${file} that ${how} is an icon of its own, with the colour ${color} and a tip that says so`, async () => {
+    const { icon } = await section(file, seen, IN_TAB);
+    assert.deepEqual(icon(), [ICONS[file], color, tip]);
+    assert.ok(existsSync(new URL(`../herdr/${ICONS[file]}`, import.meta.url)));
+  });
+}
+
+for (const [file, seen, tip] of [
+  ["watch", WATCH_OFF, "Watch: Starting…. The pull requests of api wait until it runs."],
+  ["dispatcher", { dispatcher: dispatcher(null) }, "Dispatcher: Starting…. hive test runs the tests at once on this Mac until it runs."],
+] as const) {
+  test(`in the folded sidebar, the icon of a ${file} that was just started is yellow`, async () => {
+    const { icon, click } = await section(file, seen);
+    click("start");
+    assert.deepEqual(icon(), [ICONS[file], "ansi3", tip]);
+  });
+}
+
 const FAILS = { code: 1, stdout: "", stderr: "Error: broken\n" };
 const FOUND = { code: 0, stdout: JSON.stringify({ repo: null, cards: [], watch: null, dispatcher: dispatcher(RUNNING), version: "1.2.3" }), stderr: "" };
 /** Each row is the space you are in, how each read of it ends, the folders that each is given, what the panel then says of the cards, and the dispatcher. */
@@ -234,6 +276,7 @@ for (const [what, space, ends, folders, problem, found] of READS) {
     const seen = world.kept["hive-seen"];
     assert.equal(seen.problem, problem);
     assert.equal(seen.space, (space as { id: string }).id, "the other sections can tell which space it is of");
+    assert.equal(Boolean(seen.away), "machine" in space);
     assert.deepEqual(seen.dispatcher, found);
   });
 }

@@ -594,10 +594,10 @@ const DID = [
   { time: "2026-01-05T13:41:00.000Z", name: "LAB-12", text: "Merged, #1. Its worktree and branch are gone.", pull: "#1" },
 ];
 const [STARTED, MERGED] = DID.map((line) => `${JSON.stringify(line)}\n`) as [string, string];
-/** Each row is what the file of what the watches did has in it, if there is one, whether a watch runs, and what the panel has then. */
+/** Each row is what the file of what the watches did, or the dispatcher, has in it, if there is one, whether one runs, and what the panel has then. */
 const DONE: [what: string, file: string | null, runs: boolean, did: object[]][] = [
-  ["with a watch", STARTED + MERGED, true, DID.toReversed()],
-  ["with no watch", STARTED + MERGED, false, DID.toReversed()],
+  ["while one runs", STARTED + MERGED, true, DID.toReversed()],
+  ["while none runs", STARTED + MERGED, false, DID.toReversed()],
   ["when nothing is noted", null, true, []],
   ["without a line that was cut off", `${STARTED}${MERGED.slice(0, 30)}`, true, [DID[0]!]],
   ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n${MERGED}`, true, [DID[1]!]],
@@ -608,6 +608,15 @@ for (const [what, file, runs, did] of DONE) {
     if (file !== null) writeFileSync(path.join(checkout, ".git/hive-watch.jsonl"), file);
     if (runs) t.after(lockWatch(checkout)!);
     assert.deepEqual(cardsOf([checkout]).watch!.did, did);
+  });
+
+  test(`the panel has what the dispatcher did, the newest first, ${what}`, (t) => {
+    const folder = path.dirname(dispatcherFile("lock"));
+    mkdirSync(folder, { recursive: true });
+    t.after(() => rmSync(folder, { recursive: true }));
+    if (file !== null) writeFileSync(path.join(folder, "did.jsonl"), file);
+    if (runs) t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+    assert.deepEqual(printed().dispatcher.did, did);
   });
 }
 

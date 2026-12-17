@@ -15,14 +15,15 @@ import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./detach.ts";
 import type { Apart, Kept } from "./detach.ts";
-import { dispatch, portIn } from "./dispatcher.ts";
+import { AlreadyRuns, dispatch, portIn } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
-import { installWatches, installWorker, uninstallWatches, uninstallWorker } from "./launchd.ts";
+import { FROM_LAUNCHD, installKind, installWatches, uninstallKind, uninstallWatches } from "./launchd.ts";
+import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
-import { HOST, addressIn, isName, tokenHere } from "./reach.ts";
+import { HOST, addressIn, dispatcherOf, isName, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
@@ -68,6 +69,9 @@ const USAGE = `Usage:
                               On a Mac, have that worker start now, at each login and again each time that it ends,
                               in place of the one that was installed before
   hive uninstall worker       Stop the worker that was installed, and have it start no more
+  hive install dispatcher     On a Mac, have the dispatcher start now, at each login and again when it crashes or ends with an error.
+                              One that runs already goes on, and once you stop it, it stays off until the next login
+  hive uninstall dispatcher   Stop the dispatcher that was installed, and have it start no more
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
                               It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
                               or add to the open one it made before.
@@ -100,7 +104,8 @@ try {
   else if (command === "dispatcher" && args.length === 0) await dispatcher();
   else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
   else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await addWorker(args[1]!, args[2]);
-  else if (command === "uninstall" && args[0] === "worker" && args.length === 1) await removeWorker();
+  else if (command === "install" && args[0] === "dispatcher" && args.length === 1) await addDispatcher();
+  else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher") && args.length === 1) await removeKind(args[0]);
   else if (command === "install" && args[0] === "watch" && args.length > 1) addWatches(args.slice(1));
   else if (command === "uninstall" && args[0] === "watch") removeWatches(args.slice(1));
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
@@ -376,36 +381,42 @@ async function watch(): Promise<void> {
   process.exit(130);
 }
 
-/** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. */
+/** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, since launchd would start it again after any other code. */
 async function dispatcher(): Promise<void> {
   const port = portIn(process.env);
-  await untilStopped(async (stop) => {
-    let again = false;
-    const ending = new AbortController();
-    stop.addEventListener("abort", () => ending.abort());
-    const looking = whenChanged(() => {
-      say("\nhive itself has changed, so the dispatcher starts again.");
-      again = true;
-      ending.abort();
-    }, ending.signal);
-    try {
-      await dispatch(
-        port,
-        {
-          listening: (own, address) => {
-            say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
-            if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
+  const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined; // It stays in this process's environment, also when the new code takes its place.
+  try {
+    await untilStopped(async (stop) => {
+      let again = false;
+      const ending = new AbortController();
+      stop.addEventListener("abort", () => ending.abort());
+      const looking = whenChanged(() => {
+        say("\nhive itself has changed, so the dispatcher starts again.");
+        again = true;
+        ending.abort();
+      }, ending.signal);
+      try {
+        await dispatch(
+          port,
+          {
+            listening: (own, address) => {
+              say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
+              if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
+            },
+            says: complain,
           },
-          says: complain,
-        },
-        ending.signal,
-      );
-    } finally {
-      ending.abort(); // It may have failed, and then nothing else ends the looking.
-      await looking;
-    }
-    return again;
-  });
+          ending.signal,
+        );
+      } finally {
+        ending.abort(); // It may have failed, and then nothing else ends the looking.
+        await looking;
+      }
+      return again;
+    }, isFromLaunchd ? 0 : 130);
+  } catch (error) {
+    if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
+    fail(error.message, 0);
+  }
 }
 
 /** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, or on every network when that is null. */
@@ -445,16 +456,35 @@ function workerIn(address: string, name = hostname()): { at: ReturnType<typeof a
 /** Has the worker start by itself from now on. With no name given, it looks up its hostname at each start. */
 async function addWorker(address: string, given?: string): Promise<void> {
   const { name } = workerIn(address, given);
-  const { starts, log } = await installWorker([address, ...(given === undefined ? [] : [given])]);
+  const { starts, log } = await installKind("worker", [address, ...(given === undefined ? [] : [given])], "always");
   const how =
     starts === "now" ? `The worker ${name} has started, and starts again at each login and each time that it ends.`
     : `Nobody is signed in on this computer's screen, so the worker ${name} starts at the next login, and again each time that it ends.`;
-  say(`${how} What it says goes to ${log}. To stop it and have it start no more:\n  ${HIVE} uninstall worker`);
+  say(`${how} ${afterInstall("worker", log)}`);
 }
 
-async function removeWorker(): Promise<void> {
-  await uninstallWorker();
-  say("The worker has stopped, and doesn't start by itself any more.");
+/** Has the dispatcher start by itself from now on. */
+async function addDispatcher(): Promise<void> {
+  const before = dispatcherOf();
+  const { starts, log } = await installKind("dispatcher", [], "after an error");
+  const goesOn = before !== null && dispatcherOf()?.pid === before.pid; // The install stops one that launchd started, so this is another.
+  const again = "again each time that it crashes or ends with an error";
+  const how =
+    goesOn ? `A dispatcher runs already on this computer, so that one goes on. From the next login, the dispatcher starts by itself, and ${again}.`
+    : starts === "now" ? `The dispatcher has started, and starts again at each login and each time that it crashes or ends with an error.`
+    : `Nobody is signed in on this computer's screen, so the dispatcher starts at the next login, and ${again}.`;
+  say(`${how} ${afterInstall("dispatcher", log)}`);
+}
+
+/** Where the output of what was installed goes, and how to remove it. */
+function afterInstall(kind: Kind, log: string): string {
+  return `What it says goes to ${log}. To stop it and have it start no more:\n  ${HIVE} uninstall ${kind}`;
+}
+
+async function removeKind(kind: Kind): Promise<void> {
+  await uninstallKind(kind);
+  const goesOn = kind === "dispatcher" && dispatcherOf() !== null;
+  say(goesOn ? "The dispatcher doesn't start by itself any more. One that launchd didn't start still runs, and goes on." : `The ${kind} has stopped, and doesn't start by itself any more.`);
 }
 
 /** Has a watch start at login for the repo of each folder, or for none when one of them can't have it. */
@@ -482,12 +512,12 @@ function mainFolderOf(folder: string): string | null {
   return its === null ? null : worktreesOf(its).repo;
 }
 
-/** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. When `work` gives back true, hive starts again, unless it was stopped meanwhile. */
-async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>): Promise<never> {
+/** Does `work` until it ends after a stop, such as Ctrl-C, and ends hive with `code` then. A second stop doesn't wait for that. When `work` gives back true, hive starts again, unless it was stopped meanwhile. */
+async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>, code = 130): Promise<never> {
   const stop = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
-      if (stop.signal.aborted) process.exit(130);
+      if (stop.signal.aborted) process.exit(code);
       stop.abort();
     });
   }
@@ -495,7 +525,7 @@ async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>
   const again = await work(stop.signal);
   if (again) await hearInterrupt(); // Nothing may come between this and the new code, which wouldn't know of a stop.
   if (again && !stop.signal.aborted) startAgain();
-  process.exit(130);
+  process.exit(code);
 }
 
 /** How the cards stand, with those that wait for the human first. */
