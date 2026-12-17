@@ -22,6 +22,8 @@ import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
+import { markReader } from "./marks.ts";
+import type { Counts, Marks } from "./marks.ts";
 import { plain } from "./plain.ts";
 import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
@@ -43,16 +45,6 @@ const WAITING = "Waiting for this run's turn.";
 
 /** The file in git's own folder that has what the tests print while an agent's run goes on. */
 const OUTPUT = "hive-tests-output.txt";
-
-/**
- * What worker.sh puts in the output of the tests: a count of those that have
- * passed and failed, and of all there are, or at the end the processor time they
- * took, as a shell says it, and the lines of their report on those that failed.
- * The other is one that has come only in part. Neither takes more than it has to,
- * since the tests can print the same character.
- */
-const MARK = /\x1e(?:(\d+) (\d+) (\d+)|(\d+m[\d.,]+s \d+m[\d.,]+s)|failed\n((?:failed[^\n\x1e]*\n(?:  [^\n\x1e]*\n)*)+))\x1e/g;
-const MARK_IN_PART = /\x1e(?:[\dms., ]*|[failed]{1,6}|failed\n(?:(?:f|  )[^\n\x1e]*\n)*(?:[f ][^\n\x1e]*)?)$/;
 
 /**
  * Runs just test with the areas it is given, then says on 3 how much processor time that took, which only
@@ -554,21 +546,6 @@ function nth(n: number): string {
   return `${n}${ending}`;
 }
 
-/** How many tests have ended, and how many there are in all, or 0 when they don't say. */
-interface Counts {
-  passed: number;
-  failed: number;
-  total: number;
-}
-
-/** Who is told what each of the marks says. */
-interface Marks {
-  took: (times: string) => void;
-  count: (counts: Counts) => void;
-  /** The lines of the report on the tests that failed. */
-  failed: (lines: string) => void;
-}
-
 /** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks. */
 function show(output: Readable, marks: Marks, to: Output): void {
   const print = (text: string) => {
@@ -576,24 +553,20 @@ function show(output: Readable, marks: Marks, to: Output): void {
     writeSync(to.file, text, null, "latin1");
     return true;
   };
-  let part = "";
+  const count = (counts: Counts) => {
+    try {
+      marks.count(counts);
+    } catch {
+      // Such as a disk that is full. The tests count for more than how far they are.
+    }
+  };
+  const { read, rest } = markReader({ ...marks, count });
   output.on("data", (chunk: Buffer) => {
-    const text = (part + chunk.toString("latin1")).replaceAll(MARK, (_, passed, failed, total, times, lines) => { // latin1 keeps each byte as it is.
-      try {
-        if (lines !== undefined) marks.failed(Buffer.from(lines, "latin1").toString());
-        else if (times !== undefined) marks.took(times);
-        else marks.count({ passed: Number(passed), failed: Number(failed), total: Number(total) });
-      } catch {
-        // Such as a disk that is full. The tests count for more than how far they are.
-      }
-      return "";
-    });
-    part = MARK_IN_PART.exec(text)?.[0] ?? "";
-    if (print(text.slice(0, text.length - part.length))) return;
+    if (print(read(chunk))) return;
     output.pause(); // Whoever reads this is slower than the tests.
     process.stdout.once("drain", () => output.resume());
   });
-  output.on("end", () => print(part)); // It was the tests' own after all.
+  output.on("end", () => print(rest())); // It was the tests' own after all.
   output.resume();
 }
 
@@ -607,9 +580,9 @@ export function onMachine(machine: string, script: string): string[] {
   return [...SSH, "--", machine, `exec bash -c ${[script, "hive"].map(quoted).join(" ")}`];
 }
 
-/** Quotes it for any shell that the other machine may have. */
-function quoted(text: string): string {
-  return `'${text.replaceAll("'", "'\\''")}'`;
+/** Quotes it for any shell that a machine may have. A \ goes outside the quotes too, since fish gives it a meaning inside them. */
+export function quoted(text: string): string {
+  return `'${text.replace(/['\\]/g, (mark) => `'\\${mark}'`)}'`;
 }
 
 /** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */

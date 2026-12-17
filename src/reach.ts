@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import type { ClientRequest } from "node:http";
+import { BlockList, isIP, isIPv6 } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "./error.ts";
@@ -153,6 +154,35 @@ export function checkOwnName(): void {
   if (name !== "" && !isName(name)) throw new HiveError(`This computer can't be called ${name}, which is the name in ${file}. Put one with no spaces there, such as john-ms-m5m, or remove the file.`);
 }
 
+/** The file in which the user can name the address that the dispatcher listens on. */
+export function addressFile(): string {
+  return path.join(homedir(), ".hive", "address");
+}
+
+/** The IP address that the dispatcher of this computer is to listen on, as its file has it now, or null for every network when there is none. It throws a HiveError when the file has anything else or can't be read, since it must not listen on every network then. */
+export function ownAddress(): string | null {
+  const file = addressFile();
+  let address: string;
+  try {
+    address = readFileSync(file, "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new HiveError(`The address to listen on can't be read from ${file}: ${(error as Error).message}`);
+  }
+  if (address === "") return null;
+  if (isIP(address) === 0) throw new HiveError(`The dispatcher can't listen on ${address}, which is in ${file}, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen on every network.`);
+  if (isOneOf(address, ["0.0.0.0", "::"])) throw new HiveError(`${address}, which is in ${file}, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen on every network.`);
+  return isOneOf(address, [HOST]) ? HOST : address;
+}
+
+/** Whether an IP address is one of those, in whatever way it is written, such as ::ffff:127.0.0.1 for 127.0.0.1. */
+function isOneOf(address: string, those: string[]): boolean {
+  const family = (one: string) => (isIPv6(one) ? "ipv6" : "ipv4");
+  const list = new BlockList();
+  for (const one of those) list.addAddress(one, family(one));
+  return list.check(address, family(address));
+}
+
 /** A computer's name in lower case, without the user in front and the .local after it, which a Mac's hostname may have or not. */
 export function bare(name: string): string {
   return name.split("@").at(-1)!.toLowerCase().replace(/\.local$/, "");
@@ -198,6 +228,15 @@ export interface WorkerState {
   since: number;
   /** The checkout whose tests it runs, or null when it isn't busy. */
   checkout: string | null;
+  /** How far its run is. It is left out when it isn't busy, and by a dispatcher of an older hive. */
+  tests?: Tally | undefined;
+}
+
+/** How many tests of a run have ended, how many of those failed, and how many there are in all, or null when they don't say. */
+export interface Tally {
+  ended: number;
+  failed: number;
+  total: number | null;
 }
 
 export function asText(line: Line): string {

@@ -16,11 +16,11 @@ import { once } from "node:events";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
+import { hasChanged } from "./code.ts";
+import type { Code } from "./code.ts";
 import { saidBy } from "./error.ts";
 import { everyTick } from "./lease.ts";
 import { askOrigin } from "./origin.ts";
-import { hasChanged } from "./own-code.ts";
-import type { Code } from "./own-code.ts";
 import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "./store.ts";
@@ -219,7 +219,7 @@ async function whyNotUpdated(hive: Code | null, stop: AbortSignal): Promise<stri
     if (on !== branch) return cannot(`the checkout in ${folder} is on ${on || "no branch"}, and not on ${branch}.`); // A pull says so only when that branch is behind.
     await pullDefaultBranch(folder);
     // Someone may have pulled it already, or it was pulled before an npm install that failed.
-    if (!hasChanged(hive)) return "This is the latest hive, so the dispatcher's may be an older one. Update that, and start the dispatcher again.";
+    if (!hasChanged(hive)) return "This is the latest hive, so the dispatcher's may be an older one. Update hive on its computer, and it starts itself again.";
   } catch (error) {
     return cannot(wrongWith(error));
   }

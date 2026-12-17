@@ -5,7 +5,7 @@ import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
-import { codeIn } from "../src/own-code.ts";
+import { codeIn } from "../src/code.ts";
 import { HOST } from "../src/reach.ts";
 import { git } from "../src/store.ts";
 import { work } from "../src/worker.ts";
@@ -65,8 +65,8 @@ test("a worker whose hive doesn't match updates it, installs its packages, start
   }
 });
 
-/** A worker in this process, whose hive is the one in `checkout` and doesn't match, with times so short that a test can wait for them. `npm` is what a stand-in for that does after it has noted that it ran. */
-async function workHere(t: TestContext, checkout: string, npm = "", lease?: number) {
+/** A worker in this process, whose hive is the one in `checkout`, or is in none when that is null, and doesn't match, with times so short that a test can wait for them. `npm` is what a stand-in for that does after it has noted that it ran. */
+async function workHere(t: TestContext, checkout: string | null, npm = "", lease?: number) {
   const home = ownHome(t, NAMED);
   commands(t, { npm: `echo $$ >> "$HOME/npm-ran"\n${npm}` });
   const dispatcher = await dispatchHere(t, { lease });
@@ -74,7 +74,7 @@ async function workHere(t: TestContext, checkout: string, npm = "", lease?: numb
   const stop = new AbortController();
   t.after(() => stop.abort());
   let [said, again] = ["", null as boolean | null];
-  const working = work({ name: "mini", reach: () => ({ host: HOST, port: net.port, token: tokenOf(home) }), say: (text) => (said += `${text}\n`), stop: stop.signal, hive: codeIn(checkout) }, { again: 200, update: 300 });
+  const working = work({ name: "mini", reach: () => ({ host: HOST, port: net.port, token: tokenOf(home) }), say: (text) => (said += `${text}\n`), stop: stop.signal, hive: checkout === null ? null : codeIn(checkout) }, { again: 200, update: 300 });
   void working.then((is) => (again = is));
   const ran = () => {
     const file = path.join(home, "npm-ran");
@@ -141,8 +141,7 @@ for (const [why, spoil, mend, reason] of CANNOT) {
 }
 
 test("a worker whose hive isn't in a checkout of its own says that it can't update it", async (t) => {
-  const { checkout } = clonedHive(t);
-  const worker = await workHere(t, path.join(checkout, "src"));
+  const worker = await workHere(t, null);
   await until("it says so", () => worker.said().includes(`${REFUSED}hive can't be updated here: it isn't in a git checkout of its own.\n`));
   assert.equal(await worker.stop(), false);
 });
@@ -151,7 +150,7 @@ test("a worker whose hive is the latest and still doesn't match says so once, an
   const { checkout, commitToOrigin } = clonedHive(t);
   const latest = commitToOrigin("README.md"); // Newer, but with no other code.
   const worker = await workHere(t, checkout);
-  const text = "This is the latest hive, so the dispatcher's may be an older one. Update that, and start the dispatcher again.";
+  const text = "This is the latest hive, so the dispatcher's may be an older one. Update hive on its computer, and it starts itself again.";
   await until("it says so", () => worker.said().includes(text));
   await setTimeout(2000); // It has tried again.
   assert.deepEqual([worker.again(), worker.ran(), git(checkout, "rev-parse", "HEAD")], [null, [], latest]);

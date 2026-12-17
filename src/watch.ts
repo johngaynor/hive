@@ -20,7 +20,7 @@
 // the new code, since the old may not be able to read what has come in. The
 // cards' own hives run on meanwhile, and the next watch follows them. Only when
 // the human stops the watch does it stop them too. It also notes what it did in
-// a file for the Dashboard in Herdr to list. Nothing here goes by that.
+// a file for the Watch tab in Herdr to list. Nothing here goes by that.
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -28,6 +28,8 @@ import { isDeepStrictEqual } from "node:util";
 import { hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
 import { NotACard, closeIssue, closedBefore, headOf, readCard } from "./card.ts";
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
+import { HIVE, codeIn, hasChanged } from "./code.ts";
+import type { Code } from "./code.ts";
 import { COMMANDS_FILE, readAutomerge } from "./commands.ts";
 import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
@@ -39,14 +41,12 @@ import { keepUnmerged } from "./hold.ts";
 import { linesOf, noteDid, stepsLogged } from "./log.ts";
 import { filesChanged, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
-import { HIVE, codeIn, hasChanged } from "./own-code.ts";
-import type { Code } from "./own-code.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "./run.ts";
 import { standsHere } from "./stands.ts";
 import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
-import { carriedIn, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, Updated } from "./store.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
@@ -105,17 +105,13 @@ export interface Watch {
 /** `hive` is the folder of the hive that runs the watch. */
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
-  return { repo, code: codeIn(hive, repo), working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), on };
+  const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
 export function isOutOfDate({ code }: Watch): boolean {
-  if (code === null) return false;
-  try {
-    return hasChanged(code);
-  } catch {
-    return false;
-  }
+  return code !== null && hasChanged(code);
 }
 
 const MINUTE = 60_000;
@@ -1024,7 +1020,7 @@ function leaveIssue(watch: Watch, { name, link }: IssueName, { after }: Cause, r
   tell(watch, name, `Not started ${after}, since ${reason}`, `hive didn't start ${name} ${after}, since ${reason}: ${link}`);
 }
 
-/** Says what became of the issue called `name`: `line` in the terminal, and `did` on the Dashboard. */
+/** Says what became of the issue called `name`: `line` in the terminal, and `did` in Herdr's Watch tab. */
 function tell(watch: Watch, name: string, did: string, line: string): void {
   watch.on.chained?.(line);
   noteDid(watch.repo, { name, text: did });
