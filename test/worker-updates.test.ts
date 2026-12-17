@@ -44,6 +44,7 @@ test("a worker whose hive doesn't match updates it, installs its packages, start
   const { checkout, latest } = behindHive(t);
   const mini = otherComputer(t, tokenOf(home));
   mini.put("npm", `echo "$PWD: $*, key: $LINEAR_API_KEY" >> "$HOME/npm-ran"`);
+  mini.put("caffeinate", 'echo "$$ $*" >> "$HOME/caffeinated"; while kill -0 "$3" 2> /dev/null; do sleep 0.1; done');
   mini.env.LINEAR_API_KEY = "a secret";
   const worker = startWorker({ ...mini, cli: path.join(checkout, "src/cli.ts") }, portOf(home), "mini");
   await until("it starts again", () => worker.said().includes(STARTS_AGAIN));
@@ -52,6 +53,7 @@ test("a worker whose hive doesn't match updates it, installs its packages, start
 
   assert.match(worker.said(), new RegExp(`^${REFUSED}Updating hive here, and then this worker starts again\\.\n${STARTS_AGAIN}\nTaking runs of the tests, as mini\\. .*\n$`));
   assert.equal(worker.process.exitCode, null);
+  assert.match(readFileSync(path.join(mini.home, "caffeinated"), "utf8"), new RegExp(`^\\d+ -i -w ${worker.process.pid}\\n$`), "the restart keeps the one Mac-awake process, and starts no second");
   assert.ok(isGoing(worker.process.pid!));
   assert.equal(git(checkout, "rev-parse", "HEAD"), latest);
   assert.equal(readFileSync(path.join(mini.home, "npm-ran"), "utf8"), `${checkout}: install --no-save, key: \n`, "once, and with no tracker's key");

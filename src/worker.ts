@@ -53,6 +53,9 @@ const RETRY = 1000;
 const ANSWERS = 10_000;
 const HOLDS = 40_000;
 
+/** What is in the environment of a worker whose Mac is kept awake already, so that a restart of it doesn't keep it awake twice. */
+const AWAKE = "HIVE_WORKER_AWAKE";
+
 /** How long a worker that is stopped tries to tell the dispatcher, in milliseconds. */
 const LEAVES = 2000;
 
@@ -69,6 +72,19 @@ export interface Worker {
   stop: AbortSignal;
   /** The hive that it runs, which it updates when the dispatcher's doesn't match, or null when that is in no checkout of its own, so that it can't. A worker with none here, as the dispatcher's own, never does. */
   hive?: Code | null;
+}
+
+/**
+ * Keeps this Mac from falling asleep by idling until this process has ended,
+ * also when it is killed. It is for hive worker only, and so not in work, which
+ * the dispatcher's own computer has too. That one is kept awake by worker.sh,
+ * for as long as a run goes on. A worker that starts again after an update is
+ * the same process, which the first one still keeps awake, so it starts no second.
+ */
+export function keepAwake(): void {
+  if (process.env[AWAKE] !== undefined) return;
+  process.env[AWAKE] = "yes"; // The restart keeps the environment.
+  spawn("caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" }).on("error", () => {}); // Only a Mac has it.
 }
 
 /**
