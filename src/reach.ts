@@ -26,7 +26,8 @@ export const PORT = 4483;
  * worker.sh puts in the output. A worker whose number is another gets no runs.
  * For it to hear why, `GET /work` with `worker`, `id` and `version` is never to
  * change, nor are the dispatcher's answers to it: 204, 401 for the token, and 409
- * with why as its text.
+ * with why as its text, and with the header OTHER_HIVE when this number is why. By
+ * that header a worker knows to update itself.
  *
  * hive test has no such number, and one may wait while hive is updated. So `GET`
  * and `DELETE /runs/<id>` are never to change either, nor is what it is told of a
@@ -35,6 +36,9 @@ export const PORT = 4483;
  * answer about a run, in the header AREAS, and hive test goes by that.
  */
 export const PROTOCOL = 4;
+
+/** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
+export const OTHER_HIVE = "x-other-hive";
 
 /** The header that is `yes` in what a dispatcher that knows areas answers to hive test, and that has the areas of a run that goes to a worker, as a part of a URL. */
 export const AREAS = "x-areas";

@@ -1,7 +1,8 @@
 // Checks with the real Claude Code what the tests can only check with a
 // stand-in: which hooks run in a session, and that its agent follows the repo's
 // CLAUDE.md. Run it by hand, with `node test/real-claude.ts`. It starts two short
-// sessions on your Claude sign-in, in a repo of its own that it then removes.
+// sessions in a repo of its own that it then removes, on your Claude sign-in, or
+// on your Anthropic API key when ~/.hive/billing says api.
 // `hive test` doesn't run it. It can't use fake-claude.ts, which sets another
 // home folder, where there is no sign-in.
 
