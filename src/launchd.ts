@@ -14,7 +14,7 @@ import { HiveError } from "./error.ts";
 import { quoted } from "./tests.ts";
 
 /** Which process of hive an agent runs. */
-export type Kind = "worker";
+export type Kind = "worker" | "dispatcher";
 
 export interface Agent {
   kind: Kind;
@@ -22,11 +22,14 @@ export interface Agent {
   args: string[];
   /** Where it runs. */
   folder: string;
-  /** Whether it is started again each time that it ends, and not only at login. */
-  keepAlive: boolean;
+  /** When launchd starts it again, beside at login: each time that it ends, or only when it crashes or ends with a code that isn't 0. Then FROM_LAUNCHD is in its environment, so that it can end with 0 when it is to stay off. */
+  again: "always" | "after an error";
 }
 
-/** How long a process has to end once launchd stops it, in seconds, before it is killed. A worker gives its tests 10 to stop. */
+/** The variable that tells a process that launchd started it and goes by its exit code. */
+export const FROM_LAUNCHD = "HIVE_FROM_LAUNCHD";
+
+/** How long a process has to end once launchd stops it, in seconds, before it is killed. A worker gives its tests 10 to stop, also the dispatcher's own. */
 const ENDS = 30;
 
 /** How long hive waits until an agent that is stopped is gone, in milliseconds. */
@@ -113,17 +116,18 @@ type Value = string | number | boolean | string[] | { [key: string]: Value };
  * has the PATH that the user set, and launchd's signals reach hive itself. node
  * goes by its name, since the file that it is now can go with an update of it.
  */
-function asPlist({ kind, args, folder, keepAlive }: Agent, shell: string, log: string): string {
+function asPlist({ kind, args, folder, again }: Agent, shell: string, log: string): string {
+  const goesByCode = again === "after an error";
   const [command, ...own] = args; // The command is hive's own word, which needs no quotes.
   const agent: Value = {
     Label: label(kind),
     ProgramArguments: [shell, "-lc", ["exec node", quoted(path.join(import.meta.dirname, "cli.ts")), command, ...own.map(quoted)].join(" ")],
-    EnvironmentVariables: { SHELL: shell }, // worker.sh looks for just with it.
+    EnvironmentVariables: { SHELL: shell, ...(goesByCode ? { [FROM_LAUNCHD]: "1" } : {}) }, // worker.sh looks for just with SHELL.
     WorkingDirectory: folder,
     StandardOutPath: log,
     StandardErrorPath: log,
     RunAtLoad: true,
-    KeepAlive: keepAlive,
+    KeepAlive: goesByCode ? { SuccessfulExit: false } : true,
     ProcessType: "Interactive", // Or launchd holds back its processor and disk, and so the tests.
     ExitTimeOut: ENDS,
   };
