@@ -171,11 +171,14 @@ const UNSET = (name: string) => [`No ${name} key is set in the macOS keychain.`,
 const UNKNOWN = (name: string, why: string) => [`hive can't tell whether the ${name} key is in the macOS keychain: ${why}`, "ansi1"];
 const FIRST = ["LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", "muted"];
 
-/** Each row is whether a space is open, what keys.ts answers, and what is then said of Linear's key and of Anthropic's. */
-const KEY_LINES: [what: string, space: boolean, answer: object, linear: string[][], anthropic: string[][]][] = [
-  ["only Linear's is set", true, KEYS({ linear: { set: true } }), [SET("Linear")], [UNSET("Anthropic")]],
-  ["only Anthropic's is set, with no space open", false, KEYS({ anthropic: { set: true } }), [UNSET("Linear")], [SET("Anthropic")]],
-  ["LINEAR_API_KEY is set too, with no space open", false, KEYS({ linear: { set: true }, environment: true }), [SET("Linear"), FIRST], [UNSET("Anthropic")]],
+/** What is said of a key, each with its colour, and the button, from the top. */
+type Lines = (string | string[])[];
+
+/** Each row is whether a space is open, what keys.ts answers, and what is then shown of Linear's key and of Anthropic's. */
+const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, anthropic: Lines][] = [
+  ["only Linear's is set", true, KEYS({ linear: { set: true } }), [SET("Linear"), "Remove"], [UNSET("Anthropic")]],
+  ["only Anthropic's is set, with no space open", false, KEYS({ anthropic: { set: true } }), [UNSET("Linear")], [SET("Anthropic"), "Remove"]],
+  ["LINEAR_API_KEY is set too, with no space open", false, KEYS({ linear: { set: true }, environment: true }), [SET("Linear"), "Remove", FIRST], [UNSET("Anthropic")]],
   ["only Linear's can't be read, and LINEAR_API_KEY is set", true, KEYS({ linear: { problem: "It is locked." }, environment: true }), [UNKNOWN("Linear", "It is locked."), FIRST], [UNSET("Anthropic")]],
   ["keys.ts fails", true, FAILED("no"), [UNKNOWN("Linear", "no")], [UNKNOWN("Anthropic", "no")]],
 ];
@@ -185,9 +188,9 @@ for (const [what, space, answer, linear, anthropic] of KEY_LINES) {
     /** The headings, the controls, and what is said of the keys, from the top. */
     const shown = () =>
       read(settings.draw(THEME)).texts
-        .filter(({ text }) => ["Linear", "Linear team", "Set", "Claude", "Billing", "Subscription", "API"].includes(text) || /the macOS keychain|LINEAR_API_KEY/.test(text))
+        .filter(({ text }) => ["Linear", "Linear team", "Set", "Claude", "Billing", "Subscription", "API", "Remove"].includes(text) || /the macOS keychain|LINEAR_API_KEY/.test(text))
         .map(({ text, color }) => (/ /.test(text) && text !== "Linear team" ? [text, color] : text));
-    const laidOut = (linear: string[][], anthropic: string[][]) => ["Linear", "Linear team", ...(space ? ["Set"] : []), ...linear, "Claude", "Billing", "Subscription", "API", ...anthropic];
+    const laidOut = (linear: Lines, anthropic: Lines) => ["Linear", "Linear team", ...(space ? ["Set"] : []), ...linear, "Claude", "Billing", "Subscription", "API", ...anthropic];
     const reading = (name: string) => [[`Looking for the ${name} key in the macOS keychain…`, "muted"]];
     assert.deepEqual(shown(), laidOut(reading("Linear"), reading("Anthropic")));
 
@@ -289,6 +292,80 @@ test("saving an empty box says so, and runs nothing", async () => {
   assert.deepEqual(shows(), { said: [["The box is empty. Paste a key to save it.", "ansi1"], UNSET("Linear")], dimmed: false });
   assert.deepEqual([world.asked, world.written], [[], []]);
 });
+
+/** The dialog's keys: what is said of them, each with its colour, how opaque each Remove button is, and a click on one as it is drawn now. */
+function removal(settings: any) {
+  const { texts, ids } = read(settings.draw(THEME));
+  return {
+    said: texts.filter(({ text }) => /the macOS keychain|^Removing/.test(text)).map(({ text, color }) => [text, color]),
+    opacity: Object.fromEntries(["linear", "anthropic"].flatMap((key) => (ids.has(`settings-remove-${key}`) ? [[key, ids.get(`settings-remove-${key}`).alpha]] : []))),
+    click: (key: string) => {
+      const cx = context();
+      ids.get(`settings-remove-${key}`).click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+  };
+}
+
+const KEYS_SCRIPT = "/home/herdr/mods/hive/keys.ts";
+const BOTH_SET = KEYS({ linear: { set: true }, anthropic: { set: true } });
+const DONE = { code: 0, stdout: "", stderr: "" };
+
+for (const [key, item, removing, left] of [
+  ["linear", "hive-linear", [SET("Linear"), ["Removing the Linear key…", "muted"], SET("Anthropic")], [UNSET("Linear"), SET("Anthropic")]],
+  ["anthropic", "hive-anthropic", [SET("Linear"), SET("Anthropic"), ["Removing the Anthropic key…", "muted"]], [SET("Linear"), UNSET("Anthropic")]],
+] as const) {
+  test(`Remove beside the ${key} key has ${item} removed, and the dialog then says that it isn't set, and that the other still is`, async () => {
+    const { settings, opened } = await open({}, BOTH_SET);
+    world.reads.shift()(BILLED("subscription"));
+    await Promise.all(opened.spawned);
+    world.asked = [];
+    const other = key === "linear" ? "anthropic" : "linear";
+
+    const before = removal(settings);
+    assert.deepEqual(before.opacity, { linear: 1, anthropic: 1 });
+    const { spawned, notified, later } = before.click(key);
+    before.click(key); // It can come before the button is drawn as dimmed.
+    assert.deepEqual(world.asked.map((asked: unknown[]) => asked.slice(0, 2)), [["node", [KEYS_SCRIPT, "remove", item]]]);
+    assert.equal(notified, 1);
+    assert.deepEqual(removal(settings).said, removing, "it is set until it is removed");
+    assert.deepEqual(removal(settings).opacity, { [key]: 0.5, [other]: 1 });
+
+    world.reads.shift()(DONE);
+    await Promise.all(spawned);
+    assert.deepEqual(removal(settings).said, left);
+    assert.deepEqual(removal(settings).opacity, { [other]: 1 });
+    assert.equal(later.notified, 1);
+  });
+}
+
+const REFUSAL = ["hive can't remove the Linear key from the macOS keychain: It is locked.", "ansi1"];
+
+/** Each row is what keys.ts answers to the read after a removal that failed, what is then said, and the buttons there are. */
+const AFTER_REFUSAL: [what: string, answer: object, said: string[][], opacity: object][] = [
+  ["the key is still set", BOTH_SET, [SET("Linear"), REFUSAL, SET("Anthropic")], { linear: 1, anthropic: 1 }],
+  ["the read after it fails too", FAILED("no"), [UNKNOWN("Linear", "no"), REFUSAL, SET("Anthropic")], { anthropic: 1 }],
+];
+for (const [what, answer, said, opacity] of AFTER_REFUSAL) {
+  test(`when a key can't be removed and ${what}, the dialog says why, and how the key now stands`, async () => {
+    const { settings } = await open({}, BOTH_SET);
+    await setImmediate();
+    world.reads.shift(); // The billing, which a removal doesn't wait for.
+    const { spawned } = removal(settings).click("linear");
+    world.reads.shift()(FAILED("It is locked."));
+    await setImmediate(); // The read starts once the removal has failed.
+    assert.deepEqual(world.asked.at(-1).slice(0, 2), ["node", [KEYS_SCRIPT]]);
+    assert.equal(removal(settings).opacity.linear, 0.5, "it is dimmed until the read ends");
+    world.reads.shift()(answer);
+    await Promise.all(spawned);
+    const now = removal(settings);
+    assert.deepEqual([now.said, now.opacity], [said, opacity]);
+    if (!("linear" in opacity)) return;
+    now.click("linear");
+    assert.deepEqual(world.asked.at(-1).slice(0, 2), ["node", [KEYS_SCRIPT, "remove", "hive-linear"]]);
+  });
+}
 
 const HIVE = path.join(process.env.HOME!, ".hive");
 const FILE = path.join(HIVE, "billing");
@@ -479,6 +556,59 @@ for (const [when, args, folder] of CLEARS) {
     if (!folder) return;
     assert.deepEqual([readdirSync(HANDOVER), statSync(HANDOVER).mode & 0o777], [[], 0o700]);
     rmSync(HANDOVER, { recursive: true });
+  });
+}
+
+/** Puts a macOS keychain on the PATH, and nothing else, that holds `entries`, each as its item and its account. As the real one does, it deletes one entry of an item at a time, and prints what it deleted. It doesn't let go of an account called locked. Gives back the entries that are left, and what it was asked. */
+function keychainOf(t: TestContext, entries: string[]) {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const kept = path.join(folder, "kept");
+  const log = path.join(folder, "asked");
+  mkdirSync(kept);
+  writeFileSync(log, "");
+  for (const entry of entries) writeFileSync(path.join(kept, entry), "");
+  writeFileSync(path.join(folder, "security"), `#!/bin/sh
+echo "$*" >> "${log}"
+for entry in "${kept}/$3 "*; do
+  [ -e "$entry" ] || { ${MISSING}; }
+  case "$1 $2 $entry" in
+  "find-generic-password -s "*) ${THERE};;
+  "delete-generic-password -s "*locked) ${LOCKED};;
+  "delete-generic-password -s "*) /bin/rm "$entry"; echo 'password has been deleted.' >&2; ${THERE};;
+  *) echo "It was asked $*" >&2; exit 2;;
+  esac
+  exit 0
+done
+`, { mode: 0o755 });
+  setEnv(t, "PATH", folder);
+  setEnv(t, "LINEAR_API_KEY", undefined);
+  return { left: () => readdirSync(kept).sort(), asked: () => readFileSync(log, "utf8") };
+}
+
+/** Each row is the item to remove, the entries there are, those that are left, what is said, and which keys there are then. */
+const REMOVALS: [what: string, item: string, entries: string[], left: string[], stderr: string, linear: boolean, anthropic: boolean][] = [
+  ["Linear's key, under two accounts", "hive-linear", ["hive-linear a", "hive-linear b", "hive-anthropic a"], ["hive-anthropic a"], "", false, true],
+  ["Anthropic's key, under two accounts", "hive-anthropic", ["hive-anthropic a", "hive-anthropic b", "hive-linear a"], ["hive-linear a"], "", true, false],
+  ["a key that has gone meanwhile", "hive-linear", ["hive-anthropic a"], ["hive-anthropic a"], "", false, true],
+  ["a key whose second entry can't be deleted", "hive-linear", ["hive-linear a", "hive-linear locked"], ["hive-linear locked"], "security: User interaction is not allowed.\n", true, false],
+];
+for (const [what, item, entries, left, stderr, linear, anthropic] of REMOVALS) {
+  test(`keys.ts removes ${what}, or says why not, and passes on nothing of what was deleted`, (t) => {
+    const keychain = keychainOf(t, entries);
+    assert.deepEqual(runScript("keys.ts", "remove", item), { code: stderr === "" ? 0 : 1, stdout: "", stderr });
+    assert.deepEqual(keychain.left(), left);
+    assert.deepEqual(JSON.parse(runScript("keys.ts").stdout), { linear: { set: linear }, anthropic: { set: anthropic }, environment: false });
+  });
+}
+
+for (const args of [["remove", API_KEY], ["remove"], [API_KEY]]) {
+  test(`keys.ts asks the keychain nothing, and doesn't repeat what it was given, when that is ${args.join(" ")}`, (t) => {
+    const keychain = keychainOf(t, ["hive-linear a"]);
+    const { code, stdout, stderr } = runScript("keys.ts", ...args);
+    assert.deepEqual([code, stdout, keychain.asked()], [1, "", ""]);
+    assert.match(stderr, /^keys\.ts can only .*hive-linear or hive-anthropic.*\n$/);
+    assert.ok(!stderr.includes(API_KEY));
   });
 }
 

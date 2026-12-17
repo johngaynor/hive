@@ -435,6 +435,7 @@ The gear at the end of the row of tabs opens the settings, which have two sectio
 - **`LINEAR_API_KEY` goes before the keychain's key,** and the Linear section says so when that is set in the environment that Herdr runs programs with.
 - **To set or replace the Linear key,** paste it in the box under **Linear key**, which hides it, and press Enter or **Save**. hive checks it with Linear, also when `LINEAR_API_KEY` is set, and then keeps it in the keychain in place of any before it. When Linear refuses the key or can't be reached, the dialog says so, and the key from before stays. What it says further up about Linear has how the key gets to the keychain, and how to set it from a terminal.
 - **You add the Anthropic key from a terminal,** with the command further up, where it says what API mode needs.
+- **Each key that is set can be removed,** with the **Remove** button beside it. A click takes it out of the keychain, under every account name that it is kept there. When the keychain doesn't let it go, the dialog says why in red. A `LINEAR_API_KEY` in the environment stays.
 
 Each space has a team of its own. In the Linear section, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 

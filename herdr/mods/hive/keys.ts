@@ -5,6 +5,10 @@
 // can't tell, and as `environment` whether LINEAR_API_KEY is set. For that it reads
 // no key: it asks only for the item that would hold one.
 //
+// Given `remove` and the name of one of the two items, it takes that item out of
+// the keychain instead, under every account name, and prints nothing. When it
+// can't, it says why in a line.
+//
 // `--save linear` keeps a new key, once Linear has taken it. Herdr can give a
 // program nothing but arguments, which every process list shows, so the key comes
 // through a file. `--ready linear` makes a folder that only the user can open, and
@@ -12,7 +16,7 @@
 // that folder first, or as soon as it has read the key, so that one that a crash
 // left there goes too.
 //
-// It never prints any of a key, or what the keychain printed of one. When it
+// It never prints any of a key, or what the keychain printed of one. When a save
 // fails, its one line of stderr starts with `Error: `, and it exits with 1.
 
 import { execFile } from "node:child_process";
@@ -37,9 +41,10 @@ const HANDED = path.join(HANDOVER, "linear");
 
 type Standing = { set: boolean } | { problem: string };
 
-async function standingOf(item: string): Promise<Standing> {
+/** Has `security` do `command` with an item, in `timeout` milliseconds. It says whether there was such an item, or what went wrong. */
+async function ask(command: string, item: string, timeout: number): Promise<Standing> {
   try {
-    await promisify(execFile)("security", ["find-generic-password", "-s", item], { timeout: PATIENCE });
+    await promisify(execFile)("security", [command, "-s", item], { timeout });
     return { set: true };
   } catch (error) {
     const { code, killed, stderr } = error as { code?: string | number | null; killed?: boolean; stderr?: string };
@@ -48,6 +53,18 @@ async function standingOf(item: string): Promise<Standing> {
     if (killed) return { problem: `it gave no answer in ${PATIENCE / 1000} seconds` };
     const said = stderr?.split("\n").map((line) => line.trim()).find(Boolean);
     return { problem: said ?? `security ended with ${code}` };
+  }
+}
+
+const standingOf = (item: string) => ask("find-generic-password", item, PATIENCE);
+
+/** Deletes every entry of `item`, of which `security` deletes one at a time. Gives back what went wrong, or null once there is none left. */
+async function remove(item: string): Promise<string | null> {
+  const end = Date.now() + PATIENCE; // For all of them together, since settings.js waits only so long.
+  while (true) {
+    const deleted = await ask("delete-generic-password", item, Math.max(1, end - Date.now())); // 0 would be no limit.
+    if ("problem" in deleted) return deleted.problem;
+    if (!deleted.set) return null;
   }
 }
 
@@ -105,19 +122,32 @@ async function keep(item: string, key: string): Promise<void> {
   throw new HiveError(`The key is good, but the macOS keychain ${why}, so it isn't kept. Check that the keychain is unlocked, and save the key again.`);
 }
 
-try {
-  const [command, name] = process.argv.slice(2);
-  if (command === undefined) console.log(JSON.stringify(await standings()));
-  else if (command === "--ready" && name === "linear") {
-    clear();
-    mkdirSync(HANDOVER, { recursive: true, mode: 0o700 });
-    console.log(HANDED);
-  } else if (command === "--save" && name === "linear") {
-    const key = take();
-    await checkKey(key, "the box");
-    await keep(LINEAR_ITEM, key);
-  } else throw new HiveError("It is given nothing, --ready linear or --save linear."); // What it was given isn't passed on, since it may be a key.
-} catch (error) {
-  console.error(`Error: ${reasonOf(error)}`);
-  process.exit(1);
+const [what, item] = process.argv.slice(2);
+if (what === undefined) {
+  console.log(JSON.stringify(await standings()));
+} else if (what === "--ready" || what === "--save") {
+  try {
+    if (item !== "linear") throw new HiveError("It is given --ready linear or --save linear."); // What it was given isn't passed on, since it may be a key.
+    if (what === "--ready") {
+      clear();
+      mkdirSync(HANDOVER, { recursive: true, mode: 0o700 });
+      console.log(HANDED);
+    } else {
+      const key = take();
+      await checkKey(key, "the box");
+      await keep(LINEAR_ITEM, key);
+    }
+  } catch (error) {
+    console.error(`Error: ${reasonOf(error)}`);
+    process.exit(1);
+  }
+} else {
+  // What it was given isn't passed on, since it may be a key.
+  const problem = what === "remove" && (item === LINEAR_ITEM || item === ANTHROPIC_ITEM)
+    ? await remove(item)
+    : `keys.ts can only be given remove and then ${LINEAR_ITEM} or ${ANTHROPIC_ITEM}.`;
+  if (problem !== null) {
+    console.error(problem);
+    process.exitCode = 1;
+  }
 }
