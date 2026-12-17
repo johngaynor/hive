@@ -24,10 +24,10 @@ const DARK = "#0d0b0a";
 const SAMPLES = [
   [[], 0, 0, 0],
   [["idle", "unreachable", "unreachable", "unreachable"], 0, 0, 0],
-  [["busy", "busy", "unreachable", "idle"], 0, 2, 0],
+  [["busy", "busy", "unreachable", "idle"], 0, 8, 0],
   [["busy", "busy", "unreachable", "idle"], 1, 1, 3],
   [["idle", "busy", "busy", "busy", "busy"], 0, 0, 11],
-  [["idle", "idle", "idle", "idle"], 3, 8, 2],
+  [["idle", "idle", "idle", "idle"], 9, 0, 2],
 ].map(([states, furious, agitated, working]) => [states.map((state) => ({ state })), { furious, agitated, working }]);
 
 /** Nothing with no space open, and just after Herdr has started. */

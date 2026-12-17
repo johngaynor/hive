@@ -66,8 +66,9 @@ export class LimitsSection {
   }
 }
 
+/** Folded, only one with no figures and one with both are drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
-  return [false, true].flatMap((narrow) => SAMPLES.map((account, i) => section(t, narrow, account, `sample-${narrow}-${i}`)));
+  return [...SAMPLES.map((account, i) => section(t, false, account, `sample-${i}`)), ...[1, 3].map((i) => section(t, true, SAMPLES[i], `sample-narrow-${i}`))];
 }
 
 function section(t, narrow, account, id) {

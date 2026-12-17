@@ -159,6 +159,8 @@ export default class Hive extends View {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
+    // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. The samples
+    // share that time, so keep them few. A view of their own for each section isn't drawn there, so a mistake in one would pass.
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
     return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...watchSamples(t), ...dispatcherSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...watchesSamples(t), ...dispatchersSamples(t), ...runsSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {

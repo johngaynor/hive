@@ -40,7 +40,6 @@ const SAMPLES = [
   { running: { since: SINCE }, tab: "t1" },
   { running: { since: SINCE }, tab: "t1", stopping: true },
   { running: { since: SINCE }, tab: null },
-  { running: { since: SINCE }, tab: null, stopping: true },
   { problem: "node ended with 1" },
 ];
 

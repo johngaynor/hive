@@ -34,7 +34,6 @@ const SAMPLES = [
   { repo: API, running: { since: SINCE }, tab: "t1" },
   { repo: API, running: { since: SINCE }, tab: "t1", stopping: true },
   { repo: API, running: { since: SINCE }, tab: null },
-  { repo: API, running: { since: SINCE }, tab: null, stopping: true },
   { repo: API, problem: "this space is on another computer" },
 ];
 
