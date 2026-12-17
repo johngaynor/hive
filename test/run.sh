@@ -3,6 +3,8 @@
 # that has test/ in it. An area with no file fails the run before any test starts.
 # With TEST_SHARD, such as 1/4, it runs only that shard of those files, as CI does
 # in each of its jobs. Each file is in one shard.
+# Each test has 2 minutes, or TEST_TIMEOUT in milliseconds. One that takes longer
+# fails by its name, and the others go on. A file can take longer than that.
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit # In full, since node takes test/report.ts for a package.
 
@@ -15,8 +17,8 @@ for area; do
   missing=yes
 done
 [ -z "$missing" ] || exit 1
-[ $# -gt 0 ] || set -- "test/**/*.test.ts" # For node to expand, since sh doesn't know **.
+[ $# -gt 0 ] || set -- "test/**/*.test.ts" # For count.ts and run.ts to expand, since sh doesn't know **.
 
 node "$here/count.ts" "$@" || exit
 # With exec, so that what stops this stops node.
-exec node --test ${TEST_SHARD:+"--test-shard=$TEST_SHARD"} --test-reporter=spec --test-reporter-destination=stdout --test-reporter="$here/report.ts" --test-reporter-destination=stdout "$@"
+exec node "$here/run.ts" "${TEST_TIMEOUT:-120000}" "$@"

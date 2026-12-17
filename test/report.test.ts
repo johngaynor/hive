@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-// With NODE_TEST_CONTEXT, node takes what is run here for a test file of the run that it is in. CI sets TEST_SHARD, which would have run.sh run only some of the tests here.
-const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, ...env } = process.env;
+// With NODE_TEST_CONTEXT, node takes what is run here for a test file of the run that it is in. CI sets TEST_SHARD, which would have run.sh run only some of the tests here. Only the tests of the limit set TEST_TIMEOUT.
+const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, ...env } = process.env;
 
 /** The tests in each file of a folder where run.sh runs them. */
 const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/two.test.ts": ["c"], "test/more/three.test.ts": ["d"] };
@@ -36,6 +36,40 @@ for (const [what, areas, shard, ran, says] of RUN) {
     assert.deepEqual(lines.filter((line) => line.startsWith("total ")), ran.length === 0 ? [] : [`total ${ran.length}`]);
     if (ran.length === 0) assert.equal(stdout, "");
     else assert.match(stdout, new RegExp(`^ℹ tests ${ran.length}$`, "m"), "it prints them too");
+  });
+}
+
+/** How long each test has in the runs below, in milliseconds. */
+const LIMIT = 3000;
+
+/** Each row is what a test file has, what it holds, what run.sh ends with, and what the file's tests report. */
+const LIMITED: [what: string, text: string, status: number, reports: string[]][] = [
+  ...([
+    ["waits for what never comes", ""],
+    ["hangs with a timer still open", "setInterval(() => {}, 1000); "],
+  ] as const).map(([what, open]): [string, string, number, string[]] => [
+    `a test that ${what} fails by its name, and the others of its file run`,
+    `test("before", () => {});\ntest("hangs", async () => { ${open}await new Promise(() => {}); });\ntest("after", () => {});\n`,
+    1,
+    ["passed before", `failed hangs\n  test/one.test.ts:4\n  test timed out after ${LIMIT}ms`, "passed after"],
+  ]),
+  ["a file of many quick tests reports each of them", 'for (let i = 1; i <= 2000; i++) test(`quick ${i}`, () => {});\n', 0, Array.from({ length: 2000 }, (_, i) => `passed quick ${i + 1}`)],
+  ["a file that takes longer than that passes", 'for (const name of ["a", "b", "c", "d", "e"]) test(name, () => setTimeout(1000));\n', 0, ["a", "b", "c", "d", "e"].map((name) => `passed ${name}`)],
+];
+for (const [what, text, expected, reports] of LIMITED) {
+  test(`when each of hive's own tests has a limit, ${what}`, (t) => {
+    const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(folder, { recursive: true }));
+    mkdirSync(path.join(folder, "test"));
+    writeFileSync(path.join(folder, "test/one.test.ts"), `import { test } from "node:test"; import { writeFileSync } from "node:fs"; writeFileSync("pid", String(process.pid));\nimport { setTimeout } from "node:timers/promises";\n${text}`);
+    const report = path.join(folder, "report.txt");
+    writeFileSync(report, "");
+    const { status, stdout, stderr } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh")], { cwd: folder, env: { ...env, TEST_TIMEOUT: String(LIMIT), HIVE_TESTS_REPORT: report }, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+    assert.equal(readFileSync(report, "utf8").split("\n").filter((line) => /^(passed|failed) /.test(line)).length, reports.length, "each test is reported");
+    assert.equal(readFileSync(report, "utf8"), [`total ${reports.length}`, "started test/one.test.ts", ...reports, "ended test/one.test.ts", ""].join("\n"), stdout + stderr);
+    assert.equal(status, expected, stdout + stderr);
+    assert.match(stdout, new RegExp(`^ℹ tests ${reports.length}$`, "m"), "it prints them all too");
+    assert.throws(() => process.kill(Number(readFileSync(path.join(folder, "pid"), "utf8")), "SIGKILL"), { code: "ESRCH" }, "the file's process has ended");
   });
 }
 

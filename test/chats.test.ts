@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { ENDED, LABEL, besideOf, chatsOf, claudeWith, nameOf } from "../herdr/mods/hive/chats.js";
+import "./leftovers.ts";
 
 /** A terminal as Herdr lists it. */
 const terminal = (address: string, more: object = {}) => ({ address, state: "live", title: "Claude Code", created_ms: 1, labels: { [LABEL]: "/code/api" }, ...more });

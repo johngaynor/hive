@@ -26,6 +26,6 @@ test("tests that fail partway leave nothing running, so their run ends and shows
       return false;
     }
   });
-  assert.deepEqual({ ended, started: pids.length, left }, { ended: 1, started: 4, left: [] }, said);
-  for (const how of ["while hive runs", "once hive was killed"]) assert.match(said, new RegExp(`failed partway ${how}`));
+  assert.deepEqual({ ended, started: pids.length, left }, { ended: 1, started: 6, left: [] }, said);
+  for (const why of ["failed partway while hive runs", "test timed out after 5000ms", "failed partway once hive was killed"]) assert.ok(said.includes(why), said);
 });
