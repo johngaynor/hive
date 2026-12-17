@@ -10,11 +10,13 @@ import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { keep, keptOf } from "../src/kept.ts";
-import { HOST, PROTOCOL, ask, dispatcherFile } from "../src/reach.ts";
+import { HOST, PROTOCOL, ask, dispatcherFile, dispatcherOf } from "../src/reach.ts";
 import type { Line } from "../src/reach.ts";
+import { git } from "../src/store.ts";
 import { AGAIN, HERE, LIMIT, LOST, NAMED, RESTARTED, WAITS, dispatchHere, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, ownHome, portOf, rowsIn, runsOn, startDispatcher, startNamed, startWorker, startedBy, tableIn, tokenOf, uses } from "./dispatching.ts";
 import type { Computer, Named, Working } from "./dispatching.ts";
-import { until as untilIn } from "./fake-claude.ts";
+import { clonedHive, until as untilIn } from "./fake-claude.ts";
+import { STOPS } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
 /** Each test here starts many processes, which takes long on a busy machine. */
@@ -119,6 +121,99 @@ for (const [how, end] of ENDS) {
     await until("nothing of the runs is kept", () => readdirSync(path.join(home, ".hive/dispatcher/runs")).length === 0);
   });
 }
+
+const CHANGED = "\nhive itself has changed, so the dispatcher starts again.\n";
+
+/** How many times a dispatcher has begun to take runs, by what it said. */
+const starts = (said: string) => said.split("Running what hive test hands in").length - 1;
+
+/** Starts the dispatcher of a clone of hive. `merge` puts a file on origin's main and pulls that into the clone. */
+async function dispatcherOfClone(t: TestContext, just: string) {
+  const home = ownHome(t, just);
+  const { checkout, commitToOrigin } = clonedHive(t);
+  const merge = (file: string, text?: string) => {
+    commitToOrigin(file, text);
+    git(checkout, "pull", "--quiet", "--ff-only");
+  };
+  return { ...(await dispatcherIn(home, undefined, checkout)), checkout, merge };
+}
+
+test("a dispatcher starts itself again when its checkout comes to other code, and only then, and no run is lost", async (t) => {
+  const { home, process: dispatcher, said, checkout, merge } = await dispatcherOfClone(t, NAMED);
+  const port = portOf(home);
+  const { a, b, c, mini } = await keepAllBusy(t, home, port);
+  const runs = [a, b, c];
+  const [first, atMini] = [startedBy(home, "a"), startedBy(mini.home, "b")];
+  remember();
+
+  merge("README.md");
+  writeFileSync(path.join(checkout, "src/error.ts"), `${readFileSync(path.join(checkout, "src/error.ts"), "utf8")}// Mine\n`);
+  await setTimeout(5000); // It has looked twice.
+  assert.ok(!said().includes(CHANGED), said());
+  assert.ok(isGoing(first));
+
+  merge("src/new.ts", "");
+  await until("the dispatcher runs again", () => starts(said()) === 2);
+  for (const { name, said } of runs) await until(`${name} goes on`, () => said().includes(AGAIN));
+  assert.equal(said().split(CHANGED).length, 2, said());
+  assert.equal(dispatcherOf()?.pid, dispatcher.pid);
+  assert.equal(portOf(home), port);
+  await until("a starts from the beginning", () => a.said().endsWith(`${RESTARTED}${HERE}`) && startedBy(home, "a") !== first);
+  assert.ok(!isGoing(first));
+  assert.equal(startedBy(mini.home, "b"), atMini, "b's tests began once");
+  assert.ok(isGoing(atMini));
+  assert.ok(!hasBegun(home, "c") && !hasBegun(mini.home, "c"));
+  remember();
+  for (const run of runs) await finish(run, 0, home, mini.home);
+  for (const { name, said } of runs) {
+    for (const line of [LOST, AGAIN]) assert.equal(said().split(line).length, 2, "it says so once");
+    assert.ok(said().endsWith(`${name} is done\n`), said());
+  }
+  assert.deepEqual(statuses(home), ["passed", "passed", "passed"]);
+  assert.equal(starts(said()), 2, "it starts again once");
+});
+
+/** Each row is when a dispatcher that starts itself again is stopped, by what it has said and whether its lock is there. */
+const STOPPED_WHEN: [when: string, isSo: (said: string, isLocked: boolean) => boolean][] = [
+  ["while the tests of its own worker still stop", (said) => said.includes(CHANGED)],
+  ["once it has let go of its lock", (said, isLocked) => said.includes(CHANGED) && !isLocked],
+  ["once the new code runs", (said) => starts(said) === 2],
+];
+
+for (const [when, isSo] of STOPPED_WHEN) {
+  for (const [how, stop] of STOPS) {
+    test(`a dispatcher that starts itself again is stopped by ${how} ${when}, and leaves nothing behind`, async (t) => {
+      const { home, process: dispatcher, said, worker, merge } = await dispatcherOfClone(t, `trap 'sleep 2; exit 1' TERM\n${NAMED}`);
+      const a = startNamed(t, "a");
+      await until("a runs", () => hasBegun(home, "a"));
+      const left = [worker(), startedBy(home, "a")];
+      remember();
+      const ended = once(dispatcher, "close");
+      merge("src/new.ts", "");
+      await until(when, () => isSo(said(), existsSync(path.join(home, ".hive/dispatcher/lock"))));
+      if (starts(said()) === 2) left.push(worker());
+      remember();
+      stop(dispatcher.pid!);
+      const [code, signal] = await ended;
+      assert.ok(code === 130 || signal === "SIGINT", `${code} ${signal} ${said()}`); // The signal ends it when the new code doesn't listen yet.
+      if (when.startsWith("while")) assert.deepEqual([code, starts(said())], [130, 1], "it doesn't start again");
+      await until("nothing is left", () => !left.some(isGoing) && readdirSync(path.join(home, "hive-tests")).length === 0);
+      assert.equal(dispatcherOf(), null);
+      a.process.kill("SIGTERM");
+      await a.ended;
+    });
+  }
+}
+
+test("a dispatcher that can't start again, since the new hive is broken, ends with the reason and leaves no lock", async (t) => {
+  const { home, process: dispatcher, said, merge } = await dispatcherOfClone(t, NAMED);
+  const ended = once(dispatcher, "close");
+  merge("src/cli.ts", "const = 1;\n");
+  assert.notEqual((await ended)[0], 0);
+  assert.ok(said().includes(CHANGED));
+  assert.match(said(), /SyntaxError/);
+  assert.equal(existsSync(path.join(home, ".hive/dispatcher/lock")), false);
+});
 
 test("a line of the log that the dispatcher was killed partway through is dropped, and only the output of the last worker counts, with the tests that have ended by it", async (t) => {
   ownHome(t, "exit 0");
