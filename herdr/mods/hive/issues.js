@@ -8,6 +8,9 @@
 // is with the unblocked ones too. An unblocked one that blocks others is also with
 // the blocked ones.
 //
+// Each row of Ready to start has Start at its end, which agents.js runs. The row
+// says under its title that the issue is starting, or why it couldn't be started.
+//
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
 // one read for both tabs. They are read whichever tab shows, since Issues always
 // has their count: when the panel starts, every minute, which agents.js times,
@@ -20,12 +23,14 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
 import { foundIssues } from "./find.js";
 import { chainsOf, groupsOf } from "./groups.js";
+import { startOf } from "./starting.js";
+import { small } from "./switch.js";
 import { issuesNote, noMatch, teamOf, withTeam } from "./teams.js";
 
 /** What Herdr keeps of the teams: the key of each space's, by the space's id. */
 const TEAMS = "hive-teams";
 
-const activeSpace = () => spaces().find((space) => space.active);
+export const activeSpace = () => spaces().find((space) => space.active);
 
 /**
  * How long a read of Linear gets, in ms, with all the pages of a list. The script's own limits are 30 seconds for
@@ -51,8 +56,10 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5 is the one that is ready to start. */
+/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. */
 const ISSUES = [
+  { id: "i7", identifier: "LAB-1238", title: "Round the prices", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
+  { id: "i6", identifier: "LAB-1237", title: "Count the orders", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
   { id: "i5", identifier: "LAB-1236", title: "Show the orders of a customer", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
   { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null, blockers: [{ id: "closed" }] },
   { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i2" }, blockers: [{ id: "i4" }, { id: "i1" }] },
@@ -65,8 +72,11 @@ export const SAMPLES = [
   { team: "LAB", list: null, problem: null },
   { team: "LAB", list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." },
   { team: null, list: null, problem: null },
-  { team: "LAB", list: ISSUES, problem: "Couldn't reach Linear. Check your connection, and try again." },
+  { team: "LAB", list: ISSUES.slice(-1), problem: "Couldn't reach Linear. Check your connection, and try again." }, // One is enough below the problem: the check stops a drawing that takes too long.
 ];
+const SAMPLE_PRESSES = { "LAB-1237": {}, "LAB-1238": { ended: 1, why: "LAB-1238 Round the prices is blocked, so hive doesn't start it yet. It waits for:\n- OPS-7 Agree on the rounding, https://linear.app/acme/issue/OPS-7" } };
+/** How the starts of those issues stand, as `chainsBody` takes them. */
+export const SAMPLE_STARTS = { cant: null, of: (identifier) => startOf(SAMPLE_PRESSES[identifier], 2), start() {} };
 /** The same for a search: one that finds a sub-issue without its parent and its blockers, and one that finds nothing, also in a list from an earlier read. */
 export const SEARCHED_SAMPLES = [
   [SAMPLES[0], "csv"],
@@ -131,13 +141,13 @@ export function body(t, state, search, cards) {
   return found(t, state, search, "issues", (shown) => groupsOf(shown, cards));
 }
 
-/** The Block Chains tab, with the issues that are ready to start, the blocked ones, each under its blocker, the unblocked ones, and those with sub-issues. `cards` are the repo's. */
-export function chainsBody(t, state, search, cards) {
-  return found(t, state, search, "chains", (shown, all) => chainsOf(shown, all, cards));
+/** The Block Chains tab, with the issues that are ready to start, the blocked ones, each under its blocker, the unblocked ones, and those with sub-issues. `cards` are the repo's. `starts` is for Start: why nothing can be started, or null, as `cant`, how the start `of` an issue stands by its identifier, as startOf in starting.js gives it, and what a click does, as `start`. */
+export function chainsBody(t, state, search, cards, starts) {
+  return found(t, state, search, "chains", (shown, all) => chainsOf(shown, all, cards), starts);
 }
 
-/** What the search finds of the list, in the element `id`, or why there is nothing to show. `grouped` gives the named groups of what it finds, from that and the whole list. */
-function found(t, { team, list, problem }, search, id, grouped) {
+/** What the search finds of the list, in the element `id`, or why there is nothing to show. `grouped` gives the named groups of what it finds, from that and the whole list. Only Block Chains has `starts`. */
+function found(t, { team, list, problem }, search, id, grouped, starts) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search);
   const note = issuesNote({ team, count, problem });
@@ -145,14 +155,14 @@ function found(t, { team, list, problem }, search, id, grouped) {
   return v_flex().flex_1().min_h(0).w_full()
     .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
     .when(none !== null, (el) => el.child(line(none, t.muted)))
-    .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(grouped(shown, list ?? []).flatMap((one) => group(t, one))));
+    .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(grouped(shown, list ?? []).flatMap((one) => group(t, one, starts))));
 }
 
 /** A group's name as a heading, and its rows. Only a section of Block Chains can be `dulled`. */
-function group(t, { name, dulled = false, rows }) {
+function group(t, { name, dulled = false, rows }, starts) {
   return [
     div().flex_none().px(10).pt(8).pb(2).truncate().text_size(11).font_semibold().text_color(t.muted).child(name),
-    ...rows.map((one) => row(t, one, dulled)),
+    ...rows.map((one) => row(t, one, dulled, starts)),
   ];
 }
 
@@ -160,16 +170,28 @@ function line(text, color) {
   return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
 }
 
-/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start. The elements of both have ids of their own, since the issue has a row in Unblocked too. */
-function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false }, dulled) {
+/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has Start. The elements of both have ids of their own, since the issue has a row in Unblocked too. */
+function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false }, dulled, starts) {
+  const { starting, why } = ready ? starts.of(identifier) : { starting: false, why: null };
   const names = blockers.map((blocker) => blocker.identifier);
   const key = ready ? `ready-${id}` : head ? `head-${id}` : id;
   return h_flex().id(`issue-${key}`).flex_none().w_full().min_h(36).pl(10 + depth * INDENT).pr(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .hover((s) => s.bg(t.hover))
     .on_click((_event, cx) => cx.open_url(url))
     .child(div().flex_none().w(64).truncate().text_color(dulled ? t.muted : t.dim).child(identifier))
-    .child(div().id(`issue-title-${key}`).flex_1().min_w(0).truncate().text_size(13).when(head, (el) => el.font_semibold()).text_color(dulled ? t.muted : t.foreground).tooltip(title).child(title))
+    .child(v_flex().flex_1().min_w(0)
+      .child(div().id(`issue-title-${key}`).truncate().text_size(13).when(head, (el) => el.font_semibold()).text_color(dulled ? t.muted : t.foreground).tooltip(title).child(title))
+      .when(starting, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.working).child("Starting…")))
+      .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(names.length > 0, (el) => el.child(div().id(`issue-blockers-${key}`).flex_none().text_color(t.muted).tooltip(`Blocked by ${names.join(" and ")}`).child(`by ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}`)))
     .when(hasCard, (el) => el.child(div().id(`issue-card-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip("It has a card in this repo already").child("card")))
-    .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name));
+    .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name))
+    .when(ready, (el) => el.child(startButton(t, identifier, starting, starts)));
+}
+
+/** Start, dimmed while the issue is starting, or with why it can't be. The box keeps a click from the row, also one on the dimmed button, such as the second of a double click. */
+function startButton(t, identifier, starting, { cant, start }) {
+  const does = starting ? [] : cant !== null ? [cant] : ["Start its card, as hive run does", (_event, cx) => start(identifier, cx)];
+  return div().id(`start-box-${identifier}`).flex_none().on_click((_event, cx) => cx.stop_propagation())
+    .child(small(t, `start-${identifier}`, "Start", ...does));
 }
