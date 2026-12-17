@@ -31,6 +31,23 @@ test("the Dashboard says of a routine that ran no tests that it made no runs, an
   assert.deepEqual([when, counts], ["Dec 14 09:05", "no test runs"]);
 });
 
+const CUT = { id: "flaky-tests-2", name: "flaky-tests", how: "stopped", began: new Date(2026, 0, 5, 13, 50).toISOString(), time: new Date(2026, 0, 5, 14, 2).toISOString(), runs: 4, why: null };
+
+/** Each row is what differs in a routine that left no report, and what its row says: when it ended, how many of its runs had, and below its name, with whether that is a fault. */
+const CUT_SHORT: [what: string, more: object, when: string, counts: string, text: string, fault: boolean][] = [
+  ["that was stopped", {}, "14:02", "4 runs ended", "Stopped, so there is no report.", false],
+  ["that was stopped after one run", { runs: 1 }, "14:02", "1 run ended", "Stopped, so there is no report.", false],
+  ["that was stopped, no one knows after how many runs", { runs: null }, "14:02", "", "Stopped, so there is no report.", false],
+  ["that was killed before any run had ended", { how: "killed", runs: 0 }, "14:02", "0 runs ended", "Killed, so there is no report.", true],
+  ["that was killed with kill -9", { how: "killed", time: null, runs: null }, "", "", "Killed, so there is no report. It ran since 13:50, and hive couldn't note when it ended.", true],
+  ["that failed", { how: "failed", runs: 0, why: "The tests couldn't be run: just isn't installed" }, "14:02", "0 runs ended", "Failed, with no report: The tests couldn't be run: just isn't installed", true],
+];
+for (const [what, more, when, counts, text, fault] of CUT_SHORT) {
+  test(`the Dashboard says of a routine ${what}: ${text}`, () => {
+    assert.deepEqual(endedLine({ ...CUT, ...more }, NOW), { when, counts, text, fault, link: null });
+  });
+}
+
 /** The Dashboard of a repo with these routines, and what a person does to it. */
 async function dashboard(routines: object | undefined) {
   newWorld({ kept: { "hive-seen": { repo: "/code/api", cards: [], watch: null, routines } } });
@@ -75,6 +92,14 @@ for (const [what, ended, shows] of READS) {
     assert.equal(world.asked.length, 1);
   });
 }
+
+test("a routine with no report has a row that can't be clicked", async () => {
+  const { draw } = await dashboard({ ended: [ROUTINE, CUT] });
+  const { ids } = draw();
+  const has = (id: string) => ["click", "tip"].map((part) => part in ids.get(id)); // Any other name reads as a method of the kit's.
+  assert.deepEqual(has(ROW), [true, true], "one with a report can");
+  assert.deepEqual(has(`ended-${CUT.id}`), [false, false]);
+});
 
 test("a report that is put away before it was read stays away", async () => {
   const { says, click } = await dashboard({ ended: [ROUTINE] });

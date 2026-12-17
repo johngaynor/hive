@@ -11,21 +11,35 @@
 //
 // Each section ends with whether its API key is in the macOS keychain, as keys.ts
 // says when the dialog opens. A key that is set has a Remove button, which has
-// keys.ts take it out of there. The key itself never gets here.
+// keys.ts take it out of there. No key that is there ever gets here. Each can be
+// set too: keys.ts gets the one in the box through a file, since all that a
+// program is given shows in the process list. It keeps Linear's only when Linear
+// takes it, and doesn't ask Anthropic about Anthropic's.
 //
 // Herdr shows the dialog above everything, as this mod once more, and closes it
 // on Esc or a click beside it.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, shared, spaces } from "herdr";
+import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, shared, spaces, writeTextFile } from "herdr";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { keyOf } from "./teams.js";
 
-const SIZE = { width: 520, height: 640 };
+const SIZE = { width: 520, height: 720 };
 /** How long keys.ts gets, in milliseconds. It gives the keychain 30 seconds, and then has to say so. */
 const KEYS_MS = 40_000;
-/** The keys, as keys.ts prints them: what the dialog calls each, and its item in the keychain. */
-const KEYS = { linear: { name: "Linear", item: "hive-linear" }, anthropic: { name: "Anthropic", item: "hive-anthropic" } };
+/** How long it gets to save a key. It gives Linear 30 seconds and the keychain 60, and then has to say so. */
+const SAVE_MS = 100_000;
+/** The keys, by the names that keys.ts has for them: what the dialog calls each, its item in the keychain, the id of its box, what is said above that, and what is said while it is saved. */
+const KEYS = {
+  linear: {
+    name: "Linear", item: "hive-linear", box: "settings-key", saving: "Checking the key with Linear…",
+    about: "A personal API key from Linear's settings, under Security & access. hive checks it with Linear, and then keeps it in place of the one before.",
+  },
+  anthropic: {
+    name: "Anthropic", item: "hive-anthropic", box: "settings-anthropic-key", saving: "Saving the key…",
+    about: "An API key from the Claude Console, for when Billing is API. hive keeps it in place of the one before, and doesn't check it with Anthropic.",
+  },
+};
 const BILLING = "hive-billing";
 /** The ways to bill, as ~/.hive/billing has them, and what the dialog calls each. */
 const MODES = { subscription: "Subscription", api: "API" };
@@ -46,12 +60,12 @@ export function tellBilling(mode) {
 /** The billing before it is first read. `mode` is the one that is on, or null while that isn't known. */
 const UNREAD = { mode: null, busy: true, say: { text: "Reading how hive's agents are billed…", bad: false } };
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing and one of the keys, which have nothing to do with each other. `keys` is what keys.ts said, or null before that, and `removals` is as in Settings. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing and one of the keys, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, and `removals` is as in Settings. */
 const STATES = [
   { space: null, say: null, billing: UNREAD, keys: null },
-  { space: "api", say: null, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, environment: false } },
-  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, environment: true } },
-  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, anthropic: { set: true }, environment: true }, removals: { linear: removing("linear"), anthropic: refused("anthropic", "security: SecKeychainItemDelete: User interaction is not allowed.") } },
+  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, environment: false } },
+  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, environment: true } },
+  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, anthropic: { set: true }, environment: true }, removals: { linear: removing("linear"), anthropic: refused("anthropic", "security: SecKeychainItemDelete: User interaction is not allowed.") } },
   { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, anthropic: { problem: "it gave no answer in 30 seconds" }, environment: false }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
   {
     space: "api", say: { text: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear.", bad: true },
@@ -67,29 +81,42 @@ export class Settings {
   billing = UNREAD;
   /** What keys.ts said, or null before that. */
   keys = null;
+  /** The same as `say`, for the box of each key, by the key's name in KEYS. */
+  keySays = {};
+  /** Whether a key is being saved, whichever it is. Only one is at a time, since keys.ts deletes the folder that they go through each time it runs for a save or a read. */
+  keyBusy = false;
   /** The last removal of each key that failed or still goes on, by the key's name in KEYS: whether it goes on, and what is said of it. */
   removals = {};
 
   constructor(cx) {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
+    this.keyBoxes = { linear: keyBox(), anthropic: keyBox() };
     if (checking()) return;
     // The dialog is of the space that was active when it opened, whichever is active later.
     this.space = space();
     this.box.set_value(teamFor(this.space?.id) ?? "");
     this.box.on("submit", (_event, cx) => this.save(cx));
     this.box.on("change", (_event, cx) => cx.notify()); // What is said under the box goes once its text is another.
+    for (const [key, box] of Object.entries(this.keyBoxes)) {
+      box.on("submit", (_event, cx) => this.saveKey(key, cx));
+      box.on("change", (_event, cx) => cx.notify());
+    }
     this.askBilling(cx);
     this.askKeys(cx);
   }
 
   draw(t) {
-    const same = this.say?.of === this.box.value();
-    const state = { space: this.space?.name ?? null, say: same ? this.say : null, busy: this.busy, billing: this.billing, keys: this.keys, removals: this.removals };
-    return page(t, () => closeOverlay(props().overlay), this.box, state, (cx) => this.save(cx), (mode, cx) => this.bill(mode, cx), (key, cx) => this.remove(key, cx));
+    const of = (say, box) => (say?.of === box.value() ? say : null);
+    const { linear, anthropic } = this.keyBoxes;
+    const saves = { busy: this.keyBusy, linear: of(this.keySays.linear, linear), anthropic: of(this.keySays.anthropic, anthropic) };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, keys: this.keys, removals: this.removals };
+    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), remove: (key, cx) => this.remove(key, cx) };
+    return page(t, this.box, this.keyBoxes, state, does);
   }
 
   samples(t) {
-    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, () => {}, this.box, state, () => {}, () => {}, () => {})));
+    const does = { close() {}, save() {}, saveKey() {}, bill() {}, remove() {} };
+    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, state, does)));
   }
 
   /** Sets how hive's agents are billed. The old mode stays marked until the new one is saved. */
@@ -120,11 +147,47 @@ export class Settings {
 
   askKeys(cx) {
     cx.spawn(async (cx) => {
+      await this.readKeys();
+      cx.notify();
+    });
+  }
+
+  async readKeys() {
+    try {
+      this.keys = JSON.parse(await runKeys());
+    } catch (error) {
+      this.keys = { ...unknown(error.message), environment: false };
+    }
+  }
+
+  /** Has keys.ts keep what is in the box of `key`, linear or anthropic, when it finds nothing wrong with it. The box is emptied once it is kept, and is else left as it is. */
+  saveKey(key, cx) {
+    if (this.keyBusy) return; // A click can come before the buttons are drawn as dimmed.
+    const box = this.keyBoxes[key];
+    const sent = box.value();
+    const say = (text, bad) => {
+      this.keySays[key] = { of: sent, text, bad };
+    };
+    if (sent.trim() === "") {
+      say("The box is empty. Paste a key to save it.", true);
+      return cx.notify();
+    }
+    this.keyBusy = true;
+    say(KEYS[key].saving, false);
+    cx.notify();
+    cx.spawn(async (cx) => {
       try {
-        this.keys = JSON.parse(await runKeys());
+        await handOver(key, sent);
+        this.keySays[key] = null;
+        if (box.value() === sent) box.set_value(""); // Not over what was typed meanwhile.
       } catch (error) {
-        this.keys = { ...unknown(error.message), environment: false };
+        say(error.message, true);
       }
+      // What was said of the key before may be wrong now, also when the save failed partway.
+      this.keys = { ...this.keys, [key]: undefined };
+      cx.notify();
+      await this.readKeys();
+      this.keyBusy = false; // Only now, since keys.ts deletes the folder that the next key would go through.
       cx.notify();
     });
   }
@@ -175,7 +238,7 @@ export class Settings {
     cx.spawn(async (cx) => {
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, "--team", key], { timeout: READ_MS });
-        if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
+        if (code !== 0) throw new Error(reason(code, stderr));
         const found = JSON.parse(stdout).team;
         if (found === null) say(`Linear has no team with the key ${key}.`, true);
         else {
@@ -220,12 +283,49 @@ function refused(key, why) {
   return { busy: false, say: { text: `hive can't remove the ${KEYS[key].name} key from the macOS keychain: ${why}`, bad: true } };
 }
 
+/** Why a script failed, by its line of stderr that starts with `Error: `. */
+const reason = (code, stderr) => stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`;
+
+/** A box for a key, which hides what is in it. */
+function keyBox() {
+  const box = InputState.new({ placeholder: "Paste a key to set or replace it" });
+  box.set_masked(true);
+  return box;
+}
+
+/** Has keys.ts save `text` as `key`, linear or anthropic, which it gets through a file. It throws an Error that says why when that isn't kept, with none of `text` in it, and the file is then gone too. */
+async function handOver(key, text) {
+  const script = `${appHome()}/mods/hive/keys.ts`;
+  const ready = await exec("node", [script, "--ready", key]);
+  if (ready.code !== 0) throw new Error(reason(ready.code, ready.stderr));
+  const file = ready.stdout.trim();
+  try {
+    await writeTextFile(file, text, null).catch(() => {
+      // What Herdr says isn't passed on, since it could quote the key.
+      throw new Error(`hive couldn't write the key to the file ${file}, which its script reads it from.`);
+    });
+    const { code, stderr } = await exec("node", [script, "--save", key], { timeout: SAVE_MS });
+    if (code !== 0) throw new Error(reason(code, stderr));
+  } catch (error) {
+    await exec("rm", ["-f", file]).catch(() => {}); // The script deletes it, but may not have started. If this fails too, it goes when the keys are next read.
+    throw error;
+  }
+}
+
 /** How both keys stand when the same is wrong with each. A function, so that STATES can use it. */
 function unknown(problem) {
   return { linear: { problem }, anthropic: { problem } };
 }
 
-function page(t, close, box, { space, say, busy, billing, keys, removals }, save, bill, remove) {
+function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals }, { close, save, saveKey, bill, remove }) {
+  /** All there is of a key: its box, what is said of its last save, and how it stands. */
+  const keyPart = (key) => [
+    div().pt(4).text_color(t.foreground).child(`${KEYS[key].name} key`),
+    div().text_color(t.muted).child(KEYS[key].about),
+    entry(t, keyBoxes[key], KEYS[key].box, `${KEYS[key].box}-save`, "Save", saves.busy, (cx) => saveKey(key, cx)),
+    ...(saves[key] ? [said(t, saves[key])] : []),
+    ...keyLines(t, key, keys, removals, remove),
+  ];
   return v_flex().size_full().bg(t.background).text_size(12)
     .child(h_flex().flex_none().h(40).px(16).items_center().justify_between().border_b(1).border_color(t.border)
       .child(div().font_semibold().text_size(13).text_color(t.foreground).child("Settings"))
@@ -236,25 +336,28 @@ function page(t, close, box, { space, say, busy, billing, keys, removals }, save
       .child(div().text_color(t.muted).child(space === null
         ? "Open a space to set its Linear team."
         : `The key of the team whose open issues the Issues tab lists for the space ${space}. Leave it empty for none.`))
-      .when(space !== null, (el) => el.child(h_flex().flex_none().gap(8).items_center()
-        .child(h_flex().id("settings-team").flex_1().min_w(0).h(26).pr(3).items_center().rounded(6).border_1().border_color(t.border)
-          .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground)))
-        .child(div().id("settings-set").flex_none().px(12).py(4).rounded(6).bg(t.foreground).text_color(t.background).font_semibold().cursor_pointer().opacity(busy ? 0.5 : 1)
-          .on_click((_event, cx) => save(cx)).child("Set"))))
+      .when(space !== null, (el) => el.child(entry(t, box, "settings-team", "settings-set", "Set", busy, save)))
       .when(say !== null, (el) => el.child(said(t, say)))
-      .children(keyLines(t, "linear", keys, removals, remove))
+      .children(keyPart("linear"))
       .when(keys?.environment === true, (el) => el.child(said(t, { text: "LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", bad: false })))
       .child(heading(t, "Claude").pt(12))
       .child(div().text_color(t.foreground).child("Billing"))
       .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on, and not chats."))
       .child(h_flex().flex_none().gap(8).items_center().children(Object.keys(MODES).map((mode) => choice(t, mode, billing, bill))))
       .when(billing.say !== null, (el) => el.child(said(t, billing.say)))
-      .children(keyLines(t, "anthropic", keys, removals, remove)));
+      .children(keyPart("anthropic")));
 }
 
 const heading = (t, text) => div().font_semibold().text_size(13).text_color(t.foreground).child(text);
 
 const said = (t, { text, bad }) => div().text_color(bad ? t.ansi1 : t.muted).child(text);
+
+/** A box to type in, and the button that saves what is in it. */
+const entry = (t, box, id, button, label, busy, save) => h_flex().flex_none().gap(8).items_center()
+  .child(h_flex().id(id).flex_1().min_w(0).h(26).pr(3).items_center().rounded(6).border_1().border_color(t.border)
+    .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground)))
+  .child(div().id(button).flex_none().px(12).py(4).rounded(6).bg(t.foreground).text_color(t.background).font_semibold().cursor_pointer().opacity(busy ? 0.5 : 1)
+    .on_click((_event, cx) => save(cx)).child(label));
 
 /** How a key stands, with a Remove button when it is set, and what is said of its removal. */
 function keyLines(t, key, keys, removals, remove) {
@@ -263,7 +366,7 @@ function keyLines(t, key, keys, removals, remove) {
   const button = () => div().id(`settings-remove-${key}`).flex_none().px(12).py(4).rounded(6).border_1().border_color(t.border).text_color(t.foreground).cursor_pointer().opacity(removal?.busy ? 0.5 : 1)
     .hover((s) => s.bg(t.hover)).on_click((_event, cx) => remove(key, cx)).child("Remove");
   return [
-    keys?.[key].set ? h_flex().flex_none().gap(8).items_center().child(line.flex_1().min_w(0)).child(button()) : line,
+    keys?.[key]?.set ? h_flex().flex_none().gap(8).items_center().child(line.flex_1().min_w(0)).child(button()) : line,
     ...(removal === undefined ? [] : [said(t, removal.say)]),
   ];
 }

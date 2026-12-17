@@ -9,6 +9,11 @@
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
 //
+// An issue that is ready to start has Start, which runs `hive run` for it in the
+// repo's main folder, as starting.js says. What that says when it fails is under
+// the issue's title. Start all, over them, does the same for each that shows, one
+// after the other.
+//
 // main.js reads the cards. This only draws them.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
@@ -17,8 +22,9 @@ import { shownAs, stopOf } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { Issues, READ, SAMPLES, body as issuesBody, chainsBody } from "./issues.js";
+import { Issues, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
+import { SHOWS_MS, pressKey, startOf, startWith } from "./starting.js";
 import { small } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
 
@@ -28,6 +34,8 @@ const AGE_MS = 30_000;
 const ISSUES_MS = 60_000;
 /** How long `hive stop` gets. It gives up by itself after about 20 seconds, and says why, so this is well over that. */
 const STOP_MS = 60_000;
+/** How long `hive run` gets. It asks the keychain and Linear, and fetches from origin, before the card is under way and it ends. */
+const START_MS = 120_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
 /** What draws each tab that lists the open issues. */
@@ -58,6 +66,7 @@ const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, wh
 
 export class AgentsSection {
   constructor(cx) {
+    this.cx = cx;
     this.search = InputState.new({ placeholder: "Search" });
     this.search.on("change", (_event, cx) => cx.notify());
     /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team, by status ("issues") or by what blocks them ("chains"). */
@@ -65,6 +74,8 @@ export class AgentsSection {
     this.issues = new Issues();
     /** The presses of Stop, as stopOf in answers.js has them. */
     this.presses = new Map();
+    /** The last press of Start on each issue, by pressKey, as startOf in starting.js has them. */
+    this.starts = new Map();
     if (checking()) return;
     tellSent({}); // Herdr has just started, so no answer is on its way.
     cx.timer.every(AGE_MS, (cx) => {
@@ -87,6 +98,11 @@ export class AgentsSection {
       },
       presses: this.presses,
       stop: (card, cx) => this.stop(card, cx),
+      starts: {
+        cant: cantStart(at),
+        of: (identifier) => startOf(this.starts.get(pressKey(at.repo, identifier)), Date.now()),
+        start: (identifiers, cx) => this.start(at, identifiers, cx),
+      },
     };
     return section(t, this.search, at, search, width >= NO_STEPS, (cx) => {
       this.search.set_value("");
@@ -114,6 +130,32 @@ export class AgentsSection {
     });
   }
 
+  /**
+   * Runs hive run for each of the issues in the repo that was read as `at`, one after the other, since each makes a
+   * worktree there and asks Linear. They all count as starting from the click on. It does nothing when no issue can be
+   * started, and leaves out those that are starting already, since a click can come before the button is drawn as dimmed.
+   */
+  start(at, identifiers, cx) {
+    if (cantStart(at) !== null) return;
+    const presses = new Map();
+    for (const identifier of identifiers) {
+      const key = pressKey(at.repo, identifier);
+      if (!startOf(this.starts.get(key), Date.now()).can) continue;
+      const press = {};
+      this.starts.set(key, press);
+      presses.set(identifier, press);
+    }
+    cx.notify();
+    cx.spawn(async (cx) => {
+      for (const [identifier, press] of presses) {
+        const why = await startIn(at, identifier);
+        Object.assign(press, { ended: Date.now(), why });
+        if (why === null) this.cx.timer.after(SHOWS_MS, (cx) => cx.notify()); // When no card has come by then, Start can be clicked again.
+        cx.notify();
+      }
+    });
+  }
+
   /** All the cards are drawn only once: the check stops a drawing that takes too long. */
   samples(t) {
     const none = () => {};
@@ -124,7 +166,7 @@ export class AgentsSection {
       [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
       [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: { ...READ, list: null } }],
       [{ repo: null, cards: [] }, "", agents],
-      ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none }]),
+      ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none, starts: SAMPLE_STARTS }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
 }
@@ -134,7 +176,7 @@ function section(t, box, at, search, steps, clear, view) {
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
   const count = view.issues.list?.length ?? 0;
   const top = head(t, box, cards.length, count, search, clear, view);
-  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards));
+  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.starts));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
   return v_flex().size_full().bg(t.background)
@@ -155,6 +197,24 @@ export function unreadNote({ repo, problem }) {
   if (repo === undefined) return "Looking for cards.";
   if (repo === null) return "Open a terminal in a repo to see its cards.";
   return null;
+}
+
+/** Why no issue can be started in the repo that was read as `at`, or null. Just after you go to another space, that is still the repo of the one before, which the issues that show aren't for. */
+function cantStart(at) {
+  const looking = "Looking for cards.";
+  if (at.space !== activeSpace()?.id) return looking;
+  return unreadNote(at) ?? (at.start ? null : looking); // Just after an update of the panel, there can still be no `start`.
+}
+
+/** Runs hive run for the issue in the repo that was read as `at`, and gives back why it couldn't start it, or null. */
+async function startIn(at, identifier) {
+  try {
+    const { code, stderr } = await exec(...startWith([...at.start, identifier], at.repo), { cwd: at.repo, timeout: START_MS });
+    return code === 0 ? null : stderr.trim() || `Couldn't start it: hive run ended with ${code}`;
+  } catch (error) {
+    // The hive that it started may still go on.
+    return `Couldn't see whether it started: ${error.message}. Look for its card in Agents before you start it again.`;
+  }
 }
 
 /** A tab of the head. The one that shows is the filled pill, with its count at its end. */

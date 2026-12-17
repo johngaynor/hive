@@ -35,7 +35,7 @@ blueprint:
       worker: reviewer          # a separate agent
       x-model: opus
       prompt: { file: stages/review.md }
-      inputs: The plan and the change, not the chat.
+      inputs: The card, the plan and the change, not the chat.
       outputs: Each Done when item, met or not, and any defects.
       to:
         - { stage: pr, when: Nothing must be fixed. }

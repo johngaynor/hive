@@ -139,7 +139,7 @@ export default class Hive extends View {
       }
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
-      this.read = read;
+      this.read = { ...read, space: space?.id };
       this.version = read.version ?? this.version;
       // Only for cards that were read, since a failed read says nothing of what has ended.
       if (!read.problem && space && !space.machine) closeIdle(space.id, read.cards).catch(() => {});
