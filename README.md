@@ -653,11 +653,15 @@ Add the port when it isn't 4483, as in `mac.local:5000`. Nothing has to be set o
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once.
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
+- **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
+  - When it can't update, it says why, also in the dispatcher's terminal, and tries again about once a minute until it works. That is so when a change of your own in the checkout is in the way, the checkout is on another branch, origin can't be reached or `npm install` fails. Your own work in the checkout stays as it is.
+  - When the latest hive doesn't match either, it says that too, and doesn't start again. The dispatcher's hive may be the older one then. Update that, and start the dispatcher again.
+  - When the new code can't start, the worker ends with the reason, and is yours to start again.
 - **The watch tells you when a machine has vanished or can't take runs,** and why, under what needs you, such as `mini-1: can't run the tests: its worker hasn't been heard from for 30 seconds`. [The Herdr panel](#your-cards-in-herdr) shows it as unreachable. Both see it when it is back. One that you took away without Ctrl-C in its worker's terminal stays listed until you start the dispatcher again. When the dispatcher itself can't say how its machines stand, such as one that still runs an older hive after an update, the watch tells you that instead.
 
 Each machine needs:
 
-- **Node 24 or newer, and hive,** with `npm install` run in it once. The worker's hive has to match the dispatcher's, or it gets no runs and says so. Update hive on all of them together, then start the dispatcher and each worker again, which loses no run. Neither does that by itself, nor does a worker start after a reboot.
+- **Node 24 or newer, and hive,** with `npm install` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. To update hive everywhere, update it on the dispatcher's computer and start the dispatcher again, which loses no run. Each worker that no longer matches then updates itself. The dispatcher doesn't start again by itself, nor does a worker start after a reboot.
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
 

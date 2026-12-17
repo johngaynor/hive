@@ -29,7 +29,7 @@ import type { Kept } from "./kept.ts";
 import { everyTick } from "./lease.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownName, shownName, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
 import { lock, save } from "./store.ts";
 
@@ -262,9 +262,9 @@ function serve(token: string, desk: Desk): Server {
   });
 }
 
-/** Answers with no more than `status`, and with `why` when there is something to say. */
-function refuse(to: ServerResponse, status: number, why?: string): void {
-  to.writeHead(status, { connection: "close" }).end(why);
+/** Answers with no more than `status`, and with `why` and `headers` when there is something to say. */
+function refuse(to: ServerResponse, status: number, why?: string, headers: Record<string, string> = {}): void {
+  to.writeHead(status, { connection: "close", ...headers }).end(why);
 }
 
 function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: number): Desk {
@@ -602,11 +602,13 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
         refuseOnce(name, why);
         return refuse(to, 409, why);
       }
-      const why = version === String(PROTOCOL) ? query.get("unable") : NO_MATCH;
+      const unable = query.get("unable");
+      const matches = version === String(PROTOCOL);
+      const why = matches ? unable : unable === null ? NO_MATCH : `${NO_MATCH} It says: ${unable}`; // Such as why it couldn't update itself.
       dismiss(name); // It asks anew, so its connection for an earlier request has broken.
       takeBack(name, `The connection to the worker on ${shownName(name)} broke`);
       note(name, id, why);
-      if (version !== String(PROTOCOL)) refuse(to, 409, NO_MATCH);
+      if (!matches) refuse(to, 409, NO_MATCH, { [OTHER_HIVE]: "yes" });
       else if (why !== null || !query.has("ready")) refuse(to, 204);
       else {
         const done = () => {

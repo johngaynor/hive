@@ -18,6 +18,7 @@ import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
+import { codeIn, startAgain } from "./own-code.ts";
 import { plain } from "./plain.ts";
 import { addressIn, isName, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
@@ -348,8 +349,7 @@ async function watch(): Promise<void> {
   } finally {
     free(); // Also before it starts again, since the new code would take the lock for that of another watch.
   }
-  // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
-  if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
+  if (again) startAgain();
   process.exit(130);
 }
 
@@ -368,15 +368,16 @@ async function dispatcher(): Promise<void> {
   );
 }
 
-/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. */
+/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. Once it has updated its hive, it starts again with that. */
 async function worker(address: string, name = hostname()): Promise<void> {
   const at = addressIn(address);
   if (!isName(name)) throw new HiveError(`A worker can't be called ${name}. Give it a name with no spaces, such as the one that ssh knows this computer by, after the address.`);
-  await untilStopped((stop) => work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop }));
+  const hive = codeIn();
+  await untilStopped((stop) => work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop, hive }));
 }
 
-/** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. */
-async function untilStopped(work: (stop: AbortSignal) => Promise<void>): Promise<never> {
+/** Does `work` until it ends after a stop, such as Ctrl-C, or gives back that this hive is to start again. A second stop doesn't wait for that. */
+async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>): Promise<never> {
   const stop = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
@@ -385,7 +386,7 @@ async function untilStopped(work: (stop: AbortSignal) => Promise<void>): Promise
     });
   }
   process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
-  await work(stop.signal);
+  if (await work(stop.signal)) startAgain();
   process.exit(130);
 }
 
