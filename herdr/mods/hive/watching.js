@@ -78,7 +78,7 @@ function isStarting(of, presses, now) {
   return now - (presses.starts[of] ?? -Infinity) < STARTS_MS;
 }
 
-/** When a watch did something, such as 14:31, with the day in front of it when that isn't today, such as Dec 14 14:31. */
+/** When a watch or a dispatcher did something, such as 14:31, with the day in front of it when that isn't today, such as Dec 14 14:31. */
 export function whenOf(time, now) {
   const at = new Date(time);
   const clock = at.toTimeString().slice(0, 5);

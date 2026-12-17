@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { emailIn, limitsIn } from "../herdr/mods/hive/limits.ts";
-import type { Account } from "../herdr/mods/hive/limits.ts";
+import type { Reading } from "../herdr/mods/hive/limits.ts";
 import { fakeClaude, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fake-herdr.ts";
 
@@ -63,10 +63,10 @@ test("the email is that of the account, and null when there is none", () => {
 });
 
 /** Runs the script as the panel does. */
-function read(): Account[] {
+function read(): Reading {
   const { stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/limits.ts")], { encoding: "utf8" });
   assert.equal(stderr, "");
-  return JSON.parse(stdout) as Account[];
+  return JSON.parse(stdout) as Reading;
 }
 
 /** A home of its own, so that no test reads the accounts of whoever runs it. */
@@ -97,8 +97,9 @@ const used = (email: string, weekly: number) => who({ email }) + limits({ seven_
 test("the panel gets the email and the limits as JSON, and asks no model for them", (t) => {
   home(t);
   const { calls } = fakeClaude(t, [used("me@acme.test", 20)]);
-  const [account, ...others] = read();
+  const { billing, accounts: [account, ...others] } = read();
   assert.deepEqual([account!.name, account!.limits!.fiveHour, account!.limits!.weekly!.used, account!.problem, others], ["me@acme.test", null, 20, null, []]);
+  assert.equal(billing, "subscription", "with no file that says who pays for hive's agents");
   const [{ args, message }] = calls() as [ReturnType<typeof calls>[number]];
   assert.ok(args.includes("--setting-sources=") && args.includes("--no-session-persistence"));
   assert.deepEqual(message.trim().split("\n").map((line) => (JSON.parse(line) as { type: string }).type), ["control_request", "control_request"]);
@@ -107,17 +108,17 @@ test("the panel gets the email and the limits as JSON, and asks no model for the
 test("each folder in ~/.hive/accounts is one more account, after the usual one", (t) => {
   signedIn(t, used("me@acme.test", 20), { b: used("b@acme.test", 40), a: used("a@acme.test", 30) });
   writeFileSync(path.join(process.env.HOME!, ".hive/accounts/.DS_Store"), "");
-  assert.deepEqual(read().map(({ name, limits }) => [name, limits!.weekly!.used]), [["me@acme.test", 20], ["a@acme.test", 30], ["b@acme.test", 40]]);
+  assert.deepEqual(read().accounts.map(({ name, limits }) => [name, limits!.weekly!.used]), [["me@acme.test", 20], ["a@acme.test", 30], ["b@acme.test", 40]]);
 });
 
 test("an account that several folders are signed in to is there once", (t) => {
   signedIn(t, used("me@acme.test", 20), { again: used("me@acme.test", 20), other: used("b@acme.test", 40) });
-  assert.deepEqual(read().map(({ name }) => name), ["me@acme.test", "b@acme.test"]);
+  assert.deepEqual(read().accounts.map(({ name }) => name), ["me@acme.test", "b@acme.test"]);
 });
 
 test("an account that can't be read, or is signed out, goes by its folder's name, and the others still show", (t) => {
   signedIn(t, used("me@acme.test", 20), { broken: null, out: who({ tokenSource: "none" }) + answer({ rate_limits_available: false, rate_limits: null }) });
-  assert.deepEqual(read().map(({ name, limits, problem }) => [name, limits?.weekly?.used ?? null, problem]), [
+  assert.deepEqual(read().accounts.map(({ name, limits, problem }) => [name, limits?.weekly?.used ?? null, problem]), [
     ["me@acme.test", 20, null],
     ["broken", null, "Claude Code can't say how much is used: no answer"],
     ["out", null, null],
@@ -127,7 +128,98 @@ test("an account that can't be read, or is signed out, goes by its folder's name
 test("the panel is told when there is no claude", (t) => {
   home(t);
   setEnv(t, "PATH", "/usr/bin:/bin");
-  assert.deepEqual(read(), [{ name: null, limits: null, problem: "claude isn't installed, or isn't on your PATH" }]);
+  assert.deepEqual(read().accounts, [{ name: null, limits: null, problem: "claude isn't installed, or isn't on your PATH" }]);
+});
+
+/** Each row is what ~/.hive/billing is, what puts it so, and what the panel gets. */
+const FILES: [what: string, put: (file: string) => void, billing: string | null][] = [
+  ["says api", (file) => writeFileSync(file, "api\n"), "api"],
+  ["says something else", (file) => writeFileSync(file, "both\n"), null],
+  ["can't be read", (file) => mkdirSync(file), null],
+];
+for (const [what, put, billing] of FILES) {
+  test(`when ~/.hive/billing ${what}, the panel gets ${billing} for the billing, and the limits`, (t) => {
+    signedIn(t, used("me@acme.test", 20), {});
+    mkdirSync(path.join(process.env.HOME!, ".hive"));
+    put(path.join(process.env.HOME!, ".hive/billing"));
+    const got = read();
+    assert.deepEqual([got.billing, got.accounts.map(({ name, limits }) => [name, limits!.weekly!.used])], [billing, [["me@acme.test", 20]]]);
+  });
+}
+
+/** The section, which waits for its first read, with the `cx` that it was made with. */
+async function open() {
+  fakeHerdr();
+  newWorld();
+  const { LimitsSection }: any = await import("../herdr/mods/hive/limits.js"); // TypeScript takes it for limits.ts, which is beside it.
+  const start = context();
+  return { section: new LimitsSection(start), start };
+}
+
+/** What limits.ts prints of accounts that have used this much of both limits. */
+function printed(billing: string | null, accounts: Record<string, number | null>) {
+  const limit = (used: number | null) => (used === null ? null : { used, resets: "3pm", resetsAt: new Date(2100, 0, 1).getTime() });
+  const all = Object.entries(accounts).map(([name, used]) => ({ name, limits: { asOf: Date.now(), fiveHour: limit(used), weekly: limit(used) }, problem: null }));
+  return { code: 0, stdout: JSON.stringify({ billing, accounts: all }), stderr: "" };
+}
+
+/** What a section says of the billing, with its colour, wherever it says it. */
+const billed = (section: any) => drawn(section.draw(THEME, false)).texts.filter(({ text }) => /^Agents: |^Billing /.test(text));
+
+/** Each row is how hive's agents are billed, what the section says of it and in which colour, and what its tooltip says. */
+const BILLINGS: [billing: string | null, says: string, color: string, tip: RegExp][] = [
+  ["subscription", "Agents: subscription", "muted", /hive's agents are billed to your Claude subscription\./],
+  ["api", "Agents: API", "muted", /hive's agents are billed to your Anthropic API key, not to your Claude subscription\./],
+  [null, "Billing not known", "ansi1", /It isn't known how hive's agents are billed\./],
+];
+for (const [billing, says, color, tip] of BILLINGS) {
+  test(`with the billing ${billing}, the first account's section says ${says}, and both sections have their limits`, async () => {
+    const { section, start } = await open();
+    assert.deepEqual(billed(section), [], "nothing is said before the first read ends");
+    world.reads.shift()(printed(billing, { "me@acme.test": 20, "b@acme.test": 40 }));
+    await Promise.all(start.spawned);
+
+    const wide = drawn(section.draw(THEME, false));
+    assert.deepEqual(billed(section), [{ text: says, color }]);
+    assert.match(wide.ids.get("limits-billing-0").tip, tip);
+    assert.equal(wide.ids.has("limits-billing-1"), false);
+    assert.deepEqual(wide.texts.map(({ text }) => text).filter((text) => /%$|@/.test(text)), ["me@acme.test", "20%", "20%", "b@acme.test", "40%", "40%"]);
+
+    const { ids } = drawn(section.draw(THEME, true));
+    assert.match(ids.get("limits-0").tip, tip);
+    assert.match(ids.get("limits-0").tip, /me@acme\.test.*5-hour: 20%.*Weekly: 20%/);
+    assert.doesNotMatch(ids.get("limits-1").tip, /billed/);
+  });
+}
+
+test("a click in the settings changes what the section says at once, and so does its next read, also one that fails", async () => {
+  const { section, start } = await open();
+  world.reads.shift()(printed("subscription", { "me@acme.test": 20 }));
+  await Promise.all(start.spawned);
+  const { Settings } = await import("../herdr/mods/hive/settings.js");
+  const dialog = context();
+  const settings = new Settings(dialog);
+  world.reads.shift()({ code: 0, stdout: "subscription\n", stderr: "" });
+  await Promise.all(dialog.spawned);
+  const click = context();
+  drawn(settings.draw(THEME)).ids.get("settings-billing-api").click({}, click);
+  world.reads.shift()({ code: 0, stdout: "api\n", stderr: "" });
+  await Promise.all(click.spawned);
+  assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: API"]);
+  assert.equal(world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/limits.ts")).length, 1, "the section hasn't read again");
+
+  const [{ ms, tick }] = start.timers as [(typeof start.timers)[number]];
+  assert.equal(ms, 2 * 60_000);
+  for (const [answer, says] of [
+    [printed("subscription", { "me@acme.test": 20 }), "Agents: subscription"],
+    [{ code: 1, stdout: "", stderr: "Error: no\n" }, "Billing not known"], // An old mode would pass for the one now.
+  ] as const) {
+    const later = context();
+    tick(later);
+    world.reads.shift()(answer);
+    await Promise.all(later.spawned);
+    assert.deepEqual(billed(section).map(({ text }) => text), [says]);
+  }
 });
 
 /** Each row is how much of a limit is used, or null for one with no figure, and the colour of its bar. */
@@ -142,13 +234,8 @@ const BARS: [used: number | null, color: string][] = [
 ];
 for (const [used, color] of BARS) {
   test(`the bar of a limit ${used === null ? "with no figure" : `that is ${used}% used`} is in the theme's ${color}`, async () => {
-    fakeHerdr();
-    newWorld();
-    const { LimitsSection }: any = await import("../herdr/mods/hive/limits.js"); // TypeScript takes it for limits.ts, which is beside it.
-    const start = context();
-    const section = new LimitsSection(start);
-    const limit = used === null ? null : { used, resets: "3pm", resetsAt: new Date(2100, 0, 1).getTime() };
-    world.reads.shift()({ code: 0, stdout: JSON.stringify([{ name: "me@acme.test", limits: { asOf: Date.now(), fiveHour: limit, weekly: limit }, problem: null }]), stderr: "" });
+    const { section, start } = await open();
+    world.reads.shift()(printed("subscription", { "me@acme.test": used }));
     await Promise.all(start.spawned);
     const { texts, fills } = drawn(section.draw(THEME, false));
     assert.equal(texts.filter(({ text }) => text === (used === null ? "–" : `${used}%`)).length, 2, "both limits are drawn");

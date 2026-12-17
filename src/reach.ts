@@ -64,7 +64,7 @@ export const NOT_RUN = 255;
 export const DISPATCHING = "a dispatcher is running on this computer";
 
 /** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only the token. */
-export function dispatcherFile(name: "lock" | "token" | "port" | "runs.db" | "runs"): string {
+export function dispatcherFile(name: "lock" | "token" | "port" | "runs.db" | "runs" | "did.jsonl"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 

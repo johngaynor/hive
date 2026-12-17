@@ -11,7 +11,7 @@ import { addressIn } from "../src/reach.ts";
 import { lockWatch, noteRoutine } from "../src/store.ts";
 import { scriptText } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { HERE, LIMIT, NAMED, TAKES, WAITS, dispatchHere, finish, hasBegun, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
+import { HERE, LIMIT, NAMED, TAKES, WAITS, didIn, dispatchHere, finish, hasBegun, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
 import type { Computer, Named } from "./dispatching.ts";
 import { commands, didOf, fakeGh } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
@@ -297,6 +297,7 @@ test("Ctrl-C on a worker ends its tests, and its run goes back at once, with its
   assert.equal(await worker.ended, 130);
   assert.ok(!isGoing(startedBy(mini.home, "b")));
   assert.ok(said().endsWith("mini: was stopped.\n"), said());
+  assert.deepEqual(didIn(home).slice(-2), ["mini: Its worker was stopped", "a-card: Back in the queue: The worker on mini was stopped"]);
   assert.equal(uses().length, 0);
   await finish(a, home);
   await finish(b, home);

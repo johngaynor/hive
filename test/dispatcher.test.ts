@@ -14,10 +14,10 @@ import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { dispatch } from "../src/dispatcher.ts";
 import { openQueue } from "../src/queue.ts";
 import { DISPATCHING, HOST, PROTOCOL, asText, ask, dispatcherFile } from "../src/reach.ts";
-import { lock, noteRoutine } from "../src/store.ts";
-import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { lock, noteRoutine, saveRun } from "../src/store.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Named } from "./dispatching.ts";
-import { KEY, commitAll, setEnv, until } from "./fake-claude.ts";
+import { KEY, commitAll, newRun, setEnv, until } from "./fake-claude.ts";
 import { HEADING } from "./last-part.ts";
 import { remember } from "./leftovers.ts";
 
@@ -96,6 +96,43 @@ test("each card has a queue, and each checkout where the human runs the tests", 
   const rows = rowsIn(home);
   assert.equal(new Set(rows.map(([queue]) => queue)).size, 3);
   assert.deepEqual(rows.map(([, status]) => status), ["passed", "passed", "passed"]);
+});
+
+test("what the dispatcher did is kept for the panel, when it has started again too, but only the newest 100 lines, each with the name of its card, checkout or machine", async (t) => {
+  const home = ownHome(t, 'exit "$(cat name)"');
+  const before = Array.from({ length: 100 }, (_, i) => ({ time: new Date(i).toISOString(), name: "mini", text: `${i}` }));
+  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+  writeFileSync(path.join(home, ".hive/dispatcher/did.jsonl"), before.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  const { process: dispatcher, said } = await dispatcherIn(home);
+  await until("its worker has looked", () => said().includes("this Mac: takes runs.\n"));
+  const { folder } = cardAt(t, "0");
+  saveRun(newRun("LAB-7 Export the orders\n\nLink: https://linear.app/acme/issue/LAB-7/export-the-orders", folder));
+  assert.equal(hiveTest(folder).status, 0);
+  const { checkout } = repoWithFile(t);
+  writeFileSync(path.join(checkout, "name"), "3");
+  assert.equal(hiveTest(checkout).status, 3);
+  remember();
+  const ended = once(dispatcher, "exit");
+  process.kill(-dispatcher.pid!, "SIGINT");
+  assert.equal((await ended)[0], 130);
+  const did = ["this Mac: The dispatcher started", "this Mac: Takes runs", "LAB-7: Started on this Mac", "LAB-7: Passed on this Mac", "repo: Started on this Mac", "repo: Failed on this Mac", "this Mac: The dispatcher stopped"];
+  assert.deepEqual(didIn(home), [...before.slice(did.length).map(({ name, text }) => `${name}: ${text}`), ...did]);
+
+  const again = await dispatcherIn(home);
+  await until("its worker has looked", () => again.said().includes("this Mac: takes runs.\n"));
+  assert.deepEqual(didIn(home).slice(-did.length - 2), [...did, ...did.slice(0, 2)]);
+});
+
+test("a dispatcher that can't note what it did, as on a full disk, goes on with its runs all the same", async (t) => {
+  const home = ownHome(t, "exit 0");
+  mkdirSync(path.join(home, ".hive/dispatcher/did.jsonl.new"), { recursive: true });
+  const { process: dispatcher } = await dispatcherIn(home);
+  assert.equal(hiveTest(repoWithFile(t).checkout).status, 0);
+  remember();
+  const ended = once(dispatcher, "exit");
+  process.kill(-dispatcher.pid!, "SIGINT");
+  assert.equal((await ended)[0], 130);
+  assert.deepEqual([didIn(home), rowsIn(home).map(([, status]) => status)], [[], ["passed"]]);
 });
 
 test("runs that a routine starts at once from its one checkout go side by side on the free workers, and a card's run that comes meanwhile goes before those that still wait", async (t) => {
@@ -188,6 +225,8 @@ test("a run that a worker has had for 1 hour is ended as timed out, with all tha
   letEnd(home, "b");
   assert.equal(await b.ended, 0, b.said());
   assert.deepEqual(rowsIn(home).map(([, status]) => status), ["timed out", "passed"]);
+  const did = ["Started on this Mac", "Timed out on this Mac, after 1 hour", "Started on this Mac", "Passed on this Mac"];
+  assert.deepEqual(didFor(home, "a-card"), did.map((text) => `a-card: ${text}`));
   stop.abort();
   await running;
 });
@@ -223,6 +262,9 @@ for (const [signal, which, whose] of CUT_SHORT) {
     }
     assert.equal(existsSync(path.join(home, "b")), which === "runs", "a run that was cancelled as it waited never starts");
     assert.deepEqual(rowsIn(home).map(([, status]) => status), [a, b, c].map((run) => (run === own ? "cancelled" : "passed")));
+    const [started, passed, cancelled] = ["Started on this Mac", "Passed on this Mac", "Cancelled, since its hive test has ended"].map((text) => `a-card: ${text}`);
+    const did = which === "runs" ? [started, cancelled, started, passed, started, passed] : [started, cancelled, passed, started, passed];
+    assert.deepEqual(didFor(home, "a-card"), did);
     assert.deepEqual(logOf(own.repo).map(({ event }) => event), ["started"]);
     assert.equal(uses().length, 2, "it isn't counted");
     assert.deepEqual(readdirSync(path.join(home, "hive-tests")), []);
@@ -356,6 +398,9 @@ for (const [whose, forAgent, shows] of DIES) {
     await until("a runs again", () => startedBy(home, "a") !== began, 30);
     assert.ok(a.said().replaceAll(begins, "").endsWith(`${HERE}${why}, so the run goes back in the queue.\n${HERE}`), a.said());
     assert.ok(said().includes(`${why}.\n`), said());
+    const vanished = "this Mac: Vanished: its worker has died: SIGKILL ended it";
+    const did = didIn(home);
+    assert.deepEqual(did.slice(did.indexOf(vanished)), [vanished, `a-card: Back in the queue: ${why}`, "this Mac: Takes runs", "a-card: Started on this Mac"]);
     assert.ok(!isGoing(began), "one run at a time, also then");
     assert.equal(b.said(), WAITS);
     for (const { name, ended } of [a, b]) {
@@ -447,6 +492,9 @@ test("when no worker can run the tests, hive test says why and fails, with no co
   assert.deepEqual([found.status, found.stderr.replace(WAITS, "")], [1, `${HERE}this Mac: ${why}The tests couldn't be run.\n`]);
   await until("the worker has looked again", () => said().includes(`this Mac: can't run the tests: ${why}`));
   assert.deepEqual(hiveTest(checkout), { status: 1, stdout: "", stderr: `The tests couldn't be run.\nthis Mac: ${why}` });
+  const failed = "repo: Failed: The tests couldn't be run.";
+  const did = ["repo: Started on this Mac", `repo: Back in the queue: The tests couldn't be run on this Mac: ${why.trim()}`, failed, `this Mac: Can't run the tests: ${why.trim()}`, failed];
+  assert.deepEqual(didIn(home).slice(2), did);
   assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed", "failed"]]);
 });
 
