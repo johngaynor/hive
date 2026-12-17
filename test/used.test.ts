@@ -68,21 +68,21 @@ test("the machines are this Mac, the dispatcher's others and any more with runs,
 
 const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
-test("the row of tabs has Watch right after Dashboard, and Tests between Hive and Machines, each has its part of the layout, and a click on Tests asks for it", async () => {
+test("the row of tabs has Watch right after Dashboard, Dispatcher right after Watch, and Tests between Hive and Machines, each has its part of the layout, and a click on Tests asks for it", async () => {
   fakeHerdr();
   newWorld({ layout: stack("work") });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const { texts, ids } = drawn(new ViewsHead().draw(THEME));
-  assert.deepEqual(texts.map(({ text }) => text), ["Terminals", "Dashboard", "Watch", "Hive", "Tests", "Machines"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Terminals", "Dashboard", "Watch", "Dispatcher", "Hive", "Tests", "Machines"]);
   ids.get("view-runs").click();
   assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "runs" }]]);
 
   const { find }: any = await import("../herdr/mods/hive/chat.js");
   const layout = JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8"));
   const parts = find(layout, "right-body").children.map(({ id }: { id: string }) => id);
-  assert.deepEqual(parts, ["work", "dashboard", "watches", "pixel", "runs", "machines"]);
+  assert.deepEqual(parts, ["work", "dashboard", "watches", "dispatchers", "pixel", "runs", "machines"]);
   assert.ok(parts.every((id: string) => ids.has(`view-${id}`)), "each part has a tab");
-  for (const part of ["watches", "runs"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
+  for (const part of ["watches", "dispatchers", "runs"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
 });
 
 /** The tab, as it is when Herdr starts, over the terminals, and so many pixels wide. `see` draws it, `draw` does too and gives its words, and `tick` is its timer. */

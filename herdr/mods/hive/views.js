@@ -1,9 +1,9 @@
 // The row of tabs over the right side, which switches between your terminals, the
-// Dashboard, the Watch tab, the pixel hive, the Tests tab and the Machines tab. That last one counts what needs
+// Dashboard, the Watch tab, the Dispatcher tab, the pixel hive, the Tests tab and the Machines tab. That last one counts what needs
 // doing on all the machines, as machines.js works it out. It looks like the row of chats, which chat.js
 // draws. The gear at its end opens the settings, which settings.js draws.
 //
-// The layout has it above the stack with the six, so it is there in all of
+// The layout has it above the stack with the seven, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 import { div, svg } from "gpui-kit";
@@ -15,8 +15,8 @@ import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
 const STACK = "right-body";
-/** Each view's part of the stack, and what its tab says. The Watch tab is `watches` and the Tests tab `runs`, since `watch` and `tests` are the sidebar's sections. */
-const VIEWS = { work: "Terminals", dashboard: "Dashboard", watches: "Watch", pixel: "Hive", runs: "Tests", machines: "Machines" };
+/** Each view's part of the stack, and what its tab says. The Watch tab is `watches`, the Dispatcher tab `dispatchers` and the Tests tab `runs`, since `watch`, `dispatcher` and `tests` are the sidebar's sections. */
+const VIEWS = { work: "Terminals", dashboard: "Dashboard", watches: "Watch", dispatchers: "Dispatcher", pixel: "Hive", runs: "Tests", machines: "Machines" };
 
 /** The part of the stack that shows. */
 export const shown = () => find(layout(), STACK)?.active;

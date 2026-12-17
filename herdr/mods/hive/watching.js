@@ -1,6 +1,6 @@
 // How high the Watch and Dispatcher sections are, as the layout has them, what
-// each says when hovered, and what the Watch tab says of the watch. It imports
-// nothing of Herdr's, so that the tests can run it.
+// each says when hovered, and what the Watch and Dispatcher tabs say of what
+// runs. It imports nothing of Herdr's, so that the tests can run it.
 //
 // Each section is one row in every state, so that it never changes height. What
 // would have been a line under the status is the tooltip of the status.
@@ -13,9 +13,9 @@ export function heightOf(_at, _narrow) {
   return ROW;
 }
 
-/** How long Start reads as starting at most, in those sections and the Watch tab. The panel sees what was started within five seconds. */
+/** How long Start reads as starting at most, in those sections and tabs. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the Watch tab gives a watch to end, before Stop can be pressed again. It waits for its sessions, and a second Ctrl-C has it quit without that. */
+/** How long the tabs give a watch or a dispatcher to end, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch or a dispatcher from any other, as its pid and when it started, since a pid comes again. */
@@ -47,14 +47,41 @@ export function watchLine(at, presses, now) {
   // A watch that an older panel read says nothing of when it looked.
   const looked = watch.looked == null ? null : `looked ${now - watch.looked < 60_000 ? `${Math.max(0, Math.floor((now - watch.looked) / 1000))}s` : age(watch.looked, now)} ago`;
   if (watch.running) {
-    const stop = presses.stops[keyOf(watch.running)];
-    if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };
     const doing = `running since ${new Date(watch.running.since).toTimeString().slice(0, 5)}`;
-    const below = stop ? stop.why ?? "It hasn't stopped yet. Stop again ends it at once, without waiting for its sessions." : null;
-    return { color: "ansi2", words: `${doing} · ${looked ?? "hasn't looked yet"}`, button: "Stop", can: true, below, fault: Boolean(stop?.why) };
+    return runsLine(watch.running, presses, now, `${doing} · ${looked ?? "hasn't looked yet"}`, "its sessions");
   }
-  if (now - (presses.starts[repo] ?? -Infinity) < STARTS_MS) return { color: "ansi3", words: "starting…", button: "Start", can: false, below: null, fault: false };
+  if (isStarting(repo, presses, now)) return STARTING;
   return { color: "dim", words: ["off, so pull requests aren't looked at", ...(looked === null ? [] : [looked])].join(" · "), button: "Start", can: true, below: null, fault: false };
+}
+
+/**
+ * The Dispatcher tab's status, in the form that watchLine gives. `dispatcher` is
+ * what the panel last read of it, and undefined before the first look. `cant` is
+ * why it can't be started from here, if so, and `name` the one that this computer
+ * was given, if any.
+ */
+export function dispatcherLine(dispatcher, presses, now, { cant, name } = {}) {
+  const none = { button: null, can: false, fault: false };
+  if (dispatcher === undefined) return { ...none, color: "dim", words: "Looking…", below: null };
+  const { running, problem } = dispatcher;
+  if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the dispatcher: ${problem}`, fault: true };
+  if (running) return runsLine(running, presses, now, `running since ${whenOf(running.since, now)}`, "its tests to stop"); // It can run for days.
+  if (isStarting("dispatcher", presses, now)) return STARTING;
+  return { color: "dim", words: `off, so hive test runs the tests at once on ${name ?? "this Mac"}`, button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
+}
+
+/** The status of a watch or a dispatcher that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
+function runsLine(running, presses, now, words, waits) {
+  const stop = presses.stops[keyOf(running)];
+  if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };
+  const below = stop ? stop.why ?? `It hasn't stopped yet. Stop again ends it at once, without waiting for ${waits}.` : null;
+  return { color: "ansi2", words, button: "Stop", can: true, below, fault: Boolean(stop?.why) };
+}
+
+const STARTING = { color: "ansi3", words: "starting…", button: "Start", can: false, below: null, fault: false };
+
+function isStarting(of, presses, now) {
+  return now - (presses.starts[of] ?? -Infinity) < STARTS_MS;
 }
 
 /** When a watch did something, such as 14:31, with the day in front of it when that isn't today, such as Dec 14 14:31. */
