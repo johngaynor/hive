@@ -28,6 +28,8 @@ import { isDeepStrictEqual } from "node:util";
 import { hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
 import { NotACard, closeIssue, closedBefore, headOf, readCard } from "./card.ts";
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
+import { HIVE, codeIn, hasChanged } from "./code.ts";
+import type { Code } from "./code.ts";
 import { COMMANDS_FILE, readAutomerge } from "./commands.ts";
 import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
@@ -44,7 +46,7 @@ import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "./run.ts
 import { standsHere } from "./stands.ts";
 import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
-import { carriedIn, checkoutOf, git, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, Updated } from "./store.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
@@ -70,7 +72,7 @@ export interface Watch {
   /** The repo's main folder. */
   repo: string;
   /** The hive that runs the watch, and the commit its code is from, or null when that isn't in the repo's main folder, so that no merge there changes it. */
-  code: { folder: string; commit: string } | null;
+  code: Code | null;
   /** The cards this watch has started or sent back to a step, or that one before it had, by folder, until each stops again. It never fails. */
   working: Map<string, Promise<void>>;
   /** Those of them whose steps run in a hive of their own, so that the watch can end meanwhile. It is at work on the others itself. */
@@ -100,27 +102,16 @@ export interface Watch {
   };
 }
 
-/** The folder that this hive is in. */
-const HIVE = path.join(import.meta.dirname, "..");
-
 /** `hive` is the folder of the hive that runs the watch. */
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
-  const code = checkoutOf(hive) === repo ? { folder: hive, commit: git(hive, "rev-parse", "HEAD") } : null;
+  const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
   return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), on };
 }
 
-/** What a hive loads once, as it starts. It reads the rest, such as a factory, each time that it needs it. */
-const LOADED = ["src", "schemas"];
-
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
 export function isOutOfDate({ code }: Watch): boolean {
-  if (code === null) return false;
-  try {
-    return git(code.folder, "diff", "--name-only", code.commit, "HEAD", "--", ...LOADED) !== "";
-  } catch {
-    return false;
-  }
+  return code !== null && hasChanged(code);
 }
 
 const MINUTE = 60_000;

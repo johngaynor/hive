@@ -9,7 +9,9 @@
 //
 // The dispatcher can stop at any moment, also by being killed, and the next one
 // goes on with its runs, from the queue and from what is kept of each. Each hive
-// test and each worker comes back by itself then, and says how far it got.
+// test and each worker comes back by itself then, and says how far it got. That is
+// also how hive goes on with new code of its own: it stops this dispatcher, and
+// starts again in the same process.
 //
 // It tells each hive test that waits its place in line, and whoever asks on this
 // computer how the workers stand, and how far the run of each is, as the marks in
@@ -135,7 +137,7 @@ export function portIn(env: NodeJS.ProcessEnv): number {
   return port;
 }
 
-/** Runs the dispatcher of this computer until `stop`, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
+/** Runs the dispatcher of this computer until `stop`, which also comes when hive's own code has changed, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
 export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
   checkOwnName();
   const address = ownAddress();

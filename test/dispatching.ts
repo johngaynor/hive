@@ -122,10 +122,10 @@ export async function startDispatcher(t: TestContext, just: string): Promise<Dis
   return dispatcherIn(ownHome(t, just));
 }
 
-/** Starts hive dispatcher as startDispatcher does, in a home folder that may have had one before, on the port it had when it is given. */
-export async function dispatcherIn(home: string, port?: number): Promise<Dispatching> {
+/** Starts hive dispatcher as startDispatcher does, in a home folder that may have had one before, on the port it had when it is given. With a `checkout` of hive, it is that hive's, by its path from there. */
+export async function dispatcherIn(home: string, port?: number, checkout?: string): Promise<Dispatching> {
   const env = { ...process.env, ...(port === undefined ? {} : { HIVE_DISPATCHER_PORT: String(port) }) };
-  const running = spawn(process.execPath, [CLI, "dispatcher"], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const running = spawn(process.execPath, [checkout === undefined ? CLI : "src/cli.ts", "dispatcher"], { cwd: checkout ?? home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const said = heard(running);
   await untilIn("the dispatcher can take runs", () => said().includes("Ctrl-C") || running.exitCode !== null);
   const worker = () => Number(spawnSync("pgrep", ["-P", String(running.pid)], { encoding: "utf8" }).stdout.trim());

@@ -10,6 +10,7 @@ import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown
 import { headOf, linked, putInIssue, readCard } from "./card.ts";
 import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
+import { startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
 import { CARRY_ON, isInChat, keepOutput, startApart, takeHanded, underWay } from "./detach.ts";
@@ -356,24 +357,40 @@ async function watch(): Promise<void> {
   } finally {
     free(); // Also before it starts again, since the new code would take the lock for that of another watch.
   }
-  // The new code takes this one's place in the same process, so that the terminal and Herdr still have the watch.
-  if (again) process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
+  if (again) startAgain();
   process.exit(130);
 }
 
-/** Runs the dispatcher until it is stopped, and then until its tests have stopped. */
+/** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. */
 async function dispatcher(): Promise<void> {
   const port = portIn(process.env);
-  await untilStopped((stop) =>
-    dispatch(
-      port,
-      {
-        listening: (own, address) => say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`),
-        says: complain,
-      },
-      stop,
-    ),
-  );
+  await untilStopped(async (stop) => {
+    let again = false;
+    const ending = new AbortController();
+    stop.addEventListener("abort", () => ending.abort());
+    const looking = whenChanged(() => {
+      say("\nhive itself has changed, so the dispatcher starts again.");
+      again = true;
+      ending.abort();
+    }, ending.signal);
+    try {
+      await dispatch(
+        port,
+        {
+          listening: (own, address) => {
+            say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
+            if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
+          },
+          says: complain,
+        },
+        ending.signal,
+      );
+    } finally {
+      ending.abort(); // It may have failed, and then nothing else ends the looking.
+      await looking;
+    }
+    return again;
+  });
 }
 
 /** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, or on every network when that is null. */
@@ -415,8 +432,8 @@ async function uninstallWorker(): Promise<void> {
   say("The worker has stopped, and doesn't start by itself any more.");
 }
 
-/** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. */
-async function untilStopped(work: (stop: AbortSignal) => Promise<void>): Promise<never> {
+/** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. When `work` gives back true, hive starts again, unless it was stopped meanwhile. */
+async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>): Promise<never> {
   const stop = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
@@ -425,7 +442,9 @@ async function untilStopped(work: (stop: AbortSignal) => Promise<void>): Promise
     });
   }
   process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
-  await work(stop.signal);
+  const again = await work(stop.signal);
+  if (again) await hearInterrupt(); // Nothing may come between this and the new code, which wouldn't know of a stop.
+  if (again && !stop.signal.aborted) startAgain();
   process.exit(130);
 }
 
