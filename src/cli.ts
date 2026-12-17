@@ -2,6 +2,7 @@
 // The command line: reads the command, calls the engine and prints what it
 // gives back. It decides nothing itself.
 
+import { isIPv6 } from "node:net";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
@@ -20,7 +21,7 @@ import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
 import { plain } from "./plain.ts";
-import { addressIn, isName, tokenHere } from "./reach.ts";
+import { HOST, addressIn, isName, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
@@ -369,8 +370,8 @@ async function dispatcher(): Promise<void> {
       await dispatch(
         port,
         {
-          listening: (own) => {
-            say(`Running what hive test hands in, one run at a time here, and as many on each computer that runs hive worker with this one's address and port ${own}. Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
+          listening: (own, address) => {
+            say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
             if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
           },
           says: complain,
@@ -383,6 +384,14 @@ async function dispatcher(): Promise<void> {
     }
     return again;
   });
+}
+
+/** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, or on every network when that is null. */
+function othersAt(port: number, address: string | null): string {
+  if (address === HOST) return `. It listens on ${HOST} alone, so no other computer can take any.`;
+  const and = ", and as many on each computer that runs hive worker";
+  if (address === null) return `${and} with this one's address and port ${port}.`;
+  return `${and} ${isIPv6(address) ? `[${address}]` : address}:${port}. It listens on that address alone, and on ${HOST} for this computer.`;
 }
 
 /** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. */

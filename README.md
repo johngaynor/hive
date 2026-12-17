@@ -615,7 +615,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
 - **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
 
-There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
+There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on, unless you [name one address](#listening-on-one-address) in `~/.hive/address`. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
 The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
 
 #### When the dispatcher stops
@@ -641,7 +641,7 @@ Run a worker on another machine, with the address of the computer that [the disp
 hive worker mac.local
 ```
 
-Add the port when it isn't 4483, as in `mac.local:5000`. Nothing has to be set on the dispatcher's computer. Each machine runs one run at a time, and none of them goes first, not even that computer.
+Add the port when it isn't 4483, as in `mac.local:5000`. On a network that you trust, nothing has to be set on the dispatcher's computer. On any other, [name the address that it listens on](#listening-on-one-address) first. Each machine runs one run at a time, and none of them goes first, not even that computer.
 
 - **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker mac.local you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since the Herdr panel reads by that name how busy the machine is. For that, `ssh` has to get in without asking for anything, so use a key, and connect once by hand first so that it knows the machine. One that `ssh` can't read still shows its run there. Two workers can't have the same name.
 - **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](#routines), [the log](#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](#your-cards-in-herdr), with its Tests tab, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
@@ -673,9 +673,25 @@ Each machine needs:
 
 When macOS on the dispatcher's computer asks whether `node` may accept incoming connections, allow it, or no other machine can reach it.
 
-**Use this only on a network that you trust.** All of it goes over plain HTTP, so the token and your code cross the network unencrypted. Whoever reads the token there can run any command as you on each of these machines.
+**On a network that you don't trust, have the dispatcher listen on one address,** such as its computer's Tailscale address, as [below](#listening-on-one-address). All of it goes over plain HTTP, so the token and your code cross the network unencrypted. Whoever reads the token there can run any command as you on each of these machines.
 
 The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal. A test can do anything on each machine that your account there can.
+
+#### Listening on one address
+
+Put an IP address of the dispatcher's computer in the file `~/.hive/address` there, and start the dispatcher again:
+
+```sh
+echo 100.101.102.103 > ~/.hive/address
+```
+
+Other machines then reach it only by that address, and it refuses a connection to any other one of the computer. It says at its start which address that is. Do this on any network that you don't trust, with an address of a network that encrypts what crosses it, as Tailscale does. An address on the untrusted network itself doesn't help, since the token and your code would still cross that as plain HTTP.
+
+- **Start each worker with that address,** as in `hive worker 100.101.102.103`. A name such as `mac.local` may lead to another address of the computer, which refuses it.
+- **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there.
+- **The dispatcher doesn't start without the address.** When the computer doesn't have it just then, such as while Tailscale is off, or when the file has something that isn't an IP address, such as a name, it says so and ends. It never listens on every network instead.
+
+Remove the file, or empty it, and start the dispatcher again to listen on every network.
 
 ### What the tests use
 
