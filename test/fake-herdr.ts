@@ -62,7 +62,7 @@ const kit = () => ({
   h_flex: element,
   v_flex: element,
   PathBuilder: { fill: element, stroke: element },
-  TextView: { new: element },
+  TextView: { new: element, markdown: (id: string, text: string) => element().id(id).child(text) },
   Input: { new: element },
   InputState: class {
     text = "";

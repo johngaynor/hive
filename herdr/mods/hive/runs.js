@@ -71,36 +71,31 @@ const OTHERS = ["m6b", "you@older-mini", "m6a"];
 const ALL = [null, ...OTHERS];
 const machine = (on, hours, day, runs, cpu) => ({ on, hours, day, runs, cpu });
 const run = (on, ago, minutes) => ({ on, ended: new Date(NOW - ago * 60_000).toISOString(), seconds: minutes * 60 });
-const LONG = [1, 2, 3, 4].map((i) => `you@a-mini-with-a-long-name-${i}.local`);
+const LONG = "you@a-mini-with-a-long-name.local";
 // One of a card from an issue, one of a card from none, whose title and machine are both long, and one from before hive kept more of a run, whose repo is long.
 const LAST = [
   [null, { waited: 0, passed: true, tests: 668, card: { id: "LAB-764", title: "A test that fails partway leaves nothing running, so the suite ends" } }],
-  [LONG[0], { waited: 1012, waitedLong: true, passed: false, tests: 1670, card: { id: null, title: "Tell a stuck card what to do differently, from the Dashboard in Herdr or with hive answer, and see what it says" } }],
+  [LONG, { waited: 1012, waitedLong: true, passed: false, tests: 1670, card: { id: null, title: "Tell a stuck card what to do differently, from the Dashboard in Herdr or with hive answer, and see what it says" } }],
   [null, { waited: null, passed: null, tests: null, card: null, repo: "a-repo-with-a-name-that-is-far-too-long-for-a-narrow-tab-to-show-all-of-it-in-one-line" }],
 ].map(([on, more], i) => ({ time: new Date(NOW - i * 60_000).toISOString(), repo: "hive", on, waitedLong: false, seconds: 70 + i, cpu: 126 + 4000 * i, ...more }));
-// Herdr's check gives all the samples together little time, so two have all the states with runs: BUSY has full charts and many machines, and FEW has the note of since when runs are counted and more than one run in its list.
+// Herdr's check gives all the samples together little time, and each chart has 48 places for bars. So this one has all the states with runs: bars with one part and with more, machines with short names and a long one, and the note of since when runs are counted, in the chart of 5 days.
 const BUSY = {
-  since: "2026-12-09T12:00:00.000Z", hours: 205.37, runs: 5122, waited: 460, rent: 8.2148, name: "john-ms-m5m", last: LAST.slice(1, 2),
+  since: "2026-12-12T18:00:00.000Z", hours: 205.37, runs: 5122, waited: 460, rent: 8.2148, name: "john-ms-m5m", last: LAST,
   machines: [
     machine(null, 94.17, 19.21, 2374, 143), machine("m6b", 31.36, 6.53, 962, 117), machine("you@older-mini", 49.41, 10.66, 847, 210), machine("m6a", 30.43, 6.78, 939, 117),
-    ...LONG.map((on, i) => machine(on, i + 1, 0, i + 1, 3600)),
+    machine(LONG, 1, 0, 1, 3600),
   ],
   ran: [
-    ...Array.from({ length: 48 }, (_, i) => run(ALL[i % 4], 30 * i, 5 + ((7 * i) % 24))),
-    ...Array.from({ length: 38 }, (_, i) => [run(ALL[i % 4], 24 * 60 + 150 * i, 10 + ((17 * i) % 90)), run(ALL[(i + 1) % 4], 24 * 60 + 150 * i, 40)]),
+    ...Array.from({ length: 4 }, (_, i) => run(ALL[i], 360 * i, 12 + 5 * i)),
+    ...Array.from({ length: 4 }, (_, i) => [run(ALL[i % 4], 24 * 60 + 600 * i, 10 + ((17 * i) % 90)), run(ALL[(i + 1) % 4], 24 * 60 + 600 * i, 40)]),
   ].flat(),
 };
-const FEW = {
-  ...BUSY, since: "2026-12-14T12:00:00.000Z", name: null, last: LAST, machines: BUSY.machines.slice(1, 5),
-  ran: [run(null, 847, 2), run("m6b", 500, 0.2), ...ALL.flatMap((on, i) => [run(on, 80, 40 - 8 * i), run(on, 3 * i, 20 - 4 * i)])],
-};
-// Each is what was read, and how wide the tab is.
+// Each is what was read, and how wide the tab is. The one with no runs is narrow, so that its charts are one above the other.
 const SAMPLES = [
   [null, 890],
-  [{ since: null, hours: 0, runs: 0, waited: 0, rent: 0, name: null, machines: [], last: [], ran: [] }, 890],
+  [{ since: null, hours: 0, runs: 0, waited: 0, rent: 0, name: null, machines: [], last: [], ran: [] }, 300],
   [{ problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }, 890],
   [BUSY, 890],
-  [FEW, 300],
 ];
 
 /** What runs.ts says, or `{ problem }` when the runs couldn't be read. Old figures would pass for the ones now. */

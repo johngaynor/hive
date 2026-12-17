@@ -501,7 +501,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, routines: { running: [] }, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, routines: { running: [], ended: [] }, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
 });
 
 test("the panel says whether this computer has a dispatcher, and how to start one", (t) => {
@@ -619,6 +619,29 @@ for (const [what, file, runs, did] of DONE) {
   });
 }
 
+/** A line of the record of routines as one ends, and one on what became of its card. */
+const ends = (id: string, more: object = {}) => `${JSON.stringify({ time: "2026-01-05T13:40:00.000Z", id, name: "flaky-tests", passed: 7, failed: 3, problem: null, ...more })}\n`;
+const becomes = (id: string, card: unknown) => `${JSON.stringify({ time: "2026-01-05T13:41:00.000Z", id, card })}\n`;
+const IN_ISSUE = { what: "made", issue: { name: "LAB-12", title: "Fix it", link: "https://linear.app/acme/issue/LAB-12" } };
+const HUNDRED = Array.from({ length: 101 }, (_, i) => `r${i}`);
+/** Each row is what the record has in it, if there is one, and the routines that the panel has then, each with what became of its card. */
+const ENDED: [what: string, file: string | null, has: [id: string, card: object | null][]][] = [
+  ["when none has ended", null, []],
+  ["when two ended at once", ends("a") + ends("b") + becomes("a", IN_ISSUE) + becomes("b", { what: "printed" }), [["b", { what: "printed" }], ["a", IN_ISSUE]]],
+  ["with what was noted last of a card", ends("a") + becomes("a", IN_ISSUE) + becomes("a", { ...IN_ISSUE, why: "It is down." }), [["a", { ...IN_ISSUE, why: "It is down." }]]],
+  ["without a line that was cut off", ends("a") + ends("b").slice(0, 30), [["a", null]]],
+  ["without lines that have something else in them", `null\n"text"\n${ends("b", { time: "soon" })}${becomes("b", IN_ISSUE)}${ends("a")}${becomes("a", { what: "made" })}${becomes("a", "made")}`, [["a", null]]],
+  ["only the newest 100", HUNDRED.map((id) => ends(id)).join(""), HUNDRED.slice(1).reverse().map((id) => [id, null])],
+];
+for (const [what, file, has] of ENDED) {
+  test(`the panel has the routines that ended, the newest first, ${what}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    if (file !== null) writeFileSync(path.join(checkout, ".git/hive-routines.jsonl"), file);
+    const routine = { time: "2026-01-05T13:40:00.000Z", name: "flaky-tests", passed: 7, failed: 3, problem: null };
+    assert.deepEqual((await routinesOf(checkout)).ended, has.map(([id, card]) => ({ ...routine, id, card, file: path.join(checkout, ".git/hive-reports", id, "report.md") })));
+  });
+}
+
 for (const [what, line] of [["is still being written", '{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {
   test(`a line of the log that ${what} does not get in the panel's way`, async (t) => {
     const { checkout } = clonedRepo(t);
@@ -664,7 +687,7 @@ test("the panel has each of two routines that run at once, until its hive is kil
     { name: "flaky-tests", pid: other.pid, ended: 1, waiting: 0 },
   ]);
   for (const { since } of running) assert.ok(Math.abs(since - began) < 10_000, String(since));
-  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running }, "it is printed so, from any checkout of the repo");
+  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running, ended: [] }, "it is printed so, from any checkout of the repo");
 
   other.kill("SIGKILL");
   await once(other, "exit");

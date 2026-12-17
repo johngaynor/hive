@@ -31,17 +31,7 @@ const MAC = {
   disk: ok({ total: 483e9, free: 391e9 }), os: ok("27.2.1"), update: ok(null),
 };
 const FULL_DISK = { disk: ok({ total: 494e9, free: 44e9 }) };
-// Each is the Mac as it was read, how many cards are working, whether it runs tests, and how wide the view is.
-const SAMPLES = [
-  [null, 0, false, 1000],
-  [MAC, 0, false, 1000],
-  [{ ...MAC, cpu: ok(79), swap: ok({ used: 1.2 * GB, total: 4 * GB }) }, 3, false, 1000],
-  [{ ...MAC, ...FULL_DISK, cpu: ok(79), mem: ok({ used: 34 * GB, total: 36 * GB }) }, 1, true, 1000],
-  [{ ...MAC, os: ok("27.1"), update: ok("27.2.1"), up: 23 * 86400 }, 0, true, 1000],
-  [{ ...MAC, gpu: { problem: "macOS didn't say how busy the GPU is" } }, 2, false, 1000],
-  [{ problem: "node ended with 1" }, 0, false, 1000],
-  [{ ...MAC, ...FULL_DISK, update: ok("27.2.1") }, 1, false, 420],
-];
+const HIGH = { ...MAC, cpu: ok(79), swap: ok({ used: 1.2 * GB, total: 4 * GB }) };
 const MINI = { ...MAC, chip: "M4", cores: 10, memory: 24 * GB, gpu: ok({ use: 3, cores: 10 }), mem: ok({ used: 14.9 * GB, total: 24 * GB }) };
 const OFF = { unreachable: "ssh: connect to host mini-3 port 22: Operation timed out" };
 // Each is another machine as the Tests section has it, and what it said each time that it was read, which is nothing yet for the last one.
@@ -141,11 +131,12 @@ export class MachinesView {
   }
 }
 
+/** Herdr's check gives all the samples together little time, and a card has much to draw. So the wide one has nearly all the states, each on one machine, and the narrow one the rest. */
 export function samples(t) {
   const kept = Object.fromEntries(Object.entries(OTHERS).map(([name, [, ...said]]) => [name, said.reduce((before, read) => keepRead(before, read, 0), undefined)]));
   const stands = Object.entries(OTHERS).map(([name, [stand]]) => ({ name, ...stand }));
   const all = machineCards(thisMac(MAC, 3, false, undefined, 0, "john-ms-m5m"), stands, kept, 22 * 60_000);
-  const views = [...SAMPLES.map(([data, working, tests, width]) => [[thisMac(data, working, tests)], width]), [all, 1000], [all, 420]];
+  const views = [[all, 1000], [[thisMac(HIGH, 1, true), all[1]], 420]];
   return views.map(([cards, width], i) => div().id(`machines-sample-${i}`).h(440).flex_none().child(page(t, `machines-sample-${i}-view`, cards, width)));
 }
 

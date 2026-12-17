@@ -10,6 +10,7 @@ import { setTimeout } from "node:timers/promises";
 import { TESTS, runSession } from "./claude.ts";
 import { readRepo } from "./commands.ts";
 import type { Settings } from "./commands.ts";
+import { REPORT, REPORTS, noteEnded } from "./ended.ts";
 import { HiveError } from "./error.ts";
 import { readRoutine } from "./factory.ts";
 import type { Routine, Step } from "./factory.ts";
@@ -76,8 +77,9 @@ type Answer = { text: string; card?: Pick<ReportCard, "title" | "text" | "label"
  * Does the routine in `folder` on the repo that `checkout` is of, at the newest
  * commit of origin's default branch. Gives back its report, or null when it was
  * stopped. Either way, and when it fails, its checkout is gone by then. Only a
- * report, the lines that each run of the tests adds to the log, and the line
- * that has git ignore RUNS_FOLDER stay in git's own folder.
+ * report, its line in the record of the routines that ended, the lines that each
+ * run of the tests adds to the log, and the line that has git ignore RUNS_FOLDER
+ * stay in git's own folder.
  */
 export async function runRoutine(folder: string, checkout: string, on: Told = {}): Promise<Report | null> {
   const routine = readRoutine(folder);
@@ -97,7 +99,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     const about = { place: issues, from: `Made by hive's routine ${routine.name}, in the repo ${path.basename(worktreesOf(checkout).repo)}.` };
     made = throwawayOf(checkout, `${routine.name}-${process.pid}`);
     makeThrowaway(checkout, made, commit);
-    kept = sharedFile(checkout, `hive-reports/${routine.name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+    kept = sharedFile(checkout, `${REPORTS}/${routine.name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
     noteRoutine(made, { name: routine.name, kept });
     free = lockRoutine(made);
     ignoreFolder(made, RUNS_FOLDER); // So that each run is logged as on the same code as the first.
@@ -109,6 +111,8 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     const { ended, problem } = readRuns(made);
     if (ended.length === 0 && problem !== null) throw new HiveError(`The tests couldn't be run: ${problem}`);
     report = saveReport(kept, commit, ended, answer, about);
+    const passed = ended.filter((run) => run.passed).length;
+    noteEnded(report.file, { name: routine.name, passed, failed: ended.length - passed, problem: report.problem, ...(report.problem === null && !report.card ? { card: { what: "none" } } : {}) });
     return report;
   } catch (error) {
     await hearInterrupt(); // It may be why this failed.
@@ -238,7 +242,7 @@ function countsOf(commit: string, runs: Ended[]): string {
 function saveReport(folder: string, commit: string, runs: Ended[], answer: Answer, about: Pick<ReportCard, "place" | "from">): Report {
   const problem = "problem" in answer ? `The agent gave no report: ${answer.problem}` : null;
   const text = `${countsOf(commit, runs)}\n${"text" in answer ? answer.text : problem}\n`;
-  const file = path.join(folder, "report.md");
+  const file = path.join(folder, REPORT);
   writeFileSync(file, text);
   const report = { text, file, runs: runs.length, problem };
   if ("problem" in answer || answer.card === undefined) return report;

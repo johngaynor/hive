@@ -1,8 +1,9 @@
 // Prints how each card of a repo stands, whether the repo has a watch, which
-// routines run on it, this computer's dispatcher and what it did, and the version of
-// this hive, as JSON, for the panel to draw. It is given folders, and the repo is
-// that of the first one in a checkout. With none, it still prints the last two.
-// Of the dispatcher it asks which runs of a routine go on. It changes no card, and asks
+// routines run on it and which ended, this computer's dispatcher and what it did, and
+// the version of this hive, as JSON, for the panel to draw. It is given folders, and
+// the repo is that of the first one in a checkout. With none, it still prints the
+// last two. Of the dispatcher it asks which runs of a routine go on. It changes no
+// card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
 
@@ -10,6 +11,8 @@ import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "nod
 import { homedir } from "node:os";
 import path from "node:path";
 import { headOf } from "../../../src/card.ts";
+import { readEnded } from "../../../src/ended.ts";
+import type { EndedRoutine } from "../../../src/ended.ts";
 import { END, readFactory } from "../../../src/factory.ts";
 import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/log.ts";
 import type { Did, Entry } from "../../../src/log.ts";
@@ -140,6 +143,8 @@ export interface RunningRoutine {
 
 export interface Routines {
   running: RunningRoutine[];
+  /** Those that ended with a report, the newest first. */
+  ended: EndedRoutine[];
 }
 
 export interface Dispatcher {
@@ -152,7 +157,7 @@ export interface Dispatcher {
   folder: string;
 }
 
-/** The repo's main folder, its cards, those that need the human first, and its watch. With no repo, since none of the folders is in a checkout, there is neither. */
+/** The repo's main folder, its cards, those that need the human first and its watch. With no repo, since none of the folders is in a checkout, there is none of these. */
 export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null } {
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
   if (checkout === undefined) return { repo: null, cards: [], watch: null };
@@ -166,19 +171,21 @@ export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
 const ASKS = 2000;
 
-/** The routines that run on the repo that `checkout` is of. With no checkout, there are none. The dispatcher is asked only when one runs. */
+/** The routines that run on the repo that `checkout` is of, and those that ended. With no checkout, there are none. The dispatcher is asked only when one runs. */
 export async function routinesOf(checkout: string | null): Promise<Routines> {
-  const found = checkout === null ? [] : worktreesOf(checkout).worktrees.flatMap(({ folder }) => {
+  const { repo, worktrees } = checkout === null ? { repo: null, worktrees: [] } : worktreesOf(checkout);
+  const ended = repo === null ? [] : readEnded(repo);
+  const found = worktrees.flatMap(({ folder }) => {
     const routine = unlessGone(() => routineRunning(folder));
     return routine === null ? [] : [{ folder, ...routine }];
   });
-  if (found.length === 0) return { running: [] };
+  if (found.length === 0) return { running: [], ended };
   const testing = await standsHere(ASKS).then((stands) => stands?.running ?? [], () => null);
   const running = found.flatMap(({ folder, name, pid, since }) => unlessGone(() => {
     const ended = readRuns(folder).ended.length;
     return { name, pid, since: since.getTime(), ended, waiting: testing && waitingIn(folder, testing) };
   }) ?? []);
-  return { running };
+  return { running, ended };
 }
 
 /** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it. */

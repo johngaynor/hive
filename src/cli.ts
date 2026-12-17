@@ -16,6 +16,7 @@ import { compute } from "./compute.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./detach.ts";
 import type { Apart, Kept } from "./detach.ts";
 import { AlreadyRuns, dispatch, portIn } from "./dispatcher.ts";
+import { noteCard } from "./ended.ts";
 import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
@@ -273,7 +274,7 @@ async function runToReport(folder: string, name: string): Promise<void> {
       say(`\n${report.text}\nThe report is kept in ${report.file}${report.runs === 0 ? "" : "\nThe output of each run is beside it."}`);
       const { card } = report;
       if (card === null) say("\nThere is no card to make.");
-      else if (card !== undefined) await giveCard(card);
+      else if (card !== undefined) await giveCard(card, report.file);
       if (report.problem !== null) fail(report.problem);
     }
   } finally {
@@ -281,26 +282,34 @@ async function runToReport(folder: string, name: string): Promise<void> {
   }
 }
 
-/** Puts a routine's card in an issue where the repo says to: a new one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. */
-async function giveCard({ place, ...card }: ReportCard): Promise<void> {
+/** Puts a routine's card in an issue where the repo says to: a new one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. What became of it is noted for the Dashboard, with the routine whose report is in `file`. */
+async function giveCard({ place, ...card }: ReportCard, file: string): Promise<void> {
   const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
-  if (place === null) return say(printed);
+  if (place === null) {
+    noteCard(file, { what: "printed" });
+    return say(printed);
+  }
   let put: Awaited<ReturnType<typeof putInIssue>>;
   try {
     put = await putInIssue(place, card);
   } catch (error) {
+    noteCard(file, { what: "failed", why: wrongWith(error) });
     say(printed);
     return fail(`hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one. ${wrongWith(error)}`);
   }
   const { issue } = put;
+  const { name, title, link } = issue;
+  const became = { what: put.isNew ? "made" : "added", issue: { name, title, link } } as const;
+  noteCard(file, became); // Before it starts, so that the issue is known also when hive is killed meanwhile.
   if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
   const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
   say(`\nhive made the card an issue: ${linked(issue)}${missing}`);
-  await startMade(put, card.label);
+  const why = await startMade(put, card.label);
+  if (why !== null) noteCard(file, { ...became, why });
 }
 
-/** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When that can't be, it says how to start it. */
-async function startMade({ issue, labelled, readsLabels }: NewIssue, label: string): Promise<void> {
+/** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When that can't be, it says how to start it, and gives back why, or else null. */
+async function startMade({ issue, labelled, readsLabels }: NewIssue, label: string): Promise<string | null> {
   const from = checkout();
   let folder = "";
   try {
@@ -313,15 +322,22 @@ async function startMade({ issue, labelled, readsLabels }: NewIssue, label: stri
       !readsLabels ? `, at the factory's first step and not at the one that the label ${label} leads to, since hive run reads no labels of this issue`
       : labelled ? ""
       : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
-    return fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${how}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+    fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${how}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+    return wrongWith(error);
   }
-  let why = "";
+  let printed = "";
+  let why: string;
   try {
-    if (tellApart(await startApart(folder, ["resume"])) === 0) return; // Otherwise, it has printed why.
+    const apart = await startApart(folder, ["resume"]);
+    const code = tellApart(apart); // It prints why, when that isn't 0.
+    if (code === 0) return null;
+    why = apart.said.trim() || `hive resume ended with ${code}`;
   } catch (error) {
-    why = ` ${wrongWith(error)}`;
+    why = wrongWith(error);
+    printed = ` ${why}`;
   }
-  fail(`The card has its worktree, but hive couldn't run it there.${why} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
+  fail(`The card has its worktree, but hive couldn't run it there.${printed} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
+  return why;
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
