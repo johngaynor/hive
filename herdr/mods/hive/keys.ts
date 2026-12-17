@@ -9,12 +9,14 @@
 // the keychain instead, under every account name, and prints nothing. When it
 // can't, it says why in a line.
 //
-// `--save linear` keeps a new key, once Linear has taken it. Herdr can give a
-// program nothing but arguments, which every process list shows, so the key comes
-// through a file. `--ready linear` makes a folder that only the user can open, and
-// prints the file in it that the dialog is to write the key to. Each run deletes
-// that folder first, or as soon as it has read the key, so that one that a crash
-// left there goes too.
+// `--save linear` keeps a new key, once Linear has taken it, and `--save anthropic`
+// one that has only characters that a key can have, which is all that is checked of
+// it. Herdr can give a program nothing but arguments, which every process list
+// shows, so the key comes through a file. `--ready`, with the same name, makes a
+// folder that only the user can open, and prints the file in it that the dialog is
+// to write the key to. Each of these runs, and each with nothing given, deletes that
+// folder first, or as soon as it has read the key, so that one that a crash left
+// there goes too. So only one key can be on its way at a time.
 //
 // It never prints any of a key, or what the keychain printed of one. When a save
 // fails, its one line of stderr starts with `Error: `, and it exits with 1.
@@ -24,7 +26,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { ANTHROPIC_ITEM } from "../../../src/billing.ts";
+import { ANTHROPIC_ITEM, isKey } from "../../../src/billing.ts";
 import { HiveError } from "../../../src/error.ts";
 import { LINEAR_ITEM, checkKey, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
 import { reasonOf } from "./issues.ts";
@@ -36,8 +38,24 @@ const SAVE_PATIENCE = 60_000;
 const NO_ITEM = 44;
 /** The folder that a key goes through, which is there only while one does. */
 const HANDOVER = path.join(homedir(), ".hive", "keys");
-/** The file in it for Linear's key. */
-const HANDED = path.join(HANDOVER, "linear");
+
+/** A key that can be saved: its item, what throws a HiveError when the key is no good, and what is said when the keychain then doesn't take it, which is `why`. */
+interface Saved {
+  item: string;
+  check: (key: string) => void | Promise<void>;
+  untaken: (why: string) => string;
+}
+/** Those keys, by the names that `--ready` and `--save` are given. */
+const SAVED: Record<"linear" | "anthropic", Saved> = {
+  linear: { item: LINEAR_ITEM, check: (key) => checkKey(key, "the box"), untaken: (why) => `The key is good, but the macOS keychain ${why}, so it isn't kept.` },
+  anthropic: { item: ANTHROPIC_ITEM, check: checkAnthropic, untaken: (why) => `The key isn't kept, since the macOS keychain ${why}.` },
+};
+
+/** Throws a HiveError that says why when `key` can't be one for Anthropic, which isn't asked. */
+function checkAnthropic(key: string): void {
+  if (key === "") throw new HiveError("There is no key in the box. Create one in the Claude Console, and put it in the box.");
+  if (!isKey(key)) throw new HiveError("What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, and put it in the box.");
+}
 
 type Standing = { set: boolean } | { problem: string };
 
@@ -82,10 +100,10 @@ function clear(): void {
   rmSync(HANDOVER, { recursive: true, force: true });
 }
 
-/** The key that the dialog wrote, which is in no file after this. */
-function take(): string {
+/** The key that the dialog wrote to `file`, which is in no file after this. */
+function take(file: string): string {
   try {
-    return readFileSync(HANDED, "utf8").trim();
+    return readFileSync(file, "utf8").trim();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HiveError("The key didn't arrive. Save it again.");
     throw error;
@@ -94,8 +112,8 @@ function take(): string {
   }
 }
 
-/** Puts `key` in the keychain as the item `item`, in place of any before it. The keys from before stay until the new one is there. */
-async function keep(item: string, key: string): Promise<void> {
+/** Puts `key` in the keychain as the item `item`, in place of any before it. The keys from before stay until the new one is there. When the keychain doesn't take it, it throws a HiveError that starts with what `untaken` says. */
+async function keep({ item, untaken }: Saved, key: string): Promise<void> {
   const stop = AbortSignal.timeout(SAVE_PATIENCE);
   const account = userInfo().username;
   /** What `security` printed, or null when it failed. What it says of that isn't passed on, since it can quote the key. */
@@ -119,7 +137,7 @@ async function keep(item: string, key: string): Promise<void> {
   }
   if (isThere && (await find()) === key) return;
   const why = stop.aborted ? `gave no answer in ${SAVE_PATIENCE / 1000} seconds` : "didn't take it";
-  throw new HiveError(`The key is good, but the macOS keychain ${why}, so it isn't kept. Check that the keychain is unlocked, and save the key again.`);
+  throw new HiveError(`${untaken(why)} Check that the keychain is unlocked, and save the key again.`);
 }
 
 const [what, item] = process.argv.slice(2);
@@ -127,15 +145,16 @@ if (what === undefined) {
   console.log(JSON.stringify(await standings()));
 } else if (what === "--ready" || what === "--save") {
   try {
-    if (item !== "linear") throw new HiveError("It is given --ready linear or --save linear."); // What it was given isn't passed on, since it may be a key.
+    if (item !== "linear" && item !== "anthropic") throw new HiveError(`After ${what}, it is given linear or anthropic.`); // What it was given isn't passed on, since it may be a key.
+    const file = path.join(HANDOVER, item);
     if (what === "--ready") {
       clear();
       mkdirSync(HANDOVER, { recursive: true, mode: 0o700 });
-      console.log(HANDED);
+      console.log(file);
     } else {
-      const key = take();
-      await checkKey(key, "the box");
-      await keep(LINEAR_ITEM, key);
+      const key = take(file);
+      await SAVED[item].check(key);
+      await keep(SAVED[item], key);
     }
   } catch (error) {
     console.error(`Error: ${reasonOf(error)}`);

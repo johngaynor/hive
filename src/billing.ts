@@ -1,7 +1,7 @@
 // Who pays for hive's agents: the Claude subscription that Claude Code is signed
-// in to, or an Anthropic API key. A file on this computer says which, which the
-// Herdr panel can set, and the key is in the macOS keychain. Only an agent ever
-// gets the key, and no message holds it.
+// in to, or an Anthropic API key. A file on this computer says which, and the key
+// is in the macOS keychain. The Herdr panel can set both. Only an agent is ever
+// given the key that is there, and no message holds it.
 
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -26,9 +26,14 @@ export async function keyToBill(stop?: AbortSignal): Promise<string | null> {
   // Whatever goes wrong, there is no key to be had there, such as with no such item, or on a computer that isn't a Mac.
   const asked = promisify(execFile)("security", ["find-generic-password", "-s", ANTHROPIC_ITEM, "-w"], { timeout: PATIENCE, signal: stop });
   const key = await asked.then(({ stdout }) => stdout.trim(), () => "");
-  if (/^[\x21-\x7e]+$/.test(key)) return key;
+  if (isKey(key)) return key;
   const why = key === "" ? `hive found no key in the macOS keychain, in the item ${ANTHROPIC_ITEM}` : `what is in the keychain item ${ANTHROPIC_ITEM} isn't a key, since it has spaces or other characters that no key has`;
-  throw new HiveError(`${billingFile()} says api, and ${why}. Create a key in the Claude Console, and put it there with this, which asks for it:\n  security add-generic-password -U -s ${ANTHROPIC_ITEM} -a "$USER" -w`);
+  throw new HiveError(`${billingFile()} says api, and ${why}. Create a key in the Claude Console, and save it in the Claude section of Herdr's settings, or put it there with this, which asks for it:\n  security add-generic-password -U -s ${ANTHROPIC_ITEM} -a "$USER" -w`);
+}
+
+/** Whether `text` has only characters that a key can have, and at least one. */
+export function isKey(text: string): boolean {
+  return /^[\x21-\x7e]+$/.test(text);
 }
 
 /** The file in which the user can say who pays, by hand or in the settings of the Herdr panel. */

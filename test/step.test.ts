@@ -512,7 +512,7 @@ echo '${answered("new", { status: "done", handoff: "Done." })}'
   assert.equal(asked().length, 1);
 });
 
-const NO_KEY = /hive-anthropic[^]*security add-generic-password -U -s hive-anthropic -a "\$USER" -w/;
+const NO_KEY = /hive-anthropic[^]*Claude section of Herdr's settings[^]*security add-generic-password -U -s hive-anthropic -a "\$USER" -w/;
 const NO_MODE = /\.hive\/billing[^]*\bapi\b[^]*\bsubscription\b/;
 
 /** Each row is why a step can't tell how to bill: what ~/.hive/billing has, or null when it is a folder, what the keychain gives, or null when it has no such item, and what the step says. */
