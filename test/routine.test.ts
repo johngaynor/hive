@@ -14,8 +14,8 @@ import { plain } from "../src/plain.ts";
 import { runRoutine } from "../src/routine.ts";
 import { git, isLocked, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName } from "../src/worktree.ts";
-import { LIMIT, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
-import { KEY, all, answered, clonedRepo, commands, fromChat, ghIssue, ghLink, linearIssue, setEnv, swap, until } from "./fake-claude.ts";
+import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
+import { API_KEY, KEY, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
 import { STOP } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -198,6 +198,15 @@ for (const [what, runs, script, says] of ENDS) {
   });
 }
 
+test("a routine's agent gets the keychain's Anthropic key when ~/.hive/billing says api", (t) => {
+  const folder = commands(t, { claude: `echo "$ANTHROPIC_API_KEY" > "$(dirname "$0")/billed"; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+  fakeKeychain(t, API_KEY);
+  setBilling(t, "api");
+  const { status, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+  assert.equal(status, 0, stderr);
+  assert.equal(readFileSync(path.join(folder, "billed"), "utf8"), `${API_KEY}\n`);
+});
+
 test("only the agent of a routine with x-card is asked for a card, and told of it", async (t) => {
   const own = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(own, { recursive: true }));
@@ -273,7 +282,8 @@ const ANSWERS: Record<Place, Record<string, object>> = {
  * flaky-tests that gives `card`. What stands in for Linear in hive's own
  * process, where the test can't, and for GitHub as gh, answers as ANSWERS says,
  * unless `has` says otherwise. The agent of the card, whose worktree is to be
- * `folder`, is at work until `finish`, and then asks.
+ * `folder`, is at work until `finish`, and then asks. After `hold`, the agent of
+ * flaky-tests does nothing until the function that it gives back is called.
  */
 function withPlace(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX, place: Place = "LAB") {
   // With no key in the environment, hive asks the keychain, which isn't to be the real one.
@@ -283,6 +293,7 @@ function withPlace(t: TestContext, has: Record<string, object> = {}, key: string
     gh: `exec "${process.execPath}" "$(dirname "$0")/gh.cjs" "$@"`,
     claude: `here=$(dirname "$0")
 if [ ! -e "$here/reported" ]; then
+while [ -e "$here/hold" ]; do sleep 0.05; done
 touch "$here/reported"; ${testing(2)}; cat << 'EOF'
 ${answered("s1", { report: "One is flaky.", card })}
 EOF
@@ -324,6 +335,10 @@ if (process.env.NO_RESUME && process.argv[2] === "resume") {
   return {
     checkout,
     folder: path.join(`${checkout}-worktrees`, cardName(`${place === "LAB" ? "LAB-12" : "#12"} ${FIX.title}`)),
+    hold: () => {
+      writeFileSync(path.join(bin, "hold"), "");
+      return () => rmSync(path.join(bin, "hold"));
+    },
     finish: () => writeFileSync(path.join(bin, "go"), ""),
     asked: () => readLines<{ query: string; variables: Record<string, unknown> }>(log),
   };
@@ -334,6 +349,17 @@ function makesIssue(t: TestContext, has: Record<string, object> = {}, key: strin
   const { checkout, asked } = withPlace(t, has, key, card, place);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
   return { status, stderr, ...afterReport(stdout), asked };
+}
+
+/** Has a chat do flaky-tests, whose agent is to be at work until the chat has been told that the routine runs on. Gives back what the chat was told: the process that does the routine, the file with what that prints, and the command that stops it. */
+async function doneApart(checkout: string) {
+  const { chat, printed } = await fromChat(checkout, "do", "flaky-tests");
+  const told = /^Running judge, with judge\.[^]*\nThe routine runs on by itself [^]* kept in (.*)\n[^\n]*:\n  (kill (\d+))\nended with 0\n$/.exec(printed);
+  assert.ok(told !== null, printed);
+  const [, file, stop, pid] = told as unknown as [string, string, string, string];
+  remember(Number(pid));
+  assert.equal(file, path.join(checkout, ".git", `hive-output-flaky-tests-${pid}.txt`));
+  return { chat, file, stop, pid: Number(pid) };
 }
 
 /** What hive do printed after its report, and the folder of that as a card names it, once it is sure that the report is kept. */
@@ -353,15 +379,26 @@ const STARTED: [what: string, place: Place, has: Record<string, object>, says: s
 ];
 
 for (const [what, place, has, says, { made: printedOf, makes, moved, moves }] of STARTED) {
-  test(`with ${what}, hive do makes the card an issue there and starts it at research, and its run goes on when the chat is killed`, async (t) => {
-    const { checkout, folder, finish, asked } = withPlace(t, has, KEY, FIX, place);
-    const { chat, printed } = await fromChat(checkout, "do", "flaky-tests");
-    assert.ok(existsSync(folder), `no card is started: ${printed}`);
-    remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
-    const { after, kept } = afterReport(printed);
+  test(`with ${what}, hive do makes the card an issue there and starts it at research, also when the chat that it was run in is killed before the routine's agent is done`, async (t) => {
+    const { checkout, folder, hold, finish, asked } = withPlace(t, has, KEY, FIX, place);
+    const letGo = hold();
+    const { chat, file, pid } = await doneApart(checkout);
+    const own = path.join(`${checkout}-worktrees`, `flaky-tests-${pid}`);
+    assert.ok(existsSync(own), "the routine is still going");
+    process.kill(-chat.pid!, "SIGKILL");
+    await once(chat, "exit");
+    letGo();
+    await until("the routine has ended", () => !isGoing(pid), 60);
+
+    const said = readFileSync(file, "utf8");
+    assert.ok(existsSync(folder), `no card is started: ${said}`);
+    remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${said}`));
+    assert.ok(!existsSync(own), "the routine's checkout is gone");
+    assert.ok(said.startsWith("Running judge, with judge."), said);
+    const { after, kept } = afterReport(said);
     const starts = `${printedOf}${says}The card runs in ${folder}, on the branch card/${path.basename(folder)}.\n${moved}Running research, with foreman.`;
     assert.ok(after.startsWith(starts), after);
-    assert.ok(after.includes(outputOf(folder)) && after.endsWith("\nended with 0\n"), after);
+    assert.ok(after.includes(` is kept in ${outputOf(folder)}\n`), after);
     const made = asked().find(({ query }) => query.includes(makes))!;
     const text = String(made.variables.text);
     assert.ok(text.startsWith(`${FIX.text}\n\n`) && text.includes(kept), text);
@@ -370,8 +407,6 @@ for (const [what, place, has, says, { made: printedOf, makes, moved, moves }] of
     const { start, factory, handoffs } = readRun(folder)!;
     assert.deepEqual([start, factory, handoffs], ["research", DEFAULT, []]);
 
-    process.kill(-chat.pid!, "SIGKILL");
-    await once(chat, "exit");
     finish();
     await until("the run has stopped", () => !isLocked(folder));
     assert.deepEqual(readRun(folder)!.handoffs.map(({ step, text }) => [step, text]), [["research", "Which are to be done?"]]);
@@ -487,8 +522,8 @@ const AGENT = "the agent has run no tests yet";
 const AT_ONCE = "one of the runs that were started at once is on";
 const QUEUED = "one of the runs that were started at once is on, through a dispatcher,";
 
-/** Each row is a way to stop hive do, and when. */
-const STOPS: [how: string, when: string, stop: (pid: number) => void][] = [
+/** Each row is a way to stop hive do, and when. With null, a chat does the routine, and the command that it is told stops it. */
+const STOPS: [how: string, when: string, stop: ((pid: number) => void) | null][] = [
   ["Ctrl-C", TESTS, (pid) => process.kill(-pid, "SIGINT")], // It reaches all that runs in the terminal.
   ["SIGTERM", TESTS, (pid) => process.kill(pid, "SIGTERM")],
   ["SIGHUP", TESTS, (pid) => process.kill(pid, "SIGHUP")],
@@ -496,6 +531,7 @@ const STOPS: [how: string, when: string, stop: (pid: number) => void][] = [
   ["Ctrl-C", AT_ONCE, (pid) => process.kill(-pid, "SIGINT")],
   ["Ctrl-C", QUEUED, (pid) => process.kill(-pid, "SIGINT")],
   ["the panel's script for Stop", QUEUED, (pid) => void spawnSync(process.execPath, [STOP, String(pid)])],
+  ["the command that a chat is told", QUEUED, null],
 ];
 
 /** What the agent does in TESTING in each case. */
@@ -540,17 +576,24 @@ for (const [how, when, stop] of STOPS) {
     const before = stateOf(checkout);
     const counted = uses().length;
     const began = Date.now();
-    const running = spawn(process.execPath, [CLI, "do", "flaky-tests"], { cwd: checkout, stdio: "ignore", detached: true });
+    const apart = stop === null ? await doneApart(checkout) : null;
+    const running = apart === null ? spawn(process.execPath, [CLI, "do", "flaky-tests"], { cwd: checkout, stdio: "ignore", detached: true }) : null;
     await until(when, () => existsSync(path.join(folder, "began")));
     if (atOnce) await until("the third run waits", () => lockedIn(checkout) === 2 && (dispatching === null || rowsIn(dispatching.home).length === 3));
     assert.notDeepEqual(stateOf(checkout), before, "it has a checkout of its own meanwhile");
     const { running: shown } = await routinesOf(checkout);
-    assert.deepEqual(shown.map(({ since: _, ...rest }) => rest), [{ name: "flaky-tests", pid: running.pid, ended: ran ? 1 : 0, waiting: atOnce ? 1 : 0 }], "the panel has it");
+    assert.deepEqual(shown.map(({ since: _, ...rest }) => rest), [{ name: "flaky-tests", pid: running?.pid ?? apart!.pid, ended: ran ? 1 : 0, waiting: atOnce ? 1 : 0 }], "the panel has it");
     assert.ok(shown[0]!.since >= began && shown[0]!.since <= Date.now(), "since when it runs");
     remember();
-    stop(running.pid!);
-    const [code] = await once(running, "exit");
-    assert.equal(code, 130);
+    if (running !== null) {
+      stop!(running.pid!);
+      const [code] = await once(running, "exit");
+      assert.equal(code, 130);
+    } else {
+      assert.equal(spawnSync("sh", ["-c", apart!.stop]).status, 0);
+      await until("the routine has ended", () => !isGoing(apart!.pid), 30); // Its exit code is for its parent alone.
+      assert.ok(existsSync(apart!.file), "what it printed is kept");
+    }
     assert.ok(existsSync(path.join(folder, "agent-stopped")), "the agent was stopped");
     if (atOnce) for (const pid of readFileSync(path.join(folder, "pids"), "utf8").split(" ")) assert.notEqual(spawnSync("kill", ["-0", pid]).status, 0, "no hive test is left");
     if (dispatching !== null) {
@@ -593,6 +636,23 @@ test("when the tests can't be run, hive do says why, and leaves nothing", (t) =>
   assert.doesNotMatch(stdout, /report/);
   assert.deepEqual(stateOf(checkout), before);
   assert.ok(!readdirSync(path.join(checkout, ".git")).includes("hive-reports"));
+});
+
+test("when claude isn't installed, hive do in a chat says so and fails, as outside one, and doesn't say that the routine runs on", (t) => {
+  const { checkout } = clonedRepo(t);
+  const where = (name: string) => spawnSync("which", [name], { encoding: "utf8" }).stdout.trim();
+  setEnv(t, "PATH", commands(t, Object.fromEntries(["git", "ps"].map((name) => [name, `exec "${where(name)}" "$@"`]))));
+  /** All that it says, but for the name of the report's folder, which has the time in it. */
+  const ended = () => {
+    const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+    return [status, (stdout + stderr).replace(/flaky-tests-\d{4}-[^/]*/, "")];
+  };
+  const outside = ended();
+  assert.equal(outside[0], 1);
+  assert.match(String(outside[1]), /\nThe report is kept in [^]*claude isn't installed, or isn't on your PATH\n$/);
+  setEnv(t, "HIVE_CHAT", "1");
+  assert.deepEqual(ended(), outside);
+  assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => name.startsWith("hive-output")), []);
 });
 
 /** Each row is what hive do is given that is no routine, how it ends, and what it says before the list. */

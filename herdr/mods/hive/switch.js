@@ -9,8 +9,21 @@ import { presses, tabOf, tellPresses } from "./seen.js";
 import { show } from "./views.js";
 import { STARTS_MS, heightOf, keyOf } from "./watching.js";
 
+/** Notes that `of` was told to start, for the Watch and Dispatcher tabs: the repo of a watch, or `dispatcher`. */
+export function noteStart(of) {
+  const { starts, stops } = presses();
+  tellPresses({ starts: { ...starts, [of]: Date.now() }, stops });
+}
+
+/** Interrupts what runs for `of`, as noteStart has that, and notes it for those tabs. It gives back why it couldn't, or null. */
+export function stopNoted(of, running) {
+  const { starts: { [of]: _started, ...starts }, stops } = presses();
+  tellPresses({ starts, stops });
+  return stopRunning(running);
+}
+
 /** Interrupts the process, as Ctrl-C does, and gives back why it couldn't, or null. */
-export async function interrupt(pid) {
+async function interrupt(pid) {
   try {
     const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/stop.ts`, String(pid)]);
     return code === 0 ? null : stderr.trim() || `Couldn't stop it: node ended with ${code}`;

@@ -6,6 +6,9 @@
 // heartbeat while it has one. When the dispatcher can't be reached, that may only
 // be starting again. So the tests go on, the worker keeps what they print, and it
 // stops them once the dispatcher says that the run is no longer its own.
+//
+// When the dispatcher refuses it since its hive doesn't match, it updates its
+// checkout of hive, and then ends so that it can start again with the new code.
 
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -13,12 +16,17 @@ import { once } from "node:events";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
+import { hasChanged } from "./code.ts";
+import type { Code } from "./code.ts";
 import { saidBy } from "./error.ts";
 import { everyTick } from "./lease.ts";
-import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
+import { askOrigin } from "./origin.ts";
+import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
+import { git } from "./store.ts";
 import { noting, scriptText } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
+import { pullDefaultBranch, wrongWith } from "./worktree.ts";
 
 /** How long worker.sh has to say whether this machine can take a run, in milliseconds. It is never a limit on a run. */
 const CHECK_LIMIT = 30_000;
@@ -29,12 +37,24 @@ const SILENT = 2000;
 /** How long until a worker that can't do runs, or can't reach the dispatcher, tries again, in milliseconds. */
 const AGAIN = 5000;
 
+/** How long until a worker that couldn't update its hive tries that again, in milliseconds. The README, and what the worker says, name it too. */
+const UPDATE_AGAIN = 60_000;
+
+/** How long npm install has, in milliseconds. */
+const INSTALL_LIMIT = 5 * 60_000;
+
+/** How much the dispatcher is told of why hive couldn't be updated, in characters. It goes in a URL. */
+const MOST_SAID = 500;
+
 /** How long until a worker that has a run tries again to reach the dispatcher, in milliseconds. It is to be well within the lease. */
 const RETRY = 1000;
 
 /** How long the dispatcher has to answer, in milliseconds: a request that it answers at once, and one for a run, which it holds for 25 seconds. */
 const ANSWERS = 10_000;
 const HOLDS = 40_000;
+
+/** Holds the process of a worker whose Mac is kept awake already, in its environment, so that a restart of it doesn't keep it awake twice. Another process that gets it, such as a worker that this one's tests start, isn't that one. */
+const AWAKE = "HIVE_WORKER_AWAKE";
 
 /** How long a worker that is stopped tries to tell the dispatcher, in milliseconds. */
 const LEAVES = 2000;
@@ -50,26 +70,36 @@ export interface Worker {
   /** Told how the worker stands, each time that changes. */
   say: (text: string) => void;
   stop: AbortSignal;
+  /** The hive that it runs, which it updates when the dispatcher's doesn't match, or null when that is in no checkout of its own, so that it can't. A worker with none here, as the dispatcher's own, never does. */
+  hive?: Code | null;
 }
 
 /**
  * Keeps this Mac from falling asleep by idling until this process has ended,
  * also when it is killed. It is for hive worker only, and so not in work, which
  * the dispatcher's own computer has too. That one is kept awake by worker.sh,
- * for as long as a run goes on.
+ * for as long as a run goes on. A worker that starts again after an update is
+ * the same process, which the first one still keeps awake, so it starts no second.
  */
 export function keepAwake(): void {
-  spawn("caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" }).on("error", () => {}); // Only a Mac has it.
+  const own = String(process.pid);
+  if (process.env[AWAKE] === own) return;
+  process.env[AWAKE] = own; // The restart keeps the environment.
+  spawn("caffeinate", ["-i", "-w", own], { stdio: "ignore" }).on("error", () => {}); // Only a Mac has it.
 }
 
-/** Does one run after another until `stop`, and then until the tests have stopped. Its run goes back in the queue then. */
-export async function work({ name, reach, say, stop }: Worker): Promise<void> {
-  if (stop.aborted) return;
+/**
+ * Does one run after another until `stop`, and then until the tests have
+ * stopped. Its run goes back in the queue then. It also ends once it has updated
+ * its hive, and gives back whether it is to start again for that. It tries again
+ * after `again` milliseconds, and to update its hive after `update`.
+ */
+export async function work({ name, reach, say, stop, hive }: Worker, { again = AGAIN, update = UPDATE_AGAIN } = {}): Promise<boolean> {
+  if (stop.aborted) return false;
   const self = { worker: name, id: randomUUID(), version: String(PROTOCOL) };
   /** Lets go of the run that it has or asks for. */
   let drop = () => {};
-  // The dispatcher is told first, so that it knows why the connection closes.
-  const left = once(stop, "abort").then(async () => {
+  const leave = async () => {
     try {
       const request = ask(reach(), "POST", "/leave", self, AbortSignal.timeout(LEAVES));
       request.end();
@@ -77,8 +107,9 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
     } catch {
       // It can't be reached, and sees that this worker is gone.
     }
-    drop();
-  });
+  };
+  // The dispatcher is told first, so that it knows why the connection closes.
+  const left = once(stop, "abort").then(leave).then(() => drop());
 
   let said = "";
   const tell = (text: string) => {
@@ -119,17 +150,40 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
     }
   };
 
+  /** The update of hive that goes on now. The worker goes on telling the dispatcher that it is there meanwhile. */
+  let updating = null as Promise<void> | null;
+  let isUpdated = false as boolean;
+  /** Why the last update came to nothing, or null when none was tried since the hives last matched. */
+  let stale = null as string | null;
+  /** When the next one can start. */
+  let next = 0;
+  const startUpdate = (own: Code | null) =>
+    whyNotUpdated(own, stop).then((why) => {
+      [updating, isUpdated, stale, next] = [null, why === null, why, Date.now() + update];
+    });
+
   // Once it is stopped, the dispatcher hears nothing more from it, or would take it for a worker that is there.
-  for (let isFine = false; !stop.aborted; ) {
+  for (let isFine = false; !stop.aborted && !isUpdated; ) {
     const why: string[] = [];
+    let then = "Trying again until it works.";
+    let isStale = false;
     try {
       if (!isFine) {
         const unable = await whyUnable(name, stop);
         if (stop.aborted) break;
         if (unable !== null) why.push(`This machine can't run the tests: ${unable}`);
-        const refused = await greet(unable);
+        const all = [unable, stale].filter((one) => one !== null);
+        const refused = await greet(all.length === 0 ? null : all.join(" "));
         if (stop.aborted) break;
-        if (refused !== null) why.push(refused);
+        isStale = hive !== undefined && refused?.isOther === true;
+        if (isStale) {
+          why.push("The dispatcher refuses this machine, since its hive doesn't match the dispatcher's.");
+          then = stale === null ? "Updating hive here, and then this worker starts again." : `${stale}\nTrying that again about once a minute until it works.`;
+        } else if (refused !== null) why.push(refused.why);
+        else {
+          [stale, next] = [null, 0];
+          if (updating !== null) why.push("hive is still being updated here, and this worker takes no runs meanwhile.");
+        }
       }
       if (why.length === 0) {
         if (!isFine) tell(`Taking runs of the tests, as ${name}. Stop it with Ctrl-C, which stops its tests too, and gives its run back.`);
@@ -141,10 +195,44 @@ export async function work({ name, reach, say, stop }: Worker): Promise<void> {
     }
     isFine = false;
     if (stop.aborted) break;
-    tell(`${why.join("\n")}\nTrying again until it works.`);
-    await wait(AGAIN, undefined, { signal: stop }).catch(() => {});
+    tell(`${why.join("\n")}\n${then}`);
+    if (isStale && updating === null && Date.now() >= next) updating = startUpdate(hive!);
+    await Promise.race([wait(again, undefined, { signal: stop }).catch(() => {}), ...(updating === null ? [] : [updating])]);
+  }
+  if (isUpdated && !stop.aborted) {
+    say("hive is updated here, so this worker starts again.");
+    await leave(); // Or the dispatcher would take the next one for another worker with this name.
+    if (!stop.aborted) return true;
   }
   await left;
+  return false;
+}
+
+/** Brings the hive that this worker runs up to origin's default branch, with its packages. Gives back null once there is other code to start again with, and otherwise why not, in one line. It never fails. */
+async function whyNotUpdated(hive: Code | null, stop: AbortSignal): Promise<string | null> {
+  const cannot = (why: string) => `hive can't be updated here: ${why}`.replace(/\s+/g, " ").trim().slice(0, MOST_SAID);
+  if (hive === null) return cannot("it isn't in a git checkout of its own.");
+  const { folder } = hive;
+  try {
+    const { branch } = askOrigin(folder);
+    const on = git(folder, "branch", "--show-current");
+    if (on !== branch) return cannot(`the checkout in ${folder} is on ${on || "no branch"}, and not on ${branch}.`); // A pull says so only when that branch is behind.
+    await pullDefaultBranch(folder);
+    // Someone may have pulled it already, or it was pulled before an npm install that failed.
+    if (!hasChanged(hive)) return "This is the latest hive, so the dispatcher's may be an older one. Update hive on its computer, and it starts itself again.";
+  } catch (error) {
+    return cannot(wrongWith(error));
+  }
+  try {
+    // Without --no-save, npm may rewrite package-lock.json, which would be in the way of the next pull.
+    await promisify(execFile)("npm", ["install", "--no-save"], { cwd: folder, env: environment(), timeout: INSTALL_LIMIT, killSignal: "SIGKILL", signal: stop });
+    return null;
+  } catch (error) {
+    if ((error as { killed?: boolean }).killed) return cannot(`npm install didn't end in ${INSTALL_LIMIT / 60_000} minutes.`);
+    // The name of npm's log differs each time, and the dispatcher would take that for another reason.
+    const said = saidBy(error).split("\n").filter((line) => !/^npm warn|-debug-\d+\.log/i.test(line));
+    return cannot(`npm install failed: ${said.join("\n") || "it didn't say why."}`);
+  }
 }
 
 function whyUnreached(error: unknown): string {
@@ -158,13 +246,20 @@ async function answerTo(request: ClientRequest): Promise<IncomingMessage> {
   return answer;
 }
 
+interface Refusal {
+  why: string;
+  /** The reason is that its hive doesn't match the dispatcher's. */
+  isOther: boolean;
+}
+
 /** Why the dispatcher refuses this worker, or null when it doesn't. */
-async function refusal(answer: IncomingMessage): Promise<string | null> {
+async function refusal(answer: IncomingMessage): Promise<Refusal | null> {
   const said = Buffer.concat((await answer.toArray()) as Buffer[]).toString();
+  const refused = (why: string) => ({ why, isOther: false });
   if (answer.statusCode === 204) return null;
-  if (answer.statusCode === 401) return "The dispatcher refuses this machine, whose token in ~/.hive/dispatcher/token is missing or wrong. Copy that file from the dispatcher's computer.";
-  if (answer.statusCode === 409) return `The dispatcher refuses this machine: ${said}`;
-  return `What answers there isn't a dispatcher that this hive knows. It answered with ${answer.statusCode}.`;
+  if (answer.statusCode === 401) return refused("The dispatcher refuses this machine, whose token in ~/.hive/dispatcher/token is missing or wrong. Copy that file from the dispatcher's computer.");
+  if (answer.statusCode === 409) return { why: `The dispatcher refuses this machine: ${said}`, isOther: answer.headers[OTHER_HIVE] === "yes" };
+  return refused(`What answers there isn't a dispatcher that this hive knows. It answered with ${answer.statusCode}.`);
 }
 
 /** Why this machine can't run any tests, or null when it can. What it gives says nothing once `stop` has ended it. */
@@ -191,10 +286,10 @@ function runScript(): string {
   return scriptText("overdue.sh") + scriptText("worker.sh");
 }
 
-/** What the tests get of this process's environment. They are an agent's, and no agent is to have the keys of the trackers. */
+/** What the tests and npm get of this process's environment. The tests are an agent's, and no agent is to have the keys of the trackers. AWAKE is for this process alone. */
 function environment(): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
+  for (const key of [AWAKE, ...TRACKERS.flatMap(({ keys }) => keys)]) delete env[key];
   return env;
 }
 
