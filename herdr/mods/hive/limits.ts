@@ -4,12 +4,23 @@
 //
 // The first account is the one that claude is signed in to. Each folder in
 // ~/.hive/accounts is a Claude Code folder that is signed in to another one.
+//
+// Beside the accounts, it prints how hive's agents are billed.
 
 import { execFile } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { readBilling } from "../../../src/billing.ts";
+import type { Billing } from "../../../src/billing.ts";
+
+/** All that this prints. */
+export interface Reading {
+  /** Who pays for hive's agents, or null when that can't be told. */
+  billing: Billing | null;
+  accounts: Account[];
+}
 
 export interface Account {
   /** Its email, or the name of its folder when Claude Code doesn't give one. Null when it has neither. */
@@ -147,4 +158,18 @@ async function ask(env: NodeJS.ProcessEnv): Promise<string> {
   return stdout;
 }
 
-if (import.meta.main) console.log(JSON.stringify(await accounts()));
+/** Who pays for hive's agents, or null when that can't be told, which is no reason for the accounts not to show. */
+function billing(): Billing | null {
+  try {
+    return readBilling();
+  } catch {
+    return null; // The settings dialog says why.
+  }
+}
+
+if (import.meta.main) {
+  const all = await accounts();
+  // Read last, since the accounts can take a minute, and the settings dialog may have set it meanwhile.
+  const reading: Reading = { billing: billing(), accounts: all };
+  console.log(JSON.stringify(reading));
+}

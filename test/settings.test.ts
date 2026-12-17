@@ -1,23 +1,31 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { keyToBill } from "../src/billing.ts";
-import { API_KEY, fakeKeychain, setBilling } from "./fake-claude.ts";
+import { API_KEY, KEY, fakeKeychain, setBilling, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
-/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. */
-async function open(more: object = {}) {
+/** What keys.ts answers. With nothing said, there is no key anywhere. */
+const KEYS = (more: object = {}) => ({ code: 0, stdout: `${JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false, ...more })}\n`, stderr: "" });
+
+/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts is asked is kept out of `world`, and it has answered `keys`, or waits for `answerKeys` when that is null. */
+async function open(more: object = {}, keys: object | null = KEYS()) {
   newWorld(more);
   fakeHerdr();
   const { Settings } = await import("../herdr/mods/hive/settings.js");
   const opened = context();
   const settings = new Settings(opened);
   opened.open = false;
-  return { settings, opened };
+  const [asked] = world.asked.splice(1, 1);
+  assert.deepEqual(asked?.slice(0, 2), ["node", ["/home/herdr/mods/hive/keys.ts"]]);
+  const [answerKeys] = world.reads.splice(1, 1);
+  if (keys !== null) answerKeys(keys);
+  return { settings, opened, answerKeys };
 }
 
 const OK = (key: string, name: string) => ({ code: 0, stdout: JSON.stringify({ team: { key, name } }), stderr: "" });
@@ -109,7 +117,7 @@ for (const [was, other, spaces] of CHOICES) {
 
     world.reads.shift()(BILLED(was));
     await Promise.all(opened.spawned);
-    assert.ok(opened.later.notified > 0);
+    assert.equal(opened.later.notified, 2, "the dialog is drawn again after each of its two reads");
     const before = billing(settings);
     assert.deepEqual([before.on, before.dimmed, before.red], [[was], [false, false], []]);
     assert.ok(before.texts.some((text) => /cards and routines on this computer, from their next step on, and not chats/.test(text)));
@@ -157,13 +165,79 @@ for (const [what, [first, ...rest], on] of TROUBLE) {
   });
 }
 
+const SET = (name: string) => [`The ${name} key is set in the macOS keychain.`, "muted"];
+const UNSET = (name: string) => [`No ${name} key is set in the macOS keychain.`, "muted"];
+const UNKNOWN = (name: string, why: string) => [`hive can't tell whether the ${name} key is in the macOS keychain: ${why}`, "ansi1"];
+const FIRST = ["LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", "muted"];
+
+/** Each row is whether a space is open, what keys.ts answers, and what is then said of Linear's key and of Anthropic's. */
+const KEY_LINES: [what: string, space: boolean, answer: object, linear: string[][], anthropic: string[][]][] = [
+  ["only Linear's is set", true, KEYS({ linear: { set: true } }), [SET("Linear")], [UNSET("Anthropic")]],
+  ["only Anthropic's is set, with no space open", false, KEYS({ anthropic: { set: true } }), [UNSET("Linear")], [SET("Anthropic")]],
+  ["LINEAR_API_KEY is set too, with no space open", false, KEYS({ linear: { set: true }, environment: true }), [SET("Linear"), FIRST], [UNSET("Anthropic")]],
+  ["only Linear's can't be read, and LINEAR_API_KEY is set", true, KEYS({ linear: { problem: "It is locked." }, environment: true }), [UNKNOWN("Linear", "It is locked."), FIRST], [UNSET("Anthropic")]],
+  ["keys.ts fails", true, FAILED("no"), [UNKNOWN("Linear", "no")], [UNKNOWN("Anthropic", "no")]],
+];
+for (const [what, space, answer, linear, anthropic] of KEY_LINES) {
+  test(`the Linear and the Claude section each say how their key stands when ${what}`, async () => {
+    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null);
+    /** The headings, the controls, and what is said of the keys, from the top. */
+    const shown = () =>
+      read(settings.draw(THEME)).texts
+        .filter(({ text }) => ["Linear", "Linear team", "Set", "Claude", "Billing", "Subscription", "API"].includes(text) || /the macOS keychain|LINEAR_API_KEY/.test(text))
+        .map(({ text, color }) => (/ /.test(text) && text !== "Linear team" ? [text, color] : text));
+    const laidOut = (linear: string[][], anthropic: string[][]) => ["Linear", "Linear team", ...(space ? ["Set"] : []), ...linear, "Claude", "Billing", "Subscription", "API", ...anthropic];
+    const reading = (name: string) => [[`Looking for the ${name} key in the macOS keychain…`, "muted"]];
+    assert.deepEqual(shown(), laidOut(reading("Linear"), reading("Anthropic")));
+
+    answerKeys(answer);
+    await setImmediate(); // The billing isn't read yet, which the keys don't wait for.
+    assert.deepEqual(shown(), laidOut(linear, anthropic));
+    assert.equal(opened.later.notified, 1);
+  });
+}
+
 const HIVE = path.join(process.env.HOME!, ".hive");
 const FILE = path.join(HIVE, "billing");
 
-/** Runs the real billing.ts, in the home folder that fake-claude.ts made for the tests. */
-function run(...args: string[]) {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/billing.ts"), ...args], { encoding: "utf8" });
+/** Runs one of the panel's real scripts, in the home folder that fake-claude.ts made for the tests. */
+function runScript(name: string, ...args: string[]) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive", name), ...args], { encoding: "utf8" });
   return { code: status, stdout, stderr };
+}
+
+const run = (...args: string[]) => runScript("billing.ts", ...args);
+
+/** What a stand-in for `security` does for an item that is there, one that isn't, and one that can't be read. It prints a key where the real one doesn't, to show that none is passed on. */
+const THERE = `echo '${API_KEY}'`;
+const MISSING = "echo 'security: The specified item could not be found in the keychain.' >&2; exit 44";
+const LOCKED = `echo '${API_KEY}'; echo 'security: User interaction is not allowed.' >&2; exit 36`;
+const NO_SECURITY = { problem: "there is no security command, which only macOS has" };
+
+/** Each row is what `security` does for Linear's item and for Anthropic's, or null when there is none, what LINEAR_API_KEY is, and what keys.ts prints. */
+const KEYCHAINS: [what: string, security: [linear: string, anthropic: string] | null, set: string | undefined, prints: object][] = [
+  ["only Linear's key is there", [THERE, MISSING], undefined, { linear: { set: true }, anthropic: { set: false }, environment: false }],
+  ["only Anthropic's key is there, and LINEAR_API_KEY is blank", [MISSING, THERE], " ", { linear: { set: false }, anthropic: { set: true }, environment: false }],
+  ["neither key is there, and LINEAR_API_KEY is set", [MISSING, MISSING], KEY, { linear: { set: false }, anthropic: { set: false }, environment: true }],
+  ["only Linear's item can't be read", [LOCKED, THERE], undefined, { linear: { problem: "security: User interaction is not allowed." }, anthropic: { set: true }, environment: false }],
+  ["security fails and says nothing", ["exit 1", MISSING], undefined, { linear: { problem: "security ended with 1" }, anthropic: { set: false }, environment: false }],
+  ["there is no security, and LINEAR_API_KEY is set", null, KEY, { linear: NO_SECURITY, anthropic: NO_SECURITY, environment: true }],
+];
+for (const [what, security, set, prints] of KEYCHAINS) {
+  test(`keys.ts says which keys there are, and none of any key, when ${what}`, (t) => {
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    setEnv(t, "PATH", folder); // Nothing else is on it, so that the real one can't be asked.
+    setEnv(t, "LINEAR_API_KEY", set);
+    if (security !== null) {
+      const items = ["hive-linear", "hive-anthropic"].map((item, i) => `"find-generic-password -s ${item}") ${security[i]};;`);
+      writeFileSync(path.join(folder, "security"), `#!/bin/sh\ncase "$*" in\n${items.join("\n")}\n*) echo "It was asked $*" >&2; exit 2;;\nesac\n`, { mode: 0o755 });
+    }
+    const { code, stdout, stderr } = runScript("keys.ts");
+    assert.deepEqual([code, stderr], [0, ""]);
+    assert.deepEqual(JSON.parse(stdout), prints);
+    for (const key of [API_KEY, KEY]) assert.ok(!stdout.includes(key));
+  });
 }
 
 for (const [file, mode] of [[null, "subscription"], ["subscription\n", "subscription"], ["api\n", "api"]] as const) {

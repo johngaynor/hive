@@ -3,14 +3,15 @@
 // It is one file for the whole repo, inside git's own folder, so it stays when
 // a card's worktree or a routine's checkout goes. A second file beside it has
 // what the repo's watches did, for the Watch tab in Herdr, which shows only the
-// newest of that. hive goes by the log only to say why a card has stopped, and
-// leaves one whose hive was killed to the human. It decides nothing by the
-// second file.
+// newest of that. A third, among the dispatcher's own files, has the same of this
+// computer's dispatcher, for the Dispatcher tab. hive goes by the log only to say
+// why a card has stopped, and leaves one whose hive was killed to the human. It
+// decides nothing by the other two files.
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "./claude.ts";
-import { ownName } from "./reach.ts";
+import { dispatcherFile, ownName } from "./reach.ts";
 import type { Handoff } from "./step.ts";
 import { whenKilled } from "./stop.ts";
 import { countTests, git, holdOf, save, sharedFile } from "./store.ts";
@@ -159,34 +160,54 @@ export function linesOf(run: Run, log: Entry[]): Entry[] {
   return log.filter((line) => line.card === path.basename(run.folder) && line.run === run.started);
 }
 
-/** One thing that a watch did, for the Watch tab in Herdr to list. */
+/** One thing that a watch or the dispatcher did, for its tab in Herdr to list. */
 export interface Did {
   /** When, in UTC. */
   time: string;
-  /** What it is about: the card, by its issue's name when it has one, or the machine, or the repo. */
+  /** What it is about: the card, by its issue's name when it has one, or the machine, or the repo or other checkout. */
   name: string;
   text: string;
-  /** The pull request that `text` names, such as #12, which the Watch tab draws brighter. */
+  /** The pull request that `text` names, such as #12, which the tab draws brighter. */
   pull?: string | undefined;
 }
 
 /** Where the watches of a repo note what they did, in the folder that its worktrees share. */
 const DID = "hive-watch.jsonl";
 
-/** How many of those lines are kept, the newest ones. */
+/** How many of those lines are kept, the newest ones, and as many of the dispatcher's. */
 const MOST_DID = 100;
 
 /** Notes what the watch over the repo that `checkout` is of has just done. Only that watch may call it, since it writes the file whole. The watch goes on without the line when that fails, as on a full disk. */
 export function noteDid(checkout: string, did: Omit<Did, "time">): void {
-  try {
-    const lines = [...readDid(checkout), { time: new Date().toISOString(), ...did }].slice(-MOST_DID);
-    save(sharedFile(checkout, DID), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
-  } catch {}
+  noteIn(() => sharedFile(checkout, DID), did);
 }
 
 /** What the watches over the repo that `checkout` is of did, in the order they did it, without lines that are no such thing. */
 export function readDid(checkout: string): Did[] {
-  return readLines<Did>(sharedFile(checkout, DID)).filter(isDid);
+  return didIn(sharedFile(checkout, DID));
+}
+
+/** Notes what the dispatcher of this computer has just done, in `file`, which is its did.jsonl. Only that dispatcher may call it, and goes on without the line when it fails, as with noteDid. */
+export function noteDispatched(file: string, did: Omit<Did, "time">): void {
+  noteIn(() => file, did);
+}
+
+/** What the dispatchers of this computer did, as readDid gives what the watches did. */
+export function readDispatched(): Did[] {
+  return didIn(dispatcherFile("did.jsonl"));
+}
+
+/** Adds a line to the file that `fileOf` finds, and drops the oldest ones. When that fails, it does nothing. */
+function noteIn(fileOf: () => string, did: Omit<Did, "time">): void {
+  try {
+    const file = fileOf();
+    const lines = [...didIn(file), { time: new Date().toISOString(), ...did }].slice(-MOST_DID);
+    save(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  } catch {}
+}
+
+function didIn(file: string): Did[] {
+  return readLines<Did>(file).filter(isDid);
 }
 
 function isDid(line: Partial<Did> | null): boolean {

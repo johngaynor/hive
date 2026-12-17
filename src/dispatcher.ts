@@ -16,6 +16,9 @@
 // It tells each hive test that waits its place in line, and whoever asks on this
 // computer how the workers stand, and how far the run of each is, as the marks in
 // its output say. One that has gone is told of until it is back.
+//
+// It also notes what it did, for the Dispatcher tab in Herdr: what became of each
+// run and of each worker. It decides nothing by that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -26,16 +29,19 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { headOf } from "./card.ts";
 import { HiveError } from "./error.ts";
 import { allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "./launchd.ts";
 import { everyTick } from "./lease.ts";
+import { noteDispatched } from "./log.ts";
+import { plain } from "./plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
 import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
-import { lock, save } from "./store.ts";
+import { lock, readRun, save } from "./store.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -84,9 +90,14 @@ export interface Told {
   says?: (text: string) => void;
 }
 
+/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, and what, of which only the first line counts. A worker may have written some of it. */
+type Recorder = (name: string, text: string) => void;
+
 /** A run that waits or runs, or that has ended while its hive test hasn't read all of it. */
 interface Run {
   checkout: string;
+  /** What the run is called in those notes, once there is one. It is kept, since the checkout may be gone by the end. */
+  name?: string;
   /** The areas of the tests that it is of, or none when it is of them all. */
   areas: string[];
   kept: Kept;
@@ -148,14 +159,21 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
   mkdirSync(path.dirname(dispatcherFile("lock")), { recursive: true, mode: 0o700 });
   const free = lock(dispatcherFile("lock"), DISPATCHING);
   if (free === null) throw new AlreadyRuns("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
-  const isAt = dispatcherFile("port");
+  const [isAt, did] = [dispatcherFile("port"), dispatcherFile("did.jsonl")];
   let looking: NodeJS.Timeout | undefined;
+  /** What it did before it listens, which is noted only once it does. */
+  let early: (() => void)[] | null = [];
+  const record: Recorder = (name, text) => {
+    const note = () => noteDispatched(did, { name: plain(name), text: plain(text.split("\n")[0]!) });
+    if (early === null) note();
+    else early.push(note);
+  };
   try {
     rmSync(isAt, { force: true }); // Of one that was killed. This one can't take a run yet.
     const token = ownToken();
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
-      const desk = openDesk(queue, on, hold, lease, alone);
+      const desk = openDesk(queue, on, record, hold, lease, alone);
       const hosts = address === null ? [undefined] : [...new Set([address, HOST])];
       const servers = hosts.map((host) => ({ host, server: serve(token, desk) }));
       const close = () => {
@@ -167,6 +185,10 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
         let own = port;
         for (const { host, server } of servers) own = await listen(server, own, host);
         save(isAt, String(own));
+        const before = early;
+        early = null;
+        record(shownName(OWN), "The dispatcher started");
+        for (const note of before) note();
         const worker = keepWorker(desk.lost);
         looking = setInterval(desk.endLong, LOOK);
         on.listening?.(own, address);
@@ -174,6 +196,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
         rmSync(isAt, { force: true });
         close();
         await worker.stop();
+        record(shownName(OWN), "The dispatcher stopped"); // With the lock still held, so that no other one writes there.
       } finally {
         close(); // Also when only one of them could listen, or it would keep this process going.
       }
@@ -283,7 +306,25 @@ function refuse(to: ServerResponse, status: number, why?: string, headers: Recor
   to.writeHead(status, { connection: "close", ...headers }).end(why);
 }
 
-function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: number): Desk {
+/** What the run of that checkout is called in the notes for Herdr: the issue's name when it is of a card that has one, and the checkout's otherwise. */
+function nameOf(checkout: string): string {
+  try {
+    const run = readRun(checkout);
+    return (run && headOf(run.card).id) ?? path.basename(checkout);
+  } catch {
+    return path.basename(checkout); // Such as one that is being removed.
+  }
+}
+
+/** How a run ended, for those notes. `worker` is the one that had it, if any, and `last` the last line that its hive test is told. */
+function howEnded(how: End, worker?: string, last?: Line): string {
+  if (how === "cancelled") return "Cancelled, since its hive test has ended";
+  const on = worker === undefined ? "" : ` on ${shownName(worker)}`;
+  if (how === "timed out") return `Timed out${on}, after 1 hour`;
+  return `${how === "passed" ? "Passed" : "Failed"}${on}${last !== undefined && "failed" in last ? `: ${last.failed}` : ""}`;
+}
+
+function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease: number, alone: number): Desk {
   const runs = new Map<number, Run>();
   /** The runs that have ended and whose hive test hasn't read all of it. */
   const over = new Map<number, Run>();
@@ -298,6 +339,9 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
   let closed = false;
 
   const says = (text: string) => on.says?.(text);
+  const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
+  const recordBack = (run: Run, why: string) => recordRun(run, `Back in the queue: ${why}`);
+  const recordUnable = (worker: string, why: string) => record(shownName(worker), `Can't run the tests: ${why}`);
   const takeOf = (run: number) => [...takes].find(([, take]) => take.run === run);
   const isWaiting = (run: number) => takeOf(run) === undefined;
   /** The worker no longer has the run. */
@@ -314,7 +358,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     const run = runs.get(id)!;
     runs.delete(id);
     missing.delete(id);
-    const [number] = takeOf(id) ?? [];
+    const [number, take] = takeOf(id) ?? [];
     if (number !== undefined) drop(number);
     if (last === undefined) run.kept.remove();
     else {
@@ -322,6 +366,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       over.set(id, run);
     }
     queue.end(id, how); // After the log has it, from which another dispatcher would know.
+    recordRun(run, howEnded(how, take?.worker, last));
     if (last === undefined) run.to?.destroy();
     run.news.emit("change");
   };
@@ -392,6 +437,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
         if (!to.writableFinished && takes.has(number)) broke(worker);
       });
       to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout), [AREAS]: encodeURIComponent(areas.join(" ")) }).end(files);
+      recordRun(run, `Started on ${shownName(worker)}`);
       tell(id, { running: true, ...(worker === OWN ? {} : { on: worker }) });
     }
   };
@@ -446,6 +492,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       if (take.worker !== worker) continue;
       drop(number);
       queue.putBack(take.run);
+      recordBack(runs.get(take.run)!, why);
       tell(take.run, { back: `${why}, so the run goes back in the queue.` });
       take.stop();
     }
@@ -463,6 +510,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     if (standing === undefined || standing.isGone || closed) return;
     Object.assign(standing, { isGone: true, why: its, since: Date.now() });
     says(`${why}.`);
+    record(shownName(worker), `Vanished: ${its}`);
     dismiss(worker);
     takeBack(worker, why);
     settle();
@@ -474,10 +522,12 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
   /** `how` comes after its name. */
   const lost = (worker: string, how: string) => vanish(worker, `The worker on ${shownName(worker)} ${how}`, `its worker ${how}`);
 
-  const refuseOnce = (name: string, why: string) => {
+  /** Only one that has the token is noted for Herdr. Without it, anyone on the network could push all else out of that list. */
+  const refuseOnce = (name: string, why: string, hasToken: boolean) => {
     if (refusals.get(name) === why || (refusals.size >= MOST_REFUSED && !refusals.has(name))) return;
     refusals.set(name, why);
     says(`${shownName(name)}: can't run the tests: ${why}`);
+    if (hasToken) recordUnable(name, why);
   };
 
   /** Notes how the worker stands that sent this. */
@@ -489,6 +539,8 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     if (isSame) return;
     refusals.delete(name);
     says(`${shownName(name)}: ${why === null ? "takes runs." : `can't run the tests: ${why}`}`);
+    if (why === null) record(shownName(name), "Takes runs");
+    else recordUnable(name, why);
   };
 
   const stopTicking = everyTick(lease, (slept) => {
@@ -523,19 +575,25 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
     const kept = keptOf(id);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
+      if (checkout !== null) record(nameOf(checkout), howEnded("cancelled"));
       continue;
     }
-    runs.set(id, newRun(checkout, areas, kept));
+    const run = newRun(checkout, areas, kept);
+    runs.set(id, run);
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
       runs.delete(id);
-      over.set(id, newRun(checkout, areas, kept));
-      queue.end(id, "code" in last && last.code === 0 ? "passed" : "failed");
+      over.set(id, run);
+      const how = "code" in last && last.code === 0 ? "passed" : "failed";
+      queue.end(id, how);
+      recordRun(run, howEnded(how, by?.worker, last));
     } else if (by === null) missing.add(id);
     else if (by.worker === OWN || isOther) {
+      const why = by.worker === OWN ? RESTARTED : UPDATED;
       queue.putBack(id);
       missing.add(id);
-      tell(id, { back: by.worker === OWN ? RESTARTED : UPDATED });
+      recordBack(run, why);
+      tell(id, { back: why });
     } else {
       takes.set(by.take, { run: id, worker: by.worker, since: Date.now(), output: null, isBack: false, isOver: false, stop: () => {} });
       workers.set(by.worker, { id: by.process, heard: Date.now(), isGone: false, why: null, since: Date.now() }); // So that no other one gets its name meanwhile.
@@ -577,8 +635,10 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       try {
         kept = keep(id, files);
       } catch (error) {
+        const failed = `The checkout couldn't be kept: ${(error as Error).message}`;
         queue.end(id, "failed");
-        return refuse(to, 507, `The checkout couldn't be kept: ${(error as Error).message}`);
+        record(nameOf(checkout), howEnded("failed", undefined, { failed }));
+        return refuse(to, 507, failed);
       }
       const run = newRun(checkout, areas, kept);
       runs.set(id, run);
@@ -611,14 +671,14 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       if (closed) return refuse(to, 204);
       const before = workers.get(name);
       if (name !== OWN && isOwnName(name)) {
-        refuseOnce(name, NAME_TAKEN);
+        refuseOnce(name, NAME_TAKEN, true);
         refuse(to, 409, NAME_TAKEN);
         if (before?.id === id) takeBack(name, `The connection to the worker on ${name} broke`); // It asks anew, so it has no run any more.
         return settle();
       }
       if (before !== undefined && !before.isGone && before.id !== id) {
         const why = "another worker has this name. Give one of them another, after the address.";
-        refuseOnce(name, why);
+        refuseOnce(name, why, true);
         return refuse(to, 409, why);
       }
       const unable = query.get("unable");
@@ -671,6 +731,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
             drop(number);
             says(`${shownName(worker)}: couldn't start a run: ${line.unstarted}`);
             queue.putBack(id);
+            recordBack(run, `The tests couldn't be run on ${shownName(worker)}: ${line.unstarted}`);
             giveUp();
             if (runs.has(id)) tell(id, { back: `The tests couldn't be run on ${shownName(worker)}, so the run goes back in the queue.` });
             settle();
@@ -699,6 +760,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       if (workers.get(name)?.id === query.get("id") && !closed) {
         workers.delete(name);
         says(`${shownName(name)}: was stopped.`);
+        record(shownName(name), "Its worker was stopped");
         dismiss(name);
         takeBack(name, `The worker on ${shownName(name)} was stopped`);
         settle();
@@ -711,7 +773,7 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     refused: (name, hasToken) => {
-      if (isName(name)) refuseOnce(name, hasToken ? "its token isn't this dispatcher's." : "it has no token.");
+      if (isName(name)) refuseOnce(name, hasToken ? "its token isn't this dispatcher's." : "it has no token.", false);
     },
     lost: (how) => lost(OWN, how),
     endLong: () => {

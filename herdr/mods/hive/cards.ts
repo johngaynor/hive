@@ -1,9 +1,9 @@
 // Prints how each card of a repo stands, whether the repo has a watch, which
-// routines run on it and which ended, whether this computer has a dispatcher, and
-// the version of this hive, as JSON, for the panel to draw. It is given folders,
-// and the repo is that of the first one in a checkout. With none, it still prints
-// the last two. Of the dispatcher it asks which runs of a routine go on. It
-// changes no card, and asks
+// routines run on it and which ended, this computer's dispatcher and what it did, and
+// the version of this hive, as JSON, for the panel to draw. It is given folders, and
+// the repo is that of the first one in a checkout. With none, it still prints the
+// last two. Of the dispatcher it asks which runs of a routine go on. It changes no
+// card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
 
@@ -14,7 +14,7 @@ import { headOf } from "../../../src/card.ts";
 import { readEnded } from "../../../src/ended.ts";
 import type { EndedRoutine } from "../../../src/ended.ts";
 import { END, readFactory } from "../../../src/factory.ts";
-import { linesOf, readDid, stepsLogged } from "../../../src/log.ts";
+import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/log.ts";
 import type { Did, Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { dispatcherOf } from "../../../src/reach.ts";
@@ -150,6 +150,8 @@ export interface Routines {
 export interface Dispatcher {
   /** The process of the one that runs on this computer, and since when, in milliseconds since 1970, or null when none does. */
   running: Watch["running"];
+  /** What the dispatchers of this computer did, the newest first, whether or not one runs now. */
+  did: Did[];
   /** The command that starts one, and the folder to run it in. It is of the hive that the panel is linked from. */
   start: string[];
   folder: string;
@@ -217,7 +219,7 @@ function readWatch(repo: string): Watch {
 
 /** This computer's dispatcher, whatever repo you are in. */
 function readDispatcher(): Dispatcher {
-  return { running: inMilliseconds(dispatcherOf()), start: [...HIVE, "dispatcher"], folder: homedir() };
+  return { running: inMilliseconds(dispatcherOf()), did: readDispatched().reverse(), start: [...HIVE, "dispatcher"], folder: homedir() };
 }
 
 /** A process and since when it runs, as JSON can have it. */

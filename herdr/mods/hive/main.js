@@ -9,8 +9,8 @@
 // repo, so they are read also where the cards can't be.
 //
 // The layout has this mod sixteen times, and Herdr shows it once more as the settings dialog,
-// which settings.js draws, with the Linear team of each space and how hive's agents
-// are billed: for the word, the Agents section, which agents.js draws, with the
+// which settings.js draws, with the Linear team of each space, how hive's agents
+// are billed and whether the keys for both are set: for the word, the Agents section, which agents.js draws, with the
 // Block Chains and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Watch section, which watch.js draws, the Dispatcher
 // section, which dispatcher.js draws, the Usage

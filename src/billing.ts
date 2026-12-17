@@ -15,7 +15,7 @@ import { save } from "./store.ts";
 export type Billing = "api" | "subscription";
 
 /** The service name of the key's item in the keychain. */
-const ITEM = "hive-anthropic";
+export const ANTHROPIC_ITEM = "hive-anthropic";
 
 /** How long the keychain gets to answer, in milliseconds, since it may ask the human first. */
 const PATIENCE = 30_000;
@@ -24,11 +24,11 @@ const PATIENCE = 30_000;
 export async function keyToBill(stop?: AbortSignal): Promise<string | null> {
   if (readBilling() === "subscription") return null;
   // Whatever goes wrong, there is no key to be had there, such as with no such item, or on a computer that isn't a Mac.
-  const asked = promisify(execFile)("security", ["find-generic-password", "-s", ITEM, "-w"], { timeout: PATIENCE, signal: stop });
+  const asked = promisify(execFile)("security", ["find-generic-password", "-s", ANTHROPIC_ITEM, "-w"], { timeout: PATIENCE, signal: stop });
   const key = await asked.then(({ stdout }) => stdout.trim(), () => "");
   if (/^[\x21-\x7e]+$/.test(key)) return key;
-  const why = key === "" ? `hive found no key in the macOS keychain, in the item ${ITEM}` : `what is in the keychain item ${ITEM} isn't a key, since it has spaces or other characters that no key has`;
-  throw new HiveError(`${billingFile()} says api, and ${why}. Create a key in the Claude Console, and put it there with this, which asks for it:\n  security add-generic-password -U -s ${ITEM} -a "$USER" -w`);
+  const why = key === "" ? `hive found no key in the macOS keychain, in the item ${ANTHROPIC_ITEM}` : `what is in the keychain item ${ANTHROPIC_ITEM} isn't a key, since it has spaces or other characters that no key has`;
+  throw new HiveError(`${billingFile()} says api, and ${why}. Create a key in the Claude Console, and put it there with this, which asks for it:\n  security add-generic-password -U -s ${ANTHROPIC_ITEM} -a "$USER" -w`);
 }
 
 /** The file in which the user can say who pays, by hand or in the settings of the Herdr panel. */
