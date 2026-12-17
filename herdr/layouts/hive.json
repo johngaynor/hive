@@ -139,7 +139,7 @@
           }
         },
         {
-          "id": "hive-watch",
+          "id": "hive-services",
           "type": "block",
           "size": {
             "px": 36
@@ -147,20 +147,7 @@
           "content": {
             "mod": "hive",
             "props": {
-              "part": "watch"
-            }
-          }
-        },
-        {
-          "id": "hive-dispatcher",
-          "type": "block",
-          "size": {
-            "px": 36
-          },
-          "content": {
-            "mod": "hive",
-            "props": {
-              "part": "dispatcher"
+              "part": "services"
             }
           }
         },
