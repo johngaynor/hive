@@ -6,12 +6,12 @@ import { registerHooks } from "node:module";
 
 const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, and `visible` whether the window can be seen. */
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, and `visible` whether the window can be seen. */
 export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], asked: [], runs: [], sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, visible: true }, more);
+  Object.assign(world, { reads: [], asked: [], written: [], unwritable: null, runs: [], sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, visible: true }, more);
 }
 
 /** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, id, opacity, tooltip and what a click does. */
@@ -75,7 +75,15 @@ const kit = () => ({
     set_value(text: string) {
       this.text = text;
     }
-    on() {}
+    /** What it does on each event, by the event's name. */
+    handlers: Record<string, (event: object, cx: object) => void> = {};
+    on(event: string, handler: (event: object, cx: object) => void) {
+      this.handlers[event] = handler;
+    }
+    masked = false;
+    set_masked(masked: boolean) {
+      this.masked = masked;
+    }
   },
 });
 
@@ -102,6 +110,11 @@ const STUBS: Record<string, () => object> = {
     exec: (...asked: unknown[]) => {
       world.asked.push(asked);
       return new Promise((resolve) => world.reads.push(resolve));
+    },
+    writeTextFile: async (...asked: unknown[]) => {
+      world.written.push(asked);
+      if (world.unwritable !== null) throw new Error(world.unwritable);
+      return null;
     },
     shared: (key: string) => world.kept[key],
     setShared(key: string, value: unknown) {
