@@ -1,24 +1,43 @@
-// Prints, as JSON, whether the macOS keychain has the key for Linear and the one
-// for Anthropic, each as `{ set }`, or as `{ problem }` when it can't tell, and
-// as `environment` whether LINEAR_API_KEY is set. The settings dialog runs this.
+// What the settings dialog runs for the keys in the macOS keychain.
+//
+// With nothing given, it prints, as JSON, whether the keychain has the key for
+// Linear and the one for Anthropic, each as `{ set }`, or as `{ problem }` when it
+// can't tell, and as `environment` whether LINEAR_API_KEY is set. For that it reads
+// no key: it asks only for the item that would hold one.
 //
 // Given `remove` and the name of one of the two items, it takes that item out of
 // the keychain instead, under every account name, and prints nothing. When it
 // can't, it says why in a line.
 //
-// It never reads a key from the keychain: it asks only for the item that would
-// hold one. Nor does it print any of a key, or pass on what the keychain printed
-// of the item.
+// `--save linear` keeps a new key, once Linear has taken it. Herdr can give a
+// program nothing but arguments, which every process list shows, so the key comes
+// through a file. `--ready linear` makes a folder that only the user can open, and
+// prints the file in it that the dialog is to write the key to. Each run deletes
+// that folder first, or as soon as it has read the key, so that one that a crash
+// left there goes too.
+//
+// It never prints any of a key, or what the keychain printed of one. When a save
+// fails, its one line of stderr starts with `Error: `, and it exits with 1.
 
 import { execFile } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
 import { ANTHROPIC_ITEM } from "../../../src/billing.ts";
-import { LINEAR_ITEM, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
+import { HiveError } from "../../../src/error.ts";
+import { LINEAR_ITEM, checkKey, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
+import { reasonOf } from "./issues.ts";
 
-/** How long the keychain gets to answer, in milliseconds. settings.js waits for longer than this. */
+/** How long the keychain gets to answer, in milliseconds, for a look at it, and for all of a save. settings.js waits for longer than this. */
 const PATIENCE = 30_000;
+const SAVE_PATIENCE = 60_000;
 /** What `security` ends with when there is no such item. */
 const NO_ITEM = 44;
+/** The folder that a key goes through, which is there only while one does. */
+const HANDOVER = path.join(homedir(), ".hive", "keys");
+/** The file in it for Linear's key. */
+const HANDED = path.join(HANDOVER, "linear");
 
 type Standing = { set: boolean } | { problem: string };
 
@@ -49,10 +68,79 @@ async function remove(item: string): Promise<string | null> {
   }
 }
 
+async function standings(): Promise<object> {
+  try {
+    clear();
+  } catch {
+    // How the keys stand can be told all the same. The next save says what is wrong with the folder.
+  }
+  const [linear, anthropic] = await Promise.all([standingOf(LINEAR_ITEM), standingOf(ANTHROPIC_ITEM)]);
+  return { linear, anthropic, environment: hasKeyInEnvironment() };
+}
+
+function clear(): void {
+  rmSync(HANDOVER, { recursive: true, force: true });
+}
+
+/** The key that the dialog wrote, which is in no file after this. */
+function take(): string {
+  try {
+    return readFileSync(HANDED, "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HiveError("The key didn't arrive. Save it again.");
+    throw error;
+  } finally {
+    clear();
+  }
+}
+
+/** Puts `key` in the keychain as the item `item`, in place of any before it. The keys from before stay until the new one is there. */
+async function keep(item: string, key: string): Promise<void> {
+  const stop = AbortSignal.timeout(SAVE_PATIENCE);
+  const account = userInfo().username;
+  /** What `security` printed, or null when it failed. What it says of that isn't passed on, since it can quote the key. */
+  const security = async (args: string[], stdin = ""): Promise<string | null> => {
+    const asked = promisify(execFile)("security", args, { signal: stop });
+    asked.child.stdin?.on("error", () => {}); // It can end before it has read all.
+    asked.child.stdin?.end(stdin);
+    return asked.then(({ stdout }) => stdout.trim(), () => null);
+  };
+  // As hex, since nothing in that needs quoting, and on stdin, since arguments show in every process list.
+  const command = `add-generic-password -U -s ${item} -a "${account.replace(/["\\]/g, "\\$&")}" -X ${Buffer.from(key).toString("hex")}\n`;
+  const add = () => security(["-i"], command);
+  const find = (...of: string[]) => security(["find-generic-password", "-s", item, ...of, "-w"]);
+
+  await add(); // How this ends says nothing sure, so the key is read back.
+  const isThere = (await find("-a", account)) === key;
+  if (isThere && (await find()) !== key) {
+    // -U replaces only an item of the same account, and hive reads the first of any. Each turn deletes one, until there is none.
+    while ((await security(["delete-generic-password", "-s", item])) !== null);
+    await add();
+  }
+  if (isThere && (await find()) === key) return;
+  const why = stop.aborted ? `gave no answer in ${SAVE_PATIENCE / 1000} seconds` : "didn't take it";
+  throw new HiveError(`The key is good, but the macOS keychain ${why}, so it isn't kept. Check that the keychain is unlocked, and save the key again.`);
+}
+
 const [what, item] = process.argv.slice(2);
 if (what === undefined) {
-  const [linear, anthropic] = await Promise.all([standingOf(LINEAR_ITEM), standingOf(ANTHROPIC_ITEM)]);
-  console.log(JSON.stringify({ linear, anthropic, environment: hasKeyInEnvironment() }));
+  console.log(JSON.stringify(await standings()));
+} else if (what === "--ready" || what === "--save") {
+  try {
+    if (item !== "linear") throw new HiveError("It is given --ready linear or --save linear."); // What it was given isn't passed on, since it may be a key.
+    if (what === "--ready") {
+      clear();
+      mkdirSync(HANDOVER, { recursive: true, mode: 0o700 });
+      console.log(HANDED);
+    } else {
+      const key = take();
+      await checkKey(key, "the box");
+      await keep(LINEAR_ITEM, key);
+    }
+  } catch (error) {
+    console.error(`Error: ${reasonOf(error)}`);
+    process.exit(1);
+  }
 } else {
   // What it was given isn't passed on, since it may be a key.
   const problem = what === "remove" && (item === LINEAR_ITEM || item === ANTHROPIC_ITEM)

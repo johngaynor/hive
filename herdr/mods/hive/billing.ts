@@ -1,6 +1,6 @@
 // Prints how hive's agents are billed on this computer, as api or subscription.
-// Given one of the two, it sets that first. The settings dialog runs this, since
-// the panel can't read or write files itself.
+// Given one of the two, it sets that first. The settings dialog runs this, so
+// that hive's own code reads and writes the file.
 
 import { isBilling, readBilling, saveBilling } from "../../../src/billing.ts";
 
