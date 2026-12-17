@@ -206,6 +206,8 @@ const PASTED = "lin_api_pasted";
 const FILE_FOR_IT = "/home/.hive/keys/linear";
 const KEYS_SCRIPT = "/home/herdr/mods/hive/keys.ts";
 const READY = { code: 0, stdout: `${FILE_FOR_IT}\n`, stderr: "" };
+/** The button beside a key that is set. */
+const REMOVE = ["Remove", "foreground"];
 
 /** Opens the dialog with the key pasted, and no key in the keychain so far. */
 async function openWithKey() {
@@ -214,7 +216,7 @@ async function openWithKey() {
   await Promise.all(opened.spawned);
   world.asked = [];
   settings.keyBox.set_value(PASTED);
-  /** What is said in the Linear section below its team, and whether Save is dimmed. */
+  /** What the Linear section shows below the box of its key, and whether Save is dimmed. */
   const shows = () => {
     const { texts, ids } = read(settings.draw(THEME));
     const said = texts.slice(texts.findIndex(({ text }) => text === "Save") + 1, texts.findIndex(({ text }) => text === "Claude"));
@@ -251,7 +253,7 @@ for (const [how, save] of SAVES) {
     world.reads.shift()(KEYS({ linear: { set: true } }));
     await Promise.all(cx.spawned);
     assert.equal(settings.keyBox.value(), "");
-    assert.deepEqual(shows(), { said: [SET("Linear")], dimmed: false });
+    assert.deepEqual(shows(), { said: [SET("Linear"), REMOVE], dimmed: false });
     assert.equal(world.asked.length, 3);
     assert.ok(!JSON.stringify(world.asked).includes(PASTED), "the key is in no command's arguments");
   });
@@ -279,7 +281,7 @@ for (const [what, unwritable, ends, said, deleted] of UNSAVED) {
     assert.deepEqual(world.asked.filter(([command]: [string]) => command === "rm"), deleted ? [["rm", ["-f", FILE_FOR_IT]]] : []);
     world.reads.shift()(KEYS({ linear: { set: true } }));
     await Promise.all(cx.spawned);
-    assert.deepEqual(shows(), { said: [[said, "ansi1"], SET("Linear")], dimmed: false });
+    assert.deepEqual(shows(), { said: [[said, "ansi1"], SET("Linear"), REMOVE], dimmed: false });
     assert.equal(settings.keyBox.value(), PASTED);
     assert.ok(!JSON.stringify([world.asked, read(settings.draw(THEME)).texts]).includes(PASTED));
   });
@@ -308,7 +310,6 @@ function removal(settings: any) {
   };
 }
 
-const KEYS_SCRIPT = "/home/herdr/mods/hive/keys.ts";
 const BOTH_SET = KEYS({ linear: { set: true }, anthropic: { set: true } });
 const DONE = { code: 0, stdout: "", stderr: "" };
 
