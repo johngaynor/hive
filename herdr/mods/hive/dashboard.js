@@ -9,17 +9,12 @@
 // has Resume, and one that `hive answer` does has a box for what its step is to do
 // differently. After those it has what the watch that runs says needs you that
 // isn't a card: the repo's main folder, when its default branch can't be brought
-// up to date, and each machine that can't run the tests.
+// up to date, and each machine that can't run the tests. All else of the watch is
+// in the Watch tab, which watches.js draws.
 //
-// Then Routines has those that ended with a report, the newest first, as cards.ts
+// Last, Routines has those that ended with a report, the newest first, as cards.ts
 // reads them, each with what became of its card. A click on one shows its report,
 // which is read only then, and another puts it away. ended.js has the words.
-//
-// Last, Watch says whether the repo has a watch, since when, and when it last
-// looked, with Start or Stop, which do what the Watch section's do. watching.js
-// has its words, and when each can be pressed. Under it is what the repo's
-// watches did, as cards.ts reads it, the newest first. It is dimmed while none
-// runs.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -29,30 +24,26 @@
 // looks mean. The Dashboard's tab counts the questions and all of Also needs
 // you, less the cards whose answer or resume is on its way.
 //
-// views.js switches to this. A click on a card that asks you something or is
-// stuck, in the Agents section, does too, and puts that card first. Going to
-// another tab of the same space shows your terminals again. Another space has its
-// own questions here.
+// Herdr opens on this, and views.js switches to it. A click on a card that asks
+// you something or is stuck, in the Agents section, does too, and puts that card
+// first. Going to another tab of the same space shows your terminals again.
+// Another space has its own questions here.
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, spaces, window } from "herdr";
+import { appHome, checking, exec, spaces } from "herdr";
 import { COLORS, unreadNote } from "./agents.js";
 import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
 import { endedLine, reportOf } from "./ended.js";
 import { lineOf } from "./find.js";
-import { presses, seen, sent, tellSent } from "./seen.js";
+import { seen, sent, tellSent } from "./seen.js";
 import { small } from "./switch.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
-import { startWatch, stopWatch } from "./watch.js";
-import { STARTS_MS, STOPS_MS, keyOf, watchLine, whenOf } from "./watching.js";
 
 /** How long hive has to take an answer, before the card can be answered again. */
 const TAKES_MS = 20_000;
 /** How often it looks for new questions, which each need a box. One can't be made while drawing. */
 const BOXES_MS = 300;
-/** How often it is drawn again while it shows, as when the watch last looked is in seconds. */
-const LOOKED_MS = 10_000;
 
 /** The folder of the card that shows first. It is no key, since a card whose run can't be read has none. */
 let first = null;
@@ -100,46 +91,11 @@ const API = { repo: "/code/api", cards: CARDS };
 const FAILED = { repo: "/code/api", title: "Export orders as CSV", text: "Name the columns", why: "The card is gone." };
 const NOT_RESUMED = { repo: "/code/api", title: "Sort the orders", text: null, why: "hive hasn't resumed the card. Its tab, hive: sort, says why." };
 const NOT_TOLD = { ...NOT_RESUMED, text: "Sort by date", why: "hive hasn't taken the answer. Its tab, hive: sort, says why." };
-const NOW = new Date(2026, 0, 5, 14, 31).getTime();
-const RUNS = { pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime() };
 const NEEDS = [
   { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" },
   { kind: "machine", name: "mini-3", text: "ssh: connect to host mini-3 port 22: Operation timed out" },
 ];
-/** What the watches did, the newest first, with each kind of line. */
-const DID = [
-  ["LAB-128", "Sent back to pr, since a check failed on #31: typecheck", "#31"],
-  ["LAB-126", "Sent back to pr, since #30 conflicts with main", "#30"],
-  ["api", "Has the latest main"],
-  ["LAB-125", "Merged, #29. Its worktree and branch are gone.", "#29"],
-  ["LAB-133", "Started, since LAB-125 has merged"],
-  ["LAB-132", "Not started after LAB-125 merged, since it waits for LAB-130"],
-  ["LAB-134", "Couldn't be started after LAB-125 merged: There is a branch card/lab-134-sort-the-orders already."],
-  ["LAB-124", "Couldn't read what it blocks, so nothing was started: Couldn't reach Linear."],
-  ["LAB-123", "Couldn't be closed, so nothing that it blocks was started"],
-  ["LAB-136", "Not started after LAB-120 was closed, since it waits for LAB-130"],
-  ["LAB-135", "Started, since LAB-120 is closed"],
-  ["LAB-120", "Closed, since its last open sub-issue, LAB-125, has merged"],
-  ["LAB-119", "Couldn't be read or closed after LAB-124, a part of it, merged, so nothing that it blocks was started: Couldn't reach Linear."],
-  ["LAB-131", "review asks you"],
-  ["LAB-131", "build failed: There is no orders table."],
-  ["LAB-131", "plan is done, and waits for your answer"],
-  ["LAB-130", "Broken down into 2 sub-issues. Its worktree and branch are gone."],
-  ["LAB-137", "Started, since LAB-130 was broken down"],
-  ["LAB-130", "plan is done, and breaks the card down"],
-  ["LAB-129", "build is done, on to review"],
-  ["LAB-129", "pr is done"],
-  ["mini-3", "Can run the tests again"],
-  ["mini-3", "Can't run the tests"],
-  ["api", "The watch started"],
-  ["api", "The watch stopped"],
-  ["api", "hive itself has changed, so the watch starts again"],
-].map(([name, text, pull], i) => ({ time: new Date(NOW - i * 120_000).toISOString(), name, text, pull }));
-/** One that isn't from today, and one that has no room. */
-const OLD = [
-  { ...DID[17], time: new Date(2025, 11, 14, 9, 5).toISOString() },
-  { ...DID[0], name: "export-orders-as-csv-with-a-header-line", text: `${DID[0].text}, ${"and one more check, ".repeat(20)}` },
-];
+const NOW = new Date(2026, 0, 5, 14, 31).getTime();
 /** Routines that ended, with each thing that can have become of a card, and the reports of the first four: one that was read, one that is gone, one that is being read and one that can't be. */
 const ISSUE = { name: "LAB-140", title: "Fix the flaky test of the timer", link: "https://linear.app/acme/issue/LAB-140" };
 const ENDED = [
@@ -158,18 +114,11 @@ const REPORTS = new Map([
   ["flaky-tests-2", { note: "Reading the report…", fault: false }],
   ["flaky-tests-3", { note: "Couldn't read the report: cat: report.md: Permission denied", fault: true }],
 ]);
-const watched = (watch, more = {}) => ({ repo: "/code/api", cards: [], ...more, watch: { running: RUNS, looked: NOW - 20_000, needs: [], start: [], ...watch } });
-const stopped = (seconds, why) => ({ presses: { starts: {}, stops: { [keyOf(RUNS)]: { at: NOW - seconds * 1000, why } } } });
-/** Herdr's check gives all the samples together little time, so each state is in one of these, with no more cards or lines around it than it needs. */
+const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
+/** Herdr's check gives all the samples together little time, so each state is in one of these, with no more cards around it than it needs. */
 const SAMPLES = [
-  [watched({ needs: NEEDS, did: [...DID, ...OLD] }, { cards: [CARDS[2], ...OTHERS] }), {}],
-  [watched({ looked: null }, { routines: { ended: ENDED } }), { reports: REPORTS }],
-  [watched({}), stopped(1)],
-  [watched({}), stopped(30)],
-  [watched({}), stopped(1, "Couldn't stop it: kill EPERM")],
-  [watched({ running: null, did: DID.slice(0, 2) }), {}],
-  [watched({ running: null, looked: null }), {}],
-  [watched({ running: null }), { presses: { starts: { "/code/api": NOW - 1000 }, stops: {} } }],
+  [{ ...ALSO, watch: { needs: NEEDS } }, {}],
+  [{ ...API, cards: [], routines: { ended: ENDED } }, { reports: REPORTS }],
   [API, {}],
   [{ ...API, cards: CARDS.slice(0, 2) }, { sent: { q1: "approve", q2: "Name the columns" }, first: "/code/export" }],
   [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), first: "/code/sort" }],
@@ -183,7 +132,7 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), reports: new Map(), presses: { starts: {}, stops: {} }, now: NOW, ...state })));
+  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), reports: new Map(), now: NOW, ...state })));
 }
 
 export class Dashboard {
@@ -202,9 +151,6 @@ export class Dashboard {
     this.makeBoxes();
     cx.timer.every(BOXES_MS, (cx) => {
       if (this.makeBoxes()) cx.notify();
-    });
-    cx.timer.every(LOOKED_MS, (cx) => {
-      if (shown() === "dashboard" && window()?.visible !== false) cx.notify();
     });
   }
 
@@ -301,21 +247,6 @@ export class Dashboard {
     this.letGo(key, cx);
   }
 
-  /** Starts a watch over the repo, or stops the one it has, unless that was pressed a moment ago, since a click can come before the button is drawn as dimmed. */
-  press(cx) {
-    const at = seen();
-    const line = watchLine(at, presses(), Date.now());
-    if (!line?.can) return;
-    const { repo, watch } = at;
-    if (line.button === "Start") startWatch(repo, watch);
-    else cx.spawn(async (cx) => {
-      await stopWatch(repo, watch.running); // Why it couldn't is among the presses.
-      cx.notify();
-    });
-    cx.notify();
-    this.cx.timer.after(line.button === "Start" ? STARTS_MS : STOPS_MS, (cx) => cx.notify());
-  }
-
   /** Shows a routine's report, read afresh, or puts it away. */
   toggle({ id, file }, cx) {
     cx.notify();
@@ -340,8 +271,10 @@ export class Dashboard {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over } = this;
     this.over = now;
-    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
-    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, reports: this.reports, first, presses: presses(), now: Date.now(), toggle: this.toggle.bind(this), send: this.send.bind(this), carryOn: this.carryOn.bind(this), press: this.press.bind(this), dismiss: this.dismiss.bind(this) });
+    // Herdr opens on this, and can know the space before the tab. The first tab after none isn't you going to another.
+    const wentOn = over.tab !== undefined && over.tab !== now.tab && !closedHere(over.tab);
+    if (shown() === "dashboard" && over.asked === asked && over.space === now.space && wentOn) show("work");
+    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, reports: this.reports, first, now: Date.now(), toggle: this.toggle.bind(this), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
 
@@ -356,14 +289,12 @@ async function look(folder) {
   }
 }
 
-/** `on` has how answering stands, the reports that show, the folder of the card that shows first, what was pressed of the watch, the time, and what a click does. */
+/** `on` has how answering stands, the reports that show, the folder of the card that shows first, the time, and what a click does. */
 function page(t, at, on) {
   const found = needing(at.cards ?? [], new Set(Object.keys(on.sent)), at.watch?.needs);
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
-  const line = watchLine(at, on.presses, on.now);
-  const did = at.watch?.did ?? []; // An older cards.ts gives none.
-  const ended = at.routines?.ended ?? []; // Nor of these.
+  const ended = at.routines?.ended ?? []; // An older cards.ts gives none.
   const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
@@ -375,9 +306,7 @@ function page(t, at, on) {
     .children(questions.map((card) => question(t, card, on)))
     .when(also.length + needs.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you"))
       .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))))
-    .when(ended.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Routines")).child(endedBox(t, ended, on)))
-    .when(line !== null, (el) => el.child(watchRow(t, line, on)))
-    .when(did.length > 0, (el) => el.child(didBox(t, did, at.watch.running !== null, on.now)));
+    .when(ended.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Routines")).child(endedBox(t, ended, on)));
 }
 
 /** A machine that can't run the tests, or the repo's main folder that can't be brought up to date, and why. */
@@ -423,36 +352,8 @@ function endedBox(t, ended, on) {
 /** How much room these times need. With a day in front of some, all need more. */
 const widthOf = (whens) => (whens.some((when) => when.includes(" ")) ? 92 : 60);
 
-/** Whether the repo has a watch, as watchLine says it, with the button that starts or stops it. */
-function watchRow(t, { color, words, button, can, below, fault }, on) {
-  const tip = button === "Start" ? "Run hive watch in a tab of its own" : "Interrupt it, as Ctrl-C does";
-  return v_flex().id("dashboard-watch").flex_none().w_full().gap(4)
-    .child(h_flex().gap(8).items_center()
-      .child(div().flex_none().size(8).rounded_full().bg(t[color]))
-      .child(div().flex_none().font_semibold().text_color(t.muted).child("Watch"))
-      .child(div().flex_1().min_w(0).text_size(12).text_color(t.dim).child(words))
-      .when(button !== null, (el) => el.child(small(t, "dashboard-watch-button", button, ...(can ? [tip, (_event, cx) => on.press(cx)] : [])))))
-    .when(below !== null, (el) => el.child(div().text_size(12).text_color(fault ? t.ansi1 : t.muted).child(below)));
-}
-
-/** What the repo's watches did, a line for each thing, dimmed while none runs. */
-function didBox(t, did, runs, now) {
-  const whens = did.map(({ time }) => whenOf(time, now));
-  const width = widthOf(whens);
-  return panel(t, "dashboard-did").p(6).gap(0).when(!runs, (el) => el.opacity(0.45))
-    .children(did.map(({ name, text, pull }, i) => {
-      const [before, after] = pull !== undefined && text.includes(pull) ? [text.slice(0, text.indexOf(pull)), text.slice(text.indexOf(pull) + pull.length)] : ["", text];
-      return h_flex().w_full().px(10).py(5).gap(10).text_size(12)
-        .child(div().flex_none().w(width).text_color(t.dim).child(whens[i]))
-        .child(div().id(`did-name-${i}`).flex_none().w(60).truncate().text_color(t.dim).tooltip(name).child(name))
-        .child(h_flex().id(`did-text-${i}`).flex_1().min_w(0).overflow_hidden().text_color(t.muted).tooltip(text)
-          .when(before !== "", (el) => el.child(div().flex_none().child(before)))
-          .when(after !== text, (el) => el.child(div().flex_none().text_color(t.foreground).child(pull)))
-          .child(div().flex_1().min_w(0).truncate().child(after)));
-    }));
-}
-
-const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);
+/** A box on the page, also for the Watch tab. */
+export const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);
 
 /** An answer that hive didn't get, with what it said, so that you can use it elsewhere. */
 function unsent(t, [key, { title, text, why }], on) {

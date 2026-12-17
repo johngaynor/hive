@@ -49,7 +49,7 @@ interface TakenOver {
   pull: (folder: string) => object;
   /** How it stands then, or null when it is gone. */
   stands: RegExp | null;
-  /** The hand-offs that the next watch tells of in the end, and what the Dashboard has of those. */
+  /** The hand-offs that the next watch tells of in the end, and what the Watch tab has of those. */
   told: string[];
   noted: string[];
   /** What Linear is asked for. */

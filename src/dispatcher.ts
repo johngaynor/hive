@@ -9,7 +9,9 @@
 //
 // The dispatcher can stop at any moment, also by being killed, and the next one
 // goes on with its runs, from the queue and from what is kept of each. Each hive
-// test and each worker comes back by itself then, and says how far it got.
+// test and each worker comes back by itself then, and says how far it got. That is
+// also how hive goes on with new code of its own: it stops this dispatcher, and
+// starts again in the same process.
 //
 // It tells each hive test that waits its place in line, and whoever asks on this
 // computer how the workers stand, and how far the run of each is, as the marks in
@@ -30,7 +32,7 @@ import type { Kept } from "./kept.ts";
 import { everyTick } from "./lease.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownName, shownName, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OWN, PORT, PROTOCOL, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
 import { lock, save } from "./store.ts";
 
@@ -72,8 +74,8 @@ const LOOK = 1000;
 
 /** What is told of a dispatcher while it runs. */
 export interface Told {
-  /** It can take runs. */
-  listening?: (port: number) => void;
+  /** It can take runs, from other computers only on `address`, unless that is null for every network. */
+  listening?: (port: number, address: string | null) => void;
   /** How a worker stands now, or what became of it. A worker may have written some of it. */
   says?: (text: string) => void;
 }
@@ -135,9 +137,10 @@ export function portIn(env: NodeJS.ProcessEnv): number {
   return port;
 }
 
-/** Runs the dispatcher of this computer until `stop`, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
+/** Runs the dispatcher of this computer until `stop`, which also comes when hive's own code has changed, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
 export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
   checkOwnName();
+  const address = ownAddress();
   mkdirSync(path.dirname(dispatcherFile("lock")), { recursive: true, mode: 0o700 });
   const free = lock(dispatcherFile("lock"), DISPATCHING);
   if (free === null) throw new HiveError("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
@@ -149,22 +152,26 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
       const desk = openDesk(queue, on, hold, lease, alone);
-      const server = serve(token, desk);
+      const hosts = address === null ? [undefined] : [...new Set([address, HOST])];
+      const servers = hosts.map((host) => ({ host, server: serve(token, desk) }));
+      const close = () => {
+        for (const { server } of servers) server.close();
+        desk.close();
+        for (const { server } of servers) server.closeAllConnections(); // Each hive test says so at once, and each worker goes on without it.
+      };
       try {
-        await listen(server, port);
-        const own = (server.address() as AddressInfo).port;
+        let own = port;
+        for (const { host, server } of servers) own = await listen(server, own, host);
         save(isAt, String(own));
         const worker = keepWorker(desk.lost);
         looking = setInterval(desk.endLong, LOOK);
-        on.listening?.(own);
+        on.listening?.(own, address);
         if (!stop.aborted) await once(stop, "abort");
         rmSync(isAt, { force: true });
-        server.close();
-        desk.close();
-        server.closeAllConnections(); // Each hive test says so at once, and each worker goes on without it.
+        close();
         await worker.stop();
       } finally {
-        desk.close();
+        close(); // Also when only one of them could listen, or it would keep this process going.
       }
     } finally {
       clearInterval(looking); // It can't ask the queue from here on.
@@ -191,15 +198,19 @@ function ownToken(): string {
   return token;
 }
 
-/** Listens on every network that this computer is on, for the workers of others. */
-async function listen(server: Server, port: number): Promise<void> {
-  server.listen(port);
+/** Listens on that address of this computer, or on every network that it is on when there is none, for the workers of others. Gives back the port, which is another one when `port` is 0. */
+async function listen(server: Server, port: number, host?: string): Promise<number> {
+  server.listen(port, host);
   try {
     await once(server, "listening");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-    throw new HiveError(`The dispatcher can't listen on port ${port}, since something else does. Set HIVE_DISPATCHER_PORT to another port.`);
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === "EADDRINUSE") throw new HiveError(`The dispatcher can't listen on port ${port}, since something else does. Set HIVE_DISPATCHER_PORT to another port.`);
+    if (host === undefined) throw error;
+    if (code === "EADDRNOTAVAIL") throw new HiveError(`The dispatcher can't listen on ${host}, which is in ${addressFile()}, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.`);
+    throw new HiveError(`The dispatcher can't listen on ${host}: ${message}`);
   }
+  return (server.address() as AddressInfo).port;
 }
 
 /** What each route does. */
