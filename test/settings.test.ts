@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { keyToBill } from "../src/billing.ts";
 import { API_KEY, KEY, fakeKeychain, setBilling, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
@@ -197,6 +198,98 @@ for (const [what, space, answer, linear, anthropic] of KEY_LINES) {
   });
 }
 
+/** A key as it is pasted into the box, and the file that it goes through. */
+const PASTED = "lin_api_pasted";
+const FILE_FOR_IT = "/home/.hive/keys/linear";
+const KEYS_SCRIPT = "/home/herdr/mods/hive/keys.ts";
+const READY = { code: 0, stdout: `${FILE_FOR_IT}\n`, stderr: "" };
+
+/** Opens the dialog with the key pasted, and no key in the keychain so far. */
+async function openWithKey() {
+  const { settings, opened } = await open();
+  world.reads.shift()(BILLED("subscription"));
+  await Promise.all(opened.spawned);
+  world.asked = [];
+  settings.keyBox.set_value(PASTED);
+  /** What is said in the Linear section below its team, and whether Save is dimmed. */
+  const shows = () => {
+    const { texts, ids } = read(settings.draw(THEME));
+    const said = texts.slice(texts.findIndex(({ text }) => text === "Save") + 1, texts.findIndex(({ text }) => text === "Claude"));
+    return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get("settings-key-save").alpha === 0.5 };
+  };
+  return { settings, shows };
+}
+
+/** Each row is a way to save the key. */
+const SAVES: [how: string, save: (settings: any, cx: object) => void][] = [
+  ["Enter", (settings, cx) => settings.keyBox.handlers.submit({}, cx)],
+  ["a click on Save", (settings, cx) => read(settings.draw(THEME)).ids.get("settings-key-save").click({}, cx)],
+];
+for (const [how, save] of SAVES) {
+  test(`${how} saves the pasted key through a file, and the box is then empty and the dialog says that a key is set`, async () => {
+    const { settings, shows } = await openWithKey();
+    assert.equal(settings.keyBox.masked, true, "the box hides what is typed");
+    const cx = context();
+    save(settings, cx);
+    cx.open = false;
+    save(settings, context()); // It can come before the button is drawn as dimmed.
+    assert.deepEqual(world.asked, [["node", [KEYS_SCRIPT, "--ready", "linear"]]]);
+    assert.deepEqual(shows(), { said: [["Checking the key with Linear…", "muted"], UNSET("Linear")], dimmed: true });
+
+    world.reads.shift()(READY);
+    await setImmediate();
+    assert.deepEqual(world.written, [[FILE_FOR_IT, PASTED, null]]);
+    assert.deepEqual(world.asked[1].slice(0, 2), ["node", [KEYS_SCRIPT, "--save", "linear"]]);
+
+    world.reads.shift()({ code: 0, stdout: "", stderr: "" });
+    await setImmediate();
+    assert.deepEqual(world.asked[2].slice(0, 2), ["node", [KEYS_SCRIPT]], "the keychain is looked at again");
+    assert.deepEqual(shows(), { said: [["Looking for the Linear key in the macOS keychain…", "muted"]], dimmed: true });
+    world.reads.shift()(KEYS({ linear: { set: true } }));
+    await Promise.all(cx.spawned);
+    assert.equal(settings.keyBox.value(), "");
+    assert.deepEqual(shows(), { said: [SET("Linear")], dimmed: false });
+    assert.equal(world.asked.length, 3);
+    assert.ok(!JSON.stringify(world.asked).includes(PASTED), "the key is in no command's arguments");
+  });
+}
+
+/** Each row is why the key isn't kept, what Herdr fails to write the file with, what its calls end with in turn before the keychain is looked at again, what is said, and whether the file is to be deleted. */
+const UNSAVED: [what: string, unwritable: string | null, ends: object[], said: string, deleted: boolean][] = [
+  ["Linear refuses it", null, [READY, { code: 1, stdout: "", stderr: "(node:1) Warning: x\nError: Linear refused the key in the box.\n" }, {}], "Linear refused the key in the box.", true],
+  ["the script that saves it can't start", null, [READY, Promise.reject(new Error("No such program: node")), {}], "No such program: node", true],
+  ["the file can't be written, and Herdr quotes it", `can't write ${PASTED}`, [READY, {}], "hive couldn't write the key to the file /home/.hive/keys/linear, which its script reads it from.", true],
+  ["the folder for the file can't be made", null, [{ code: 1, stdout: "", stderr: "Error: EACCES: permission denied\n" }], "EACCES: permission denied", false],
+];
+for (const [what, unwritable, ends, said, deleted] of UNSAVED) {
+  for (const end of ends) if (end instanceof Promise) end.catch(() => {}); // It is only awaited once its test runs.
+  test(`when ${what}, the dialog says why in red, keeps the box as it was, and shows none of the key`, async () => {
+    const { settings, shows } = await openWithKey();
+    world.unwritable = unwritable;
+    const cx = context();
+    settings.saveKey(cx);
+    cx.open = false;
+    for (const end of ends) {
+      world.reads.shift()(end);
+      await setImmediate();
+    }
+    assert.deepEqual(world.asked.filter(([command]: [string]) => command === "rm"), deleted ? [["rm", ["-f", FILE_FOR_IT]]] : []);
+    world.reads.shift()(KEYS({ linear: { set: true } }));
+    await Promise.all(cx.spawned);
+    assert.deepEqual(shows(), { said: [[said, "ansi1"], SET("Linear")], dimmed: false });
+    assert.equal(settings.keyBox.value(), PASTED);
+    assert.ok(!JSON.stringify([world.asked, read(settings.draw(THEME)).texts]).includes(PASTED));
+  });
+}
+
+test("saving an empty box says so, and runs nothing", async () => {
+  const { settings, shows } = await openWithKey();
+  settings.keyBox.set_value(" ");
+  settings.saveKey(context());
+  assert.deepEqual(shows(), { said: [["The box is empty. Paste a key to save it.", "ansi1"], UNSET("Linear")], dimmed: false });
+  assert.deepEqual([world.asked, world.written], [[], []]);
+});
+
 const HIVE = path.join(process.env.HOME!, ".hive");
 const FILE = path.join(HIVE, "billing");
 
@@ -237,6 +330,155 @@ for (const [what, security, set, prints] of KEYCHAINS) {
     assert.deepEqual([code, stderr], [0, ""]);
     assert.deepEqual(JSON.parse(stdout), prints);
     for (const key of [API_KEY, KEY]) assert.ok(!stdout.includes(key));
+  });
+}
+
+/** An item of the service hive-linear: the account it is under, and its key. */
+type Item = [account: string, key: string];
+const ME = userInfo().username;
+const HANDOVER = path.join(HIVE, "keys");
+
+/** Puts a keychain first on the PATH that holds `items`, finds and deletes the first that fits, and adds at the end. `spoil` is JavaScript that runs before it does what it is asked, which is in `args` and `stdin`. `asked` is each call to it, with what it was given on stdin. */
+function holding(t: TestContext, items: Item[], spoil = ""): { items: () => Item[]; asked: () => { args: string[]; stdin: string }[] } {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const [kept, log] = [path.join(folder, "items.json"), path.join(folder, "asked.jsonl")];
+  writeFileSync(kept, JSON.stringify(items));
+  writeFileSync(log, "");
+  writeFileSync(
+    path.join(folder, "security"),
+    `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const stdin = args[0] === "-i" ? fs.readFileSync(0, "utf8") : "";
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, stdin }) + "\\n");
+${spoil}
+let items = JSON.parse(fs.readFileSync(${JSON.stringify(kept)}, "utf8"));
+const end = (code, text = "") => {
+  fs.writeFileSync(${JSON.stringify(kept)}, JSON.stringify(items));
+  process.stdout.write(text);
+  process.exit(code);
+};
+if (args[0] === "-i") {
+  const [, account, hex] = /^add-generic-password -U -s hive-linear -a "(.+)" -X ([0-9a-f]+)\\n$/.exec(stdin) ?? end(2);
+  const key = Buffer.from(hex, "hex").toString();
+  const same = items.find((item) => item[0] === account);
+  if (same === undefined) items.push([account, key]);
+  else same[1] = key;
+  end(0);
+}
+const [command, , service, ...more] = args;
+const account = more[0] === "-a" ? more[1] : undefined;
+const at = service === "hive-linear" ? items.findIndex((item) => account === undefined || item[0] === account) : -1;
+if (at === -1) end(44);
+if (command === "delete-generic-password") items.splice(at, 1);
+end(0, command === "find-generic-password" && more.includes("-w") ? items[at][1] + "\\n" : "");
+`,
+    { mode: 0o755 },
+  );
+  setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
+  return {
+    items: () => JSON.parse(readFileSync(kept, "utf8")),
+    asked: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)),
+  };
+}
+
+/** Stands in for Linear in the scripts that the test runs, where it answers with `status` and `body`, or can't be reached when the status is 0. LINEAR_API_KEY is set. Gives back the keys that it got. */
+function linearSays(t: TestContext, status: number, body: object): () => string[] {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const [module, log] = [path.join(folder, "linear.mjs"), path.join(folder, "keys")];
+  writeFileSync(log, "");
+  writeFileSync(
+    module,
+    `import { appendFileSync } from "node:fs";
+globalThis.fetch = async (_, { headers }) => {
+  appendFileSync(${JSON.stringify(log)}, headers.Authorization + "\\n");
+  if (${status} === 0) throw new TypeError("fetch failed " + headers.Authorization);
+  return new Response(${JSON.stringify(JSON.stringify(body))}, { status: ${status} });
+};
+`,
+  );
+  setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(module)}`);
+  setEnv(t, "LINEAR_API_KEY", KEY);
+  return () => readFileSync(log, "utf8").split("\n").filter(Boolean);
+}
+
+const OWNER = { data: { viewer: { id: "u1" } } };
+
+/** Saves `text` as the dialog does, or with no file written when that is null, and checks that the key is left nowhere. */
+function saveKey(text: string | null, asked: () => { args: string[] }[]) {
+  const ready = runScript("keys.ts", "--ready", "linear");
+  assert.deepEqual(ready, { code: 0, stdout: `${path.join(HANDOVER, "linear")}\n`, stderr: "" });
+  if (text !== null) writeFileSync(ready.stdout.trim(), text);
+  const saved = runScript("keys.ts", "--save", "linear");
+  assert.ok(!existsSync(HANDOVER), "no file has the key any more");
+  const shown = JSON.stringify([saved, asked().map(({ args }) => args)]);
+  for (const form of [PASTED, Buffer.from(PASTED).toString("hex")]) assert.ok(!shown.includes(form), "the key is in no argument, and isn't printed");
+  return saved;
+}
+
+/** Each row is what the keychain holds in hive-linear before. */
+const BEFORE: [what: string, items: Item[]][] = [
+  ["no key", []],
+  ["a key", [[ME, "lin_api_old"]]],
+  ["a key under another account name", [["someone", "lin_api_old"]]],
+  ["keys under two other account names and this one", [["someone", "lin_api_old"], ["another", "lin_api_older"], [ME, "lin_api_oldest"]]],
+];
+for (const [what, items] of BEFORE) {
+  test(`keys.ts keeps a key that Linear takes when the keychain has ${what}, in its place, though LINEAR_API_KEY is set`, (t) => {
+    const keychain = holding(t, items);
+    const got = linearSays(t, 200, OWNER);
+    assert.deepEqual(saveKey(`${PASTED}\n`, keychain.asked), { code: 0, stdout: "", stderr: "" });
+    assert.deepEqual(keychain.items(), [[ME, PASTED]]);
+    assert.deepEqual(got(), [PASTED]);
+  });
+}
+
+/** What `security` does when it can't add, and quotes the command that it was given, with the key in it. */
+const QUOTES = `if (args[0] === "-i") { console.log(stdin, Buffer.from(stdin.trim().split(" ").at(-1), "hex").toString()); console.error(stdin); process.exit(1); }`;
+const REFUSES = { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] };
+/** Each row is why a key isn't kept, the text in the file, or null for no file, how Linear answers, what is said, and what is wrong with the keychain, which is else not even asked. */
+const NOT_KEPT: [what: string, text: string | null, status: number, body: object, says: RegExp, spoil?: string][] = [
+  ["Linear refuses it", PASTED, 400, REFUSES, /^Error: Linear refused the key in the box\. Create a new one in Linear's settings, under Security & access, and put it in the box\.$/],
+  ["Linear can't be reached", PASTED, 0, {}, /^Error: Couldn't reach Linear\./],
+  ["Linear is down and quotes it", PASTED, 503, { errors: [{ message: `No ${PASTED}` }] }, /^Error: Linear couldn't say whose key this is: No <the key> /],
+  ["it is empty", " \n", 200, OWNER, /^Error: There is no key in the box\./],
+  ["it has a space", `${PASTED} ${PASTED}`, 200, OWNER, /^Error: What is in the box isn't a key/],
+  ["it has a character that no key has", `${PASTED}é`, 200, OWNER, /^Error: What is in the box isn't a key/],
+  ["its file isn't there", null, 200, OWNER, /^Error: The key didn't arrive\. Save it again\.$/],
+  ["the keychain doesn't take it", PASTED, 200, OWNER, /^Error: The key is good, but the macOS keychain didn't take it/, QUOTES],
+  ["the keychain says that it took it and didn't", PASTED, 200, OWNER, /^Error: The key is good, but the macOS keychain didn't take it/, `if (args[0] === "-i") process.exit(0);`],
+];
+for (const [what, text, status, body, says, spoil] of NOT_KEPT) {
+  test(`when ${what}, keys.ts says so in a line, and the keys from before stay`, (t) => {
+    const items: Item[] = [["someone", "lin_api_old"], [ME, "lin_api_older"]];
+    const keychain = holding(t, items, spoil);
+    linearSays(t, status, body);
+    const { code, stdout, stderr } = saveKey(text, keychain.asked);
+    assert.deepEqual([code, stdout], [1, ""]);
+    assert.match(stderr.trim(), says);
+    assert.equal(stderr.trim().split("\n").length, 1, "no stack trace");
+    assert.deepEqual(keychain.items(), items);
+    if (spoil === undefined) assert.deepEqual(keychain.asked(), []);
+  });
+}
+
+/** Each row is what the dialog runs, and whether it is to have a folder after it. */
+const CLEARS: [when: string, args: string[], folder: boolean][] = [
+  ["the dialog opens", [], false],
+  ["a key is about to be written", ["--ready", "linear"], true],
+];
+for (const [when, args, folder] of CLEARS) {
+  test(`a key that a crash left in its file is deleted when ${when}${folder ? ", and only you can open the folder" : ""}`, () => {
+    mkdirSync(HANDOVER, { recursive: true });
+    chmodSync(HANDOVER, 0o755);
+    writeFileSync(path.join(HANDOVER, "linear"), PASTED);
+    assert.equal(runScript("keys.ts", ...args).code, 0);
+    assert.equal(existsSync(HANDOVER), folder);
+    if (!folder) return;
+    assert.deepEqual([readdirSync(HANDOVER), statSync(HANDOVER).mode & 0o777], [[], 0o700]);
+    rmSync(HANDOVER, { recursive: true });
   });
 }
 

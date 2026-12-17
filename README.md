@@ -53,7 +53,9 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
   security add-generic-password -U -s hive-linear -a "$USER" -w
   ```
 
-  Or set it in the environment variable `LINEAR_API_KEY`, which goes before the keychain. hive doesn't save the key, print it or pass it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, use the keychain, or set it only in the terminals you run hive in. An agent may not read the keychain itself, but a repo's tests run as you, so they could.
+  Or paste it in the Linear section of [Herdr's settings](#your-cards-in-herdr), and press Enter or **Save**. hive then checks the key with Linear first, and keeps it in the same item only when Linear takes it. Herdr can hand a key to hive only through a file, so for that moment it is in one in `~/.hive/keys`, a folder that only you can open. hive deletes the folder as soon as it has read the key, before it asks Linear. One that a crash left there goes when you next open the settings. The key is in no command's arguments, where a list of processes would show it.
+
+  Or set it in the environment variable `LINEAR_API_KEY`, which goes before the keychain. Other than when you save it in the settings, hive doesn't save the key, and it never prints it or passes it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, use the keychain, or set it only in the terminals you run hive in. An agent may not read the keychain itself, but a repo's tests run as you, so they could.
 
   Each new [chat in Herdr](#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key.
 
@@ -431,7 +433,8 @@ The gear at the end of the row of tabs opens the settings, which have two sectio
 
 - **Each section says whether its key is in the macOS keychain,** in the item `hive-linear` or `hive-anthropic`, also with no space open. It never shows any of the key, and when it can't tell, it says why in red. It looks each time you open the settings.
 - **`LINEAR_API_KEY` goes before the keychain's key,** and the Linear section says so when that is set in the environment that Herdr runs programs with.
-- **You add a key from a terminal,** with the commands further up, where it says what Linear and API mode need.
+- **To set or replace the Linear key,** paste it in the box under **Linear key**, which hides it, and press Enter or **Save**. hive checks it with Linear, also when `LINEAR_API_KEY` is set, and then keeps it in the keychain in place of any before it. When Linear refuses the key or can't be reached, the dialog says so, and the key from before stays. What it says further up about Linear has how the key gets to the keychain, and how to set it from a terminal.
+- **You add the Anthropic key from a terminal,** with the command further up, where it says what API mode needs.
 
 Each space has a team of its own. In the Linear section, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
 
