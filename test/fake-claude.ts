@@ -70,6 +70,8 @@ interface Call {
   cwd: string;
   /** Whether its environment had LINEAR_API_KEY. */
   hadKey: boolean;
+  /** The ANTHROPIC_API_KEY in its environment, or null when that had none. */
+  billedTo: string | null;
   /** When it was called, in milliseconds. */
   at: number;
 }
@@ -284,6 +286,18 @@ export function fakeKeychain(t: TestContext, key: string): () => string[] {
   return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
 }
 
+/** A key for Anthropic, as the tests have it in the keychain. */
+export const API_KEY = "sk-ant-secret";
+
+/** Has `~/.hive/billing` say `text` until the test ends, or not be there when that is null. */
+export function setBilling(t: TestContext, text: string | null): void {
+  const file = path.join(home, ".hive/billing");
+  mkdirSync(path.dirname(file), { recursive: true });
+  if (text === null) rmSync(file, { force: true });
+  else writeFileSync(file, text);
+  t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
+}
+
 function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "calls.jsonl");
@@ -296,7 +310,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");

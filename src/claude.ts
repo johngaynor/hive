@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { keyToBill } from "./billing.ts";
 import type { Settings } from "./commands.ts";
 import { HiveError } from "./error.ts";
 import { hearInterrupt, whenKilled } from "./stop.ts";
@@ -81,12 +82,19 @@ interface Result extends Event {
   structured_output?: unknown;
 }
 
-export async function runSession(spec: SessionSpec): Promise<Session & { answer: unknown }> {
+/** Runs a session until it ends. `billing` is the key that it is billed to, or null for the subscription, and is read as it starts. */
+export async function runSession(spec: SessionSpec, billing = keyToBill(spec.stop)): Promise<Session & { answer: unknown }> {
+  await Promise.allSettled([billing]); // What is wrong with it is said only below, since an interrupt ends the keychain's command too.
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
   const { doing, stop } = spec;
   if (stop?.aborted) throw new SessionError("the session was stopped before it began");
-  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(), maxBuffer: Infinity });
+  const key = await billing.catch((error: Error) => {
+    throw new SessionError(error.message);
+  });
+  /** What Claude Code prints, without the key, since hive shows, saves and logs much of it. */
+  const keyless = (text: string) => (key === null ? text : text.replaceAll(key, "<the key>"));
+  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(key), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -110,14 +118,15 @@ export async function runSession(spec: SessionSpec): Promise<Session & { answer:
   running.child.stdin?.end(spec.message);
   if (doing !== undefined) {
     createInterface({ input: running.child.stdout! }).on("line", (line) => {
-      for (const text of seenIn(eventIn(line), spec.folder)) doing(text);
+      for (const text of seenIn(eventIn(keyless(line)), spec.folder)) doing(text);
     });
   }
-  const { stdout, stderr, code } = await ended;
+  const { code, ...printed } = await ended;
+  const [stdout, stderr] = [keyless(printed.stdout), keyless(printed.stderr)];
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
-  // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there.
-  if (code !== 0 && spec.resume !== undefined && stderr.includes("No conversation found")) return runSession({ ...spec, resume: undefined });
+  // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
+  if (code !== 0 && spec.resume !== undefined && stderr.includes("No conversation found")) return runSession({ ...spec, resume: undefined }, billing);
 
   // It isn't always the last event.
   const result = stdout.split("\n").map(eventIn).findLast((event) => event?.type === "result") as Result | undefined;
@@ -158,8 +167,8 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. */
-function sessionEnv(): NodeJS.ProcessEnv {
+/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. */
+function sessionEnv(key: string | null): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../bin");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -167,7 +176,8 @@ function sessionEnv(): NodeJS.ProcessEnv {
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
   };
-  for (const key of TRACKERS.flatMap(({ keys }) => keys)) delete env[key];
+  for (const name of [...TRACKERS.flatMap(({ keys }) => keys), "ANTHROPIC_API_KEY"]) delete env[name];
+  if (key !== null) env.ANTHROPIC_API_KEY = key;
   return env;
 }
 

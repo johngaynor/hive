@@ -14,7 +14,7 @@ import { runRoutine } from "../src/routine.ts";
 import { git, isLocked, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName } from "../src/worktree.ts";
 import { LIMIT, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
-import { KEY, all, answered, clonedRepo, commands, fromChat, ghIssue, ghLink, linearIssue, setEnv, swap, until } from "./fake-claude.ts";
+import { API_KEY, KEY, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
@@ -195,6 +195,15 @@ for (const [what, runs, script, says] of ENDS) {
     assert.doesNotMatch(report!.text, /flaky/i);
   });
 }
+
+test("a routine's agent gets the keychain's Anthropic key when ~/.hive/billing says api", (t) => {
+  const folder = commands(t, { claude: `echo "$ANTHROPIC_API_KEY" > "$(dirname "$0")/billed"; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+  fakeKeychain(t, API_KEY);
+  setBilling(t, "api");
+  const { status, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+  assert.equal(status, 0, stderr);
+  assert.equal(readFileSync(path.join(folder, "billed"), "utf8"), `${API_KEY}\n`);
+});
 
 test("only the agent of a routine with x-card is asked for a card, and told of it", async (t) => {
   const own = mkdtempSync(path.join(tmpdir(), "hive-"));
