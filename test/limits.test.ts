@@ -200,6 +200,7 @@ test("a click in the settings changes what the section says at once, and so does
   const dialog = context();
   const settings = new Settings(dialog);
   world.reads.shift()({ code: 0, stdout: "subscription\n", stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false }), stderr: "" }); // The settings read the keys too.
   await Promise.all(dialog.spawned);
   const click = context();
   drawn(settings.draw(THEME)).ids.get("settings-billing-api").click({}, click);
