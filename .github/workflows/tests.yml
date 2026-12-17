@@ -1,4 +1,6 @@
 # Runs just test on each pull request, so that a failing test never reaches main.
+# The tests run as 4 shards side by side, each with its own part of the test files.
+# The check that main requires is tests, which waits for all 4.
 name: Tests
 
 on: pull_request
@@ -12,9 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tests:
+  shard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false # So that a fix sees every test that failed.
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -23,3 +29,15 @@ jobs:
           cache: npm
       - run: sudo apt-get update && sudo apt-get install --yes just
       - run: just test
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
+
+  tests:
+    needs: shard
+    if: always() # Without it, a shard that fails has this skipped, and GitHub takes a skipped check for one that passed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.shard.result }}

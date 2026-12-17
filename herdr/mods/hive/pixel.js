@@ -1,15 +1,16 @@
 // The pixel hive: a picture of the machines that run tests, over the side that
 // your terminals are on. The hive is this computer, with the minis around it,
-// and bees fly to those that run tests. A bee around the hive is a card that is
-// working in the repo you are in, one for each, up to 8.
+// and bees fly to those that run tests. A bee around the hive is a card in the
+// repo you are in that is working, or stuck, and then the bee is furious. There
+// is one for each, up to 8, the furious ones first.
 //
-// The layout has a stack there, with the terminals and this. The tabs above it,
-// which views.js draws, switch between the two, and so does the word hive in the
-// sidebar. Going to another tab of Herdr closes this, so that it is never over
-// something that you went to look at.
+// The layout has a stack there, with the terminals, the pages and this. The bee
+// in the row above it, which views.js draws, shows this, and so does the word hive
+// in the sidebar, which also puts it away. Going to another tab of Herdr closes
+// this, so that it is never over something that you went to look at.
 import { div, image } from "gpui-kit";
 import { spaces } from "herdr";
-import { PICTURE, PIECES, piecesOf, scaleFor, workingCount } from "./pieces.js";
+import { PICTURE, PIECES, moodCounts, piecesOf, scaleFor } from "./pieces.js";
 import { seen, sent } from "./seen.js";
 import { closedHere } from "./tabs.js";
 import { machines } from "./tests.js";
@@ -18,15 +19,18 @@ import { asked, show, shown } from "./views.js";
 /** The dark around the island in the pictures. */
 const DARK = "#0d0b0a";
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are working, which is none, some, and more than there are bees. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are stuck and how many are working, which is none, some, and more than there are places for bees. */
 const SAMPLES = [
-  [[], 0],
-  [["idle", "idle", "unreachable", "idle"], 0],
-  [["idle", "idle", "unreachable", "idle"], 3],
-  [["busy", "busy", "unreachable", "idle"], 0],
-  [["busy", "busy", "unreachable", "idle"], 3],
-  [["idle", "busy", "busy", "busy", "busy"], 11],
-].map(([states, working]) => [states.map((state) => ({ state })), working]);
+  [[], 0, 0],
+  [["idle", "idle", "unreachable", "idle"], 0, 0],
+  [["idle", "idle", "unreachable", "idle"], 0, 3],
+  [["idle", "idle", "unreachable", "idle"], 2, 0],
+  [["busy", "busy", "unreachable", "idle"], 0, 0],
+  [["busy", "busy", "unreachable", "idle"], 1, 3],
+  [["idle", "busy", "busy", "busy", "busy"], 0, 11],
+  [["idle", "busy", "busy", "busy", "busy"], 3, 11],
+  [["idle", "busy", "busy", "busy", "busy"], 9, 2],
+].map(([states, furious, working]) => [states.map((state) => ({ state })), { furious, working }]);
 
 /** Nothing with no space open, and just after Herdr has started. */
 const activeTab = () => spaces().find((space) => space.active)?.tabs.find((tab) => tab.active)?.id;
@@ -49,15 +53,15 @@ export class PixelHive {
     if (closedHere(this.over)) this.over = tab; // Herdr shows another tab in place of one that the panel closed.
     if (shown() === "pixel" && tab !== this.over) show("work"); // It is also drawn while it doesn't show.
     // Drawn again whenever main.js has read a change in the cards, which it does every 5 seconds, so the bees follow them.
-    return scene(machines(), workingCount(seen().cards ?? [], sent()), width, height);
+    return scene(machines(), moodCounts(seen().cards ?? [], sent()), width, height);
   }
 }
 
 export function samples() {
-  return SAMPLES.map(([rows, working], i) => div().id(`pixel-sample-${i}`).h(240).flex_none().child(scene(rows, working, 800, 480)));
+  return SAMPLES.map(([rows, counts], i) => div().id(`pixel-sample-${i}`).h(240).flex_none().child(scene(rows, counts, 800, 480)));
 }
 
-function scene(rows, working, width, height) {
+function scene(rows, counts, width, height) {
   if (!Number.isFinite(width)) return div().size_full().bg(DARK); // Herdr has yet to say how much room there is.
   const scale = scaleFor(width, height);
   const piece = (name) => {
@@ -67,5 +71,5 @@ function scene(rows, working, width, height) {
   };
   const [w, h] = [PICTURE.width * scale, PICTURE.height * scale];
   return div().id("pixel").relative().size_full().overflow_hidden().bg(DARK)
-    .child(div().absolute().left(Math.round((width - w) / 2)).top(Math.round((height - h) / 2)).w(w).h(h).children(piecesOf(rows, working).map(piece)));
+    .child(div().absolute().left(Math.round((width - w) / 2)).top(Math.round((height - h) / 2)).w(w).h(h).children(piecesOf(rows, counts).map(piece)));
 }
