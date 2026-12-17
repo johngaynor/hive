@@ -70,10 +70,9 @@ const SAMPLES = [
   [watched({}), stopped(1)],
   [watched({}), stopped(30)],
   [watched({}), stopped(1, "Couldn't stop it: kill EPERM")],
-  [watched({ running: null }), NONE],
   [watched({ running: null, looked: null }), NONE],
   [watched({ did: [...DID, ...OLD] }), NONE],
-  [watched({ running: null, did: DID }), NONE],
+  [watched({ running: null, did: DID.slice(0, 1) }), NONE],
   [watched({ running: null }), { starts: { "/code/api": NOW - 1000 }, stops: {} }],
 ];
 
