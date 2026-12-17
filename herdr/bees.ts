@@ -1,12 +1,16 @@
-// Makes the bees that fly around the pixel hive: one GIF for each, bee-1.gif to
-// bee-8.gif, in herdr/mods/hive/pixel/. Run it with `node herdr/bees.ts`. It
-// takes no arguments and gives the same files each time.
+// Makes the bees that fly around the pixel hive, in herdr/mods/hive/pixel/. There
+// are 8 places for them, with one GIF for each place and mood: bee-1.gif to
+// bee-8.gif for a card that is working, and furious-1.gif to furious-8.gif for
+// one that is stuck. Run it with `node herdr/bees.ts`. It takes no arguments and
+// gives the same files each time.
 //
-// The first N of them show N bees, so each has a loop of its own, with its own
-// path, direction and length, and the bees don't move as one. The art is the
-// bee of the old around.gif, which was drawn by hand: the sprites are below, in
-// the same colours. Draw a bee by hand and its file replaces the one made here.
-// Keep the names, and the size that PIECES in pieces.js gives its place.
+// The first N places show N bees, so each has a loop of its own, with its own
+// path, direction and length, and the bees don't move as one. A furious bee flies
+// the loop of its place in a zigzag. The art of the working bee is that of the
+// old around.gif, which was drawn by hand: the sprites are below, in the same
+// colours, and the furious bee is made from them. Draw a bee by hand and its file
+// replaces the one made here. Keep the names, and the size that PIECES in
+// pieces.js gives its place.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -22,32 +26,73 @@ const EDGE = 2 * SCALE;
 
 /** Index 0 is clear. The others are the colours of the bee. */
 const COLORS = ["", "2a1a06", "ffd75f", "6e450f", "ffaf00", "d78700", "f3eee4", "a9b4c4"];
-const INDEX: Record<string, number> = { ".": 0, k: 1, Y: 2, b: 3, O: 4, D: 5, w: 6, s: 7 };
+/** The furious bee has reds too. They are in a list of their own, since one more colour changes every byte of a GIF. */
+const FURIOUS_COLORS = [...COLORS, "f0321e", "a81912"];
+const INDEX: Record<string, number> = { ".": 0, k: 1, Y: 2, b: 3, O: 4, D: 5, w: 6, s: 7, r: 8, R: 9 };
 
-/** A bee as it faces left. The wings are above the body, which has the same rows in either beat of the wings. */
+/** A bee as it faces left. */
 interface Bee {
-  wings: [flat: string[], raised: string[]];
+  /** What is above the body in each frame, in turn: the wings, flat and then raised, and any steam. Either 2 or 4 of them, so that they end where a loop does. */
+  above: string[][];
+  /** The same in every frame. */
   body: string[];
 }
 
-/** The bee that is in front of the hive, which is big. */
-const NEAR: Bee = {
-  wings: [
-    ["......swws.", "....wwwws.."],
-    ["...ws.ws...", "...wwwws...", "....www...."],
-  ],
-  body: ["...kYYkYY..", ".bbkOOkOOO.", "bwbkOOkOOOk", ".bbkDDkDDD.", "...kDDkDD.."],
+/** How a bee looks and flies. */
+interface Mood {
+  /** Its GIFs are this and the number of the place. */
+  name: string;
+  colors: string[];
+  /** The bee that is in front of the hive, which is big, and how far it swings to each side of its loop, in the pixels of the GIF. */
+  near: Bee;
+  nearSwing: number;
+  /** The bee that is behind it, which is small. */
+  far: Bee;
+  farSwing: number;
+}
+
+const WORKING: Mood = {
+  name: "bee",
+  colors: COLORS,
+  near: {
+    above: [
+      ["......swws.", "....wwwws.."],
+      ["...ws.ws...", "...wwwws...", "....www...."],
+    ],
+    body: ["...kYYkYY..", ".bbkOOkOOO.", "bwbkOOkOOOk", ".bbkDDkDDD.", "...kDDkDD.."],
+  },
+  nearSwing: 0,
+  far: {
+    above: [["...ws..", "..wws.."], ["..wwws."]],
+    body: [".YkYkY.", "bOkOkOk", ".DkDkD."],
+  },
+  farSwing: 0,
 };
 
-/** The bee that is behind it, which is small. */
-const FAR: Bee = {
-  wings: [["...ws..", "..wws.."], ["..wwws."]],
-  body: [".YkYkY.", "bOkOkOk", ".DkDkD."],
+/** Red in the face, with steam that rises from its head. The near one has a brow that comes down to its eye. The far one is too small for that. */
+const FURIOUS: Mood = {
+  name: "furious",
+  colors: FURIOUS_COLORS,
+  near: {
+    above: [
+      ["......swws.", ".w..wwwws.."],
+      ["ww.ws.ws...", "ww.wwwws...", "....www...."],
+      [".ww........", "wwww.......", ".ww...swws.", "....wwwws.."],
+      ["s.w........", ".s.........", "...ws.ws...", ".w.wwwws...", "....www...."],
+    ],
+    body: [".rkkYYkYY..", "rkrkOOkOOO.", "rwrkOOkOOOk", "rrRkDDkDDD.", ".RRkDDkDD.."],
+  },
+  nearSwing: 8,
+  far: {
+    above: [["...ws..", "w.wws.."], ["ww.....", "w.wwws."], ["ww.....", "ww.ws..", "..wws.."], ["s......", "..wwws."]],
+    body: ["rrkYkY.", "rrkOkOk", "RrkDkD."],
+  },
+  farSwing: 4,
 };
 
 /** The path of a bee around the hive, on an ellipse, which it flies in front of the hive in its lower half and behind it in its upper. */
 interface Loop {
-  /** How many frames until it is where it began. Even, so that its wings are too. */
+  /** How many frames until it is where it began. A multiple of 4, so that its wings, its steam and its zigzag are too. */
   frames: number;
   /** Where on the ellipse it begins, as a part of a turn. */
   start: number;
@@ -89,19 +134,23 @@ function where(loop: Loop, frame: number) {
   };
 }
 
-/** The pixels of one frame, with the bee drawn in. */
-function draw(loop: Loop, frame: number): Uint8Array {
+/** The pixels of one frame, with the bee of `mood` drawn in. */
+function draw(mood: Mood, loop: Loop, frame: number): Uint8Array {
   const here = where(loop, frame);
   const next = where(loop, (frame + 1) % loop.frames);
-  const bee = here.near ? NEAR : FAR;
-  const flat = frame % 2 === 0;
-  const rows = [...bee.wings[flat ? 0 : 1], ...bee.body];
+  const [bee, swing] = here.near ? [mood.near, mood.nearSwing] : [mood.far, mood.farSwing];
+  // A zigzag goes to one side of the loop and then the other, at a right angle to the way that the bee flies.
+  const aside = [0, swing, 0, -swing][frame % 4]! / Math.hypot(next.x - here.x, next.y - here.y);
+  const [x, y] = [here.x - (next.y - here.y) * aside, here.y + (next.x - here.x) * aside];
+  const over = bee.above[frame % bee.above.length]!;
+  const rows = [...over, ...bee.body];
   const [width, height] = [rows[0]!.length * SCALE, rows.length * SCALE];
   // The body is what is kept still while the wings beat above it.
-  const top = bee.wings[flat ? 0 : 1].length * SCALE;
-  const left = clamp(Math.round(here.x - width / 2), EDGE, WIDTH - EDGE - width);
-  const above = clamp(Math.round(here.y - (height - top) / 2) - top, EDGE, HEIGHT - EDGE - height);
-  const right = next.x > here.x; // It faces left, so a bee that flies to the right is turned.
+  const top = over.length * SCALE;
+  const left = clamp(Math.round(x - width / 2), EDGE, WIDTH - EDGE - width);
+  const above = clamp(Math.round(y - (height - top) / 2) - top, EDGE, HEIGHT - EDGE - height);
+  // It faces left, so a bee that flies to the right is turned. That goes by the loop, or a zigzag would turn it back and forth.
+  const right = next.x > here.x;
   const pixels = new Uint8Array(WIDTH * HEIGHT);
   rows.forEach((row, j) => {
     for (let i = 0; i < row.length; i++) {
@@ -158,11 +207,11 @@ function pack(pixels: Uint8Array, bits: number): number[] {
 const word = (value: number) => [value & 255, value >> 8];
 
 /** A GIF that goes round for ever, of frames the size of the picture, each cleared before the next. */
-function gif(frames: Uint8Array[]): Buffer {
-  const bits = 3; // For the 8 colours.
-  const out: number[] = [...Buffer.from("GIF89a"), ...word(WIDTH), ...word(HEIGHT), 0b1_111_0_010, 0, 0];
+function gif(frames: Uint8Array[], colors: string[]): Buffer {
+  const bits = Math.ceil(Math.log2(colors.length)); // 3 for 8 colours, and 4 for up to 16.
+  const out: number[] = [...Buffer.from("GIF89a"), ...word(WIDTH), ...word(HEIGHT), 0b1_111_0_000 | (bits - 1), 0, 0];
   for (let i = 0; i < 1 << bits; i++) {
-    const color = COLORS[i] ? parseInt(COLORS[i]!, 16) : 0;
+    const color = colors[i] ? parseInt(colors[i]!, 16) : 0;
     out.push(color >> 16, (color >> 8) & 255, color & 255);
   }
   out.push(0x21, 0xff, 11, ...Buffer.from("NETSCAPE2.0"), 3, 1, 0, 0, 0);
@@ -182,9 +231,11 @@ function gif(frames: Uint8Array[]): Buffer {
 
 const folder = path.join(import.meta.dirname, "mods/hive/pixel");
 mkdirSync(folder, { recursive: true });
-LOOPS.forEach((loop, i) => {
-  const frames = Array.from({ length: loop.frames }, (_, frame) => draw(loop, frame));
-  const file = gif(frames);
-  writeFileSync(path.join(folder, `bee-${i + 1}.gif`), file);
-  console.log(`bee-${i + 1}.gif: ${loop.frames} frames, ${file.length} bytes`);
-});
+for (const mood of [WORKING, FURIOUS]) {
+  LOOPS.forEach((loop, i) => {
+    const frames = Array.from({ length: loop.frames }, (_, frame) => draw(mood, loop, frame));
+    const file = gif(frames, mood.colors);
+    writeFileSync(path.join(folder, `${mood.name}-${i + 1}.gif`), file);
+    console.log(`${mood.name}-${i + 1}.gif: ${loop.frames} frames, ${file.length} bytes`);
+  });
+}

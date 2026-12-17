@@ -417,12 +417,15 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, as
 
 When the dispatcher can't say how its machines stand, the section says why in place of the rows. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Watch**, **Tests** and **Machines**, and at its right end three icons: a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are two kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Watch**, **Tests** and **Machines**, and at its right end three icons: a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are three kinds of bee:
 
-- **A bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, up to 8, so with more it shows 8, and with none no bee flies around the hive. The count follows the cards within 5 seconds, which is how often the panel reads them.
+- **A calm bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, and it flies in a smooth loop.
+- **A furious bee around the hive is a card that is stuck,** in the repo you are in. There is one for each card with the status **Stuck**. It is red in the face, with angry brows and a puff of steam, and flies in a zigzag. Once you resume the card or answer it, a calm bee takes its place.
 - **A bee that flies to a mini is a test run that went there.** The bees and the path to a mini show while it runs tests. One that can't be reached is dark.
 
-The hive sleeps only while no card is working and none of the machines runs tests.
+Up to 8 bees fly around the hive. With more cards than that, the furious bees show first, then the calm ones. They follow the cards within 5 seconds, which is how often the panel reads them.
+
+The hive sleeps only while no card is working or stuck and none of the machines runs tests.
 
 It never opens by itself. The terminal icon closes it, and so does a second click on the word, or going to another of Herdr's tabs or spaces. Your terminals go on under it, but get nothing that you type until then.
 
