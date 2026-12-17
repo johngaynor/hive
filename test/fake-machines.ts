@@ -83,7 +83,7 @@ sh -c 'sleep 1002 & echo $!' >> "$HOME/left"
 touch "$HOME/waits"
 wait`;
 
-export const NONE_FOR_LONG = "No test has reported for 10 minutes. So hive ends the run as failed, and stops these processes:\n";
+export const NONE_FOR_LONG = "No test has reported for 5 minutes. So hive ends the run as failed, and stops these processes:\n";
 
 export const STILL_RUNNING = "These test files were still running:\n";
 
@@ -91,9 +91,9 @@ export const STILL_RUNNING = "These test files were still running:\n";
 const OVERDUE: [what: string, reports: string, tests: number, goesOn: number, ends: number, says: string, files: string[]][] = [
   ["hasn't ended a minute after its last test", "total 2\\nstarted test/hangs.test.ts\\npassed one\\npassed two\\n", 2, 30, 61, "Every test has reported, but a minute later the run still hadn't ended. So hive ends it as failed, and stops these processes:\n", []],
   [
-    "has a test left and no report for 10 minutes",
+    "has a test left and no report for 5 minutes",
     "total 2\\nstarted test/hangs.test.ts\\nstarted test/ends.test.ts\\nstarted test/also hangs.test.ts\\npassed one\\nended test/ends.test.ts\\n",
-    1, 540, 601, NONE_FOR_LONG, ["test/hangs.test.ts", "test/also hangs.test.ts"],
+    1, 240, 301, NONE_FOR_LONG, ["test/hangs.test.ts", "test/also hangs.test.ts"],
   ],
 ];
 
