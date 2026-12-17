@@ -298,7 +298,16 @@ After the cards, the same list has what `hive watch` says needs you that isn't a
 
 Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
 
-Below that list, **Watch** says whether a watch runs for the repo, since when, and how long ago it last looked. It has one button:
+Below that list, **Routines** has each [routine](#routines) that ended with a report on the repo, the newest first. Its row has the routine's name, when it ended, how many of its runs of the tests passed and failed, and what became of its card:
+
+- **The issue that hive made or added a comment to,** by its name, with **Open issue**, which opens it in the browser. When the card of a new issue couldn't be started, it says why.
+- **That there was no card to make,** or that the card was only printed, since `hive.yaml` [names no place for it](#where-a-routines-card-goes).
+- **Why the card is in no issue,** when hive couldn't put it in one.
+- **Why there is no report from the agent,** when it gave none. The report then has only hive's own counts.
+
+Click a row to read the whole report there, and again to put it away. When you have deleted the report, it says that it is gone. The newest 100 are listed, also after Herdr starts again. A routine that was stopped, or failed with no report, has no row, and neither has one that ended before hive kept [the record](#what-a-routine-does-and-keeps) of them.
+
+Below those, **Watch** says whether a watch runs for the repo, since when, and how long ago it last looked. It has one button:
 
 - **Start** shows when none runs. It runs `hive watch` in a new tab, as the Start further down the sidebar does.
 - **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the Dashboard says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the Dashboard says why.
@@ -784,6 +793,7 @@ The card to make, with the label Flow/research:
 - **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs go through [the dispatcher](#taking-turns-with-the-tests) while that runs,** in a queue under the routine's name. So a card's run that comes meanwhile waits for one of them to end, and not for all. With no dispatcher, they are all on your own machine, one after another. They then don't wait for the runs of your cards, and can run beside one. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
+- **A record of the routines that ended is kept beside it,** `hive-routines.jsonl`, for [the Dashboard in Herdr](#your-cards-in-herdr). A routine that ends with a report adds a line with the time, its name, how many runs passed and failed, why the agent gave no report if so, and `id`, the name of the report's folder. Another line with the same `id` has what became of its card, and the last such line counts. Deleting a report leaves its lines there.
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.

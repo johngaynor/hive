@@ -8,6 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { Use } from "../src/compute.ts";
+import { readEnded } from "../src/ended.ts";
 import { readLines, readLog } from "../src/log.ts";
 import { plain } from "../src/plain.ts";
 import { runRoutine } from "../src/routine.ts";
@@ -42,6 +43,15 @@ const testing = (times: number) => `here=$(dirname "$0"); i=0; while [ $i -lt ${
 
 /** The runs of the tests that hive compute has counted. */
 const uses = () => readLines<Use>(path.join(process.env.HOME!, ".hive/compute.jsonl"));
+
+/** What the repo's record has of the one routine that ended there: its name, how many runs passed and failed, why there is no report, and what became of its card. */
+function endedIn(checkout: string) {
+  const [routine, ...others] = readEnded(checkout);
+  assert.ok(routine !== undefined && others.length === 0, "the record has one routine");
+  assert.ok(existsSync(routine.file), "the record leads to the report");
+  const { name, passed, failed, problem, card } = routine;
+  return { name, passed, failed, problem, card };
+}
 
 /** The log of the repo, with the times left out. */
 const logOf = (checkout: string) => readLog(path.join(checkout, ".git/hive-log.jsonl")).map(({ time: _, seconds, ...rest }) => ({ ...rest, timed: seconds !== undefined }));
@@ -92,6 +102,7 @@ cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; printf 
   assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "?? left\n", "git ignores the runs that the agent is given");
   assert.deepEqual(stateOf(checkout), before);
   assert.ok(!existsSync(path.join(folder, "asked")), "it asks no tracker and no other machine");
+  assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 7, failed: 3, problem: null, card: { what: "printed" } });
 
   assert.deepEqual(uses().slice(counted).map(({ repo }) => repo), Array.from({ length: 10 }, () => path.basename(checkout)));
   assert.deepEqual(
@@ -179,20 +190,22 @@ test("once this computer has a name, a routine's report has that for each run he
 });
 
 /** Each row is how the runs that a routine's agent makes end, how many it makes,and how the report starts, whatever the agent says. */
-const ENDS: [what: string, runs: number, script: string, says: RegExp][] = [
-  ["two runs that passed", 2, "exit 0", /^2 runs on \w{7}: 2 passed, 0 failed\.\n\nEvery run passed\.\n/],
-  ["two runs that failed", 2, "exit 1", /^2 runs on \w{7}: 0 passed, 2 failed\.\n\nEvery run failed, so the tests fail on this commit\.\n/],
-  ["three runs, of which one passed", 3, '[ "$n" = 1 ]', /^3 runs on \w{7}: 1 passed, 2 failed\.\n\nThe tests passed in some runs and failed in others, on the same commit\.\n/],
-  ["no run", 0, "exit 0", /^No runs of the tests on \w{7}\.\n\n7 runs, 7 failed\.\n$/],
+const ENDS: [what: string, runs: number, script: string, says: RegExp, passed: number][] = [
+  ["two runs that passed", 2, "exit 0", /^2 runs on \w{7}: 2 passed, 0 failed\.\n\nEvery run passed\.\n/, 2],
+  ["two runs that failed", 2, "exit 1", /^2 runs on \w{7}: 0 passed, 2 failed\.\n\nEvery run failed, so the tests fail on this commit\.\n/, 0],
+  ["three runs, of which one passed", 3, '[ "$n" = 1 ]', /^3 runs on \w{7}: 1 passed, 2 failed\.\n\nThe tests passed in some runs and failed in others, on the same commit\.\n/, 1],
+  ["no run", 0, "exit 0", /^No runs of the tests on \w{7}\.\n\n7 runs, 7 failed\.\n$/, 0],
 ];
 
-for (const [what, runs, script, says] of ENDS) {
-  test(`the report of ${what} says so`, async (t) => {
+for (const [what, runs, script, says, passed] of ENDS) {
+  test(`the report of ${what} says so, and the record of the repo's routines has how many passed`, async (t) => {
     commands(t, { just: numbered(script), claude: `${testing(runs)}; printf '%s' '${answered("s1", { report: "7 runs, 7 failed.", card: null })}'` });
-    const report = await runRoutine(FLAKY, clonedRepo(t).checkout);
+    const { checkout } = clonedRepo(t);
+    const report = await runRoutine(FLAKY, checkout);
     assert.match(report!.text, says);
     assert.equal(report!.runs, runs);
     assert.doesNotMatch(report!.text, /flaky/i);
+    assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed, failed: runs - passed, problem: null, card: { what: "none" } });
   });
 }
 
@@ -331,8 +344,11 @@ if (process.env.NO_RESUME && process.argv[2] === "resume") {
 function makesIssue(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX, place: Place = "LAB") {
   const { checkout, asked } = withPlace(t, has, key, card, place);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
-  return { status, stderr, ...afterReport(stdout), asked };
+  return { status, stderr, ...afterReport(stdout), asked, became: endedIn(checkout).card };
 }
+
+/** How the record has the issue of FIX in each place. */
+const ISSUES: Record<Place, object> = { LAB: { name: "LAB-12", title: FIX.title, link: LINK }, github: { name: "#12", title: FIX.title, link: ON_GITHUB } };
 
 /** What hive do printed after its report, and the folder of that as a card names it, once it is sure that the report is kept. */
 function afterReport(stdout: string): { after: string; kept: string } {
@@ -367,6 +383,7 @@ for (const [what, place, has, says, { made: printedOf, makes, moved, moves }] of
     assert.deepEqual(asked().filter(({ query }) => query.includes("issueUpdate(")).map(({ variables }) => variables), moves);
     const { start, factory, handoffs } = readRun(folder)!;
     assert.deepEqual([start, factory, handoffs], ["research", DEFAULT, []]);
+    assert.deepEqual(endedIn(checkout).card, { what: "made", issue: ISSUES[place] });
 
     process.kill(-chat.pid!, "SIGKILL");
     await once(chat, "exit");
@@ -410,6 +427,9 @@ for (const [what, has, spoil, why, how, left, place] of NOT_STARTED) {
     assert.equal(status, 1);
     assert.ok(afterReport(stdout).after.startsWith(place === "github" ? IN_GITHUB.made : MADE), stdout);
     assert.match(stderr, why);
+    const { why: noted, ...became } = endedIn(checkout).card as { why: string };
+    assert.deepEqual(became, { what: "made", issue: ISSUES[place ?? "LAB"] });
+    assert.match(`${noted}\n`, why);
     assert.ok(stderr.endsWith(how(folder)), stderr);
     assert.doesNotMatch(stderr, /make it yourself/);
     assert.equal(existsSync(folder), left);
@@ -422,8 +442,9 @@ for (const [what, has, spoil, why, how, left, place] of NOT_STARTED) {
 const madeOf = (asked: { query: string }[]) => asked.flatMap(({ query }) => /\w+Create|createIssue|addComment/.exec(query)?.[0] ?? []);
 
 test("when the routine's issue is still open, hive do adds the card to it as a comment, prints its link, and makes no issue", (t) => {
-  const { status, stderr, after, kept, asked } = makesIssue(t, OPEN);
+  const { status, stderr, after, kept, asked, became } = makesIssue(t, OPEN);
   assert.deepEqual([status, stderr], [0, ""]);
+  assert.deepEqual(became, { what: "added", issue: { name: "LAB-7", title: "Fix the flaky tests", link: "https://linear.app/acme/issue/LAB-7" } });
   assert.equal(after, "\nhive added what it found to the routine's open issue, as a comment: LAB-7 Fix the flaky tests, https://linear.app/acme/issue/LAB-7\n");
   assert.deepEqual(madeOf(asked()), ["commentCreate"]);
   const { issue, text } = asked().at(-1)!.variables;
@@ -445,8 +466,10 @@ const NOT_PUT: [what: string, has: Record<string, object>, key: string | undefin
 
 for (const [what, has, key, why, made, place] of NOT_PUT) {
   test(`when ${what}, hive do says why the card is in no issue, prints it, keeps the report and fails`, (t) => {
-    const { status, stderr, after, kept, asked } = makesIssue(t, has, key, FIX, place);
+    const { status, stderr, after, kept, asked, became } = makesIssue(t, has, key, FIX, place);
     assert.equal(status, 1);
+    assert.equal(became?.what, "failed");
+    assert.match((became as { why: string }).why, why);
     assert.match(stderr, /^hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one\. /);
     assert.match(stderr, why);
     assert.ok(after.startsWith(`\nThe card to make, with the label Flow/research:\n\n${FIX.title}\n\n${FIX.text}\n\n`) && after.includes(kept), after);
@@ -455,8 +478,8 @@ for (const [what, has, key, why, made, place] of NOT_PUT) {
 }
 
 test("when the agent finds nothing to do, hive do says in one line that there is no card to make, and asks Linear nothing", (t) => {
-  const { status, stderr, after, asked } = makesIssue(t, OPEN, KEY, null);
-  assert.deepEqual([status, stderr], [0, ""]);
+  const { status, stderr, after, asked, became } = makesIssue(t, OPEN, KEY, null);
+  assert.deepEqual([status, stderr, became], [0, "", { what: "none" }]);
   assert.equal(after, "\nThere is no card to make.\n");
   assert.deepEqual(asked(), []);
 });
@@ -470,6 +493,7 @@ test("when the agent gives no answer, hive do says why and fails, and the counts
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
   const why = "The agent gave no report: the session ended with no answer: Not logged in\n";
   assert.deepEqual([status, stderr], [1, why]);
+  assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 2, failed: 1, problem: why.trim(), card: null });
   const file = /^The report is kept in (.*)$/m.exec(stdout)![1]!;
   const report = readFileSync(file, "utf8");
   assert.doesNotMatch(stdout, /card/, "no one knows whether there is one to make");

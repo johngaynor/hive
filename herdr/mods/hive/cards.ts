@@ -1,6 +1,6 @@
-// Prints how each card of a repo stands, whether the repo has a watch, whether
-// this computer has a dispatcher, and the version of this hive, as JSON, for the
-// panel to draw. It is given folders, and the repo is that of the first one in a
+// Prints how each card of a repo stands, whether the repo has a watch, which of
+// its routines ended, whether this computer has a dispatcher, and the version of
+// this hive, as JSON, for the panel to draw. It is given folders, and the repo is that of the first one in a
 // checkout. With none, it still prints the last two. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -9,6 +9,8 @@ import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "nod
 import { homedir } from "node:os";
 import path from "node:path";
 import { headOf } from "../../../src/card.ts";
+import { readEnded } from "../../../src/ended.ts";
+import type { EndedRoutine } from "../../../src/ended.ts";
 import { END, readFactory } from "../../../src/factory.ts";
 import { linesOf, readDid, stepsLogged } from "../../../src/log.ts";
 import type { Did, Entry } from "../../../src/log.ts";
@@ -131,15 +133,20 @@ export interface Dispatcher {
   folder: string;
 }
 
-/** The repo's main folder, its cards, those that need the human first, and its watch. With no repo, since none of the folders is in a checkout, there is neither. */
-export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null } {
+export interface Routines {
+  /** Those that ended with a report, the newest first. */
+  ended: EndedRoutine[];
+}
+
+/** The repo's main folder, its cards, those that need the human first, its watch and its routines. With no repo, since none of the folders is in a checkout, there is none of these. */
+export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null; routines: Routines | null } {
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
-  if (checkout === undefined) return { repo: null, cards: [], watch: null };
+  if (checkout === undefined) return { repo: null, cards: [], watch: null, routines: null };
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch };
+  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch, routines: { ended: readEnded(repo) } };
 }
 
 function readWatch(repo: string): Watch {
