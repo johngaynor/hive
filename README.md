@@ -382,6 +382,17 @@ The **Dispatcher** tab, right after the Watch tab, says whether [`hive dispatche
 
 Here too, neither can be pressed again while it is at work, wherever it was pressed.
 
+Under it is what the dispatcher did, the newest first, in the form that the Watch tab has. Each line is about a card, by its issue's name when it has one, or the checkout whose tests they were, or a machine:
+
+- **A run of the tests that a machine got,** and which machine.
+- **How a run ended,** and on which machine: passed, failed, timed out after 1 hour, or cancelled since its `hive test` had ended. When there is no result, such as when no machine can run the tests, it says why.
+- **A run that went back in the queue,** and why, such as that its machine was lost.
+- **A machine that takes runs.**
+- **A machine that can't run the tests, has vanished or whose worker was stopped,** and why. One that the dispatcher refuses since its token is missing or wrong isn't listed, as anyone on your network can send that. The dispatcher's own terminal has it.
+- **The dispatcher itself,** when it started and stopped. When it starts again because hive's own code has changed, it has a line for both. One that was killed has none for that.
+
+The newest 100 lines are kept, so they are still there when the dispatcher starts again. With none running they are dimmed. When a line can't be written, such as when the disk is full, the dispatcher goes on without it.
+
 **Stop** is on each **Working** card in Agents. It runs `hive stop` in the card's folder, on the first click and with no confirmation. It is dimmed until that has ended, and can't be pressed again meanwhile. The card then goes to **Stuck**, with Resume, as any stopped card does. When `hive stop` is refused or fails, the card says why in red, in that command's words, and Stop can be pressed again. For a card that `hive watch` is running, it stops that card alone: the watch goes on with its other cards, and no watch runs this one again until you resume or answer it. Stop is dimmed too while an answer or a resume is on its way, since no hive runs the card yet.
 
 Click a card that is running to go to the tab its hive runs in, if that is in Herdr. A click on any other that asks nothing and isn't stuck, such as one on **See PR**, opens a tab in its folder.
@@ -678,6 +689,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on, unless you [name one address](#listening-on-one-address) in `~/.hive/address`. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
+The file `did.jsonl` there has what it did, for [the Dispatcher tab in Herdr](#your-cards-in-herdr).
 The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
 
 #### When the dispatcher stops
