@@ -415,7 +415,7 @@ The panel closes the tabs called `hive: <card>` that it opened, once nothing run
 - **A new answer reuses the card's idle tab,** in place of opening another: it closes that tab and opens a new one, so a card has one idle tab at most.
 - **It never closes the `hive watch` tab,** or a tab with another name, or a tab in another computer's space.
 
-The list starts no cards, and it doesn't ask GitHub about pull requests. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
+The list of cards starts none itself. **Start** in Block Chains does, as it says below. The list doesn't ask GitHub about pull requests either. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
 **Issues**, the last of the three tabs, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
 
@@ -426,7 +426,7 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 
 **Block Chains**, the tab between Agents and Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in four sections, one over the other, each with the newest first. A section with no issues isn't there.
 
-- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too.
+- **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. They are in Unblocked too. Each has **Start**.
 - **Blocked,** under it, has each issue with a blocker that is listed too, unless it has sub-issues.
 - **Unblocked,** under that, has every other issue without sub-issues: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
 - **Has sub-issues, never built,** at the bottom, has each issue with a sub-issue that is listed too, whether or not something blocks it. Its rows are dulled, since hive builds the sub-issues and never the issue itself. One whose sub-issues are all closed or in another team is in Blocked or Unblocked, as any other issue.
@@ -435,6 +435,13 @@ The list starts no cards, and it doesn't ask GitHub about pull requests. `hive w
 - **The head of a chain is in Blocked too,** over the issues that are indented under it, though nothing blocks it. Its title is semi-bold there and its row names no blocker. It stays in Unblocked, and in Ready to start when it belongs there, since it can start now.
 - **Issues that block each other in a loop** are all in Blocked, other than those with sub-issues. With none of those in the loop, the newest is at the top level, with the others under it.
 - **A search moves no issue to another section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it. The head of a chain isn't in Blocked when the search finds none of the issues right under it. An issue with sub-issues stays in its section when the search leaves them all out.
+
+**Start** is on each row of Ready to start. It runs `hive run` for that issue in the repo's main folder, with hive's [`factories/default`](factories/default/factory.yaml), on the first click and with no confirmation. The card then runs on by itself, also once Herdr is closed. A click on the rest of the row still opens the issue in Linear.
+
+- **The row says that it is starting,** and Start can't be clicked again, until the card is in Agents. The row then leaves the section. If no card has come about 20 seconds after `hive run` ended well, Start can be clicked again.
+- **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
+- **Start is dimmed, and says why when you point at it,** with no repo, when the repo's cards couldn't be read, and for a moment after you go to another space, until the panel has read that space's repo.
+- **It runs by way of your login shell,** with what that shell's own files set, so `node`, `git`, `claude` and `gh` have to be on the `PATH` there.
 
 The gear at the end of the row of tabs opens the settings, which have two sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set.
 

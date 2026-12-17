@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import { startWith } from "../herdr/mods/hive/starting.js";
 import { git, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
@@ -55,6 +58,43 @@ for (const [args, handoffs] of FROM_CHAT) {
     assert.deepEqual(leftOutputs(checkout), []);
   });
 }
+
+test("Start in Herdr ends once the card is under way, which runs on to its hand-off, and one that fails prints only hive's own words", async (t) => {
+  const { started, finish } = workingClaude(t);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(home, { recursive: true }));
+  // The shell's own files set the PATH, and do all that must not get in the way: they print, go elsewhere, and leave a program running.
+  writeFileSync(path.join(home, ".profile"), `PATH='${process.env.PATH}'\necho noise\necho noise >&2\nsleep 1000 &\necho $! >> "$HOME/left"\ncd /\n`);
+  const start = async () => {
+    const [command, args] = startWith([...cardsOf([checkout]).start!, "A card"], checkout) as [string, string[]];
+    // Detached, since an interactive sh takes over the terminal that the tests run in.
+    const run = spawn(command, args, { cwd: checkout, env: { HOME: home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    let stderr = "";
+    run.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
+    run.stdout.resume();
+    const left = () => (existsSync(path.join(home, "left")) ? readFileSync(path.join(home, "left"), "utf8").trim().split("\n").map(Number) : []);
+    const [code] = await once(run, "close"); // It comes only once nothing holds its output any more.
+    remember(...left(), ...[existsSync(folder) ? runnerOf(folder) : null].filter((pid) => pid !== null));
+    return { code, stderr };
+  };
+
+  assert.deepEqual(await start(), { code: 0, stderr: "" });
+  await until("the agent is at work", () => existsSync(started) && readFileSync(started, "utf8") !== "");
+  assert.equal(isLocked(folder), true, "the card goes on");
+  assert.equal(readFileSync(started, "utf8"), "unset unset\n", "the agent doesn't seem to be in a chat");
+  remember();
+
+  const again = await start();
+  assert.equal(again.code, 1);
+  assert.match(again.stderr, /^There is a branch card\/a-card already\./);
+  assert.doesNotMatch(again.stderr, /noise|job control/);
+
+  finish();
+  await until("the run has stopped", () => !isLocked(folder));
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ text }) => text), ["Text or a number?"]);
+});
 
 /** Each row is where hive breaks a card down, its marks in the environment, and the files that are left with what it printed itself. */
 const BROKEN_IN: [where: string, marks: Record<string, string>, left: string[]][] = [

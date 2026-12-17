@@ -338,6 +338,7 @@ for (const [what, space, ends, folders, problem, found] of READS) {
     assert.deepEqual(world.asked.map(([, [, ...given]]: any[]) => given), folders);
     const seen = world.kept["hive-seen"];
     assert.equal(seen.problem, problem);
+    assert.equal(seen.space, (space as { id: string }).id, "the other sections can tell which space it is of");
     assert.equal(Boolean(seen.away), "machine" in space);
     assert.deepEqual(seen.dispatcher, found);
   });

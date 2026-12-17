@@ -1,9 +1,9 @@
-// Prints how each card of a repo stands, whether the repo has a watch, which
-// routines run on it and which ended, this computer's dispatcher and what it did, and
-// the version of this hive, as JSON, for the panel to draw. It is given folders, and
-// the repo is that of the first one in a checkout. With none, it still prints the
-// last two. Of the dispatcher it asks which runs of a routine go on. It changes no
-// card, and asks
+// Prints how each card of a repo stands, whether the repo has a watch, the
+// command that starts a card in it, which routines run on it and which ended,
+// this computer's dispatcher and what it did, and the version of this hive, as
+// JSON, for the panel to draw. It is given folders, and the repo is that of the
+// first one in a checkout. With none, it still prints the last two. Of the
+// dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
 
@@ -29,8 +29,10 @@ import type { OffBranch, Worktree } from "../../../src/worktree.ts";
 /** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
 const STATUSES = ["Stuck", "No PR", "Approve?", "Asking", "See PR", "Working", "On PR", "Finished"] as const;
 
-/** The hive that the panel is linked from, for the commands that the panel runs in a tab. */
+/** The hive that the panel is linked from, for the commands that the panel runs. */
 const HIVE = ["node", path.join(import.meta.dirname, "../../../src/cli.ts")];
+/** The factory that the panel starts a card with. */
+const DEFAULT_FACTORY = path.join(import.meta.dirname, "../../../factories/default");
 
 /** A status, and what there is to say about it. */
 interface Stand {
@@ -157,15 +159,15 @@ export interface Dispatcher {
   folder: string;
 }
 
-/** The repo's main folder, its cards, those that need the human first and its watch. With no repo, since none of the folders is in a checkout, there is none of these. */
-export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null } {
+/** The repo's main folder, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end. With no repo, since none of the folders is in a checkout, there is none of these. */
+export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null; start: string[] | null } {
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
-  if (checkout === undefined) return { repo: null, cards: [], watch: null };
+  if (checkout === undefined) return { repo: null, cards: [], watch: null, start: null };
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch };
+  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch, start: [...HIVE, "run", DEFAULT_FACTORY] };
 }
 
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
