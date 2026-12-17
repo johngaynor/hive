@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import { agentIn, agentLeftIn, holdOf, runnerOf, watchOf } from "./store.ts";
 
-/** How long a hive and its agent get to end. The Dashboard gives a watch as long. */
+/** How long a hive and its agent get to end. Herdr's Watch tab gives a watch as long. */
 const MOST_SECONDS = 20;
 
 /** Sends SIGINT to the process group that `pid` is in, so that the sessions it runs hear it too. It throws when there is no such process. */
