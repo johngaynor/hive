@@ -375,6 +375,7 @@ The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the check
 - **× ends a chat,** and so does `/exit` in it.
 - **A card that a chat started runs on when the chat is closed.** In a chat, `hive run`, `hive answer` and `hive resume` end as soon as the card's first step starts, and the run goes on by itself. So does the card that [a routine](#where-a-routines-card-goes) starts, in a chat or not. The chat isn't told when the run stops or asks something, but the Dashboard shows it. A card that can't start says why in the chat, as it does in a terminal. To stop such a card, use Stop in Agents, or `hive stop` in its worktree, since it has no terminal for Ctrl-C.
 - **What such a run prints is in a file,** `hive-output.txt` in git's own folder for the card's worktree, and the command prints where that is. The next `hive answer` or `hive resume` from a chat that starts a step replaces it, and so does `hive watch` when it runs the card. It goes when the worktree does. When the card is [broken down](#breaking-a-card-down), the file is kept as `hive-output-<card>.txt` in the repo's `.git` folder, since it says which sub-issues were started and why one couldn't be. The command prints that path too. Nothing clears these files away.
+- **A [routine](#routines) that a chat started runs on too.** In a chat, `hive do` ends as soon as the routine's agent has started, and prints two things: [the file](#what-a-routine-does-and-keeps) that the rest of its output goes to, and the `kill` command that stops the routine. The chat isn't told when the routine is done, and the Dashboard doesn't show it, only the card that it starts. When no agent can start, `hive do` says why in the chat, as it does in a terminal.
 - **To start Linear cards from a chat,** save your key in the keychain first, as it says above about Linear.
 
 Each space has its own chats, and shows the one you picked there last. They go on when you close Herdr's window, but not after a restart of the computer: `/resume` in a new chat gets an old one back. Claude Code asks once whether you trust a folder that it hasn't been in before. A space on another computer has no chats.
@@ -751,6 +752,8 @@ LAB-123 is now In Progress.
 Running research, with foreman. This can take a few minutes.
 ```
 
+In a chat, `hive do` has ended by then, so all that this section says it prints is in [the file that it named](#what-a-routine-does-and-keeps).
+
 - **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
@@ -788,6 +791,7 @@ The card to make, with the label Flow/research:
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
 - **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before.
+- **In a chat, the routine runs on by itself,** also once [the chat](#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there how the routine ended, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, the command also prints a `kill` with the routine's process, which stops the routine in the same way.
 
 To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 

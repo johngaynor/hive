@@ -35,8 +35,10 @@ export function routines(): string[] {
 
 /** What is told of a routine while it goes on. */
 export interface Told {
-  /** Its agent starts. */
+  /** Its agent is about to start. */
   start?: (routine: Routine) => void;
+  /** Its agent has started, which it can't when claude isn't there. */
+  started?: () => void;
   /** What the agent does, a short line at a time. */
   doing?: (text: string) => void;
   /** Its checkout couldn't be removed, and why. */
@@ -146,6 +148,7 @@ async function ask(routine: Routine, folder: string, commit: string, settings: S
       web: false,
       commands: [], // Those in the repo's hive.yaml are for the agents of its cards.
       settings,
+      started: on.started,
       doing: on.doing,
       stop,
     });

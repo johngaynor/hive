@@ -32,6 +32,8 @@ export interface SessionSpec {
   commands: string[];
   /** The repo's own settings for Claude Code, from its default branch. */
   settings: Settings;
+  /** Told once the agent's process is there, which it never is when claude can't be started. */
+  started?: (() => void) | undefined;
   /** Told what the agent does while it does it, a short line at a time. */
   doing?: ((text: string) => void) | undefined;
   /** Ends the session, for a hive that goes on after a signal to clean up. Its reason is the signal. */
@@ -97,7 +99,10 @@ export async function runSession(spec: SessionSpec): Promise<Session & { answer:
   void ended.then(over);
   running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
   try {
-    if (running.child.pid !== undefined) note(running.child.pid);
+    if (running.child.pid !== undefined) {
+      note(running.child.pid);
+      spec.started?.();
+    }
   } catch (error) {
     // If hive were killed, no one would know of this agent. It has no message yet, so it has done nothing.
     running.child.kill("SIGKILL");
