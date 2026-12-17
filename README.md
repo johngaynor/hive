@@ -329,6 +329,8 @@ Below that list, **Routines** has a row for each [routine](#routines) that runs 
 - **How many of its runs of the tests have ended.**
 - **How many wait for their turn,** behind its own runs or those of your cards. A run that goes on is in neither number. When [the dispatcher](#taking-turns-with-the-tests) can't say which go on, this number is left out.
 
+**Stop** on a row ends that routine, wherever it was started. It interrupts the routine as Ctrl-C does in its terminal, [with what that does to its agent, its tests and its report](#what-a-routine-does-and-keeps). The button can't be pressed again while the routine ends. If it hasn't ended after about 20 seconds, the row says so, and Stop can be pressed again. If it can't be interrupted, the row says why in red. Like Ctrl-C, Stop reaches all that was started together: when one script, or one command of a chat, has started several routines in the background, Stop on any of them ends them all.
+
 A row needs nothing from you, so it doesn't count in the Dashboard's tab. It goes once the routine has ended or was killed.
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
@@ -866,7 +868,7 @@ The card to make, with the label Flow/research:
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
-- **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before.
+- **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before. Stop on the routine's row [in Herdr's Dashboard](#your-cards-in-herdr) does the same, also for one that a chat started, which has no terminal for Ctrl-C.
 
 To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
 

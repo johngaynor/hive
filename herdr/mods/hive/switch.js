@@ -5,7 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run } from "herdr";
-import { tabOf } from "./seen.js";
+import { presses, tabOf, tellPresses } from "./seen.js";
 import { show } from "./views.js";
 import { STARTS_MS, heightOf, keyOf } from "./watching.js";
 
@@ -17,6 +17,16 @@ export async function interrupt(pid) {
   } catch (error) {
     return `Couldn't stop it: ${error.message}`;
   }
+}
+
+/** Interrupts a watch or a routine, as its pid and since when it runs, and gives back why it couldn't, or null. The press is noted in seen.js, with that reason. */
+export async function stopRunning(running) {
+  const pressed = { at: Date.now() };
+  const note = (press) => tellPresses({ ...presses(), stops: { ...presses().stops, [keyOf(running)]: press } });
+  note(pressed);
+  const why = await interrupt(running.pid);
+  if (why !== null) note({ ...pressed, why });
+  return why;
 }
 
 /** One section. `words` has its `title`, the `tip` of its status for what it draws, and what its Start says when hovered, as `start`. */
