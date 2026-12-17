@@ -1,9 +1,9 @@
 // The Watch tab, over the side that your terminals are on: whether the repo you
 // are in has a watch, since when, and when it last looked, with Start or Stop,
-// which do what the Watch section's do. watching.js has its words, and when each
-// can be pressed. Under it is what the repo's watches did, as cards.ts reads it,
-// the newest first. It is dimmed while none runs. The sidebar's Watch section is
-// another thing, which watch.js draws.
+// for the watch alone. watching.js has its words, and when each can be pressed.
+// Under it is what the repo's watches did, as cards.ts reads it, the newest
+// first. It is dimmed while none runs. The sidebar's Services section, which
+// services.js draws, has one button for the watch and the dispatcher.
 //
 // statusRow and didList know of no watch, so that another page can have them.
 import { div } from "gpui-kit";

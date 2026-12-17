@@ -1,11 +1,11 @@
 // The Dispatcher tab, over the side that your terminals are on: whether this
-// computer has a dispatcher, and since when, with Start or Stop, which do what
-// the Dispatcher section's do. watching.js has its words, and when each can be
-// pressed. Under it is what the dispatcher did, as cards.ts reads it, the newest
-// first. It is dimmed while none runs. There is one dispatcher for the computer,
-// so this is the same in every space. The sidebar's Dispatcher section is another
-// thing, which dispatcher.js draws. The status row and the list are the Watch
-// tab's, from watches.js.
+// computer has a dispatcher, and since when, with Start or Stop for the
+// dispatcher alone. watching.js has its words, and when each can be pressed.
+// Under it is what the dispatcher did, as cards.ts reads it, the newest first. It
+// is dimmed while none runs. There is one dispatcher for the computer, so this is
+// the same in every space. The sidebar's Services section, which services.js
+// draws, has one button for the watch and the dispatcher. The status row and the
+// list are the Watch tab's, from watches.js.
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { checking, spaces, window } from "herdr";
