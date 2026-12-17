@@ -25,12 +25,12 @@ export function openSettings() {
   openOverlay({ mod: "hive", props: { part: "settings" }, kind: "dialog", ...SIZE });
 }
 
-/** How hive's agents were billed when the dialog last read or set it, as api or subscription, or null when that isn't known. ~/.hive/billing is what counts, and can have changed since. */
+/** How hive's agents were billed when the dialog last read or set it, or the Usage section last read it, as api or subscription, or null when that isn't known. ~/.hive/billing is what counts, and can have changed since. */
 export function billing() {
   return shared(BILLING) ?? null;
 }
 
-function tellBilling(mode) {
+export function tellBilling(mode) {
   if (mode !== billing()) setShared(BILLING, mode); // It has every part of Herdr drawn again.
 }
 
