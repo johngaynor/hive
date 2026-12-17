@@ -225,7 +225,7 @@ hive uninstall watch
 A watch that runs goes on after either command.
 
 - **It starts only at login.** Once it has ended, also by a crash, it stays off until the next login or until you start it.
-- **Stop it from [Herdr](#your-cards-in-herdr),** which shows it as running, with Stop and no Show, since it has no terminal. Its steps stop too, as with Ctrl-C.
+- **Stop it from [Herdr](#your-cards-in-herdr),** with Stop in the **Watch** tab. Its steps stop too, as with Ctrl-C.
 - **It reads Linear's key from the keychain,** unless your login shell sets `LINEAR_API_KEY`, so save the key there first, as shown further up. hive puts no key in the file that launchd reads.
 - **`node`, `claude`, `gh` and `git` have to be on the `PATH` of a login shell,** which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`. The install checks only `node`, and says so when it isn't there.
 - **The repo and the checkout of hive have to stay where they are.** Once you have moved the repo, uninstall its watch by the old folder and install it by the new one. Once you have moved hive, install the watches again.
@@ -356,7 +356,7 @@ The Dashboard's tab says how many questions, other cards, machines and main fold
 
 The **Watch** tab, right after the Dashboard's, says whether a watch runs for the repo, since when, and how long ago it last looked. With no repo, or when the watch can't be read, such as in a space on another computer, it says why and has no button. Otherwise it has one:
 
-- **Start** shows when none runs. It runs `hive watch` in a new tab, as the Start further down the sidebar does.
+- **Start** shows when none runs. It runs `hive watch` in a new tab. The Start further down the sidebar does so too, with the dispatcher if that is off.
 - **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the tab says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the tab says why.
 
 Neither can be pressed again here while it is at work, wherever it was pressed.
@@ -379,7 +379,7 @@ The newest 100 lines are kept, in `hive-watch.jsonl` in git's own folder, so the
 
 The **Dispatcher** tab, right after the Watch tab, says whether [`hive dispatcher`](#taking-turns-with-the-tests) runs on your computer, and since when. It is the same in every space, also in one with no repo. When that can't be read, it says why and has no button. Otherwise it has one:
 
-- **Start** shows when none runs, and the tab then says where `hive test` runs the tests meanwhile. It runs `hive dispatcher` in a new tab, as the Start further down the sidebar does. When every space is on another computer, it is dimmed and the tab says why.
+- **Start** shows when none runs, and the tab then says where `hive test` runs the tests meanwhile. It runs `hive dispatcher` in a new tab. The Start further down the sidebar does so too, with the watch if that is off. When every space is on another computer, it is dimmed and the tab says why.
 - **Stop** shows while one runs, also one outside Herdr. It interrupts the dispatcher as Ctrl-C does, and the dispatcher waits for the tests on your computer to stop. If it hasn't ended after about 20 seconds, or can't be interrupted, the tab says so, as the Watch tab does.
 
 Here too, neither can be pressed again while it is at work, wherever it was pressed.
@@ -537,19 +537,16 @@ The cards of the other machines have the same parts as this Mac's, with the same
 
 hive takes all the readings of a machine over one SSH connection, by the machine's name, with only what macOS ships, so nothing of hive is needed there for that. A machine that gives no answer in 12 seconds counts as one that can't be read until it does.
 
-Further down, **Watch** says whether `hive watch` is running for that repo. The section is one row high in every state, with the status on the left and the buttons on the right. Hover the status for more: when it is Off, that the repo's pull requests wait until the watch runs, or why there is nothing to watch.
+Further down, **Services** has an icon for each of two services, and one button for both. The eye is `hive watch` for that repo. The lines in a queue are [`hive dispatcher`](#taking-turns-with-the-tests), of which your computer has one, so it is the same in every space, also in one with no repo. With the sidebar folded, there are only the icons.
 
-- **Off:** Start runs it in a new tab called `hive watch`, with the hive that the panel is linked from.
-- **Running:** hover the status for the repo and since when it runs. **Show** goes to its tab. **Stop** interrupts the watch as Ctrl-C does, on the first click and with no confirmation, and the section turns to Off once it has ended. A step it was running stops too, and the next watch runs it again. The tab stays, with a shell. A watch that runs outside Herdr has no tab, so it has Stop only.
+An icon is green while its service runs, yellow while it starts, and grey while it is off or can't be started from here. It is red when the panel can't read whether it runs. Hover it for more: since when it runs, what waits until it does, or why it can't be started or read.
 
-The watch goes on when you close Herdr's window, since Herdr keeps its terminals running. It doesn't come back by itself after a restart of the computer, unless you have it [start at login](#a-watch-that-starts-at-login).
+- **Start** runs each service that is off in a new tab of its own, called `hive watch` or `hive dispatcher`, with the hive that the panel is linked from. The dispatcher's tab opens in the space you are in, or in another one when that space is on another computer. The button says Start also while only one of them runs, and then starts the other.
+- **Stop** shows once all that can be started here runs. It interrupts each service that runs as Ctrl-C does, on the first click and with no confirmation, also one outside Herdr. A step that the watch was running stops too, and the next watch runs it again. So do the tests that your computer runs for the dispatcher, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). A dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself) then stays off until the next login or until you start it. The tabs stay, with a shell.
 
-Below it, **Dispatcher** says whether [`hive dispatcher`](#taking-turns-with-the-tests) is running on your computer. It looks and works as Watch does, but there is one dispatcher for the computer, so it is the same in every space, also in one with no repo.
+After a press, the button is dimmed until each service has started or ended. A Start that brought up nothing can be pressed again after 10 seconds, and a Stop that couldn't interrupt anything at once. The button is dimmed too when there is nothing to start or stop. The watch can't be started in a space with no repo or in one on another computer, and the dispatcher can't when all your spaces are on another computer. When a service couldn't be interrupted and the button says Start by then, stop it in its own tab, **Watch** or **Dispatcher**.
 
-- **Off:** Start runs it in a new tab called `hive dispatcher`, with the hive that the panel is linked from. The tab opens in the space you are in, or in another one when that space is on another computer. When all of them are, Start is dimmed. Until the dispatcher runs, `hive test` runs the tests at once on your Mac, as hovering the status says.
-- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation. The tests that your computer runs for it stop too, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). One that runs outside Herdr has no tab, so it has Stop only. So does one that [starts by itself](#a-dispatcher-that-starts-by-itself), which then stays off until the next login or until you start it.
-
-It goes on when you close Herdr's window. After a restart of the computer it comes back only when you [installed it](#a-dispatcher-that-starts-by-itself).
+Both go on when you close Herdr's window, since Herdr keeps its terminals running. After a restart of the computer, each comes back only when you installed it, [the watch](#a-watch-that-starts-at-login) or [the dispatcher](#a-dispatcher-that-starts-by-itself).
 
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
@@ -688,7 +685,7 @@ Run a dispatcher in a terminal of its own, from any folder, and your computer ru
 hive dispatcher
 ```
 
-[In Herdr](#your-cards-in-herdr), Start in the sidebar's Dispatcher section or in the Dispatcher tab does the same. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
+[In Herdr](#your-cards-in-herdr), Start in the Dispatcher tab does the same, and so does Start in the sidebar's Services, which also starts the watch if that is off. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
 
 Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, or [once the run has ended](#the-tests) for an agent, and ends as the tests did.
 

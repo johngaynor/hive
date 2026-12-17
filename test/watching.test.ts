@@ -8,25 +8,11 @@ const API = "/code/api";
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
 const running = { since: SINCE };
 
-// How high the Watch section is, for each state it can be in. It is one row in all of them, so that it never changes height.
-const STATES: [what: string, at: object | null, narrow: boolean][] = [
-  ["runs in a tab", { repo: API, running, tab: "t1" }, false],
-  ["runs in a tab and is being stopped", { repo: API, running, tab: "t1", stopping: true }, false],
-  ["runs outside Herdr", { repo: API, running, tab: null }, false],
-  ["runs outside Herdr and is being stopped", { repo: API, running, tab: null, stopping: true }, false],
-  ["is not known yet", null, false],
-  ["has no repo", { repo: null }, false],
-  ["is off", { repo: API, running: null }, false],
-  ["is starting", { repo: API, running: null, starting: true }, false],
-  ["is unknown", { repo: API, problem: "this space is on another computer" }, false],
-  ["runs, in the narrow panel", { repo: API, running, tab: "t1" }, true],
-  ["is off, in the narrow panel", { repo: API, running: null }, true],
-];
-for (const [what, at, narrow] of STATES) {
-  test(`the Watch section is 36px high while the watch ${what}`, () => assert.equal(heightOf(at, narrow), 36));
-}
+test("the Services row is 36px high, and 60px in the folded sidebar, where its icons are one above the other", () => {
+  assert.deepEqual([heightOf(false), heightOf(true)], [36, 60]);
+});
 
-/** The states of the Dispatcher section, which knows of no repo, and what hovering its status says in each. */
+/** How a dispatcher can stand, and what hovering its icon says in each. */
 const UNTIL = "hive test runs the tests at once on this Mac until it runs.";
 const UNTIL_NAMED = "hive test runs the tests at once on john-ms-m5m until it runs.";
 const DISPATCHER: [what: string, at: object | null, tip: string, name?: string][] = [
@@ -34,16 +20,14 @@ const DISPATCHER: [what: string, at: object | null, tip: string, name?: string][
   ["is unknown", { problem: "node ended with 1" }, "node ended with 1"],
   ["is off", { running: null }, UNTIL],
   ["is starting", { running: null, starting: true }, UNTIL],
+  ["can't be started from here", { running: null, cant: "Open a space." }, `${UNTIL} Open a space.`],
   ["runs in a tab", { running, tab: "t1" }, "Since 14:02"],
   ["runs outside Herdr", { running, tab: null }, "Since 14:02, outside Herdr"],
   ["is off, on a computer with a name", { running: null }, UNTIL_NAMED, "john-ms-m5m"],
   ["is starting, on a computer with a name", { running: null, starting: true }, UNTIL_NAMED, "john-ms-m5m"],
 ];
 for (const [what, at, tip, name] of DISPATCHER) {
-  test(`the Dispatcher section is 36px high and says "${tip}" on hover while the dispatcher ${what}`, () => {
-    assert.deepEqual([heightOf(at, false), heightOf(at, true)], [36, 36]);
-    assert.equal(dispatcherTip(at, name), tip);
-  });
+  test(`hovering the icon says "${tip}" while the dispatcher ${what}`, () => assert.equal(dispatcherTip(at, name), tip));
 }
 
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
@@ -125,7 +109,7 @@ for (const [at, when] of WHENS) {
   test(`what a watch did has the time "${when}"`, () => assert.equal(whenOf(at.toISOString(), NOW), when));
 }
 
-// What hovering the status says, for each state.
+// What hovering the watch's icon says, for each state.
 const TIPS: [what: string, at: object | null, tip: string][] = [
   ["is not known yet", null, ""],
   ["has no repo", { repo: null }, "Open a terminal in a repo to watch it."],
@@ -136,7 +120,7 @@ const TIPS: [what: string, at: object | null, tip: string][] = [
   ["runs outside Herdr", { repo: API, running, tab: null }, "api, since 14:02, outside Herdr"],
 ];
 for (const [what, at, tip] of TIPS) {
-  test(`hovering the status says "${tip}" while the watch ${what}`, () => assert.equal(tipOf(at), tip));
+  test(`hovering the icon says "${tip}" while the watch ${what}`, () => assert.equal(tipOf(at), tip));
 }
 
 /** The Watch tab, or the Dispatcher tab as `part`, as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `press` clicks its button as it was `drawn`, and `timer` is the one that draws it again. */
