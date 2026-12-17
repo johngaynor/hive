@@ -1,7 +1,9 @@
-// Prints how each card of a repo stands, whether the repo has a watch, which of
-// its routines ended, whether this computer has a dispatcher, and the version of
-// this hive, as JSON, for the panel to draw. It is given folders, and the repo is that of the first one in a
-// checkout. With none, it still prints the last two. It changes no card, and asks
+// Prints how each card of a repo stands, whether the repo has a watch, which
+// routines run on it and which ended, whether this computer has a dispatcher, and
+// the version of this hive, as JSON, for the panel to draw. It is given folders,
+// and the repo is that of the first one in a checkout. With none, it still prints
+// the last two. Of the dispatcher it asks which runs of a routine go on. It
+// changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
 
@@ -17,7 +19,9 @@ import type { Did, Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { dispatcherOf } from "../../../src/reach.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
-import { checkoutOf, isLocked, readLook, readRun, readSeen, readTests, runnerOf, savedAt, watchOf } from "../../../src/store.ts";
+import { readRuns } from "../../../src/runs.ts";
+import { standsHere } from "../../../src/stands.ts";
+import { checkoutOf, isLocked, isTesting, readLook, readRun, readSeen, readTests, routineRunning, runnerOf, savedAt, testersIn, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
 import type { OffBranch, Worktree } from "../../../src/worktree.ts";
@@ -125,6 +129,24 @@ export interface Watch {
   start: string[];
 }
 
+/** A routine that runs, however it was started. */
+export interface RunningRoutine {
+  name: string;
+  /** The process of the hive that does it, and since when, in milliseconds since 1970. */
+  pid: number;
+  since: number;
+  /** How many of its runs of the tests have ended by themselves. */
+  ended: number;
+  /** How many wait for their turn, or null when the dispatcher can't say which go on. */
+  waiting: number | null;
+}
+
+export interface Routines {
+  running: RunningRoutine[];
+  /** Those that ended with a report, the newest first. */
+  ended: EndedRoutine[];
+}
+
 export interface Dispatcher {
   /** The process of the one that runs on this computer, and since when, in milliseconds since 1970, or null when none does. */
   running: Watch["running"];
@@ -133,20 +155,50 @@ export interface Dispatcher {
   folder: string;
 }
 
-export interface Routines {
-  /** Those that ended with a report, the newest first. */
-  ended: EndedRoutine[];
-}
-
-/** The repo's main folder, its cards, those that need the human first, its watch and its routines. With no repo, since none of the folders is in a checkout, there is none of these. */
-export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null; routines: Routines | null } {
+/** The repo's main folder, its cards, those that need the human first and its watch. With no repo, since none of the folders is in a checkout, there is none of these. */
+export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null } {
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
-  if (checkout === undefined) return { repo: null, cards: [], watch: null, routines: null };
+  if (checkout === undefined) return { repo: null, cards: [], watch: null };
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch, routines: { ended: readEnded(repo) } };
+  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch };
+}
+
+/** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
+const ASKS = 2000;
+
+/** The routines that run on the repo that `checkout` is of, and those that ended. With no checkout, there are none. The dispatcher is asked only when one runs. */
+export async function routinesOf(checkout: string | null): Promise<Routines> {
+  const { repo, worktrees } = checkout === null ? { repo: null, worktrees: [] } : worktreesOf(checkout);
+  const ended = repo === null ? [] : readEnded(repo);
+  const found = worktrees.flatMap(({ folder }) => {
+    const routine = unlessGone(() => routineRunning(folder));
+    return routine === null ? [] : [{ folder, ...routine }];
+  });
+  if (found.length === 0) return { running: [], ended };
+  const testing = await standsHere(ASKS).then((stands) => stands?.running ?? [], () => null);
+  const running = found.flatMap(({ folder, name, pid, since }) => unlessGone(() => {
+    const ended = readRuns(folder).ended.length;
+    return { name, pid, since: since.getTime(), ended, waiting: testing && waitingIn(folder, testing) };
+  }) ?? []);
+  return { running, ended };
+}
+
+/** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it. */
+function waitingIn(folder: string, testing: string[]): number {
+  const going = testing.filter((checkout) => checkout === folder).length + (isTesting(folder) ? 1 : 0);
+  return Math.max(0, testersIn(folder).length - going); // A worker can still be at one whose hive test was killed.
+}
+
+/** What `read` finds in a routine's checkout, or null when it can't be read, as when the checkout goes meanwhile. The panel looks again soon. */
+function unlessGone<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
 }
 
 function readWatch(repo: string): Watch {
@@ -310,5 +362,6 @@ function showNewest(panel: string): void {
 
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
-  console.log(JSON.stringify({ ...cardsOf(process.argv.slice(2)), dispatcher: readDispatcher(), version: hiveVersion() }));
+  const read = cardsOf(process.argv.slice(2));
+  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), version: hiveVersion() }));
 }

@@ -9,8 +9,12 @@
 // has Resume, and one that `hive answer` does has a box for what its step is to do
 // differently. After those it has what the watch that runs says needs you that
 // isn't a card: the repo's main folder, when its default branch can't be brought
-// up to date, and each machine that can't run the tests. All else of the watch is
-// in the Watch tab, which watches.js draws.
+// up to date, and each machine that can't run the tests.
+//
+// Last, Routines has a row for each routine that runs on the repo, while any
+// does. routines.js has its words. It needs nothing from you, so it doesn't
+// count in the Dashboard's tab. All else of the watch is in the Watch tab, which
+// watches.js draws.
 //
 // Last, Routines has those that ended with a report, the newest first, as cards.ts
 // reads them, each with what became of its card. A click on one shows its report,
@@ -35,6 +39,7 @@ import { COLORS, unreadNote } from "./agents.js";
 import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
 import { endedLine, reportOf } from "./ended.js";
 import { lineOf } from "./find.js";
+import { routineRows } from "./routines.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { small } from "./switch.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
@@ -116,9 +121,16 @@ const REPORTS = new Map([
 ]);
 const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
 /** Herdr's check gives all the samples together little time, so each state is in one of these, with no more cards around it than it needs. */
+const FLAKY = { name: "flaky-tests", pid: 11, since: new Date(2026, 0, 5, 14, 2).getTime(), ended: 4, waiting: 2 };
+const doing = (...running) => ({ routines: { running, ended: [] } });
 const SAMPLES = [
-  [{ ...ALSO, watch: { needs: NEEDS } }, {}],
-  [{ ...API, cards: [], routines: { ended: ENDED } }, { reports: REPORTS }],
+  [{ ...API, cards: [], routines: { running: [FLAKY], ended: ENDED } }, { reports: REPORTS }],
+  [{ ...API, cards: [], ...doing(FLAKY, { ...FLAKY, pid: 12, since: NOW - 26 * 3600_000, ended: 1, waiting: 1 }) }, {}],
+  [{ ...API, cards: [], ...doing({ ...FLAKY, waiting: null }) }, {}],
+  [{ ...API, cards: [], ...doing({ ...FLAKY, name: "a-routine-with-a-long-name-".repeat(8) }) }, {}],
+  [{ ...ALSO, watch: { needs: NEEDS }, ...doing(FLAKY) }, {}],
+  [{ ...API, ...doing(FLAKY), problem: "node ended with 1" }, {}],
+  [{ ...API, cards: [], watch: { needs: NEEDS } }, {}],
   [API, {}],
   [{ ...API, cards: CARDS.slice(0, 2) }, { sent: { q1: "approve", q2: "Name the columns" }, first: "/code/export" }],
   [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), first: "/code/sort" }],
@@ -294,6 +306,7 @@ function page(t, at, on) {
   const found = needing(at.cards ?? [], new Set(Object.keys(on.sent)), at.watch?.needs);
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
+  const routines = routineRows(at, on.now);
   const ended = at.routines?.ended ?? []; // An older cards.ts gives none.
   const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
@@ -306,7 +319,9 @@ function page(t, at, on) {
     .children(questions.map((card) => question(t, card, on)))
     .when(also.length + needs.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you"))
       .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))))
-    .when(ended.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Routines")).child(endedBox(t, ended, on)));
+    .when(routines.length + ended.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Routines"))
+      .children(routines.map((routine) => routineRow(t, routine)))
+      .when(ended.length > 0, (el) => el.child(endedBox(t, ended, on))));
 }
 
 /** A machine that can't run the tests, or the repo's main folder that can't be brought up to date, and why. */
@@ -351,6 +366,14 @@ function endedBox(t, ended, on) {
 
 /** How much room these times need. With a day in front of some, all need more. */
 const widthOf = (whens) => (whens.some((when) => when.includes(" ")) ? 92 : 60);
+
+/** A routine that runs, as routineRows says it. */
+function routineRow(t, { key, name, words }) {
+  return h_flex().id(`routine-${key}`).flex_none().w_full().gap(8).items_center()
+    .child(div().flex_none().size(8).rounded_full().bg(t.ansi2))
+    .child(div().id(`routine-name-${key}`).min_w(0).truncate().font_semibold().tooltip(name).child(name))
+    .child(div().flex_none().text_size(12).text_color(t.dim).child(words));
+}
 
 /** A box on the page, also for the Watch tab. */
 export const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);

@@ -21,6 +21,8 @@ export type Stand = Omit<WorkerState, "since"> & {
 export interface Stands {
   /** This computer, and then the others by name. */
   machines: Stand[];
+  /** The checkout of each run that goes on. Unlike `machines`, it has both runs when two workers on this computer have one. */
+  running: string[];
   /** How many runs wait. */
   waiting: number;
 }
@@ -58,5 +60,5 @@ export function standsIn({ workers, waiting }: State, host = hostname(), name = 
     .filter((worker) => worker.name !== OWN && !isHere(worker))
     .sort((a, b) => (a.name < b.name ? -1 : 1))
     .map((worker) => ({ ...worker, isOwn: false }));
-  return { machines: [here, ...others], waiting: waiting.length };
+  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length };
 }
