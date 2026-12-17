@@ -115,7 +115,7 @@ async function remove({ home, env, kind }: Mac): Promise<{ status: number | null
   return { status: status as number | null, stdout, stderr };
 }
 
-/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only the dispatcher's is told by an variable that launchd started it. */
+/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only the dispatcher's is told by a variable that launchd started it. */
 const agentOf = ({ home, login }: Mac, name: string, command: string, folder: string, keepAlive: string) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -187,14 +187,14 @@ test("hive install worker has launchd start the worker now, at login and each ti
   assert.deepEqual([first.status, first.stderr], [0, ""]);
   assert.match(first.stdout, /^The worker mini has started, /);
   assert.ok(first.stdout.includes(log), first.stdout);
-  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "worker '100.64.0.1' 'mini'"));
+  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "'100.64.0.1' 'mini'"));
   const load = `bootstrap ${DOMAIN} ${mini.plist}`;
   assert.deepEqual(mini.changes(), [load]);
   assert.deepEqual([statSync(log).mode & 0o777, readFileSync(log, "utf8")], [0o600, "from before\n"]);
 
   const second = mini.hive("install", "worker", "mac.local:5000"); // It goes by its hostname.
   assert.deepEqual([second.status, second.stderr], [0, ""]);
-  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "worker 'mac.local:5000'"));
+  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "'mac.local:5000'"));
   assert.deepEqual(mini.changes(), [load, `bootout ${serviceOf("worker")}`, load]);
   assert.deepEqual(readdirSync(path.dirname(mini.plist)), ["hive.worker.plist"]);
 });
@@ -205,7 +205,7 @@ test("with nobody signed in on the screen, hive install worker says that the wor
   const { status, stdout, stderr } = mini.hive("install", "worker", "100.64.0.1", "mini");
   assert.deepEqual([status, stderr], [0, ""]);
   assert.match(stdout, /^Nobody is signed in on this computer's screen, so the worker mini starts at the next login/);
-  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "worker '100.64.0.1' 'mini'"));
+  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "'100.64.0.1' 'mini'"));
   assert.equal(mini.hive("uninstall", "worker").status, 0);
   assert.ok(!existsSync(mini.plist));
 });
