@@ -16,7 +16,7 @@ import type { TestContext } from "node:test";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import type { Use } from "../src/compute.ts";
 import { dispatch } from "../src/dispatcher.ts";
-import type { Entry } from "../src/log.ts";
+import type { Did, Entry } from "../src/log.ts";
 import { git, lockRun, readTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
@@ -225,6 +225,16 @@ export function rowsIn(home: string): string[][] {
     table.close();
   }
 }
+
+/** What the dispatcher of that home folder did, as Herdr's Dispatcher tab is told of it, in the order it did it. A card that cardAt makes is called a-card there. */
+export function didIn(home: string): string[] {
+  const file = path.join(home, ".hive/dispatcher/did.jsonl");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Did).map(({ name, text }) => `${name}: ${text}`);
+}
+
+/** Those lines that are about the card, the checkout or the machine called `name`. */
+export const didFor = (home: string, name: string) => didIn(home).filter((line) => line.startsWith(`${name}: `));
 
 export const statuses = (home: string) => rowsIn(home).map(([, status]) => status);
 
