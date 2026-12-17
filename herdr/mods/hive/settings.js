@@ -2,36 +2,61 @@
 //
 // It sets the Linear team of the space you are in, by the team's key, such as
 // LAB, for the Issues tab. issues.js keeps it. A key that Linear has no team of
-// is not kept. Herdr shows the dialog above everything, as this mod once more,
-// and closes it on Esc or a click beside it.
+// is not kept.
+//
+// Below that it sets how hive's agents are billed, which is one choice for this
+// computer, whatever space you are in. ~/.hive/billing has it, and billing.ts
+// reads and writes that. What the dialog marks is always what billing.ts said last.
+//
+// Herdr shows the dialog above everything, as this mod once more, and closes it
+// on Esc or a click beside it.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, openOverlay, props, spaces } from "herdr";
+import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, shared, spaces } from "herdr";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { keyOf } from "./teams.js";
 
-const SIZE = { width: 520, height: 360 };
+const SIZE = { width: 520, height: 500 };
+const BILLING = "hive-billing";
+/** The ways to bill, as ~/.hive/billing has them, and what the dialog calls each. */
+const MODES = { subscription: "Subscription", api: "API" };
 
 export function openSettings() {
   openOverlay({ mod: "hive", props: { part: "settings" }, kind: "dialog", ...SIZE });
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
+/** How hive's agents were billed when the dialog last read or set it, as api or subscription, or null when that isn't known. ~/.hive/billing is what counts, and can have changed since. */
+export function billing() {
+  return shared(BILLING) ?? null;
+}
+
+function tellBilling(mode) {
+  if (mode !== billing()) setShared(BILLING, mode); // It has every part of Herdr drawn again.
+}
+
+/** The billing before it is first read. `mode` is the one that is on, or null while that isn't known. */
+const UNREAD = { mode: null, busy: true, say: { text: "Reading how hive's agents are billed…", bad: false } };
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team and one of the billing, which have nothing to do with each other. */
 const STATES = [
-  { space: null, say: null },
-  { space: "api", say: null },
-  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true },
-  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false } },
-  { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true } },
-  { space: "api", say: { text: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear.", bad: true } },
+  { space: null, say: null, billing: UNREAD },
+  { space: "api", say: null, billing: { mode: "subscription", busy: false, say: null } },
+  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, billing: { mode: "api", busy: false, say: null } },
+  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } } },
+  { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
+  {
+    space: "api", say: { text: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear.", bad: true },
+    billing: { mode: null, busy: false, say: { text: "/Users/you/.hive/billing has neither api nor subscription in it, so hive can't tell who pays for its agents. Put api there to bill hive's agents to an Anthropic API key, or subscription to bill them to your Claude subscription.", bad: true } },
+  },
 ];
 
 export class Settings {
   /** What was last said under the box, and the text that it was said of. Once the text differs, it is no longer true. */
   say = null;
   busy = false;
+  billing = UNREAD;
 
-  constructor() {
+  constructor(cx) {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
     if (checking()) return;
     // The dialog is of the space that was active when it opened, whichever is active later.
@@ -39,15 +64,43 @@ export class Settings {
     this.box.set_value(teamFor(this.space?.id) ?? "");
     this.box.on("submit", (_event, cx) => this.save(cx));
     this.box.on("change", (_event, cx) => cx.notify()); // What is said under the box goes once its text is another.
+    this.askBilling(cx);
   }
 
   draw(t) {
     const same = this.say?.of === this.box.value();
-    return page(t, () => closeOverlay(props().overlay), this.box, { space: this.space?.name ?? null, say: same ? this.say : null, busy: this.busy }, (cx) => this.save(cx));
+    const state = { space: this.space?.name ?? null, say: same ? this.say : null, busy: this.busy, billing: this.billing };
+    return page(t, () => closeOverlay(props().overlay), this.box, state, (cx) => this.save(cx), (mode, cx) => this.bill(mode, cx));
   }
 
   samples(t) {
-    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, () => {}, this.box, state, () => {})));
+    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, () => {}, this.box, state, () => {}, () => {})));
+  }
+
+  /** Sets how hive's agents are billed. The old mode stays marked until the new one is saved. */
+  bill(mode, cx) {
+    if (this.billing.busy || mode === this.billing.mode) return; // A click can come before the choices are drawn as dimmed.
+    this.billing = { mode: this.billing.mode, busy: true, say: { text: `Setting it to ${MODES[mode]}…`, bad: false } };
+    cx.notify();
+    this.askBilling(cx, mode);
+  }
+
+  /** Has billing.ts set `mode`, when there is one, and marks what it then says is on. */
+  askBilling(cx, mode) {
+    cx.spawn(async (cx) => {
+      let on = null;
+      let say = null;
+      try {
+        on = await runBilling(mode);
+      } catch (error) {
+        say = { text: error.message, bad: true };
+        // One that couldn't be set says nothing of which is on.
+        if (mode !== undefined) on = await runBilling().catch(() => null);
+      }
+      this.billing = { mode: on, busy: false, say };
+      tellBilling(on);
+      cx.notify();
+    });
   }
 
   save(cx) {
@@ -97,7 +150,14 @@ export class Settings {
 
 const space = () => spaces().find((space) => space.active);
 
-function page(t, close, box, { space, say, busy }, save) {
+/** The mode that billing.ts says is on, once it has set `mode`, when there is one. It throws an Error that says why when it couldn't. */
+async function runBilling(mode) {
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/billing.ts`, ...(mode === undefined ? [] : [mode])]);
+  if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);
+  return stdout.trim();
+}
+
+function page(t, close, box, { space, say, busy, billing }, save, bill) {
   return v_flex().size_full().bg(t.background).text_size(12)
     .child(h_flex().flex_none().h(40).px(16).items_center().justify_between().border_b(1).border_color(t.border)
       .child(div().font_semibold().text_size(13).text_color(t.foreground).child("Settings"))
@@ -112,5 +172,19 @@ function page(t, close, box, { space, say, busy }, save) {
           .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground)))
         .child(div().id("settings-set").flex_none().px(12).py(4).rounded(6).bg(t.foreground).text_color(t.background).font_semibold().cursor_pointer().opacity(busy ? 0.5 : 1)
           .on_click((_event, cx) => save(cx)).child("Set"))))
-      .when(say !== null, (el) => el.child(div().text_color(say.bad ? t.ansi1 : t.muted).child(say.text))));
+      .when(say !== null, (el) => el.child(said(t, say)))
+      .child(div().pt(12).font_semibold().text_color(t.foreground).child("Billing"))
+      .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on, and not chats."))
+      .child(h_flex().flex_none().gap(8).items_center().children(Object.keys(MODES).map((mode) => choice(t, mode, billing, bill))))
+      .when(billing.say !== null, (el) => el.child(said(t, billing.say))));
+}
+
+const said = (t, { text, bad }) => div().text_color(bad ? t.ansi1 : t.muted).child(text);
+
+/** One of the ways to bill. The one that is on is filled. */
+function choice(t, mode, { mode: on, busy }, bill) {
+  const box = div().id(`settings-billing-${mode}`).flex_none().px(12).py(4).rounded(6).border_1().cursor_pointer().opacity(busy ? 0.5 : 1)
+    .on_click((_event, cx) => bill(mode, cx)).child(MODES[mode]);
+  if (mode === on) return box.bg(t.selected).border_color(t.foreground).text_color(t.foreground).font_semibold();
+  return box.border_color(t.border).text_color(t.muted).hover((s) => s.bg(t.hover));
 }

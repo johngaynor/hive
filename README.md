@@ -63,7 +63,7 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 security add-generic-password -U -s hive-anthropic -a "$USER" -w
 ```
 
-Then choose the mode in the file `~/.hive/billing`, which holds `api` or `subscription`:
+Then choose the mode with a click, under **Billing** in [Herdr's settings](#your-cards-in-herdr). Or do it in the file that keeps it, `~/.hive/billing`, which holds `api` or `subscription`:
 
 ```sh
 mkdir -p ~/.hive && echo api > ~/.hive/billing
@@ -419,7 +419,9 @@ Each space has a team of its own. Click the gear at the end of the row of tabs, 
 
 Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
-**Chat**, below it, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
+**Billing**, in the same settings that the gear opens, is a choice of **Subscription** or **API** for what hive's agents are billed to. The one that is on is marked, and a click on the other sets it. It is one choice for this computer, whichever space you are in. It covers the agents of cards and routines from their next step on, with no restart of the watch, and not chats. When the choice can't be read or saved, the dialog says why. API needs an Anthropic API key in the macOS keychain, in an item called `hive-anthropic`. You add it from a terminal, as it says above, right after the Linear key.
+
+**Chat**, below Agents, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
 The prompt has the chat ask you before it creates a Linear card, or starts work on one, such as with `hive run`. It says what the card asks for, and waits for your yes, for each card anew. When you ask for a named card yourself, that is your yes. It also asks before it runs a [routine](#routines) that can make a card and start it, unless you asked for that routine by name.
 
