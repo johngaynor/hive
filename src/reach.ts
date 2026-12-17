@@ -194,6 +194,15 @@ export interface WorkerState {
   since: number;
   /** The checkout whose tests it runs, or null when it isn't busy. */
   checkout: string | null;
+  /** How far its run is. It is left out when it isn't busy, and by a dispatcher of an older hive. */
+  tests?: Tally | undefined;
+}
+
+/** How many tests of a run have ended, how many of those failed, and how many there are in all, or null when they don't say. */
+export interface Tally {
+  ended: number;
+  failed: number;
+  total: number | null;
 }
 
 export function asText(line: Line): string {
