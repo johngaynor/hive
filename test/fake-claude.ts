@@ -56,7 +56,7 @@ export async function fromChat(cwd: string, ...args: string[]) {
   return { chat, printed };
 }
 
-/** What the watches of the repo did, as the Dashboard is told of it, in the order they did it. */
+/** What the watches of the repo did, as Herdr's Watch tab is told of it, in the order they did it. */
 export function didOf(checkout: string): string[] {
   return readDid(checkout).map(({ name, text }) => `${name}: ${text}`);
 }

@@ -525,6 +525,17 @@
                   }
                 },
                 {
+                  "id": "watches",
+                  "type": "block",
+                  "background": "background",
+                  "content": {
+                    "mod": "hive",
+                    "props": {
+                      "part": "watches"
+                    }
+                  }
+                },
+                {
                   "id": "pixel",
                   "type": "block",
                   "window_drag": true,
