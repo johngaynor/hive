@@ -17,7 +17,7 @@ import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
 const STACK = "right-body";
-/** The part of the stack of each view with a tab, and what the tab says. The Watch tab is `watches`, the Dispatcher tab `dispatchers` and the Tests tab `runs`, since `watch`, `dispatcher` and `tests` are the sidebar's sections. The terminals are `work` and the pixel hive is `pixel`, which have an icon each. */
+/** The part of the stack of each view with a tab, and what the tab says. The Watch tab is `watches`, the Dispatcher tab `dispatchers` and the Tests tab `runs`, since `tests` is the sidebar's section. The terminals are `work` and the pixel hive is `pixel`, which have an icon each. */
 const VIEWS = { dashboard: "Dashboard", watches: "Watch", dispatchers: "Dispatcher", runs: "Tests", machines: "Machines" };
 
 /** The part of the stack that shows. */

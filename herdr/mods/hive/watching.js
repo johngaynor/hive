@@ -1,19 +1,13 @@
-// How high the Watch and Dispatcher sections are, as the layout has them, what
-// each says when hovered, and what the Watch and Dispatcher tabs say of what
+// How high the sidebar's Services section is, as the layout has it, what its
+// icons say when hovered, and what the Watch and Dispatcher tabs say of what
 // runs. It imports nothing of Herdr's, so that the tests can run it.
-//
-// Each section is one row in every state, so that it never changes height. What
-// would have been a line under the status is the tooltip of the status.
 
-/** One row, with room above and below it for the buttons. */
-export const ROW = 36;
-
-/** `at` is what switch.js draws: null before the first look, else what runs, why that couldn't be read, and the repo when it is the watch. */
-export function heightOf(_at, _narrow) {
-  return ROW;
+/** One row, with room above and below it for the button. Folded, two icons of 16, one above the other, with 8 between them and 10 above and below. It is the same in every state. */
+export function heightOf(narrow) {
+  return narrow ? 60 : 36;
 }
 
-/** How long Start reads as starting at most, in those sections and tabs. The panel sees what was started within five seconds. */
+/** How long Start reads as starting at most, in that section and those tabs. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
 /** How long the tabs give a watch or a dispatcher to end, and the Dashboard a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
 export const STOPS_MS = 20_000;
@@ -93,7 +87,7 @@ export function whenOf(time, now) {
   return `${month} ${Number(day)} ${clock}`;
 }
 
-/** What hovering the Watch section's status says: why there is nothing to watch, or since when it runs, or what waits for it. Empty before the first look. */
+/** What hovering the watch's icon says after how it stands: why there is nothing to watch, or since when it runs, or what waits for it. `at` is as services.js has it. Empty before the first look. */
 export function tipOf(at) {
   if (at === null) return "";
   if (at.problem) return at.problem;
@@ -103,11 +97,12 @@ export function tipOf(at) {
   return `The pull requests of ${name} wait until it runs.`;
 }
 
-/** What hovering the Dispatcher section's status says: since when it runs, or what `hive test` does while it doesn't, or why that isn't known. `name` is the one that this computer was given, if any. Empty before the first look. */
+/** What hovering the dispatcher's icon says after how it stands: since when it runs, or what `hive test` does while it doesn't, with why it can't be started from here if so, or why that isn't known. `name` is the one that this computer was given, if any. Empty before the first look. */
 export function dispatcherTip(at, name) {
   if (at === null) return "";
   if (at.problem) return at.problem;
-  return at.running ? `Since ${startOf(at)}` : `hive test runs the tests at once on ${name ?? "this Mac"} until it runs.`;
+  if (at.running) return `Since ${startOf(at)}`;
+  return `hive test runs the tests at once on ${name ?? "this Mac"} until it runs.${at.cant ? ` ${at.cant}` : ""}`;
 }
 
 /** When what runs was started, such as 14:02, and whether that was outside Herdr. */
