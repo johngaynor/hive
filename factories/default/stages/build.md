@@ -34,7 +34,12 @@ Work through the Done when items in order, one at a time. In a later round, work
 2. Make the change the Plan's Changes list gives for it, in the files it names. Reuse the helpers it names.
 3. Run the areas that the change needs, with the test's own among them, and see them pass.
 
-**When the reviewer says that a test was not seen to fail,** take the item's change out of the code, run the test's area to see it fail, and put the change back. Never use `git stash` for it: the worktrees of all cards share it.
+**When the card records a test that never ends,** don't run that test unchanged, where its hang is the bug that the item fixes. The run would hold a machine until hive ends it, and say no more than the card does. The card records a hang only when it says which test hangs, by its case, file or area, and how that was seen, such as a run that hive ended or a count that stopped at 21 of 29. Otherwise, and for any other new test, step 1 holds as it is. For the test that hangs:
+
+- **Make the change first,** before you run any area that the test is in, or all the tests. Then run the test's area, and see it end and pass. The failure before the change is the hang that the card records.
+- **If that run hangs too, the fix doesn't work.** Don't run the same code again. Look for the cause by reading, as section 3 says of a run that hive ended, and change the code before the next run. When you find no cause, hand off as failed, with what you tried.
+
+**When the reviewer says that a test was not seen to fail,** take the item's change out of the code, run the test's area to see it fail, and put the change back. Never use `git stash` for it: the worktrees of all cards share it. Don't do this for a test whose hang the card records: leave the change in, and say in your hand-off where the card records the hang.
 
 **Before you add a test case, read the cases in its file.** When one takes the same path as the new case and differs only in an input, such as a step name, a command or a bad value, add the new input as a row of that case, making the case table-driven if it is not yet, rather than a case of its own. When one already checks all that the new case would, add no case. Where the Plan named a case of its own, say so when you hand off, as a detail where you followed the code rather than the Plan.
 
@@ -69,7 +74,7 @@ When the commits are made, hand off:
 - What was built, and how many commits.
 - Which areas ran while you worked, or why none did, such as what hive said when it refused them.
 - That `hive test` with no areas, so all of the tests, passed on the last commit.
-- For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither.
+- For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither. For a test that never ends, which you didn't run unchanged, say instead that the failure before the change is the hang that the card records, with what the card says of it, and that the test's area ended and passed after the change.
 - Any detail where you followed the code rather than the Plan.
 - Any Done when item you could not show to be true, and why. For one that the human agreed to leave unshown, give the refused command and what they answered.
 - For an item that a command shows, the command and what it printed.

@@ -43,12 +43,14 @@ Work through the Done when items in order, one at a time. For each one:
 2. Where the build step added or changed a test for the item, find in its hand-off what the test said when it failed before the change. It must have failed because the item was not true yet, such as on a wrong result, or on something that the change adds. A failure from a mistake in the test or its setup doesn't count. Where the hand-off says that the test passed already, because the item was true before the change, check that in the code the branch started from. An item shown only by tests that were there already, unchanged, needs no failure.
 3. Read the code the test covers, and check that it does what the item says, so that the test would pass.
 
+**When the card records a test that never ends,** take that record as the failure before the change, where that hang is the bug that the item fixes. The build step doesn't run such a test unchanged, so don't send the work back because it was not seen to fail. Find the record in the card itself, not only in the Plan or the hand-off: it has to say which test hangs, by its case, file or area, and how that was seen, such as a run that hive ended or a count that stopped at 21 of 29. The build step's hand-off has to say that the test's area ended and passed after the change. Where the card has no such record, and for any other new test, step 2 holds as it is.
+
 An item that no test can show has another Shown by line, such as a command's output. Run the command where you may, or find in the build step's hand-off what it printed. Reading shows an item only when the item is about what a text or the code says, never how a thing looks or what a command does.
 
 Each item is one of three:
 
-- **Met.** It has been shown. Its test is there, checks what the item says and was seen to fail where it must, and the code does it. Or, where no test can show it, the command's output or the text does. An item that nobody has shown is never met, however right the code reads.
-- **Not met.** Its test is missing, checks less than the item says or was not seen to fail as it must, or the code doesn't do it. Say which, in words the build step can act on.
+- **Met.** It has been shown. Its test is there, checks what the item says and was seen to fail where it must, or the card records its hang, and the code does it. Or, where no test can show it, the command's output or the text does. An item that nobody has shown is never met, however right the code reads.
+- **Not met.** Its test is missing, checks less than the item says or was not seen to fail as it must, with no record of its hang in the card, or the code doesn't do it. Say which, in words the build step can act on.
 - **For the human.** Nothing you could read or run speaks against it, but nobody has shown all of it, and either only a person can, such as by looking at a screen, or the human has agreed to leave it unshown. Say that nobody has shown it, what to run and what they should see. An item for the human doesn't send the work back.
 
 **When a command is refused and an item can't be shown without it,** and the human hasn't agreed to that yet, the item is none of the three. Finish the rest of the Review, then ask them, as section 5 says. They have agreed where the Plan has `Shown by: nobody`, or where an answer in the hand-offs says to go on without it.
