@@ -521,6 +521,17 @@ function heldBy(file: string, what: string): number | null {
   return isHeld(file, what) ? parseInt(read(file) ?? "") || null : null;
 }
 
+/** This process, as a lock names it, for isGoing. Throws a HiveError when ps can't say when it started. */
+export function thisProcess(): string {
+  return asked("Couldn't tell when this hive started", process.pid);
+}
+
+/** Whether the process that thisProcess gave `by` in is still going. It asks ps only when some process has that id. Throws a HiveError when ps can't say. */
+export function isGoing(by: string): boolean {
+  const pid = parseInt(by);
+  return pid > 0 && !hasEnded(pid) && by === asked(`Couldn't tell whether the process ${pid} is going`, pid);
+}
+
 /** What holder gives, or a HiveError that starts with `failure`. */
 function asked(failure: string, pid: number): string {
   try {

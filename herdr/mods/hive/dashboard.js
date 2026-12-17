@@ -15,11 +15,11 @@
 //
 // Last, Routines has a row for each routine that runs on the repo, while it does,
 // with a Stop that interrupts it as Ctrl-C does. routines.js has its words, and
-// when Stop can be pressed. After those it has the ones that ended with a
-// report, the newest first, each with what became of its card, in the words of
-// ended.js. A click on one of these shows its report, which is read only then,
-// and another puts it away. Routines need nothing from you, so they don't count
-// in the Dashboard's tab.
+// when Stop can be pressed. After those it has the ones that ended, the newest
+// first, in the words of ended.js: each with what became of its card, or that it
+// was stopped, was killed or failed with no report. A click on one with a report
+// shows that, which is read only then, and another puts it away. Routines need
+// nothing from you, so they don't count in the Dashboard's tab.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -103,7 +103,7 @@ const NEEDS = [
   { kind: "machine", name: "mini-3", text: "ssh: connect to host mini-3 port 22: Operation timed out" },
 ];
 const NOW = new Date(2026, 0, 5, 14, 31).getTime();
-/** Routines that ended, with each thing that can have become of a card, and the reports of the first four: one that was read, one that is gone, one that is being read and one that can't be. */
+/** Routines that ended, with each thing that can have become of a card and each way to leave no report, and the reports of the first four: one that was read, one that is gone, one that is being read and one that can't be. */
 const ISSUE = { name: "LAB-140", title: "Fix the flaky test of the timer", link: "https://linear.app/acme/issue/LAB-140" };
 const ENDED = [
   { card: { what: "made", issue: ISSUE } },
@@ -114,6 +114,10 @@ const ENDED = [
   { card: { what: "failed", why: "LINEAR_API_KEY isn't set, and hive found no key." } },
   { card: null },
   { card: null, problem: "The agent gave no report: the session ended with no answer: Not logged in", passed: 0, failed: 0 },
+  { how: "stopped", runs: 4 },
+  { how: "killed", runs: 1 },
+  { how: "killed", began: new Date(NOW - 50 * 3_600_000).toISOString(), time: null, runs: null },
+  { how: "failed", runs: 0, why: "The tests couldn't be run: just isn't installed, or isn't on your PATH" },
 ].map((more, i) => ({ id: `flaky-tests-${i}`, name: "flaky-tests", time: new Date(NOW - i * 5 * 3_600_000).toISOString(), passed: 7, failed: 3, problem: null, file: `/code/api/.git/hive-reports/${i}/report.md`, ...more }));
 const REPORTS = new Map([
   ["flaky-tests-0", { text: "10 runs on abc1234: 7 passed, 3 failed.\n\n- Run 1 passed, in 48 seconds, on this Mac: run-1.txt\n\n# One flaky test\n\nIt waits for a timer." }],
@@ -335,7 +339,7 @@ function notACard(t, { kind, name, text }) {
     .child(div().id(`need-text-${kind}-${name}`).text_color(t.muted).tooltip(text).child(text));
 }
 
-/** The routines that ended, a row for each, with its report below it once that was clicked. */
+/** The routines that ended, a row for each, with its report below it once that was clicked. One that left no report can't be. */
 function endedBox(t, ended, on) {
   const lines = ended.map((routine) => endedLine(routine, on.now));
   const width = widthOf(lines.map(({ when }) => when));
@@ -345,8 +349,9 @@ function endedBox(t, ended, on) {
       const { when, counts, text, fault, link } = lines[i];
       const report = on.reports.get(id);
       return v_flex().flex_none().w_full()
-        .child(h_flex().id(`ended-${id}`).w_full().px(10).py(5).gap(10).items_start().rounded(6).text_size(12).cursor_pointer().hover((s) => s.bg(t.hover))
-          .tooltip(report === undefined ? "Show its report" : "Put its report away").on_click((_event, cx) => on.toggle(routine, cx))
+        .child(h_flex().id(`ended-${id}`).w_full().px(10).py(5).gap(10).items_start().rounded(6).text_size(12)
+          .when(routine.how === undefined, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+            .tooltip(report === undefined ? "Show its report" : "Put its report away").on_click((_event, cx) => on.toggle(routine, cx)))
           .child(div().flex_none().w(width).text_color(t.dim).child(when))
           .child(v_flex().flex_1().min_w(0).gap(2)
             .child(h_flex().w_full().gap(10)

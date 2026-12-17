@@ -22,17 +22,17 @@ const REPORTS: [what: string, report: string][] = [
   ["only the total is reported", "total 2\n"],
 ];
 
-test("a run in which no test has reported for 10 minutes is ended, whatever was reported before", async (t) => {
+test("a run in which no test has reported for 5 minutes is ended, whatever was reported before", async (t) => {
   commands(t, { just: UNTIL_GO });
   const setAhead = clock(t);
   const runs = REPORTS.map(([what, report]) => ({ what, report, ...startTest(t) }));
   for (const { what, doing } of runs) await until(`the tests run when ${what}`, () => doing() === "running the tests");
   for (const { report, checkout } of runs) appendFileSync(testsReport(checkout), report);
   await setTimeout(2500); // It has looked at them.
-  setAhead(540);
+  setAhead(240);
   await setTimeout(2500);
   for (const { what, process: running } of runs) assert.equal(running.exitCode, null, what);
-  setAhead(601);
+  setAhead(301);
   for (const { what, process: running, said } of runs) {
     await until(`the run ends when ${what}`, () => running.exitCode !== null);
     assert.notEqual(running.exitCode, 0, what);

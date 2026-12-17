@@ -6,7 +6,7 @@ The human is not watching while it runs. They read the commits and the hand-off 
 
 The build step ends with commits on the card's branch. Push nothing and open no pull request. The review step, pushing and the pull request come after this step.
 
-`hive test` runs all of the repo's tests, and `hive test <area> <area>` only those of the areas you name. It is the one command that runs them: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. Wait for it, however long it takes. When the tests report as they end, hive ends a run that hangs by itself, as failed: once no test has reported for 10 minutes, or when the run still goes on a minute after the last one. It then says which, and lists the processes that it stopped. When no test has reported for 10 minutes, it also names the test files that were still running, if the tests report their files. A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour, and `hive test` says so. Its wait in the queue doesn't count, and has no limit. After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them.
+`hive test` runs all of the repo's tests, and `hive test <area> <area>` only those of the areas you name. It is the one command that runs them: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. Wait for it, however long it takes. When the tests report as they end, hive ends a run that hangs by itself, as failed: once no test has reported for 5 minutes, or when the run still goes on a minute after the last one. It then says which, and lists the processes that it stopped. When no test has reported for 5 minutes, it also names the test files that were still running, if the tests report their files. A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour, and `hive test` says so. Its wait in the queue doesn't count, and has no limit. After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them.
 
 Run areas while you work, and all of the tests once, as your last run before the commit. The repo's own instructions say what an area is and which ones a change needs. Run `hive test` with no areas instead when you can't tell which ones those are, and when hive refuses areas, as it does in a repo whose tests take none. It says why. Don't try to change what it names.
 
@@ -34,7 +34,12 @@ Work through the Done when items in order, one at a time. In a later round, work
 2. Make the change the Plan's Changes list gives for it, in the files it names. Reuse the helpers it names.
 3. Run the areas that the change needs, with the test's own among them, and see them pass.
 
-**When the reviewer says that a test was not seen to fail,** take the item's change out of the code, run the test's area to see it fail, and put the change back. Never use `git stash` for it: the worktrees of all cards share it.
+**When the card records a test that never ends,** don't run that test unchanged, where its hang is the bug that the item fixes. The run would hold a machine until hive ends it, and say no more than the card does. The card records a hang only when it says which test hangs, by its case, file or area, and how that was seen, such as a run that hive ended or a count that stopped at 21 of 29. Otherwise, and for any other new test, step 1 holds as it is. For the test that hangs:
+
+- **Make the change first,** before you run any area that the test is in, or all the tests. Then run the test's area, and see it end and pass. The failure before the change is the hang that the card records.
+- **If that run hangs too, the fix doesn't work.** Don't run the same code again. Look for the cause by reading, as section 3 says of a run that hive ended, and change the code before the next run. When you find no cause, hand off as failed, with what you tried.
+
+**When the reviewer says that a test was not seen to fail,** take the item's change out of the code, run the test's area to see it fail, and put the change back. Never use `git stash` for it: the worktrees of all cards share it. Don't do this for a test whose hang the card records: leave the change in, and say in your hand-off where the card records the hang.
 
 **Before you add a test case, read the cases in its file.** When one takes the same path as the new case and differs only in an input, such as a step name, a command or a bad value, add the new input as a row of that case, making the case table-driven if it is not yet, rather than a case of its own. When one already checks all that the new case would, add no case. Where the Plan named a case of its own, say so when you hand off, as a detail where you followed the code rather than the Plan.
 
@@ -52,7 +57,7 @@ When every Done when item has its change, run `hive test` with no areas, which r
 
 If a test fails, find out why and fix it. Start from the failed tests at the end of what `hive test` printed. Once you have a fix, run the area of each test that failed, and when those pass, run `hive test` with no areas again, as your last run. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
 
-If hive ended the run because no test had reported for 10 minutes, because it still went on after the last one, or because it had gone on for 1 hour, don't just run the tests again, since the next run is likely to hang in the same way. Look for the cause by reading first: start from the test files that hive names as still running, if it names any, the processes that it says it stopped, if it lists them, and the tests that hadn't reported, and then read what your change did to them.
+If hive ended the run because no test had reported for 5 minutes, because it still went on after the last one, or because it had gone on for 1 hour, don't just run the tests again, since the next run is likely to hang in the same way. Look for the cause by reading first: start from the test files that hive names as still running, if it names any, the processes that it says it stopped, if it lists them, and the tests that hadn't reported, and then read what your change did to them.
 
 ## 4. Commit
 
@@ -69,7 +74,7 @@ When the commits are made, hand off:
 - What was built, and how many commits.
 - Which areas ran while you worked, or why none did, such as what hive said when it refused them.
 - That `hive test` with no areas, so all of the tests, passed on the last commit.
-- For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither.
+- For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither. For a test that never ends, which you didn't run unchanged, say instead that the failure before the change is the hang that the card records, with what the card says of it, and that the test's area ended and passed after the change.
 - Any detail where you followed the code rather than the Plan.
 - Any Done when item you could not show to be true, and why. For one that the human agreed to leave unshown, give the refused command and what they answered.
 - For an item that a command shows, the command and what it printed.

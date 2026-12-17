@@ -13,7 +13,7 @@
 # Once they have ended, it puts there how much processor time they took, and which
 # failed with what is said of each.
 # When all have reported and the run still goes on a minute later, or when none
-# has reported for 10 minutes, it ends the run, which has then failed. In the
+# has reported for 5 minutes, it ends the run, which has then failed. In the
 # second case it also says which test files were still running, when the tests
 # report those.
 #

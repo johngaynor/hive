@@ -50,9 +50,22 @@ const uses = () => readLines<Use>(path.join(process.env.HOME!, ".hive/compute.js
 function endedIn(checkout: string) {
   const [routine, ...others] = readEnded(checkout);
   assert.ok(routine !== undefined && others.length === 0, "the record has one routine");
+  assert.ok(routine.how === undefined, "it ended with a report");
   assert.ok(existsSync(routine.file), "the record leads to the report");
   const { name, passed, failed, problem, card } = routine;
   return { name, passed, failed, problem, card };
+}
+
+/** What the panel has of the one routine that left no report there: how it ended, how many runs had ended by then, and why it failed. It began, and ended if that is known, between `from` and now. */
+async function cutShortIn(checkout: string, from: number) {
+  const { running, ended } = await routinesOf(checkout);
+  const [routine, ...others] = ended;
+  assert.ok(routine !== undefined && others.length === 0 && running.length === 0, "the panel has one routine, and it has ended");
+  assert.ok(routine.how !== undefined, "it left no report");
+  const { name, how, began, time, runs, why } = routine;
+  const times = [from, Date.parse(began!), ...(time === null ? [] : [Date.parse(time)]), Date.now()];
+  assert.deepEqual(times, times.toSorted((a, b) => a - b));
+  return { name, how, timed: time !== null, runs, why };
 }
 
 /** The log of the repo, with the times left out. */
@@ -546,16 +559,16 @@ const AGENT = "the agent has run no tests yet";
 const AT_ONCE = "one of the runs that were started at once is on";
 const QUEUED = "one of the runs that were started at once is on, through a dispatcher,";
 
-/** Each row is a way to stop hive do, and when. With null, a chat does the routine, and the command that it is told stops it. */
-const STOPS: [how: string, when: string, stop: ((pid: number) => void) | null][] = [
-  ["Ctrl-C", TESTS, (pid) => process.kill(-pid, "SIGINT")], // It reaches all that runs in the terminal.
-  ["SIGTERM", TESTS, (pid) => process.kill(pid, "SIGTERM")],
-  ["SIGHUP", TESTS, (pid) => process.kill(pid, "SIGHUP")],
-  ["Ctrl-C", AGENT, (pid) => process.kill(-pid, "SIGINT")],
-  ["Ctrl-C", AT_ONCE, (pid) => process.kill(-pid, "SIGINT")],
-  ["Ctrl-C", QUEUED, (pid) => process.kill(-pid, "SIGINT")],
-  ["the panel's script for Stop", QUEUED, (pid) => void spawnSync(process.execPath, [STOP, String(pid)])],
-  ["the command that a chat is told", QUEUED, null],
+/** Each row is a way to stop hive do, when, and how the panel says that the routine ended. With null, a chat does the routine, and the command that it is told stops it. */
+const STOPS: [how: string, when: string, stop: ((pid: number) => void) | null, listed: "stopped" | "killed"][] = [
+  ["Ctrl-C", TESTS, (pid) => process.kill(-pid, "SIGINT"), "stopped"], // It reaches all that runs in the terminal.
+  ["SIGTERM", TESTS, (pid) => process.kill(pid, "SIGTERM"), "killed"],
+  ["SIGHUP", TESTS, (pid) => process.kill(pid, "SIGHUP"), "killed"],
+  ["Ctrl-C", AGENT, (pid) => process.kill(-pid, "SIGINT"), "stopped"],
+  ["Ctrl-C", AT_ONCE, (pid) => process.kill(-pid, "SIGINT"), "stopped"],
+  ["Ctrl-C", QUEUED, (pid) => process.kill(-pid, "SIGINT"), "stopped"],
+  ["the panel's script for Stop", QUEUED, (pid) => void spawnSync(process.execPath, [STOP, String(pid)]), "stopped"],
+  ["the command that a chat is told", QUEUED, null, "killed"],
 ];
 
 /** What the agent does in TESTING in each case. */
@@ -586,8 +599,8 @@ if (what === "idle") {
 } else test();
 `;
 
-for (const [how, when, stop] of STOPS) {
-  test(`${how} while ${when} stops hive do, its agent and its tests, and only the log and the count of what ended are left`, async (t) => {
+for (const [how, when, stop, listed] of STOPS) {
+  test(`${how} while ${when} stops hive do, its agent and its tests, and only the log, the count of what ended and that it was ${listed} are left`, async (t) => {
     const folder = commands(t, {
       just: numbered(`[ "$n" = 1 ] && exit 0; trap 'sleep 0.5; touch "$here/stopped"; exit 1' INT TERM HUP; touch "$here/began"; while :; do sleep 0.05; done`),
       claude: `here=$(dirname "$0"); exec "${process.execPath}" "$here/testing.cjs" "$here" ${DOES[when]}`,
@@ -605,7 +618,8 @@ for (const [how, when, stop] of STOPS) {
     await until(when, () => existsSync(path.join(folder, "began")));
     if (atOnce) await until("the third run waits", () => lockedIn(checkout) === 2 && (dispatching === null || rowsIn(dispatching.home).length === 3));
     assert.notDeepEqual(stateOf(checkout), before, "it has a checkout of its own meanwhile");
-    const { running: shown } = await routinesOf(checkout);
+    const { running: shown, ended } = await routinesOf(checkout);
+    assert.deepEqual(ended, [], "it isn't listed as ended while it runs");
     assert.deepEqual(shown.map(({ since: _, ...rest }) => rest), [{ name: "flaky-tests", pid: running?.pid ?? apart!.pid, ended: ran ? 1 : 0, waiting: atOnce ? 1 : 0 }], "the panel has it");
     assert.ok(shown[0]!.since >= began && shown[0]!.since <= Date.now(), "since when it runs");
     remember();
@@ -627,19 +641,33 @@ for (const [how, when, stop] of STOPS) {
     assert.equal(existsSync(path.join(folder, "stopped")), ran, "it waited for the tests to stop, if any ran here");
     assert.equal(existsSync(path.join(folder, "runs")) ? readFileSync(path.join(folder, "runs"), "utf8") : "", ran ? "run\nrun\n" : "", "no other run started");
     assert.deepEqual(stateOf(checkout), before);
-    assert.deepEqual(await routinesOf(checkout), { running: [], ended: [] }, "the panel has it no more");
+    assert.deepEqual(await cutShortIn(checkout, began), { name: "flaky-tests", how: listed, timed: true, runs: ran ? 1 : 0, why: null });
     assert.ok(!existsSync(path.join(checkout, ".git/hive-reports")));
     assert.deepEqual(logOf(checkout).map(({ step, event }) => `${step} ${event}`).sort(), LOGGED[when]!.map((event) => `flaky-tests/tests ${event}`));
     assert.deepEqual(uses().slice(counted).map(({ repo }) => repo), ran ? [path.basename(checkout)] : []);
   });
 }
 
-test("Ctrl-C while git makes the routine's checkout leaves nothing of it", async (t) => {
+test("a routine whose hive was killed with kill -9 is listed as killed, with when it began and not when it ended", async (t) => {
+  const folder = commands(t, { claude: `here=$(dirname "$0"); exec "${process.execPath}" "$here/testing.cjs" "$here" idle` });
+  writeFileSync(path.join(folder, "testing.cjs"), TESTING);
+  const { checkout } = clonedRepo(t);
+  const from = Date.now();
+  const running = spawn(process.execPath, [CLI, "do", "flaky-tests"], { cwd: checkout, stdio: "ignore", detached: true });
+  await until("the agent is at work", () => existsSync(path.join(folder, "began")));
+  remember();
+  running.kill("SIGKILL");
+  await once(running, "exit");
+  assert.deepEqual(await cutShortIn(checkout, from), { name: "flaky-tests", how: "killed", timed: false, runs: null, why: null });
+});
+
+test("Ctrl-C while git makes the routine's checkout leaves nothing of it but that it was stopped", async (t) => {
   const { checkout } = clonedRepo(t);
   const [hook, began] = [path.join(checkout, ".git/hooks/post-checkout"), path.join(checkout, ".git/began")];
   mkdirSync(path.dirname(hook), { recursive: true });
   writeFileSync(hook, `#!/bin/sh\ntouch "${began}"\nexec sleep 1000\n`, { mode: 0o755 });
   const before = stateOf(checkout);
+  const from = Date.now();
   const running = spawn(process.execPath, [CLI, "do", "flaky-tests"], { cwd: checkout, stdio: "ignore", detached: true });
   await until("git runs the hook", () => existsSync(began));
   remember();
@@ -647,11 +675,14 @@ test("Ctrl-C while git makes the routine's checkout leaves nothing of it", async
   const [code] = await once(running, "exit");
   assert.equal(code, 130);
   assert.deepEqual(stateOf(checkout), before);
+  const { runs: _, ...listed } = await cutShortIn(checkout, from); // How much git made of the checkout says whether the runs can be read.
+  assert.deepEqual(listed, { name: "flaky-tests", how: "stopped", timed: true, why: null });
 });
 
-test("when the tests can't be run, hive do says why, and leaves nothing", (t) => {
+test("when the tests can't be run, hive do says why, and leaves only that the routine failed, and why", async (t) => {
   const { checkout } = clonedRepo(t);
   const before = stateOf(checkout);
+  const from = Date.now();
   const where = (name: string) => spawnSync("which", [name], { encoding: "utf8" }).stdout.trim();
   const real = Object.fromEntries(["git", "ps"].map((name) => [name, `exec "${where(name)}" "$@"`]));
   setEnv(t, "PATH", commands(t, { ...real, node: `exec "${process.execPath}" "$@"`, claude: `hive test; printf '%s' '${answered("s1", { report: "No tests.", card: null })}'` }));
@@ -660,6 +691,7 @@ test("when the tests can't be run, hive do says why, and leaves nothing", (t) =>
   assert.doesNotMatch(stdout, /report/);
   assert.deepEqual(stateOf(checkout), before);
   assert.ok(!readdirSync(path.join(checkout, ".git")).includes("hive-reports"));
+  assert.deepEqual(await cutShortIn(checkout, from), { name: "flaky-tests", how: "failed", timed: true, runs: 0, why: stderr.trim() });
 });
 
 test("when claude isn't installed, hive do in a chat says so and fails, as outside one, and doesn't say that the routine runs on", (t) => {
