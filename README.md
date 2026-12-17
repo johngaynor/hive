@@ -651,13 +651,13 @@ Add the port when it isn't 4483, as in `mac.local:5000`. On a network that you t
 - **`hive test` says where its tests run,** such as `Running the tests on mini-1.` For the dispatcher's computer that is its name too, or `here` when it has none. The log has the machine as `on` in the line for how they ended, and [`hive compute`](#what-the-tests-use) counts them under it. The line of a run on your own computer has no `on` while that has no name, and lines from before it got one stay as they are.
 - **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off goes on with its tests, since to it that looks the same as [a dispatcher that starts again](#when-the-dispatcher-stops). Once it is back, it stops those of a run that it has lost, and how they ended doesn't count. It also stops them by itself after 1 hour.
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
-- **Ctrl-C stops a worker and its tests,** and its run goes back at once.
+- **Ctrl-C stops a worker and its tests,** and its run goes back at once. One that [starts by itself](#a-worker-that-starts-by-itself) is stopped with `hive uninstall worker`.
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
 - **The watch tells you when a machine has vanished or can't take runs,** and why, under what needs you, such as `mini-1: can't run the tests: its worker hasn't been heard from for 30 seconds`. [The Herdr panel](#your-cards-in-herdr) shows it as unreachable. Both see it when it is back. One that you took away without Ctrl-C in its worker's terminal stays listed until you start the dispatcher again. When the dispatcher itself can't say how its machines stand, such as one that still runs an older hive after an update, the watch tells you that instead.
 
 Each machine needs:
 
-- **Node 24 or newer, and hive,** with `npm install` run in it once. The worker's hive has to match the dispatcher's, or it gets no runs and says so. Update hive on all of them together, then start the dispatcher and each worker again, which loses no run. Neither does that by itself, nor does a worker start after a reboot.
+- **Node 24 or newer, and hive,** with `npm install` run in it once. The worker's hive has to match the dispatcher's, or it gets no runs and says so. Update hive on all of them together, then start the dispatcher and each worker again, which loses no run. Neither does that by itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
 
@@ -672,7 +672,31 @@ When macOS on the dispatcher's computer asks whether `node` may accept incoming 
 
 **On a network that you don't trust, have the dispatcher listen on one address,** such as its computer's Tailscale address, as [below](#listening-on-one-address). All of it goes over plain HTTP, so the token and your code cross the network unencrypted. Whoever reads the token there can run any command as you on each of these machines.
 
-The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal. A test can do anything on each machine that your account there can.
+The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself). A test can do anything on each machine that your account there can.
+
+#### A worker that starts by itself
+
+On a Mac, one command has launchd start the worker at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed:
+
+```sh
+hive install worker 100.101.102.103 mini-1
+```
+
+It takes the same address and name as `hive worker`. Run it again with others to have those instead. Another command stops the worker, whose run goes back at once, and has it start no more:
+
+```sh
+hive uninstall worker
+```
+
+Both work over SSH too. When nobody is signed in on the Mac's screen, the worker starts at the next login there, and hive says so. Besides [what each machine needs](#running-the-tests-on-other-machines), this takes:
+
+- **Automatic login,** for the worker to be back after a reboot with nobody there. Turn it on in System Settings, under Users & Groups. macOS doesn't offer it while FileVault is on.
+- **No other worker with that name.** Stop one that you started by hand first, such as in a `screen` session, since two can't have the same name.
+- **The Tailscale address of the dispatcher's computer,** or its address in another VPN. A name or address on the local network, such as `mac.local`, works only once `node` is allowed under Privacy & Security, Local Network, in System Settings on the worker's Mac. macOS wants that for what launchd starts at login, though not for what you start in Terminal. Without it, the worker says that the dispatcher can't be reached, with `EHOSTUNREACH`.
+- **`node` on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there.
+- **The checkout of hive to stay where it is,** since that is the one that starts. Once you have moved it, install the worker again.
+
+What the worker says goes to `~/.hive/worker.log`, which only you can read. To start it again, such as after an update of hive, run the same `hive install worker` again.
 
 #### Listening on one address
 
