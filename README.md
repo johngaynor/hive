@@ -323,15 +323,15 @@ After the cards, the same list has what `hive watch` says needs you that isn't a
 
 Both are what the watch that runs now saw when it last looked. With no watch running, or before a new one has looked, they don't show. You can answer questions all the same.
 
-Below that list, **Routines** has a row for each [routine](#routines) that runs on the repo, whether you started it in a terminal or a chat did. It is there only while one runs, and follows within about five seconds. Each row says:
+Below that list, **Routines** has a row for each [routine](#routines) that runs on the repo, whether you started it in a terminal or a chat did. The row is there only while the routine runs, and follows within about five seconds. It says:
 
 - **The routine's name,** and since when it runs. Two that run at once have a row each.
 - **How many of its runs of the tests have ended.**
 - **How many wait for their turn,** behind its own runs or those of your cards. A run that goes on is in neither number. When [the dispatcher](#taking-turns-with-the-tests) can't say which go on, this number is left out.
 
-A row needs nothing from you, so it doesn't count in the Dashboard's tab. It goes once the routine has ended or was killed.
+That row goes once the routine has ended or was killed. No routine needs anything from you, so none counts in the Dashboard's tab.
 
-After those, **Routines** has each routine that ended with a report on the repo, the newest first. Its row has the routine's name, when it ended, how many of its runs of the tests passed and failed, and what became of its card:
+After those, **Routines** has each routine that ended with a report on the repo, the newest first. These rows stay. Each has the routine's name, when it ended, how many of its runs of the tests passed and failed, and what became of its card:
 
 - **The issue that hive made or added a comment to,** by its name, with **Open issue**, which opens it in the browser. When the card of a new issue couldn't be started, it says why.
 - **That there was no card to make,** or that the card was only printed, since `hive.yaml` [names no place for it](#where-a-routines-card-goes).

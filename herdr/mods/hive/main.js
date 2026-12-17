@@ -1,9 +1,9 @@
 // The word hive at the top of the sidebar, as wide as that is, over the version
 // of the hive that the panel is linked from. wordmark.js has their sizes.
 //
-// This also reads the cards, the watch and the running routines of the repo you
-// are in, for the other sections. The repo is that of the terminal you are in, or else of another one
-// in the space. A space's own folder comes last, since it may be no checkout at
+// This also reads the cards, the watch and the routines, running and ended, of
+// the repo you are in, for the other sections. The repo is that of the terminal
+// you are in, or else of another one in the space. A space's own folder comes last, since it may be no checkout at
 // all. cards.ts works out how each card stands, with hive's own code, and reads
 // the version, and whether this computer's dispatcher runs. Those two are of no
 // repo, so they are read also where the cards can't be.

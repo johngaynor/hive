@@ -11,14 +11,14 @@
 // isn't a card: the repo's main folder, when its default branch can't be brought
 // up to date, and each machine that can't run the tests.
 //
-// Last, Routines has a row for each routine that runs on the repo, while any
-// does. routines.js has its words. It needs nothing from you, so it doesn't
-// count in the Dashboard's tab. All else of the watch is in the Watch tab, which
-// watches.js draws.
+// All else of the watch is in the Watch tab, which watches.js draws.
 //
-// Last, Routines has those that ended with a report, the newest first, as cards.ts
-// reads them, each with what became of its card. A click on one shows its report,
-// which is read only then, and another puts it away. ended.js has the words.
+// Last, Routines has a row for each routine that runs on the repo, while it does,
+// with the words of routines.js. After those it has the ones that ended with a
+// report, the newest first, each with what became of its card, in the words of
+// ended.js. A click on one of these shows its report, which is read only then,
+// and another puts it away. Routines need nothing from you, so they don't count
+// in the Dashboard's tab.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -120,17 +120,17 @@ const REPORTS = new Map([
   ["flaky-tests-3", { note: "Couldn't read the report: cat: report.md: Permission denied", fault: true }],
 ]);
 const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
+/** Routines that run: one since today, one since the day before, one where the dispatcher can't say how many runs wait, and one with a long name. */
+const RUNNING = [
+  {},
+  { since: NOW - 26 * 3_600_000, ended: 1, waiting: 1 },
+  { waiting: null },
+  { name: "a-routine-with-a-long-name-".repeat(8) },
+].map((more, i) => ({ name: "flaky-tests", pid: 11 + i, since: NOW - 29 * 60_000, ended: 4, waiting: 2, ...more }));
 /** Herdr's check gives all the samples together little time, so each state is in one of these, with no more cards around it than it needs. */
-const FLAKY = { name: "flaky-tests", pid: 11, since: new Date(2026, 0, 5, 14, 2).getTime(), ended: 4, waiting: 2 };
-const doing = (...running) => ({ routines: { running, ended: [] } });
 const SAMPLES = [
-  [{ ...API, cards: [], routines: { running: [FLAKY], ended: ENDED } }, { reports: REPORTS }],
-  [{ ...API, cards: [], ...doing(FLAKY, { ...FLAKY, pid: 12, since: NOW - 26 * 3600_000, ended: 1, waiting: 1 }) }, {}],
-  [{ ...API, cards: [], ...doing({ ...FLAKY, waiting: null }) }, {}],
-  [{ ...API, cards: [], ...doing({ ...FLAKY, name: "a-routine-with-a-long-name-".repeat(8) }) }, {}],
-  [{ ...ALSO, watch: { needs: NEEDS }, ...doing(FLAKY) }, {}],
-  [{ ...API, ...doing(FLAKY), problem: "node ended with 1" }, {}],
-  [{ ...API, cards: [], watch: { needs: NEEDS } }, {}],
+  [{ ...API, cards: [], routines: { running: RUNNING, ended: ENDED } }, { reports: REPORTS }],
+  [{ ...ALSO, watch: { needs: NEEDS } }, {}],
   [API, {}],
   [{ ...API, cards: CARDS.slice(0, 2) }, { sent: { q1: "approve", q2: "Name the columns" }, first: "/code/export" }],
   [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), first: "/code/sort" }],
