@@ -104,14 +104,6 @@ const STARTS: [where: string, spaces: object[], opensIn: string | undefined][] =
   ["with no space open", [], undefined],
 ];
 for (const [where, spaces, opensIn] of STARTS) {
-  test(`the sidebar's Start runs the dispatcher in one new tab ${where}`, async () => {
-    const { draw, click, opened } = await services({ repo: null, dispatcher: dispatcher(null) }, { spaces });
-    const before = draw();
-    click(before);
-    click(before); // It can come before the button is drawn as dimmed.
-    assert.deepEqual(opened(), [tabIn(opensIn)]);
-  });
-
   test(`Start in the Dispatcher tab runs the dispatcher in one new tab ${where}, and can be pressed again if none came to run`, async (t) => {
     const { draw, shows, click } = await page(t, { repo: null, dispatcher: dispatcher(null) }, { spaces });
     assert.deepEqual(shows(), [[OFF, "Start"], true]);
@@ -178,7 +170,8 @@ const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "S
   ["only the dispatcher runs", both(null, RUNNING), [HERE], "Start", "Run hive watch in a tab of its own", [WATCH_TAB]],
   ["both run", both(WATCHING, RUNNING), [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
   ["the dispatcher runs and there is no repo", { repo: null, watch: null, dispatcher: dispatcher(RUNNING) }, [HERE], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
-  ["the dispatcher is off and there is no repo", { repo: null, watch: null, dispatcher: dispatcher(null) }, [HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
+  ["the dispatcher is off and there is no repo", { repo: null, watch: null, dispatcher: dispatcher(null) }, [{ ...HERE, active: false, id: "s0" }, HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
+  ["the dispatcher is off and no space is open", { repo: null, watch: null, dispatcher: dispatcher(null) }, [], "Start", "Run hive dispatcher in a tab of its own", [tabIn(undefined)]],
   ["the dispatcher runs and every space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING) }, [AWAY], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
   ["the dispatcher is off and every space is on another computer", { ...THERE, dispatcher: dispatcher(null) }, [AWAY], "Start"],
   ["the dispatcher is off and only the space you are in is on another computer", { ...THERE, dispatcher: dispatcher(null) }, [AWAY, { ...HERE, active: false }], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],

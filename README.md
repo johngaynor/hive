@@ -225,7 +225,7 @@ hive uninstall watch
 A watch that runs goes on after either command.
 
 - **It starts only at login.** Once it has ended, also by a crash, it stays off until the next login or until you start it.
-- **Stop it from [Herdr](#your-cards-in-herdr),** with Stop in the **Watch** tab, or in the sidebar's Services, which stops the dispatcher too. Its steps stop too, as with Ctrl-C.
+- **Stop it from [Herdr](#your-cards-in-herdr),** with Stop in the **Watch** tab. Its steps stop too, as with Ctrl-C.
 - **It reads Linear's key from the keychain,** unless your login shell sets `LINEAR_API_KEY`, so save the key there first, as shown further up. hive puts no key in the file that launchd reads.
 - **`node`, `claude`, `gh` and `git` have to be on the `PATH` of a login shell,** which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`. The install checks only `node`, and says so when it isn't there.
 - **The repo and the checkout of hive have to stay where they are.** Once you have moved the repo, uninstall its watch by the old folder and install it by the new one. Once you have moved hive, install the watches again.
