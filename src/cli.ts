@@ -19,7 +19,7 @@ import { HiveError } from "./error.ts";
 import { readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
-import { install, uninstall } from "./launchd.ts";
+import { installWatches, installWorker, uninstallWatches, uninstallWorker } from "./launchd.ts";
 import { plain } from "./plain.ts";
 import { HOST, addressIn, isName, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
@@ -72,7 +72,12 @@ const USAGE = `Usage:
                               or add to the open one it made before.
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
-  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it`;
+  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
+  hive install watch <repo folder>...
+                              On a Mac, have a watch of each of these repos start at each login, and only then
+  hive uninstall watch [<repo folder>...]
+                              Have the watches of these repos start at login no more, or with none named, all of them.
+                              One that runs goes on`;
 
 /** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
 const STUCK = ["resume", 'answer "<what to change>"'];
@@ -93,8 +98,10 @@ try {
   else if (command === "test") process.exitCode = await runTests(checkout(), [...new Set(args)]);
   else if (command === "dispatcher" && args.length === 0) await dispatcher();
   else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
-  else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await installWorker(args[1]!, args[2]);
-  else if (command === "uninstall" && args[0] === "worker" && args.length === 1) await uninstallWorker();
+  else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await addWorker(args[1]!, args[2]);
+  else if (command === "uninstall" && args[0] === "worker" && args.length === 1) await removeWorker();
+  else if (command === "install" && args[0] === "watch" && args.length > 1) addWatches(args.slice(1));
+  else if (command === "uninstall" && args[0] === "watch") removeWatches(args.slice(1));
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
@@ -401,18 +408,43 @@ function workerIn(address: string, name = hostname()): { at: ReturnType<typeof a
 }
 
 /** Has the worker start by itself from now on. With no name given, it looks up its hostname at each start. */
-async function installWorker(address: string, given?: string): Promise<void> {
+async function addWorker(address: string, given?: string): Promise<void> {
   const { name } = workerIn(address, given);
-  const { starts, log } = await install({ kind: "worker", args: ["worker", address, ...(given === undefined ? [] : [given])], folder: homedir(), keepAlive: true });
+  const { starts, log } = await installWorker([address, ...(given === undefined ? [] : [given])]);
   const how =
     starts === "now" ? `The worker ${name} has started, and starts again at each login and each time that it ends.`
     : `Nobody is signed in on this computer's screen, so the worker ${name} starts at the next login, and again each time that it ends.`;
   say(`${how} What it says goes to ${log}. To stop it and have it start no more:\n  ${HIVE} uninstall worker`);
 }
 
-async function uninstallWorker(): Promise<void> {
-  await uninstall("worker");
+async function removeWorker(): Promise<void> {
+  await uninstallWorker();
   say("The worker has stopped, and doesn't start by itself any more.");
+}
+
+/** Has a watch start at login for the repo of each folder, or for none when one of them can't have it. */
+function addWatches(folders: string[]): void {
+  const repos = [...new Set(folders.map((folder) => {
+    const repo = mainFolderOf(folder);
+    if (repo === null) throw new HiveError(`Nothing is installed, since ${path.resolve(folder)} is in no git checkout.`);
+    if (checkoutOf(repo) === null) throw new HiveError(`Nothing is installed, since the main folder of the repo of ${path.resolve(folder)}, ${repo}, is no checkout, and the watch runs there.`);
+    return repo;
+  }))];
+  const logs = installWatches(repos);
+  say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}`);
+}
+
+/** Has no watch start at login any more for the repo of each folder, or for any when there is none. */
+function removeWatches(folders: string[]): void {
+  const repos = [...new Set(folders.map((folder) => mainFolderOf(folder) ?? path.resolve(folder)))]; // The folder may have gone since.
+  uninstallWatches(repos);
+  say(`${repos.length === 0 ? "No watch starts at login any more." : `No watch starts at login any more for:\n${repos.map((repo) => `  ${repo}`).join("\n")}`}\nOne that runs now goes on until you stop it.`);
+}
+
+/** The main folder of the repo that `folder` is in, or null when it is in no checkout. */
+function mainFolderOf(folder: string): string | null {
+  const its = checkoutOf(folder);
+  return its === null ? null : worktreesOf(its).repo;
 }
 
 /** Does `work` until it ends after a stop, such as Ctrl-C. A second stop doesn't wait for that. */
