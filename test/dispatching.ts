@@ -237,9 +237,9 @@ export interface Working {
   ended: Promise<number | null>;
 }
 
-/** Runs hive worker on that computer, in a process group of its own, as in a terminal. */
-export function startWorker({ home, env }: Computer, port: number, ...name: string[]): Working {
-  const running = spawn(process.execPath, [CLI, "worker", `127.0.0.1:${port}`, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+/** Runs hive worker on that computer, in a process group of its own, as in a terminal. `at` is the dispatcher's whole address, or only its port. */
+export function startWorker({ home, env }: Computer, at: number | string, ...name: string[]): Working {
+  const running = spawn(process.execPath, [CLI, "worker", typeof at === "number" ? `127.0.0.1:${at}` : at, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   return { process: running, said: heard(running), ended: once(running, "close").then(([code]) => code as number | null) };
 }
 
