@@ -431,6 +431,7 @@ The gear at the end of the row of tabs opens the settings, which have two sectio
 
 - **Each section says whether its key is in the macOS keychain,** in the item `hive-linear` or `hive-anthropic`, also with no space open. It never shows any of the key, and when it can't tell, it says why in red. It looks each time you open the settings.
 - **`LINEAR_API_KEY` goes before the keychain's key,** and the Linear section says so when that is set in the environment that Herdr runs programs with.
+- **Each key that is set can be removed,** with the **Remove** button beside it. A click takes it out of the keychain, under every account name that it is kept there. When the keychain doesn't let it go, the dialog says why in red. A `LINEAR_API_KEY` in the environment stays.
 - **You add a key from a terminal,** with the commands further up, where it says what Linear and API mode need.
 
 Each space has a team of its own. In the Linear section, type the team's key, such as `LAB`, and press Enter or **Set**. The dialog says when Linear has no team of that key, and then keeps nothing. Leave the box empty for no team. Herdr keeps each space's team when it restarts. A space with no team says how to set one, and nothing else in the panel changes.
