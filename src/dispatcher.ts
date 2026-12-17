@@ -33,6 +33,7 @@ import { headOf } from "./card.ts";
 import { HiveError } from "./error.ts";
 import { allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
+import { FROM_LAUNCHD } from "./launchd.ts";
 import { everyTick } from "./lease.ts";
 import { noteDispatched } from "./log.ts";
 import { plain } from "./plain.ts";
@@ -77,6 +78,9 @@ const TIMED_OUT = "The run went on for 1 hour. So hive ended it as failed, with 
 
 /** How often the dispatcher looks for such a run, in milliseconds. */
 const LOOK = 1000;
+
+/** Why a dispatcher doesn't start while another one runs on this computer. */
+export class AlreadyRuns extends HiveError {}
 
 /** What is told of a dispatcher while it runs. */
 export interface Told {
@@ -154,7 +158,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
   const address = ownAddress();
   mkdirSync(path.dirname(dispatcherFile("lock")), { recursive: true, mode: 0o700 });
   const free = lock(dispatcherFile("lock"), DISPATCHING);
-  if (free === null) throw new HiveError("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
+  if (free === null) throw new AlreadyRuns("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
   const [isAt, did] = [dispatcherFile("port"), dispatcherFile("did.jsonl")];
   let looking: NodeJS.Timeout | undefined;
   /** What it did before it listens, which is noted only once it does. */
@@ -808,7 +812,8 @@ function keepWorker(lost: Desk["lost"]): { stop: () => Promise<void> } {
   let stopping = false;
   const start = () => {
     // Detached, so that Ctrl-C doesn't reach it, nor the tests before it has told them. It ends when this process does.
-    worker = spawn(process.execPath, [OWN_WORKER], { stdio: ["ignore", "inherit", "inherit", "ipc"], detached: true });
+    const env = { ...process.env, [FROM_LAUNCHD]: undefined }; // The tests get it, and those of hive itself start dispatchers.
+    worker = spawn(process.execPath, [OWN_WORKER], { stdio: ["ignore", "inherit", "inherit", "ipc"], detached: true, env });
     worker.on("exit", (code, signal) => {
       if (stopping) return;
       lost(`has died: ${signal === null ? `it exited with ${code}` : `${signal} ended it`}`);

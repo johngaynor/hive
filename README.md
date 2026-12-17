@@ -541,9 +541,9 @@ The watch goes on when you close Herdr's window, since Herdr keeps its terminals
 Below it, **Dispatcher** says whether [`hive dispatcher`](#taking-turns-with-the-tests) is running on your computer. It looks and works as Watch does, but there is one dispatcher for the computer, so it is the same in every space, also in one with no repo.
 
 - **Off:** Start runs it in a new tab called `hive dispatcher`, with the hive that the panel is linked from. The tab opens in the space you are in, or in another one when that space is on another computer. When all of them are, Start is dimmed. Until the dispatcher runs, `hive test` runs the tests at once on your Mac, as hovering the status says.
-- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation. The tests that your computer runs for it stop too, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). One that runs outside Herdr has no tab, so it has Stop only.
+- **Running:** hover the status for since when it runs. **Show** goes to its tab, in whichever space that is. **Stop** interrupts the dispatcher as Ctrl-C does, on the first click and with no confirmation. The tests that your computer runs for it stop too, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). One that runs outside Herdr has no tab, so it has Stop only. So does one that [starts by itself](#a-dispatcher-that-starts-by-itself), which then stays off until the next login or until you start it.
 
-It goes on when you close Herdr's window, and doesn't come back by itself after a restart of the computer either.
+It goes on when you close Herdr's window. After a restart of the computer it comes back only when you [installed it](#a-dispatcher-that-starts-by-itself).
 
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
@@ -689,15 +689,38 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. Once your computer [has a name](#running-the-tests-on-other-machines), that is there in place of `this Mac`. The place goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
 - **A run of only [some areas](#the-tests) keeps them,** also when it goes back in its queue or [the dispatcher starts again](#when-the-dispatcher-stops). A dispatcher that still runs an older hive would run all the tests instead. So `hive test` with areas then cancels its run, and says to start the dispatcher again.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
-- **They get the environment of the dispatcher's terminal,** and not that of `hive test`, without the key that hive reads Linear with.
+- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without the key that hive reads Linear with.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
 - **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
 - **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
 
-There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on, unless you [name one address](#listening-on-one-address) in `~/.hive/address`. Set `HIVE_DISPATCHER_PORT` in its terminal for another port.
+There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on, unless you [name one address](#listening-on-one-address) in `~/.hive/address`. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
 The file `did.jsonl` there has what it did, for [the Dispatcher tab in Herdr](#your-cards-in-herdr).
 The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
+
+#### A dispatcher that starts by itself
+
+On a Mac, one command has launchd start the dispatcher at once, at each login, and again about 10 seconds after it crashes, is killed or ends with an error:
+
+```sh
+hive install dispatcher
+```
+
+Another command stops that one, [with no run lost](#when-the-dispatcher-stops), and has it start no more:
+
+```sh
+hive uninstall dispatcher
+```
+
+- **Once you stop it, it stays off** until the next login, or until you start it, such as with Start in [Herdr](#your-cards-in-herdr). To have launchd start it at once, run `hive install dispatcher` again.
+- **One that runs already goes on,** such as one in a terminal, and the install says so. Once that one ends, launchd starts none before the next login or another install.
+- **What it says goes to `~/.hive/dispatcher.log`,** which only you can read. When it doesn't run, such as when something else listens on its port, the reason is there.
+- **Set `HIVE_DISPATCHER_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_DISPATCHER_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
+- **`node` has to be on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there.
+- **The checkout of hive has to stay where it is,** since that is the one that starts. Once you have moved it, install the dispatcher again.
+
+When nobody is signed in on the Mac's screen, as when you install it over SSH, it starts at the next login there, and hive says so.
 
 #### When the dispatcher stops
 
