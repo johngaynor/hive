@@ -36,7 +36,8 @@ const BARE = "/usr/bin:/bin:/usr/sbin:/sbin";
  * there. Its bootout sends SIGTERM to the process that the file names, if any, and
  * returns before the agent is gone, as the real one can. What waits for that has a
  * process group of its own, or a run that hive ends as overdue in another test file
- * would take it for its own and stop it (see tests-wont-end.test.ts).
+ * would take it for its own and stop it (see tests-wont-end.test.ts). bash makes
+ * that group, since sh can't on every system without a terminal.
  */
 const launchctlOf = (kind: Kind) => `cd "$HOME/launchd" || exit
 echo "$*" >> calls
@@ -51,8 +52,7 @@ case "$1 $2" in
     [ ! -e stuck ] || { echo "Boot-out failed: 1: Operation not permitted" >&2; exit 1; }
     pid=$(cat loaded)
     [ -z "$pid" ] || kill -TERM "$pid"
-    set -m
-    { { sleep 0.3; while [ -n "$pid" ] && kill -0 "$pid"; do sleep 0.05; done; rm loaded; } > /dev/null 2>&1 & } 2> /dev/null
+    bash -c 'set -m; { sleep 0.3; while [ -n "$1" ] && kill -0 "$1"; do sleep 0.05; done; rm loaded; } &' launchctl "$pid" > /dev/null 2>&1
     echo "Boot-out failed: 36: Operation now in progress" >&2
     exit 36 ;;
   *) exit 64 ;;
@@ -434,6 +434,25 @@ test("hive uninstall dispatcher stops the dispatcher that launchd started, whose
 
   const again = mini.hive("uninstall", "dispatcher");
   assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No dispatcher is installed on this computer, so there is none to remove.\n"]);
+});
+
+test("what the stand-in for launchctl leaves waiting for an agent isn't stopped with the process group that called it, also where sh makes no group without a terminal", async (t) => {
+  const { home, env, note } = mac(t, "worker");
+  const agent = spawn("sh", ["-c", 'trap "" TERM; echo runs; exec sleep 1000'], { stdio: ["ignore", "pipe", "ignore"] });
+  await once(agent.stdout, "data");
+  note("loaded", String(agent.pid));
+  // dash is the sh of CI. With detached it has no terminal, and a group of its own.
+  const calling = spawn("dash", [path.join(home, "bin/launchctl"), "bootout", serviceOf("worker")], { env, stdio: "ignore", detached: true });
+  assert.deepEqual(await once(calling, "close"), [36, null]);
+  try {
+    process.kill(-calling.pid!, "SIGTERM"); // As hive stops what it takes for an overdue run's.
+  } catch (error) {
+    assert.equal((error as NodeJS.ErrnoException).code, "ESRCH"); // Nothing is left in it.
+  }
+  const loaded = path.join(home, "launchd/loaded");
+  assert.ok(existsSync(loaded), "the agent still runs");
+  agent.kill("SIGKILL");
+  await until("the agent is gone", () => !existsSync(loaded));
 });
 
 test("an agent that launchctl can't stop stays installed, and why is told", async (t) => {
