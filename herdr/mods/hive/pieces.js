@@ -5,11 +5,12 @@
 // still picture, with a GIF over it for each thing that moves, see-through but
 // for that thing. Any mix of what the minis do is then a choice of pieces.
 //
-// A bee around the hive is a card that is working, one bee for each, up to
-// BEES. They are bee-1 to bee-8, each a loop of its own, so that the first N of
-// them show N bees. herdr/bees.ts makes them, and a bee drawn by hand may
-// replace any of them. A bee to a mini, bees-1 to bees-3, is a test run that
-// went to that mini.
+// A bee around the hive is a card, one bee for each, up to BEES. One that is
+// working has a calm bee, bee-1 to bee-8, and one that is stuck a furious bee,
+// furious-1 to furious-8. The number is the bee's place. Each place has a loop
+// of its own, whatever the bee's mood, so that the first N places show N bees.
+// herdr/bees.ts makes them, and a bee drawn by hand may replace any of them. A
+// bee to a mini, bees-1 to bees-3, is a test run that went to that mini.
 import { shownAs } from "./answers.js";
 
 /** The size of the whole picture, in its own big pixels. */
@@ -18,8 +19,13 @@ export const PICTURE = { width: 420, height: 236 };
 const ISLAND = { width: 412, height: 230 };
 /** How many minis the picture has. */
 const MINIS = 3;
-/** How many bees fly around the hive, which is as many working cards as it shows. */
+/** How many places there are for bees around the hive, which those of every mood share. */
 const BEES = 8;
+/** The moods of the bees around the hive, with the pieces of each. Those of the first mood get their places first. */
+const MOODS = [
+  { mood: "furious", piece: "furious" },
+  { mood: "working", piece: "bee" },
+];
 
 /**
  * Where each piece goes in the picture, as its left, top, width and height there.
@@ -32,7 +38,7 @@ export const PIECES = {
   asleep: [0, 0, 420, 236],
   awake: [0, 0, 420, 236],
   glow: [100, 90, 180, 82],
-  ...Object.fromEntries(Array.from({ length: BEES }, (_, i) => [`bee-${i + 1}`, [85, 0, 214, 169]])),
+  ...Object.fromEntries(MOODS.flatMap(({ piece }) => Array.from({ length: BEES }, (_, i) => [`${piece}-${i + 1}`, [85, 0, 214, 169]]))),
   "path-1": [44, 148, 101, 54],
   "path-2": [269, 92, 113, 60],
   "path-3": [44, 36, 94, 67],
@@ -48,14 +54,16 @@ export const PIECES = {
  * The pieces that show, the lowest first.
  *
  * The hive is this computer, and the first of `rows` is how it stands. The minis
- * are the next three. `working` is how many cards are working, and a bee flies
- * around the hive for each of them. The hive sleeps while none of the machines
- * runs tests and no card is working.
+ * are the next three. `counts` is how many cards have a bee of each mood, as
+ * moodCounts gives it. With more cards than places, the furious bees show first.
+ * The hive sleeps while none of the machines runs tests and no bee flies around
+ * it.
  */
-export function piecesOf(rows, working) {
+export function piecesOf(rows, counts) {
   const minis = rows.slice(1, 1 + MINIS);
   const each = (state, piece) => minis.flatMap((mini, i) => (mini.state === state ? [`${piece}-${i + 1}`] : []));
-  const around = Array.from({ length: Math.min(working, BEES) }, (_, i) => `bee-${i + 1}`);
+  const bees = MOODS.flatMap(({ mood, piece }) => Array.from({ length: counts[mood] }, () => piece));
+  const around = bees.slice(0, BEES).map((piece, i) => `${piece}-${i + 1}`);
   if (around.length === 0 && !rows.some(({ state }) => state === "busy")) return ["asleep", ...each("unreachable", "down")];
   return ["awake", "glow", ...each("busy", "path"), ...each("unreachable", "down"), ...around, ...each("busy", "bees")];
 }
@@ -64,6 +72,12 @@ export function piecesOf(rows, working) {
 export function workingCount(cards, sent) {
   const answered = new Map(Object.entries(sent));
   return cards.filter((card) => shownAs(card, answered).status === "Working").length;
+}
+
+/** How many of `cards` have a bee of each mood: a furious one for each that is stuck, and a working one for each that workingCount counts. So a stuck card whose answer or resume is on its way has a working bee. */
+export function moodCounts(cards, sent) {
+  const answered = new Map(Object.entries(sent));
+  return { furious: cards.filter((card) => shownAs(card, answered).status === "Stuck").length, working: workingCount(cards, sent) };
 }
 
 /** How big to draw each pixel of the picture for the island to fit. Only whole and half sizes keep them even. */
