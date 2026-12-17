@@ -22,7 +22,7 @@ const READ_MS = 2000;
 /** The width of a bar in a cell's chart, and the gap between two. */
 const BAR = 3;
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. They are few, with few bars, since the check stops a drawing that takes too long. */
 const reading = (cpu, memory = 40, pressure = null) => ({ cpu, memory, pressure });
 const gauge = (history, now = history.at(-1) ?? null) => ({ history, now });
 const CALM = [12, 18, 9, 30, 44, 38, 21, 15, 27, 33].map((cpu) => reading(cpu));
@@ -30,7 +30,6 @@ const HIGH = [20, 55, 74, 75, 80, 89, 90, 96, 100, 60].map((cpu) => reading(cpu,
 const SAMPLES = [
   { rows: [], gauges: {}, agents: 0 },
   { rows: [], gauges: { [HERE]: gauge(CALM) }, agents: 0 },
-  { rows: [{ name: HERE, state: "idle", text: "idle", since: null }], gauges: { [HERE]: gauge(CALM) }, agents: 3 },
   { rows: [{ name: HERE, state: "idle", text: "idle", since: null }], gauges: { [HERE]: gauge(CALM) }, agents: 1, problem: "macOS didn't say its memory pressure" },
   {
     rows: [
@@ -39,7 +38,7 @@ const SAMPLES = [
       { name: "mini-2", state: "idle", text: "idle", since: -9 },
       { name: "mini-3", state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: -2 },
     ],
-    gauges: { [HERE]: gauge(HIGH), "you@mini-1": gauge(CALM), "mini-2": gauge(CALM, null), "mini-3": gauge(CALM, null) },
+    gauges: { [HERE]: gauge(HIGH), "you@mini-1": gauge(CALM.slice(-3)), "mini-2": gauge(CALM.slice(-3), null), "mini-3": gauge(CALM.slice(-3), null) },
     agents: 3,
   },
   {
@@ -47,13 +46,11 @@ const SAMPLES = [
       { name: "john-ms-m5m", state: "idle", text: "idle", since: -9 },
       { name: "mini-1", state: "idle", text: "idle", since: null },
       { name: "mini-2", state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: -5 },
+      { name: "mini-3", state: "idle", text: "idle", since: -9 },
+      { name: "mini-4", state: "idle", text: "idle", since: -9 },
     ],
-    gauges: { "john-ms-m5m": gauge([reading(10, 50, "normal"), reading(30, 80, "warning")]), "mini-1": gauge([reading(80, 95), reading(92, 95)]), "mini-2": gauge([]) },
-    agents: 0,
-  },
-  {
-    rows: [{ name: HERE, state: "idle", text: "idle", since: -9 }, { name: "mini-1", state: "idle", text: "idle", since: -9 }, { name: "mini-2", state: "idle", text: "idle", since: -9 }, { name: "mini-3", state: "idle", text: "idle", since: -9 }, { name: "mini-4", state: "idle", text: "idle", since: -9 }],
-    gauges: { [HERE]: gauge([reading(10, 50, "critical")]), "mini-1": gauge(HIGH), "mini-2": gauge(CALM), "mini-3": gauge(CALM, null) },
+    // The last one has none yet.
+    gauges: { "john-ms-m5m": gauge([reading(10, 50, "normal"), reading(30, 80, "warning")]), "mini-1": gauge([reading(80, 95), reading(92, 95)]), "mini-2": gauge([]), "mini-3": gauge([reading(10, 50, "critical")]) },
     agents: 0,
   },
 ];

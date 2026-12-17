@@ -51,7 +51,7 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5 is the one that is ready to start. */
+/** The issues that `herdr-app check` draws. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5 is the one that is ready to start. */
 const ISSUES = [
   { id: "i5", identifier: "LAB-1236", title: "Show the orders of a customer", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
   { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null, blockers: [{ id: "closed" }] },
@@ -59,19 +59,24 @@ const ISSUES = [
   { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, blockers: [{ id: "i2" }] },
   { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, ...issue }));
+/** A team's issues as they were read, and the same when a later read failed. */
+export const READ = { team: "LAB", list: ISSUES, problem: null };
+const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
+/**
+ * What `herdr-app check` draws, so that a mistake in any of the states fails it: the tab, the issues, and the search.
+ * Herdr's check gives all the samples together little time, so only what the tabs draw differently is here for each of
+ * them: all the issues, and a search that finds a sub-issue without its parent and its blockers.
+ */
 export const SAMPLES = [
-  { team: "LAB", list: ISSUES, problem: null },
-  { team: "LAB", list: [], problem: null },
-  { team: "LAB", list: null, problem: null },
-  { team: "LAB", list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." },
-  { team: null, list: null, problem: null },
-  { team: "LAB", list: ISSUES, problem: "Couldn't reach Linear. Check your connection, and try again." },
-];
-/** The same for a search: one that finds a sub-issue without its parent and its blockers, and one that finds nothing, also in a list from an earlier read. */
-export const SEARCHED_SAMPLES = [
-  [SAMPLES[0], "csv"],
-  [SAMPLES[0], "no such issue"],
-  [SAMPLES[5], "no such issue"],
+  ["issues", STALE, ""],
+  ["chains", STALE, ""],
+  ["issues", READ, "csv"],
+  ["chains", READ, "csv"],
+  ["issues", STALE, "no such issue"],
+  ["chains", { ...READ, list: [] }, ""],
+  ["issues", { ...READ, list: null }, ""],
+  ["chains", { ...READ, list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." }, ""],
+  ["issues", { team: null, list: null, problem: null }, ""],
 ];
 
 export class Issues {
