@@ -15,3 +15,7 @@ automerge: true
 automerge-except:
   - .claude/
   - .github/workflows/
+
+# A routine's card becomes an issue of this Linear team, and starts. See "Where
+# a routine's card goes" in README.md.
+issues: LAB
