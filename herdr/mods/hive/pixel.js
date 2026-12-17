@@ -3,10 +3,10 @@
 // and bees fly to those that run tests. A bee around the hive is a card that is
 // working in the repo you are in, one for each, up to 8.
 //
-// The layout has a stack there, with the terminals and this. The tabs above it,
-// which views.js draws, switch between the two, and so does the word hive in the
-// sidebar. Going to another tab of Herdr closes this, so that it is never over
-// something that you went to look at.
+// The layout has a stack there, with the terminals, the pages and this. The bee
+// in the row above it, which views.js draws, shows this, and so does the word hive
+// in the sidebar, which also puts it away. Going to another tab of Herdr closes
+// this, so that it is never over something that you went to look at.
 import { div, image } from "gpui-kit";
 import { spaces } from "herdr";
 import { PICTURE, PIECES, piecesOf, scaleFor, workingCount } from "./pieces.js";

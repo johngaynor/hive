@@ -5,13 +5,15 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { dispatch } from "../src/dispatcher.ts";
 import { openQueue } from "../src/queue.ts";
-import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../src/reach.ts";
+import { DISPATCHING, HOST, PROTOCOL, asText, ask, dispatcherFile } from "../src/reach.ts";
 import { lock, noteRoutine } from "../src/store.ts";
 import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Named } from "./dispatching.ts";
@@ -522,16 +524,74 @@ test("a request without the dispatcher's token does nothing", async (t) => {
   }
 });
 
-/** Puts `text` in the file with the name of the computer that has that home folder. */
-function nameIt(home: string, text: string): void {
+/** Puts `text` in the file with the name of the computer that has that home folder, or in the one with the address that its dispatcher listens on. */
+function setIn(home: string, file: "name" | "address", text: string): void {
   mkdirSync(path.join(home, ".hive"));
-  writeFileSync(path.join(home, ".hive/name"), text);
+  writeFileSync(path.join(home, ".hive", file), text);
 }
+
+/** What a request with no token gets at that address: a status, or the code of the error. */
+async function answerAt(host: string, port: number): Promise<number | string | undefined> {
+  const request = ask({ host, port, token: "" }, "GET", "/state", {}, AbortSignal.timeout(5000)).end();
+  return once(request, "response").then(([{ statusCode }]) => statusCode as number, (error: NodeJS.ErrnoException) => error.code);
+}
+
+/** The addresses at which this computer reaches a server of its own that listens on every network. Those that only count together with a network, as fe80::1 does, are left out. So is one that no server here could answer itself on, as a Mac's own Tailscale IPv6 address can be. */
+async function ownAddresses(): Promise<string[]> {
+  const all = new Set(Object.values(networkInterfaces()).flatMap((some) => some!.flatMap((one) => (one.family === "IPv6" && one.scopeid !== 0 ? [] : [one.address]))));
+  const server = createServer((_, to) => void to.writeHead(204).end());
+  await once(server.listen(0), "listening");
+  const { port } = server.address() as AddressInfo;
+  const reached = await Promise.all([...all].map(async (host) => ((await answerAt(host, port)) === 204 ? [host] : [])));
+  server.close();
+  server.closeAllConnections();
+  return reached.flat();
+}
+/** What ownAddresses gave the first test that asked. */
+let addresses: Promise<string[]> | undefined;
+
+/** Each row is what ~/.hive/address has, or null when it isn't there, and the addresses that the dispatcher answers on then, or null for all of them. */
+const ANSWERS: [text: string | null, on: string[] | null][] = [
+  [null, null],
+  ["\n", null],
+  ["::1\n", ["127.0.0.1", "::1"]],
+  ["127.0.0.1\n", ["127.0.0.1"]],
+];
+for (const [text, on] of ANSWERS) {
+  test(`the dispatcher answers on ${on === null ? "every address" : `${on.join(" and ")} alone`} when ~/.hive/address ${text === null ? "isn't there" : `has ${JSON.stringify(text)}`}`, async (t) => {
+    const all = await (addresses ??= ownAddresses());
+    for (const host of ["127.0.0.1", "::1"]) assert.ok(all.includes(host), host);
+    const home = ownHome(t, "exit 0");
+    if (text !== null) setIn(home, "address", text);
+    const { port } = await dispatchHere(t, {});
+    const answers = await Promise.all(all.map(async (host) => [host, await answerAt(host, port)]));
+    assert.deepEqual(answers, all.map((host) => [host, on === null || on.includes(host) ? 401 : "ECONNREFUSED"]));
+  });
+}
+
+test("with an address to listen on, the dispatcher says it, a worker takes runs by it, and hive test, the dispatcher's own worker and the panel go on as ever", async (t) => {
+  const home = ownHome(t, NAMED);
+  setIn(home, "address", "::1\n");
+  const { said } = await dispatcherIn(home);
+  const at = `[::1]:${portOf(home)}`;
+  assert.ok(said().includes(`hive worker ${at}.`), said());
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, at, "mini");
+  await until("both workers take runs", () => ["this Mac", "mini"].every((name) => said().includes(`${name}: takes runs.\n`)));
+  const runs = [startNamed(t, "a"), startNamed(t, "b")];
+  const computers = [home, mini.home];
+  await until("each has a run", () => computers.every((one) => runs.some(({ name }) => hasBegun(one, name))));
+  assert.deepEqual((await lineNow()).rows.map(({ name, state }) => [name, state]), [["this Mac", "busy"], ["mini", "busy"]]);
+  for (const { name, ended, said } of runs) {
+    for (const one of computers) letEnd(one, name);
+    assert.equal(await ended, 0, said());
+  }
+});
 
 test("with a name for the dispatcher's own computer, hive test, the dispatcher and the log say that in place of this Mac, and the run is counted with no machine", async (t) => {
   const home = ownHome(t, NAMED);
   const name = "john-ms-m5m";
-  nameIt(home, `${name}\n`);
+  setIn(home, "name", `${name}\n`);
   const { said, worker } = await dispatcherIn(home);
   await until("its worker has looked", () => said().includes(`${name}: takes runs.\n`));
   const a = startNamed(t, "a");
@@ -573,11 +633,22 @@ test("with a name for the dispatcher's own computer, hive test, the dispatcher a
 });
 
 /** Each row is why hive dispatcher can't start, what makes it so, where `taken` is a port that is in use, and what it says. */
-const NO_START: [why: string, set: (t: TestContext, home: string, taken: number) => void, says: (home: string) => string | RegExp][] = [
+const NO_START: [why: string, set: (t: TestContext, home: string, taken: number) => void | Promise<void>, says: (home: string) => string | RegExp][] = [
   ["its port is no port", (t) => setEnv(t, "HIVE_DISPATCHER_PORT", "70000"), () => "HIVE_DISPATCHER_PORT is to be a port, from 0 to 65535, and not 70000.\n"],
   ["something else listens on its port", (t, _, taken) => setEnv(t, "HIVE_DISPATCHER_PORT", String(taken)), () => /^The dispatcher can't listen on port \d+, since something else does\. Set HIVE_DISPATCHER_PORT to another port\.\n$/],
-  ["its computer's name has a space", (_, home) => nameIt(home, "john ms\n"), (home) => `This computer can't be called john ms, which is the name in ${home}/.hive/name. Put one with no spaces there, such as john-ms-m5m, or remove the file.\n`],
+  ["its computer's name has a space", (_, home) => setIn(home, "name", "john ms\n"), (home) => `This computer can't be called john ms, which is the name in ${home}/.hive/name. Put one with no spaces there, such as john-ms-m5m, or remove the file.\n`],
   ["the file with its computer's name can't be read", (_, home) => mkdirSync(path.join(home, ".hive/name"), { recursive: true }), (home) => `This computer's name can't be read from ${home}/.hive/name: EISDIR: illegal operation on a directory, read\n`],
+  ["its address is a name", (_, home) => setIn(home, "address", "mac.local\n"), (home) => `The dispatcher can't listen on mac.local, which is in ${home}/.hive/address, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen on every network.\n`],
+  ...["0.0.0.0", "::", "::ffff:0.0.0.0"].map((every): (typeof NO_START)[number] => [`its address is ${every}`, (_, home) => setIn(home, "address", `${every}\n`), (home) => `${every}, which is in ${home}/.hive/address, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen on every network.\n`]),
+  ["the file with its address can't be read", (_, home) => mkdirSync(path.join(home, ".hive/address"), { recursive: true }), (home) => `The address to listen on can't be read from ${home}/.hive/address: EISDIR: illegal operation on a directory, read\n`],
+  ["its computer doesn't have its address", (_, home) => setIn(home, "address", "192.0.2.1\n"), (home) => `The dispatcher can't listen on 192.0.2.1, which is in ${home}/.hive/address, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.\n`],
+  ["something else listens on its port of 127.0.0.1 alone, and not of its address", async (t, home) => {
+    const other = createServer();
+    await once(other.listen(0, HOST), "listening");
+    t.after(() => void other.close());
+    setEnv(t, "HIVE_DISPATCHER_PORT", String((other.address() as AddressInfo).port));
+    setIn(home, "address", "::1\n");
+  }, () => /^The dispatcher can't listen on port [1-9]\d*, since something else does\. Set HIVE_DISPATCHER_PORT to another port\.\n$/],
 ];
 
 for (const [why, set, says] of NO_START) {
@@ -585,7 +656,7 @@ for (const [why, set, says] of NO_START) {
     const { home } = await startDispatcher(t, "exit 0");
     const taken = portOf(home);
     const own = ownHome(t, "exit 0");
-    set(t, own, taken);
+    await set(t, own, taken);
     const { status, stderr } = spawnSync(process.execPath, [CLI, "dispatcher"], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
     assert.equal(status, 1);
     const said = says(own);

@@ -29,7 +29,7 @@ const PRESSES = "hive-watch-presses";
 
 /**
  * When Start was last pressed, by the repo, and Stop, by watching.js's keyOf,
- * with why it failed if it did. Only the Dashboard goes by these, for a press
+ * with why it failed if it did. Only the Watch tab goes by these, for a press
  * in the Watch section too. watching.js says for how long each counts, so
  * nothing has to clear them.
  */

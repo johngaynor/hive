@@ -377,7 +377,7 @@
             {
               "id": "right-body",
               "type": "stack",
-              "active": "work",
+              "active": "dashboard",
               "children": [
                 {
                   "id": "work",
@@ -521,6 +521,17 @@
                     "mod": "hive",
                     "props": {
                       "part": "dashboard"
+                    }
+                  }
+                },
+                {
+                  "id": "watches",
+                  "type": "block",
+                  "background": "background",
+                  "content": {
+                    "mod": "hive",
+                    "props": {
+                      "part": "watches"
                     }
                   }
                 },
