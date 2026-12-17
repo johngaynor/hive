@@ -357,6 +357,7 @@ for (const [how, end] of ENDS) {
     const { process: dispatcher, home, said } = await startDispatcher(t, NAMED);
     const mini = otherComputer(t, tokenOf(home));
     mini.put("caffeinate", 'echo "$$ $*" >> "$HOME/caffeinated"; while kill -0 "$3" 2> /dev/null; do sleep 0.1; done');
+    mini.env.HIVE_WORKER_AWAKE = String(process.pid); // As when another worker, whose own this is, has started it.
     const worker = startWorker(mini, portOf(home), "mini");
     await until("it takes runs", () => said().includes(TAKES));
     const started = () => (hasBegun(mini.home, "caffeinated") ? readFileSync(path.join(mini.home, "caffeinated"), "utf8") : "");

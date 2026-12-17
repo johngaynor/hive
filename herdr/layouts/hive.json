@@ -536,6 +536,17 @@
                   }
                 },
                 {
+                  "id": "dispatchers",
+                  "type": "block",
+                  "background": "background",
+                  "content": {
+                    "mod": "hive",
+                    "props": {
+                      "part": "dispatchers"
+                    }
+                  }
+                },
+                {
                   "id": "pixel",
                   "type": "block",
                   "window_drag": true,
