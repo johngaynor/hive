@@ -23,6 +23,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | `src/code.ts` | `cli-restart` `dispatcher-restart` `watch-main` `watch-restart` `worker-updates` |
 | In `src/`: `watch.ts`, `breakdown.ts`, `github.ts` | `watch` `watch-automerge` `watch-automerge-off` `watch-breakdown` `watch-breakdown-restart` `watch-carries-on` `watch-fixes` `watch-leaves` `watch-limit` `watch-main` `watch-merged` `watch-parent-frees` `watch-parents` `watch-protected` `watch-restart` `watch-rounds` `watch-starts` `watch-stops` `watch-trouble` `watch-updates` `watch-upwards` `cli-breakdown` `cli-watch` `github` `stands` `tests-panel` |
 | `src/card.ts`, and all in `src/trackers/` | `card` `cli` `cli-starts` `cli-breakdown` `watch-breakdown` `watch-parents` `watch-starts` `routine` `herdr` `settings` |
+| `src/ended.ts` | `routine` `herdr` `ended` |
 | `src/compute.ts` | `compute` `tests-saved` |
 | `src/plain.ts` | `plain` `cli-terminal` `tests` `routine` |
 | In `herdr/mods/hive/`: `cards.ts` | `herdr` `routine` `tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `dispatcher-refuses` `worker` |
@@ -35,7 +36,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | In `herdr/mods/hive/`: `runs.ts` | `compute` |
 | In `herdr/mods/hive/`: `billing.ts`, `keys.ts` | `settings` |
 | In `herdr/mods/hive/`: `starting.js` | `starting` `issues` `agents` `cli-chat` |
-| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `wordmark` |
+| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `ended` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `wordmark` |
 | `hive.yaml` | `commands` |
 | `README.md`, this file | None |
 

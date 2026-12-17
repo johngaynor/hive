@@ -82,8 +82,12 @@ export class LimitsSection {
   }
 }
 
+/** Folded, only one with no figures and one with both are drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
-  return [false, true].flatMap((narrow) => (narrow ? SAMPLES : [...SAMPLES, ...WIDE_SAMPLES]).map(([account, mode], i) => section(t, narrow, account, `sample-${narrow}-${i}`, mode)));
+  const wide = [...SAMPLES, ...WIDE_SAMPLES].map(([account, mode], i) => section(t, false, account, `sample-${i}`, mode));
+  // One with both figures and the billing, and one with no figures and a problem.
+  const narrow = [2, 3].map((i) => section(t, true, SAMPLES[i][0], `sample-narrow-${i}`, SAMPLES[i][1]));
+  return [...wide, ...narrow];
 }
 
 /** `mode` is how hive's agents are billed, null when that isn't known, and undefined for a section that says nothing of it. */

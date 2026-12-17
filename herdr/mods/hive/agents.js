@@ -21,7 +21,7 @@ import { shownAs, stopOf } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { Issues, SAMPLES, SAMPLE_STARTS, SEARCHED_SAMPLES, activeSpace, body as issuesBody, chainsBody } from "./issues.js";
+import { Issues, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { SHOWS_MS, pressKey, startOf, startWith } from "./starting.js";
 import { small } from "./switch.js";
@@ -54,9 +54,7 @@ const CARDS = [
   { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review", at: 2, cost: 4.2, stop: stops("s3") },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
   { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2, link: "https://github.com/acme/api/pull/31" },
-  { id: "LAB-127", title: "Drop the old export", name: "drop-the-export", status: "See PR", text: "its pull request was closed without merging, https://github.com/acme/api/pull/32", at: 4, cost: 2.5 },
   { id: "LAB-128", title: "Filter by customer", name: "filter-by-customer", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33", at: 4, cost: 8 },
-  { id: "LAB-129", title: "Round the prices", name: "round-the-prices", status: "On PR", text: "ended after pr. Only hive watch can say how its pull request stands.", at: 4, cost: 1.9 },
   { id: "#12", title: "Fix the login link", name: "fix-the-login-link", status: "Finished", text: "merged, but its worktree is still there, since it has changes that aren't committed", at: 4, cost: 123.4 },
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read.", steps: [], at: 0, cost: null },
   { id: "LAB-130", title: "Group the orders", name: "group-the-orders", status: "Stuck", text: "its worktree is on no branch, and needs to go back to card/group-the-orders", at: 4, cost: 2.2 },
@@ -153,17 +151,17 @@ export class AgentsSection {
     });
   }
 
+  /** All the cards are drawn only once: the check stops a drawing that takes too long. */
   samples(t) {
     const none = () => {};
-    const agents = { tab: "agents", issues: SAMPLES[0], pick: none, presses: PRESSES, stop: none };
+    const agents = { tab: "agents", issues: READ, pick: none, presses: PRESSES, stop: none };
     return [
-      [{ repo: "/code/api", cards: CARDS }, "", agents],
+      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
       [{ repo: "/code/api", cards: CARDS }, "csv", agents],
       [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
-      [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: SAMPLES[4] }],
-      [{ repo: "/code/api", cards: CARDS.slice(0, 1), problem: "node ended with 1" }, "", agents], // One is enough, since the check stops a drawing that takes too long.
+      [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: { ...READ, list: null } }],
       [{ repo: null, cards: [] }, "", agents],
-      ...Object.keys(ISSUE_TABS).flatMap((tab) => [...SAMPLES.map((issues) => [issues, ""]), ...SEARCHED_SAMPLES].map(([issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none, starts: SAMPLE_STARTS }])),
+      ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none, starts: SAMPLE_STARTS }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
 }

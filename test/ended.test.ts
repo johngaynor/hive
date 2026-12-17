@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { endedLine } from "../herdr/mods/hive/ended.js";
+import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
+
+const NOW = new Date(2026, 0, 5, 18, 0).getTime();
+const LINK = "https://linear.app/acme/issue/LAB-12";
+const issue = { name: "LAB-12", title: "Fix the timer's test", link: LINK };
+const ROUTINE = { id: "flaky-tests-1", name: "flaky-tests", time: new Date(2026, 0, 5, 14, 2).toISOString(), passed: 7, failed: 3, problem: null, card: { what: "none" }, file: "/code/api/.git/hive-reports/flaky-tests-1/report.md" };
+
+/** Each row is what differs in a routine that ended, what its row says below its name, whether that is a fault, and the link that Open issue has. */
+const CARDS: [what: string, more: object, text: string, fault?: boolean, link?: string][] = [
+  ["that had no card to make", {}, "There was no card to make."],
+  ["whose card was only printed", { card: { what: "printed" } }, "Its card was only printed, since hive.yaml names no place for it."],
+  ["whose card is a new issue", { card: { what: "made", issue } }, "hive made its card an issue: LAB-12 Fix the timer's test", false, LINK],
+  ["whose card went to an open issue", { card: { what: "added", issue } }, "hive added its card to an open issue, as a comment: LAB-12 Fix the timer's test", false, LINK],
+  ["whose card couldn't be started", { card: { what: "made", issue, why: "It is down." } }, "hive made its card an issue, LAB-12 Fix the timer's test, but couldn't start it: It is down.", true, LINK],
+  ["whose card is in no issue", { card: { what: "failed", why: "There is no key." } }, "hive couldn't put its card in an issue: There is no key.", true],
+  ["whose card hive has said nothing of", { card: null }, "hive hasn't said what became of its card."],
+  ["whose agent gave no report", { card: null, problem: "The agent gave no report: Not logged in" }, "The agent gave no report: Not logged in", true],
+];
+for (const [what, more, text, fault = false, link = null] of CARDS) {
+  test(`the Dashboard says of a routine ${what}: ${text}`, () => {
+    assert.deepEqual(endedLine({ ...ROUTINE, ...more }, NOW), { when: "14:02", counts: "7 passed, 3 failed", text, fault, link });
+  });
+}
+
+test("the Dashboard says of a routine that ran no tests that it made no runs, and gives the day of one that ended on another", () => {
+  const { when, counts } = endedLine({ ...ROUTINE, passed: 0, failed: 0, time: new Date(2025, 11, 14, 9, 5).toISOString() }, NOW);
+  assert.deepEqual([when, counts], ["Dec 14 09:05", "no test runs"]);
+});
+
+/** The Dashboard of a repo with these routines, and what a person does to it. */
+async function dashboard(routines: object | undefined) {
+  newWorld({ kept: { "hive-seen": { repo: "/code/api", cards: [], watch: null, routines } } });
+  fakeHerdr();
+  await import("../herdr/mods/hive/agents.js"); // First, as main.js has it, since the two import each other.
+  const { Dashboard } = await import("../herdr/mods/hive/dashboard.js");
+  const made: any = new Dashboard(context());
+  const draw = () => read(made.draw(THEME));
+  return {
+    draw,
+    says: () => draw().texts.map(({ text }) => text),
+    /** A click on the element with this id. What it opened in the browser is in `opened`. */
+    click: (id: string) => {
+      const opened: string[] = [];
+      const cx = Object.assign(context(), { open_url: (link: string) => void opened.push(link) });
+      draw().ids.get(id).click({}, cx);
+      cx.open = false;
+      return { cx, opened };
+    },
+  };
+}
+
+const ROW = `ended-${ROUTINE.id}`;
+const TEXT = "10 runs: 7 passed, 3 failed.\n\n# One flaky test\n\nIt waits for a timer.\n";
+/** Each row is how the read of a report ended, and what the Dashboard then shows of it. */
+const READS: [what: string, ended: object, shows: string][] = [
+  ["whole", { code: 0, stdout: TEXT, stderr: "" }, TEXT],
+  ["as gone when it was deleted", { code: 1, stdout: "", stderr: `cat: ${ROUTINE.file}: No such file or directory\n` }, "The report is gone, since it was deleted."],
+  ["with why it can't be read", { code: 1, stdout: "", stderr: "cat: report.md: Permission denied\n" }, "Couldn't read the report: cat: report.md: Permission denied"],
+];
+for (const [what, ended, shows] of READS) {
+  test(`a click on a routine shows its report ${what}, and another puts it away`, async () => {
+    const { says, click } = await dashboard({ ended: [ROUTINE, { ...ROUTINE, id: "other", file: "/other" }] });
+    assert.ok(!says().includes(shows));
+    click(ROW);
+    assert.deepEqual(world.asked, [["cat", [ROUTINE.file]]]);
+    world.reads[0](ended);
+    await setImmediate();
+    assert.equal(says().filter((text) => text === shows).length, 1);
+    click(ROW);
+    assert.ok(!says().includes(shows));
+    assert.equal(world.asked.length, 1);
+  });
+}
+
+test("a report that is put away before it was read stays away", async () => {
+  const { says, click } = await dashboard({ ended: [ROUTINE] });
+  click(ROW);
+  click(ROW);
+  world.reads[0]({ code: 0, stdout: TEXT, stderr: "" });
+  await setImmediate();
+  assert.ok(!says().includes(TEXT));
+});
+
+test("Open issue opens the issue of a routine's card in the browser, and not its report", async () => {
+  const { draw, click } = await dashboard({ ended: [{ ...ROUTINE, card: { what: "made", issue } }, { ...ROUTINE, id: "other" }] });
+  assert.ok(!draw().ids.has("ended-issue-other"), "there is no issue to open");
+  assert.deepEqual(click(`ended-issue-${ROUTINE.id}`).opened, [LINK]);
+  assert.ok(click(`ended-issue-box-${ROUTINE.id}`).cx.stopped, "the row doesn't get the click");
+  assert.deepEqual(world.asked, []);
+});
+
+for (const [what, routines] of [["an older cards.ts", undefined], ["a folder in no repo", null], ["a repo where none ended", { ended: [] }]] as const) {
+  test(`the Dashboard has no Routines for ${what}`, async () => {
+    const { says } = await dashboard(routines as object | undefined);
+    assert.ok(!says().includes("Routines"));
+  });
+}

@@ -8,7 +8,7 @@ const SENT = "hive-answers";
 /** The tabs that those answers run in, for tabs.js to close once they have done. */
 const TABS = "hive-answer-tabs";
 
-/** The repo, its cards, its watch, the command that starts a card and its running routines, as cards.ts gives them, and why they couldn't be read, as `problem`, if so, with `away` true when that is only since the space is on another computer. `space` is the id of the space that they were read for, which stays the one before for a moment when you go to another. Also this computer's dispatcher, which is the same in every repo, or its own `problem`. Nothing until the first look. */
+/** The repo, its cards, its watch, the command that starts a card and its running and ended routines, as cards.ts gives them, and why they couldn't be read, as `problem`, if so, with `away` true when that is only since the space is on another computer. `space` is the id of the space that they were read for, which stays the one before for a moment when you go to another. Also this computer's dispatcher, which is the same in every repo, or its own `problem`. Nothing until the first look. */
 export function seen() {
   return shared(KEY) ?? {};
 }

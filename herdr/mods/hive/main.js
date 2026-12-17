@@ -1,9 +1,9 @@
 // The word hive at the top of the sidebar, as wide as that is, over the version
 // of the hive that the panel is linked from. wordmark.js has their sizes.
 //
-// This also reads the cards, the watch and the running routines of the repo you
-// are in, for the other sections. The repo is that of the terminal you are in, or else of another one
-// in the space. A space's own folder comes last, since it may be no checkout at
+// This also reads the cards, the watch and the routines, running and ended, of
+// the repo you are in, for the other sections. The repo is that of the terminal
+// you are in, or else of another one in the space. A space's own folder comes last, since it may be no checkout at
 // all. cards.ts works out how each card stands, with hive's own code, and reads
 // the version, and whether this computer's dispatcher runs. Those two are of no
 // repo, so they are read also where the cards can't be.
@@ -156,6 +156,8 @@ export default class Hive extends View {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
+    // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. The samples
+    // share that time, so keep them few. A view of their own for each section isn't drawn there, so a mistake in one would pass.
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
     return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...watchesSamples(t), ...dispatchersSamples(t), ...runsSamples(t), ...machinesSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {

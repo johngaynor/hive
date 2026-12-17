@@ -11,11 +11,15 @@
 // isn't a card: the repo's main folder, when its default branch can't be brought
 // up to date, and each machine that can't run the tests.
 //
-// Last, Routines has a row for each routine that runs on the repo, while any
-// does, with a Stop that interrupts it as Ctrl-C does. routines.js has its words,
-// and when Stop can be pressed. It needs nothing from you, so it doesn't count in
-// the Dashboard's tab. All else of the watch is in the Watch tab, which
-// watches.js draws.
+// All else of the watch is in the Watch tab, which watches.js draws.
+//
+// Last, Routines has a row for each routine that runs on the repo, while it does,
+// with a Stop that interrupts it as Ctrl-C does. routines.js has its words, and
+// when Stop can be pressed. After those it has the ones that ended with a
+// report, the newest first, each with what became of its card, in the words of
+// ended.js. A click on one of these shows its report, which is read only then,
+// and another puts it away. Routines need nothing from you, so they don't count
+// in the Dashboard's tab.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -34,6 +38,7 @@ import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces } from "herdr";
 import { COLORS, unreadNote } from "./agents.js";
 import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
+import { endedLine, reportOf } from "./ended.js";
 import { lineOf } from "./find.js";
 import { routineRows } from "./routines.js";
 import { presses, seen, sent, tellSent } from "./seen.js";
@@ -90,7 +95,6 @@ const STUCK = [
   },
 ].map((card) => ({ ...CARDS[2], ...card, folder: `/code/${card.name}` }));
 const API = { repo: "/code/api", cards: CARDS };
-const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
 const FAILED = { repo: "/code/api", title: "Export orders as CSV", text: "Name the columns", why: "The card is gone." };
 const NOT_RESUMED = { repo: "/code/api", title: "Sort the orders", text: null, why: "hive hasn't resumed the card. Its tab, hive: sort, says why." };
 const NOT_TOLD = { ...NOT_RESUMED, text: "Sort by date", why: "hive hasn't taken the answer. Its tab, hive: sort, says why." };
@@ -99,40 +103,48 @@ const NEEDS = [
   { kind: "machine", name: "mini-3", text: "ssh: connect to host mini-3 port 22: Operation timed out" },
 ];
 const NOW = new Date(2026, 0, 5, 14, 31).getTime();
+/** Routines that ended, with each thing that can have become of a card, and the reports of the first four: one that was read, one that is gone, one that is being read and one that can't be. */
+const ISSUE = { name: "LAB-140", title: "Fix the flaky test of the timer", link: "https://linear.app/acme/issue/LAB-140" };
+const ENDED = [
+  { card: { what: "made", issue: ISSUE } },
+  { card: { what: "added", issue: ISSUE } },
+  { card: { what: "none" }, passed: 10, failed: 0 },
+  { card: { what: "printed" } },
+  { card: { what: "made", issue: ISSUE, why: "Couldn't reach Linear." } },
+  { card: { what: "failed", why: "LINEAR_API_KEY isn't set, and hive found no key." } },
+  { card: null },
+  { card: null, problem: "The agent gave no report: the session ended with no answer: Not logged in", passed: 0, failed: 0 },
+].map((more, i) => ({ id: `flaky-tests-${i}`, name: "flaky-tests", time: new Date(NOW - i * 5 * 3_600_000).toISOString(), passed: 7, failed: 3, problem: null, file: `/code/api/.git/hive-reports/${i}/report.md`, ...more }));
+const REPORTS = new Map([
+  ["flaky-tests-0", { text: "10 runs on abc1234: 7 passed, 3 failed.\n\n- Run 1 passed, in 48 seconds, on this Mac: run-1.txt\n\n# One flaky test\n\nIt waits for a timer." }],
+  ["flaky-tests-1", { note: "The report is gone, since it was deleted.", fault: false }],
+  ["flaky-tests-2", { note: "Reading the report…", fault: false }],
+  ["flaky-tests-3", { note: "Couldn't read the report: cat: report.md: Permission denied", fault: true }],
+]);
+const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
+/** Routines that run: one where the dispatcher can't say how many runs wait, and has a long name, one since the day before, and one that is stopping, one that hasn't stopped in time, and one that couldn't be stopped. */
 const FLAKY = { name: "flaky-tests", pid: 11, since: new Date(2026, 0, 5, 14, 2).getTime(), ended: 4, waiting: 2 };
-const doing = (...running) => ({ routines: { running } });
-/** One that is stopping, one that hasn't stopped in time, and one that couldn't be stopped. */
 const STOPPED = [13, 14, 15].map((pid) => ({ ...FLAKY, pid }));
 const STOPS = Object.fromEntries([{ at: NOW - 1000 }, { at: NOW - 30_000 }, { at: NOW - 1000, why: "Couldn't stop it: kill EPERM" }].map((press, i) => [keyOf(STOPPED[i]), press]));
+const RUNNING = [{ ...FLAKY, waiting: null, name: "a-routine-with-a-long-name-".repeat(8) }, { ...FLAKY, pid: 12, since: NOW - 26 * 3_600_000, ended: 1, waiting: 1 }, ...STOPPED];
+/** Herdr's check gives all the samples together little time, so each state is in one of these, with no more cards around it than it needs. */
 const SAMPLES = [
-  [{ ...API, cards: [], ...doing({ ...FLAKY, waiting: null, name: "a-routine-with-a-long-name-".repeat(8) }, { ...FLAKY, pid: 12, since: NOW - 26 * 3600_000, ended: 1, waiting: 1 }, ...STOPPED) }, { presses: { starts: {}, stops: STOPS } }],
-  [{ ...API, cards: [], ...doing() }, {}],
-  [{ ...ALSO, watch: { needs: NEEDS }, ...doing(FLAKY) }, {}],
-  [{ ...API, ...doing(FLAKY), problem: "node ended with 1" }, {}],
-  [{ ...API, cards: [], watch: { needs: NEEDS } }, {}],
+  [{ ...API, cards: [], routines: { running: RUNNING, ended: ENDED } }, { reports: REPORTS, presses: { starts: {}, stops: STOPS } }],
   [{ ...ALSO, watch: { needs: NEEDS } }, {}],
   [API, {}],
-  [API, { sent: { q1: "approve", q2: "Name the columns" } }],
-  [API, { failures: new Map([["q2", FAILED], ["gone", FAILED]]) }],
-  [{ ...API, problem: "node ended with 1" }, {}],
-  [{ ...API, cards: [] }, {}],
-  [{ ...API, cards: CARDS.slice(2) }, {}],
+  [{ ...API, cards: CARDS.slice(0, 2) }, { sent: { q1: "approve", q2: "Name the columns" }, first: "/code/export" }],
+  [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), first: "/code/sort" }],
+  [{ ...API, cards: [], problem: "node ended with 1" }, {}],
   [{ repo: null, cards: [] }, {}],
   [{}, {}],
-  [ALSO, {}],
-  [ALSO, { sent: { r1: null } }],
-  [ALSO, { sent: { r1: "Sort by date" } }],
-  [ALSO, { failures: new Map([["r1", NOT_TOLD]]) }],
+  [{ ...API, cards: CARDS.slice(2) }, { sent: { r1: null } }],
+  [{ ...API, cards: CARDS.slice(2) }, { sent: { r1: "Sort by date" } }],
+  [{ ...API, cards: CARDS.slice(2) }, { failures: new Map([["r1", NOT_TOLD], ["r0", NOT_RESUMED]]) }],
   [{ ...API, cards: STUCK }, {}],
-  [API, { first: "/code/sort" }],
-  [API, { first: "/code/export" }],
-  [ALSO, { failures: new Map([["r1", NOT_RESUMED]]) }],
-  [ALSO, { failures: new Map([["r0", NOT_RESUMED]]) }],
-  [{ ...API, cards: [OTHERS[3]] }, {}],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), presses: { starts: {}, stops: {} }, now: NOW, ...state })));
+  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), reports: new Map(), presses: { starts: {}, stops: {} }, now: NOW, ...state })));
 }
 
 export class Dashboard {
@@ -140,6 +152,8 @@ export class Dashboard {
   boxes = new Map();
   /** The answers that hive didn't get, by the key of their question, and why. */
   failures = new Map();
+  /** The reports that show, by the id of their routine: each its text, or a note in place of that. */
+  reports = new Map();
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
 
@@ -245,6 +259,20 @@ export class Dashboard {
     this.letGo(key, cx);
   }
 
+  /** Shows a routine's report, read afresh, or puts it away. */
+  toggle({ id, file }, cx) {
+    cx.notify();
+    if (this.reports.delete(id)) return;
+    const reading = { note: "Reading the report…", fault: false };
+    this.reports.set(id, reading);
+    cx.spawn(async (cx) => {
+      const read = await exec("cat", [file]).catch((error) => ({ code: 1, stdout: "", stderr: error.message }));
+      if (this.reports.get(id) !== reading) return; // It was put away meanwhile.
+      this.reports.set(id, reportOf(read));
+      cx.notify();
+    });
+  }
+
   dismiss(key, cx) {
     this.failures.delete(key);
     cx.notify();
@@ -258,7 +286,7 @@ export class Dashboard {
     // Herdr opens on this, and can know the space before the tab. The first tab after none isn't you going to another.
     const wentOn = over.tab !== undefined && over.tab !== now.tab && !closedHere(over.tab);
     if (shown() === "dashboard" && over.asked === asked && over.space === now.space && wentOn) show("work");
-    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, first, presses: presses(), now: Date.now(), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
+    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, reports: this.reports, first, presses: presses(), now: Date.now(), toggle: this.toggle.bind(this), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
 
@@ -273,12 +301,13 @@ async function look(folder) {
   }
 }
 
-/** `on` has how answering stands, the folder of the card that shows first, and what a click does. */
+/** `on` has how answering stands, the reports that show, the folder of the card that shows first, the time, and what a click does. */
 function page(t, at, on) {
   const found = needing(at.cards ?? [], new Set(Object.keys(on.sent)), at.watch?.needs);
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
   const routines = routineRows(at, on.presses, on.now);
+  const ended = at.routines?.ended ?? []; // An older cards.ts gives none.
   const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
@@ -290,8 +319,9 @@ function page(t, at, on) {
     .children(questions.map((card) => question(t, card, on)))
     .when(also.length + needs.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Also needs you"))
       .children(also.map((card) => other(t, card, on))).children(needs.map((need) => notACard(t, need))))
-    .when(routines.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Routines"))
-      .children(routines.map((routine) => routineRow(t, routine))));
+    .when(routines.length + ended.length > 0, (el) => el.child(div().flex_none().font_semibold().text_color(t.muted).child("Routines"))
+      .children(routines.map((routine) => routineRow(t, routine)))
+      .when(ended.length > 0, (el) => el.child(endedBox(t, ended, on))));
 }
 
 /** A machine that can't run the tests, or the repo's main folder that can't be brought up to date, and why. */
@@ -304,6 +334,38 @@ function notACard(t, { kind, name, text }) {
       .child(div().flex_none().font_semibold().text_color(t[COLORS.Stuck]).child(status)))
     .child(div().id(`need-text-${kind}-${name}`).text_color(t.muted).tooltip(text).child(text));
 }
+
+/** The routines that ended, a row for each, with its report below it once that was clicked. */
+function endedBox(t, ended, on) {
+  const lines = ended.map((routine) => endedLine(routine, on.now));
+  const width = widthOf(lines.map(({ when }) => when));
+  return panel(t, "dashboard-ended").p(6).gap(0)
+    .children(ended.map((routine, i) => {
+      const { id, name } = routine;
+      const { when, counts, text, fault, link } = lines[i];
+      const report = on.reports.get(id);
+      return v_flex().flex_none().w_full()
+        .child(h_flex().id(`ended-${id}`).w_full().px(10).py(5).gap(10).items_start().rounded(6).text_size(12).cursor_pointer().hover((s) => s.bg(t.hover))
+          .tooltip(report === undefined ? "Show its report" : "Put its report away").on_click((_event, cx) => on.toggle(routine, cx))
+          .child(div().flex_none().w(width).text_color(t.dim).child(when))
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .child(h_flex().w_full().gap(10)
+              .child(div().flex_1().min_w(0).truncate().font_semibold().child(name))
+              .child(div().flex_none().text_color(t.muted).child(counts)))
+            .child(div().w_full().text_color(fault ? t.ansi1 : t.muted).child(text)))
+          // The box keeps a click on the button from the row.
+          .when(link !== null, (el) => el.child(div().id(`ended-issue-box-${id}`).flex_none().on_click((_event, cx) => cx.stop_propagation())
+            .child(small(t, `ended-issue-${id}`, "Open issue", "Open the issue of its card in the browser", (_event, cx) => cx.open_url(link))))))
+        // Out of the row, so that selecting its text doesn't put it away.
+        .when(report !== undefined, (el) => el.child(div().w_full().px(10).py(8)
+          .child(report.text === undefined
+            ? div().text_size(12).text_color(report.fault ? t.ansi1 : t.muted).child(report.note)
+            : TextView.markdown(`ended-report-${id}`, report.text).raw_html(false).selectable(true))));
+    }));
+}
+
+/** How much room these times need. With a day in front of some, all need more. */
+const widthOf = (whens) => (whens.some((when) => when.includes(" ")) ? 92 : 60);
 
 /** A routine that runs, as routineRows says it, with its Stop. */
 function routineRow(t, { key, name, words, can, below, fault }) {

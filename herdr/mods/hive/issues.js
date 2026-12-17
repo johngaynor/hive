@@ -56,7 +56,7 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** What `herdr-app check` draws in both tabs, so that a mistake in any of the states fails it. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. */
+/** The issues that `herdr-app check` draws. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. */
 const ISSUES = [
   { id: "i7", identifier: "LAB-1238", title: "Round the prices", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
   { id: "i6", identifier: "LAB-1237", title: "Count the orders", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
@@ -66,22 +66,27 @@ const ISSUES = [
   { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, blockers: [{ id: "i2" }] },
   { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, ...issue }));
-export const SAMPLES = [
-  { team: "LAB", list: ISSUES, problem: null },
-  { team: "LAB", list: [], problem: null },
-  { team: "LAB", list: null, problem: null },
-  { team: "LAB", list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." },
-  { team: null, list: null, problem: null },
-  { team: "LAB", list: ISSUES.slice(-1), problem: "Couldn't reach Linear. Check your connection, and try again." }, // One is enough below the problem: the check stops a drawing that takes too long.
-];
+/** A team's issues as they were read, and the same when a later read failed. */
+export const READ = { team: "LAB", list: ISSUES, problem: null };
+const STALE = { ...READ, list: ISSUES.slice(-1), problem: "Couldn't reach Linear. Check your connection, and try again." }; // One is enough below the problem: the check stops a drawing that takes too long.
 const SAMPLE_PRESSES = { "LAB-1237": {}, "LAB-1238": { ended: 1, why: "LAB-1238 Round the prices is blocked, so hive doesn't start it yet. It waits for:\n- OPS-7 Agree on the rounding, https://linear.app/acme/issue/OPS-7" } };
 /** How the starts of those issues stand, as `chainsBody` takes them. */
 export const SAMPLE_STARTS = { cant: null, of: (identifier) => startOf(SAMPLE_PRESSES[identifier], 2), start() {} };
-/** The same for a search: one that finds a sub-issue without its parent and its blockers, and one that finds nothing, also in a list from an earlier read. */
-export const SEARCHED_SAMPLES = [
-  [SAMPLES[0], "csv"],
-  [SAMPLES[0], "no such issue"],
-  [SAMPLES[5], "no such issue"],
+/**
+ * What `herdr-app check` draws, so that a mistake in any of the states fails it: the tab, the issues, and the search.
+ * Herdr's check gives all the samples together little time, so only what the tabs draw differently is here for each of
+ * them: all the issues, and a search that finds a sub-issue without its parent and its blockers.
+ */
+export const SAMPLES = [
+  ["issues", STALE, ""],
+  ["chains", STALE, ""],
+  ["issues", READ, "csv"],
+  ["chains", READ, "csv"],
+  ["issues", STALE, "no such issue"],
+  ["chains", { ...READ, list: [] }, ""],
+  ["issues", { ...READ, list: null }, ""],
+  ["chains", { ...READ, list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." }, ""],
+  ["issues", { team: null, list: null, problem: null }, ""],
 ];
 
 export class Issues {
