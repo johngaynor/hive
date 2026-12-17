@@ -17,8 +17,8 @@
 // section, which limits.js draws, the grid of Machines, which grid.js
 // draws, the Dashboard, which dashboard.js draws, the pixel hive, which pixel.js
 // draws, the Tests tab, which runs.js draws, the Machines tab, which machines.js
-// draws, and the tabs that switch between those four and your terminals, which
-// views.js draws.
+// draws, and the row of tabs and icons that switches between those four and your
+// terminals, which views.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";

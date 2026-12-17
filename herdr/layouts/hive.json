@@ -377,7 +377,7 @@
             {
               "id": "right-body",
               "type": "stack",
-              "active": "work",
+              "active": "dashboard",
               "children": [
                 {
                   "id": "work",

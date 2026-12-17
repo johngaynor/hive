@@ -68,21 +68,70 @@ test("the machines are this Mac, the dispatcher's others and any more with runs,
 
 const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
-test("the row of tabs has Tests between Hive and Machines, each has its part of the layout, and a click on Tests asks for it", async () => {
+const asksFor = (view: string) => ["layout.select", { stack: "right-body", child: view }];
+
+test("the row has the tabs Dashboard, Tests and Machines with their counts, then the icons of the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
   fakeHerdr();
-  newWorld({ layout: stack("work") });
+  newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }] }, "hive-all-machines": { count: 3, level: "critical" } } });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
-  const { texts, ids } = drawn(new ViewsHead().draw(THEME));
-  assert.deepEqual(texts.map(({ text }) => text), ["Terminals", "Dashboard", "Hive", "Tests", "Machines"]);
-  ids.get("view-runs").click();
-  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "runs" }]]);
+  const draw = () => drawn(new ViewsHead().draw(THEME));
+  const { texts, ids } = draw();
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Tests", "Machines", "3"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-runs", "view-machines", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(["view-work", "view-pixel", "view-settings"].map((id) => ids.get(id).tip), ["Terminals", "Hive", "Settings"]);
 
   const { find }: any = await import("../herdr/mods/hive/chat.js");
   const layout = JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8"));
-  const parts = find(layout, "right-body").children.map(({ id }: { id: string }) => id);
+  const { active, children } = find(layout, "right-body");
+  const parts = children.map(({ id }: { id: string }) => id);
+  assert.equal(active, "dashboard", "Herdr opens on it");
   assert.deepEqual(parts, ["work", "dashboard", "pixel", "runs", "machines"]);
-  assert.ok(parts.every((id: string) => ids.has(`view-${id}`)), "each part has a tab");
   assert.deepEqual(find(layout, "runs").content, { mod: "hive", props: { part: "runs" } });
+  for (const part of parts.filter((part: string) => part !== active)) {
+    world.runs = [];
+    ids.get(`view-${part}`).click();
+    assert.deepEqual(world.runs, [asksFor(part)]);
+  }
+
+  /** The icons that are lit while the view shows. */
+  const lit = (view: string) => {
+    world.layout = stack(view);
+    const { ids } = draw();
+    return ["view-work", "view-pixel", "view-settings"].filter((id) => {
+      const icon = ids.get(id);
+      const isLit = "fill" in icon;
+      assert.deepEqual([icon.color, isLit && icon.fill], isLit ? ["foreground", "selected"] : ["muted", false]);
+      return isLit;
+    });
+  };
+  assert.deepEqual(parts.map(lit), [["view-work"], [], ["view-pixel"], [], []]);
+});
+
+test("Herdr's first draws, before it knows its spaces and tabs, leave the Dashboard, and going to another tab then shows the terminals", async () => {
+  fakeHerdr();
+  newWorld({ layout: stack("dashboard") });
+  const { Dashboard }: any = await import("../herdr/mods/hive/dashboard.js");
+  const view = new Dashboard(context());
+  const draw = () => void view.draw(THEME);
+  for (const state of [{ spaces: [] }, { spaces: null, tabs: [] }, { tabs: [{ id: "t1", active: true }] }]) {
+    Object.assign(world, state);
+    draw();
+    draw();
+    assert.deepEqual(world.runs, [], JSON.stringify(state));
+  }
+  world.tabs = [{ id: "t2", active: true }];
+  draw();
+  assert.deepEqual(world.runs, [asksFor("work")]);
+});
+
+test("a click on the word hive opens the pixel hive, and the next one puts it away", async () => {
+  fakeHerdr();
+  newWorld({ layout: stack("dashboard") });
+  const { togglePixel }: any = await import("../herdr/mods/hive/pixel.js");
+  togglePixel();
+  world.layout = stack("pixel");
+  togglePixel();
+  assert.deepEqual(world.runs, [asksFor("pixel"), asksFor("work")]);
 });
 
 /** The tab, as it is when Herdr starts, over the terminals, and so many pixels wide. `see` draws it, `draw` does too and gives its words, and `tick` is its timer. */
@@ -245,12 +294,22 @@ for (const [what, said, text, chart] of SAYS) {
   });
 }
 
-test("going to another of Herdr's tabs shows the terminals again in place of the Tests tab", async () => {
-  const { draw } = await tab();
-  world.layout = stack("runs");
-  draw();
-  assert.deepEqual(world.runs, []);
-  world.tabs = [{ id: "t2", active: true }];
-  draw();
-  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "work" }]]);
-});
+/** Each row is a view, its part of the stack, and the file and the class that draw it. The Dashboard has a case of its own above. */
+const VIEWS: [what: string, part: string, file: string, name: string][] = [
+  ["the Tests tab", "runs", "runs.js", "RunsView"],
+  ["the Machines tab", "machines", "machines.js", "MachinesView"],
+  ["the pixel hive", "pixel", "pixel.js", "PixelHive"],
+];
+for (const [what, part, file, name] of VIEWS) {
+  test(`going to another of Herdr's tabs shows the terminals again in place of ${what}`, async () => {
+    fakeHerdr();
+    newWorld({ layout: stack(part), tabs: [{ id: "t1", active: true }] });
+    const view = new (await import(`../herdr/mods/hive/${file}`))[name](context());
+    const draw = () => void view.draw(THEME, false, 800, 600, context());
+    draw();
+    assert.deepEqual(world.runs, []);
+    world.tabs = [{ id: "t2", active: true }];
+    draw();
+    assert.deepEqual(world.runs, [asksFor("work")]);
+  });
+}
