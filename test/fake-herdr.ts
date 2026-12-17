@@ -36,6 +36,13 @@ function element(): any {
   return proxy;
 }
 
+/** An element that also keeps which file it draws. */
+function svg(file: string): any {
+  const icon = element();
+  icon.file = file;
+  return icon;
+}
+
 /** Every piece of text of the tree, with the colour of the element it is in, every element by its id, and the backgrounds in the order they are drawn. */
 export function read(tree: any, color?: string, found: { texts: { text: string; color?: string }[]; ids: Map<string, any>; fills: string[] } = { texts: [], ids: new Map(), fills: [] }) {
   if (typeof tree === "string") found.texts.push({ text: tree, color });
@@ -50,7 +57,7 @@ export function read(tree: any, color?: string, found: { texts: { text: string; 
 const kit = () => ({
   View: class {},
   div: element,
-  svg: element,
+  svg,
   image: element,
   h_flex: element,
   v_flex: element,

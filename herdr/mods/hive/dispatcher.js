@@ -16,7 +16,7 @@ import { hereName } from "./tests.js";
 import { dispatcherTip } from "./watching.js";
 
 const OF = "dispatcher";
-const WORDS = { title: "Dispatcher", tip: (at) => dispatcherTip(at, hereName()), start: "Run hive dispatcher in a tab of its own" };
+const WORDS = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcherTip(at, hereName()), start: "Run hive dispatcher in a tab of its own" };
 export const ELSEWHERE = "Open a space on this computer to start it in.";
 
 /** Runs a dispatcher in a tab of its own, as `dispatcher`, which cards.ts gave, says to. The Dispatcher tab's Start does this too. */

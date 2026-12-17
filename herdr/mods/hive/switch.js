@@ -2,7 +2,7 @@
 // runs, with the buttons that start, show and stop it on its right. The Watch
 // section, in watch.js, and the Dispatcher section, in dispatcher.js, are each
 // one of these. watching.js has their words and their height.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run } from "herdr";
 import { presses, tabOf, tellPresses } from "./seen.js";
@@ -35,7 +35,7 @@ async function interrupt(pid) {
   }
 }
 
-/** One section. `words` has its `title`, the `tip` of its status for what it draws, and what its Start says when hovered, as `start`. */
+/** One section. `words` has its `title`, its `icon` in the folded sidebar, as the name of its file without .svg, the `tip` of its status for what it draws, and what its Start says when hovered, as `start`. */
 export class Switch {
   starting = new Map(); // What Start has just started, with a number for that Start, so that only its own timer ends it.
   stopping = new Set(); // What Stop has interrupted, each as its pid and when it started, since a pid comes again.
@@ -56,8 +56,9 @@ export class Switch {
 
   /**
    * `read` is what was last read: null before the first look, else what runs, if
-   * anything does, with `problem` when that isn't known, and `cant` when it can't
-   * be started from here. `of` tells what Start starts from what else it can, and
+   * anything does, with `problem` when that isn't known, `away` when that is only
+   * since the space is on another computer, and `cant` when it can't be started
+   * from here. `of` tells what Start starts from what else it can, and
    * `start` and `stop` do it. `stop` gives back why it couldn't, or null.
    */
   row(t, narrow, read, { of, start, stop } = {}) {
@@ -95,7 +96,7 @@ export class Switch {
 
 const idOf = ({ title }) => title.toLowerCase();
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Folded, they are all the same dot, so one is enough: the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Folded, they are all the same icon in another colour, so one is enough: the check stops a drawing that takes too long. */
 export function samplesOf(t, words, states) {
   const sample = (at, narrow, name) => div().id(`${idOf(words)}-sample-${name}`).h(heightOf(at, narrow)).flex_none().child(section(t, narrow, words, at));
   return [...states.map((at, i) => sample(at, false, i)), sample(states.at(-1), true, "narrow")];
@@ -119,11 +120,18 @@ function look(t, words, at, on = {}) {
   return { color: t.dim, word: "Off", tip, buttons: [at.cant ? ["Start", at.cant] : ["Start", words.start, (_event, cx) => on.start(cx)]] };
 }
 
+/** The icon that stands for a section, in the colour of how it stands, with a tip that says which it is and how it stands. `words` and `at` are as `Switch` has them. With the space on another computer it is grey, since nothing is wrong. */
+export function statusIcon(t, words, at) {
+  const { color, word, tip } = look(t, words, at);
+  return div().id(`${idOf(words)}-icon`).flex_none().text_color(at?.away ? t.dim : color).tooltip(`${words.title}: ${word}. ${tip}`)
+    .child(svg(`mods/hive/${words.icon}.svg`).size(16));
+}
+
 function section(t, narrow, words, at, on) {
+  const box = v_flex().size_full().overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border);
+  if (narrow) return box.items_center().child(statusIcon(t, words, at));
   const id = idOf(words);
   const { color, word, tip, buttons } = look(t, words, at, on);
-  const box = v_flex().size_full().overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border);
-  if (narrow) return box.items_center().child(div().id(`${id}-dot`).size(8).rounded_full().bg(color).tooltip(`${words.title}: ${word}. ${tip}`));
   // It has a line height of its own, so that its one row fits in the 36px that watching.js gives it.
   return box.px(16).py(6).line_height(1.25).text_size(11)
     .child(h_flex().flex_none().gap(6).items_center()

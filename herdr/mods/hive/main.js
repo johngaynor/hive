@@ -138,7 +138,7 @@ export default class Hive extends View {
         read = await readCards(space);
       } catch (error) {
         // What the last look at this space found still shows.
-        read = { repo, cards, routines, watch: null, problem: error.message, ...(await readRest()) };
+        read = { repo, cards, routines, watch: null, problem: error.message, away: Boolean(space?.machine), ...(await readRest()) };
       }
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
