@@ -16,7 +16,7 @@ async function panel() {
   const start = context();
   const section: any = new AgentsSection(start);
   start.open = false;
-  let spawned: Promise<unknown>[] = [];
+  const spawned: Promise<unknown>[] = [];
   /** Runs one of Herdr's calls, whose `cx` is good only until it returns. */
   const call = <T>(body: (cx: any) => T): T => {
     const cx = context();
@@ -50,14 +50,21 @@ async function panel() {
       });
       return opened;
     },
+    /** A click on Start all as it was `drawn`, which does nothing when it is dimmed. */
+    startAll: (drawn = draw()) => {
+      const button = drawn.ids.get("start-all");
+      assert.ok(button !== undefined, "there is a Start all");
+      if ("click" in button) call((cx) => button.click({}, cx));
+    },
+    /** Types the words in the search box, in place of any there. */
+    search: (words: string) => section.search.set_value(words),
     /** How long each wait was for that the panel began once, and not for every so often. */
     waits: () => start.timers.map(({ ms }: { ms: number }) => ms).filter((ms: number) => ![30_000, 60_000].includes(ms)),
-    /** Linear, or the hive run of a Start, answers the one read that is under way. */
+    /** Linear, or the hive run of a Start, answers the one read that is under way. It ends once all is done that can be before another answer. */
     answer: async (said: object) => {
       assert.equal(world.reads.length, 1, "one read is under way");
       world.reads.shift()(said);
-      await Promise.all(spawned);
-      spawned = [];
+      await Promise.race([Promise.all(spawned), new Promise((resolve) => setImmediate(resolve))]);
     },
   };
 }
@@ -109,7 +116,7 @@ test("the Block Chains tab, before Issues, shows what the one read found, those 
 
   pick("Block Chains");
   const blocked = [...rows("LAB-3"), "LAB-4", "About LAB-4", "by LAB-3 +1", "Todo", ...ready, "LAB-2", "About LAB-2", "by LAB-1", "Todo"];
-  assert.deepEqual(listed("chains"), ["Ready to start", ...ready, "Start", "Blocked", ...blocked, "Unblocked", ...rows("LAB-3"), ...ready, "Has sub-issues, never built", ...rows("LAB-0")], "the list is there before the click's own read ends");
+  assert.deepEqual(listed("chains"), ["Ready to start", "Start all", ...ready, "Start", "Blocked", ...blocked, "Unblocked", ...rows("LAB-3"), ...ready, "Has sub-issues, never built", ...rows("LAB-0")], "the list is there before the click's own read ends");
   assert.deepEqual(pill(), ["Issues", "5"], "one that is in several sections counts once");
   assert.deepEqual(colours("LAB-0"), ["muted", "muted", "muted"]);
   assert.deepEqual(colours("LAB-1"), ["dim", "foreground", "muted"]);
@@ -133,16 +140,17 @@ const READY = (name: string) => ({ ...ISSUE(name), state: { name: "Backlog", typ
 const SEEN = { space: "s1", repo: "/code/api", cards: [] as object[], start: ["node", "cli.ts", "run", "/hive/factories/default"] };
 const STARTED = { code: 0, stdout: "The card runs in /code/api-worktrees/lab-1.\n", stderr: "" };
 
-/** The panel with Block Chains showing, and LAB-1 and LAB-2 ready to start there. */
-async function readyPanel(seen: object = SEEN) {
+/** The panel with Block Chains showing, and the issues `names` ready to start there. */
+async function readyPanel(seen: object = SEEN, names = ["LAB-1", "LAB-2"]) {
   newWorld({ kept: { ...TEAMS, "hive-seen": seen } });
   const made = await panel();
   made.pick("Block Chains");
-  await made.answer(LISTS(READY("LAB-1"), READY("LAB-2")));
+  await made.answer(LISTS(...names.map(READY)));
   world.asked = []; // Only what Start runs is of interest from here on.
   const { draw } = made;
   return {
     ...made,
+    /** Whether an issue's Start can be clicked, or Start all, as `all`. */
     can: (name = "LAB-1") => "click" in draw().ids.get(`start-${name}`),
     /** What the row says between the title and the status, and in which colour. */
     says: (name = "LAB-1") => read(draw().ids.get(`issue-ready-${name}`)).texts.slice(2, -2),
@@ -204,7 +212,51 @@ for (const [what, ends, why] of FAILED) {
   });
 }
 
-/** Each row is what the panel has read when no issue can be started, and what the dimmed Start says of that. */
+/** What hive run was asked for an issue, as a Start in the repo of SEEN asks it. */
+const RUN = (name: string) => [...startWith([...SEEN.start, name], "/code/api"), { cwd: "/code/api", timeout: 120_000 }];
+
+test("a click on Start all runs hive run for each issue that isn't starting yet, one after the other, and all say at once that they are starting", async () => {
+  const { draw, click, startAll, can, says, answer } = await readyPanel(SEEN, ["LAB-1", "LAB-2", "LAB-3"]);
+  click("LAB-2");
+  await answer(STARTED);
+  const before = draw();
+  assert.equal(can("all"), true, "two can still be started");
+
+  startAll(before);
+  assert.deepEqual(["LAB-1", "LAB-2", "LAB-3"].map((name) => says(name)), [STARTING, STARTING, STARTING]);
+  assert.equal(can("all"), false);
+  startAll(before); // It can come before the button is drawn as dimmed.
+  assert.deepEqual(world.asked, ["LAB-2", "LAB-1"].map(RUN), "the last one waits for its turn");
+  await answer(STARTED);
+  assert.deepEqual(world.asked, ["LAB-2", "LAB-1", "LAB-3"].map(RUN));
+  await answer(STARTED);
+  assert.deepEqual([world.asked.length, world.reads.length], [3, 0]);
+});
+
+test("with a search, Start all starts only the issues that it finds", async () => {
+  const { draw, search, startAll, says, answer } = await readyPanel(SEEN, ["LAB-1", "LAB-2", "LAB-12"]);
+  search("lab-1");
+  assert.equal(draw().ids.has("issue-ready-LAB-2"), false);
+  startAll();
+  await answer(STARTED);
+  await answer(STARTED);
+  assert.deepEqual(world.asked, ["LAB-1", "LAB-12"].map(RUN));
+  search("");
+  assert.deepEqual(says("LAB-2"), []);
+});
+
+test("an issue that Start all couldn't start says why in its own row, and the next one still starts", async () => {
+  const { startAll, can, says, answer } = await readyPanel();
+  startAll();
+  await answer({ code: 1, stdout: "", stderr: "LAB-1 About LAB-1 is blocked.\n" });
+  assert.deepEqual([says("LAB-1"), says("LAB-2")], [[{ text: "LAB-1 About LAB-1 is blocked.", color: "ansi1" }], STARTING]);
+  assert.deepEqual(world.asked, ["LAB-1", "LAB-2"].map(RUN));
+  assert.equal(can("all"), true, "the one that failed can be started again");
+  await answer(STARTED);
+  assert.deepEqual(says("LAB-2"), STARTING);
+});
+
+/** Each row is what the panel has read when no issue can be started, and what the dimmed Start and Start all say of that. */
 const CANT: [what: string, seen: object, tip: string][] = [
   ["there is no repo", { space: "s1", repo: null, cards: [], start: null }, "Open a terminal in a repo to see its cards."],
   ["the cards couldn't be read", { space: "s1", repo: "/code/api", cards: [], problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
@@ -212,10 +264,12 @@ const CANT: [what: string, seen: object, tip: string][] = [
   ["the cards are of the space you just left", { ...SEEN, space: "s2" }, "Looking for cards."],
 ];
 for (const [what, seen, tip] of CANT) {
-  test(`Start is dimmed and says why when ${what}`, async () => {
-    const { draw, click, can } = await readyPanel(seen);
+  test(`Start and Start all are dimmed and say why when ${what}`, async () => {
+    const { draw, click, startAll, can } = await readyPanel(seen);
     assert.deepEqual([can(), draw().ids.get("start-LAB-1").tip], [false, tip]);
+    assert.deepEqual([can("all"), draw().ids.get("start-all").tip], [false, tip]);
     assert.deepEqual(click("LAB-1"), []);
+    startAll();
     assert.equal(world.asked.length, 0);
   });
 }
