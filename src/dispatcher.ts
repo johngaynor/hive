@@ -14,7 +14,8 @@
 // starts again in the same process.
 //
 // It tells each hive test that waits its place in line, and whoever asks on this
-// computer how the workers stand. One that has gone is told of until it is back.
+// computer how the workers stand, and how far the run of each is, as the marks in
+// its output say. One that has gone is told of until it is back.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -544,7 +545,10 @@ function openDesk(queue: Queue, on: Told, hold: number, lease: number, alone: nu
 
   const stateOf = (name: string, { isGone, why, since }: Standing): WorkerState => {
     const take = [...takes.values()].find(({ worker }) => worker === name);
-    if (take !== undefined) return { name, state: "busy", why: null, since: take.since, checkout: runs.get(take.run)?.checkout ?? null };
+    if (take !== undefined) {
+      const run = runs.get(take.run);
+      return { name, state: "busy", why: null, since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests() };
+    }
     return { name, state: isGone || why !== null ? "unreachable" : "idle", why, since, checkout: null };
   };
 

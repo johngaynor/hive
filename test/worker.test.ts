@@ -141,7 +141,7 @@ test("the panel and the watch say whose tests each machine runs, how far they ar
   assert.deepEqual([waiting, rows.map(({ state, text, tests }) => [state, text, tests])], [0, [["idle", "idle", null]]]);
 });
 
-test("while a routine's runs go on two machines at once, this Mac's row counts its own tests, and the other's has no count, also once this Mac's run has ended", async (t) => {
+test("while a routine's runs go on two machines at once, the row of each counts its own tests, also once one run has ended, and a run that starts again elsewhere counts from zero", async (t) => {
   const tests = (count: string) => `printf "${count}" >> "$HIVE_TESTS_REPORT"; ${NAMED}`;
   const { home, said } = await startDispatcher(t, tests("total 3\\npassed\\n"));
   const { checkout } = repoWithFile(t);
@@ -151,18 +151,28 @@ test("while a routine's runs go on two machines at once, this Mac's row counts i
   await until("one runs here", () => hasBegun(home, "a"));
   const mini = otherComputer(t, tokenOf(home));
   mini.put("just", tests("total 5\\npassed\\nfailed\\n"));
-  startWorker(mini, portOf(home), "mini");
+  const worker = startWorker(mini, portOf(home), "mini");
   await until("mini takes runs", () => said().includes(TAKES));
   const there = startTest(t, checkout);
   await until("the other runs on mini", () => hasBegun(mini.home, "a"));
 
   const shows = async () => (await lineNow()).rows.map(({ name, state, tests }) => [name, state, tests]);
-  await until("this Mac's has told of its first test", async () => (await lineNow()).rows[0]!.tests?.ended === 1);
-  assert.deepEqual(await shows(), [["this Mac", "busy", { ended: 1, failed: 0, all: 3 }], ["mini", "busy", null]]);
+  /** Waits until the rows are so, and fails with what they are when they don't get there. */
+  const show = async (what: string, rows: unknown[]) => {
+    await until(what, async () => JSON.stringify(await shows()) === JSON.stringify(rows), 10).catch(() => {});
+    assert.deepEqual(await shows(), rows);
+  };
+  const [its, minis] = [{ ended: 1, failed: 0, all: 3 }, { ended: 2, failed: 1, all: 5 }];
+  await show("each has told of its tests", [["this Mac", "busy", its], ["mini", "busy", minis]]);
   letEnd(home, "a");
   assert.equal(await here.ended, 0, here.said());
-  assert.deepEqual(await shows(), [["this Mac", "idle", null], ["mini", "busy", null]]);
-  letEnd(mini.home, "a");
+  assert.deepEqual(await shows(), [["this Mac", "idle", null], ["mini", "busy", minis]]);
+
+  rmSync(path.join(home, "go-a"), { force: true }); // Or the run that comes here would end at once.
+  remember();
+  process.kill(-worker.process.pid!, "SIGINT");
+  await show("mini's run starts again here", [["this Mac", "busy", its]]);
+  letEnd(home, "a");
   assert.equal(await there.ended, 0, there.said());
 });
 
@@ -471,6 +481,50 @@ test("Ctrl-C on a worker that waits for a dispatcher that doesn't answer ends it
   await until("it has ended", () => worker.process.exitCode !== null, 5);
   assert.deepEqual([await worker.ended, worker.said()], [130, ""]);
   assert.ok(!said().includes("mini"), said());
+});
+
+/** Each row is how a worker ends, also with no chance to do anything first. */
+const ENDS: [how: string, end: (pid: number) => void][] = [
+  ["Ctrl-C", (pid) => process.kill(-pid, "SIGINT")],
+  ["SIGKILL", (pid) => process.kill(pid, "SIGKILL")],
+];
+
+for (const [how, end] of ENDS) {
+  test(`a worker keeps its Mac awake while it has no run and while it can't reach the dispatcher, until ${how} ends it`, async (t) => {
+    const { process: dispatcher, home, said } = await startDispatcher(t, NAMED);
+    const mini = otherComputer(t, tokenOf(home));
+    mini.put("caffeinate", 'echo "$$ $*" >> "$HOME/caffeinated"; while kill -0 "$3" 2> /dev/null; do sleep 0.1; done');
+    const worker = startWorker(mini, portOf(home), "mini");
+    await until("it takes runs", () => said().includes(TAKES));
+    const started = () => (hasBegun(mini.home, "caffeinated") ? readFileSync(path.join(mini.home, "caffeinated"), "utf8") : "");
+    await until("its Mac is kept awake", () => started().endsWith("\n"));
+    const [awake] = started().split(" ");
+    const onlyOne = `${awake} -i -w ${worker.process.pid}\n`;
+    assert.equal(started(), onlyOne);
+
+    remember();
+    process.kill(-dispatcher.pid!, "SIGINT");
+    await until("it can't reach the dispatcher", () => worker.said().includes("The dispatcher can't be reached: "));
+    assert.equal(started(), onlyOne);
+    assert.ok(isGoing(awake!));
+
+    remember();
+    end(worker.process.pid!);
+    await worker.ended;
+    await until("nothing keeps its Mac awake", () => !isGoing(awake!), 5);
+  });
+}
+
+test("a worker on a computer with no caffeinate takes runs, and says nothing of it", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  const mini = otherComputer(t, tokenOf(home));
+  for (const name of ["just", "git"]) mini.put(name, "exit 0");
+  mini.env.PATH = `${path.join(mini.home, "bin")}${path.delimiter}/bin`; // A Mac has its caffeinate in /usr/bin.
+  const worker = startWorker(mini, portOf(home), "mini");
+  await until("it takes runs", () => said().includes(TAKES));
+  await setTimeout(1000); // It has asked for a run, and waits for one.
+  assert.equal(worker.process.exitCode, null);
+  assert.match(worker.said(), /^Taking runs of the tests, as mini\. .*\n$/);
 });
 
 /** Each row is an address for hive worker, and the host and port that it is, or null when it is none. */
