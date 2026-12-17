@@ -1,55 +1,16 @@
-// The Watch section: whether `hive watch` is running for the repo you are in,
-// on one row, with the buttons on its right. Start runs it in a tab of its own.
-// While it runs, Show goes to that tab, and Stop interrupts it as Ctrl-C does.
-// switch.js draws it, and does so for the Dispatcher section too.
-//
-// main.js reads this along with the cards. This starts and stops the watch for
-// the Watch tab too, which watches.js draws and which goes by what was pressed
-// in either. The section itself goes only by its own buttons.
+// Starts and stops `hive watch` for the repo you are in, for the sidebar's
+// Services section, which services.js draws, and for the Watch tab, which
+// watches.js draws and which goes by what was pressed in either.
 import { run } from "herdr";
-import { seen } from "./seen.js";
-import { Switch, noteStart, samplesOf, stopNoted } from "./switch.js";
-import { tipOf } from "./watching.js";
+import { noteStart, stopNoted } from "./switch.js";
 
-/** Runs a watch over the repo in a tab of its own, as `watch`, which cards.ts gave, says to. The Watch tab's Start does this too. */
+/** Runs a watch over the repo in a tab of its own, as `watch`, which cards.ts gave, says to. */
 export function startWatch(repo, watch) {
   run("tab.new", { name: "hive watch", folder: repo, argv: watch.start, focus: false });
   noteStart(repo);
 }
 
-/** Interrupts the repo's watch, as Ctrl-C does, and gives back why it couldn't, or null. The Watch tab's Stop does this too. */
+/** Interrupts the repo's watch, as Ctrl-C does, and gives back why it couldn't, or null. */
 export function stopWatch(repo, running) {
   return stopNoted(repo, running);
-}
-
-const WORDS = { title: "Watch", icon: "eye", tip: tipOf, start: "Run hive watch in a tab of its own" };
-
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
-const [API, SINCE] = ["/code/api", new Date(2026, 0, 5, 14, 2).getTime()];
-const SAMPLES = [
-  null,
-  { repo: null },
-  { repo: API, running: null },
-  { repo: API, running: null, starting: true },
-  { repo: API, running: { since: SINCE }, tab: "t1" },
-  { repo: API, running: { since: SINCE }, tab: "t1", stopping: true },
-  { repo: API, running: { since: SINCE }, tab: null },
-  { repo: API, problem: "this space is on another computer" },
-];
-
-export class WatchSection extends Switch {
-  constructor() {
-    super(WORDS);
-  }
-
-  draw(t, narrow) {
-    const { repo, watch, problem, away } = seen();
-    if (repo === undefined) return this.row(t, narrow, null);
-    // Each repo has a watch of its own, so what was started is kept for each.
-    return this.row(t, narrow, { repo, problem, away, running: watch?.running }, { of: repo, start: () => startWatch(repo, watch), stop: (running) => stopWatch(repo, running) });
-  }
-}
-
-export function samples(t) {
-  return samplesOf(t, WORDS, SAMPLES);
 }

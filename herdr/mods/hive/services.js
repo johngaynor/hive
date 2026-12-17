@@ -1,0 +1,150 @@
+// The Services section of the sidebar: one row with an icon for the watch of the
+// repo you are in and one for this computer's dispatcher, and one button for
+// both. Start runs each that is off in a tab of its own, and Stop interrupts each
+// that runs, as Ctrl-C does. Folded, it is only the two icons, one above the
+// other. switch.js draws the icons and the button, and watching.js has what the
+// icons say and how high this is.
+//
+// main.js reads both along with the cards. The section goes only by its own
+// button. The Watch and Dispatcher tabs go by what was pressed here too, since
+// watch.js and dispatcher.js start and stop for all three.
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { checking, run } from "herdr";
+import { ELSEWHERE, opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
+import { seen, tabOf } from "./seen.js";
+import { small, statusIcon } from "./switch.js";
+import { hereName } from "./tests.js";
+import { startWatch, stopWatch } from "./watch.js";
+import { STARTS_MS, dispatcherTip, heightOf, keyOf, tipOf } from "./watching.js";
+
+/** Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it. */
+const WATCH = { title: "Watch", icon: "eye", tip: tipOf, command: "hive watch" };
+const DISPATCHER = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcherTip(at, hereName()), command: "hive dispatcher" };
+
+/**
+ * Both services, the watch first. `at` is what was last read of it: null before
+ * the first look, else what runs, if anything does, with `problem` when that
+ * isn't known, `away` when that is only since the space is on another computer,
+ * and `cant` when it can't be started from here. `of` tells what Start starts
+ * from what else it can, since each repo has a watch of its own. `start` and
+ * `stop` do it, and `stop` gives back why it couldn't, or null.
+ */
+function services() {
+  const { repo, watch, problem, away, dispatcher } = seen();
+  return [
+    {
+      words: WATCH,
+      at: repo === undefined ? null : { repo, problem, away, running: watch?.running },
+      of: repo,
+      start: () => startWatch(repo, watch),
+      stop: (running) => stopWatch(repo, running),
+    },
+    {
+      words: DISPATCHER,
+      at: dispatcher === undefined ? null : { running: dispatcher.running, problem: dispatcher.problem, cant: opensIn().cant },
+      of: "dispatcher",
+      start: () => startDispatcher(dispatcher),
+      stop: stopDispatcher,
+    },
+  ];
+}
+
+export class ServicesSection {
+  starting = new Map(); // What Start has just started, with a number for that Start, so that only its own timer ends it.
+  stopping = new Set(); // What Stop has interrupted, each by its keyOf, until it has ended.
+  starts = 0;
+  height = null; // What the layout was last asked for, so that the first draw always asks.
+
+  draw(t, narrow) {
+    this.fit(narrow);
+    const both = services().map((service) => {
+      const { at, of } = service;
+      const running = at?.running;
+      return { ...service, at: at && { ...at, tab: running && tabOf(running.pid), starting: !running && this.starting.has(of), stopping: !!running && this.stopping.has(keyOf(running)) } };
+    });
+    return section(t, narrow, both, { Start: (these, cx) => this.start(these, cx), Stop: (these, cx) => this.stop(these, cx) });
+  }
+
+  /** Herdr is asked to resize the section's block when the sidebar is folded or unfolded. */
+  fit(narrow) {
+    const height = heightOf(narrow);
+    if (height === this.height) return;
+    this.height = height;
+    if (!checking()) run("layout.resize", { id: "hive-services", px: height });
+  }
+
+  start(these, cx) {
+    const off = these.filter(({ of }) => !this.starting.has(of)); // A click can come before the button is drawn as dimmed.
+    if (off.length === 0) return;
+    const own = ++this.starts;
+    for (const { of, start } of off) {
+      start();
+      this.starting.set(of, own);
+    }
+    cx.notify();
+    cx.timer.after(STARTS_MS, (cx) => {
+      for (const { of } of off) if (this.starting.get(of) === own) this.starting.delete(of);
+      cx.notify();
+    });
+  }
+
+  stop(these, cx) {
+    const on = these.filter(({ at }) => !this.stopping.has(keyOf(at.running))); // A second Ctrl-C would make one that is on its way out quit without waiting.
+    if (on.length === 0) return;
+    for (const { at, of } of on) {
+      this.starting.delete(of); // One that was started a moment ago and has ended since is Off, not Starting….
+      this.stopping.add(keyOf(at.running));
+    }
+    cx.notify();
+    cx.spawn((cx) => Promise.all(on.map(async ({ at: { running }, stop }) => {
+      // One that couldn't be interrupted can be tried again.
+      if ((await stop(running)) !== null) this.stopping.delete(keyOf(running));
+      cx.notify();
+    })));
+  }
+}
+
+/** What the button says and which services a click is for. It is Stop only when something runs and all that can be started does. It can be pressed when there is something to do, and nothing is on its way up or out. */
+function buttonOf(both) {
+  const on = both.filter(({ at }) => at?.running);
+  const off = both.filter(({ at }) => at && !at.problem && at.repo !== null && !at.running && !at.cant);
+  const [label, these] = on.length > 0 && off.length === 0 ? ["Stop", on] : ["Start", off];
+  return { label, these, can: these.length > 0 && !both.some(({ at }) => at?.starting || at?.stopping) };
+}
+
+function tipFor(label, these) {
+  const commands = these.map(({ words }) => words.command).join(" and ");
+  if (label === "Stop") return `Interrupt ${commands}, as Ctrl-C does`;
+  return `Run ${commands}${these.length > 1 ? ", each" : ""} in a tab of its own`;
+}
+
+function section(t, narrow, both, clicks = {}) {
+  const box = v_flex().size_full().overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border);
+  const icons = both.map(({ words, at }) => statusIcon(t, words, at));
+  if (narrow) return box.items_center().gap(8).children(icons);
+  const { label, these, can } = buttonOf(both);
+  // It has a line height of its own, so that its one row fits in the 36px that watching.js gives it.
+  return box.px(16).py(6).line_height(1.25).text_size(11)
+    .child(h_flex().flex_none().gap(8).items_center()
+      .child(div().text_color(t.muted).child("Services"))
+      .children(icons)
+      .child(div().flex_1())
+      .child(small(t, `services-${label.toLowerCase()}`, label, ...(can ? [tipFor(label, these), (_event, cx) => clicks[label](these, cx)] : []))));
+}
+
+/** What `herdr-app check` draws, the watch and then the dispatcher, so that a mistake in any of the states fails it. They are few, since the check stops a drawing that takes too long. */
+const [API, SINCE] = ["/code/api", new Date(2026, 0, 5, 14, 2).getTime()];
+const SAMPLES = [
+  [null, null],
+  [{ repo: API }, {}],
+  [{ repo: API, starting: true }, { cant: ELSEWHERE }],
+  [{ repo: API, running: { since: SINCE }, tab: "t1" }, { running: { since: SINCE }, tab: null }],
+  [{ repo: null }, { problem: "node ended with 1" }],
+];
+
+export function samples(t) {
+  const sample = ([watch, dispatcher], narrow, name) => div().id(`services-sample-${name}`).h(heightOf(narrow)).flex_none()
+    .child(section(t, narrow, [{ words: WATCH, at: watch }, { words: DISPATCHER, at: dispatcher }]));
+  return [...SAMPLES.map((at, i) => sample(at, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
+}
