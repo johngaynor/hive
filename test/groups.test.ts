@@ -63,8 +63,8 @@ function blocked(id: string, state: keyof typeof STATES, ...blockers: string[]) 
 }
 
 /** A sub-issue of `parent` that nothing blocks. */
-function subIssue(parent: string, id: string) {
-  return { ...issue(id, "Todo", parent), blockers: [] };
+function subIssue(parent: string, id: string, state: keyof typeof STATES = "Todo") {
+  return { ...issue(id, state, parent), blockers: [] };
 }
 
 /** The section of the issues that have sub-issues. */
@@ -138,6 +138,11 @@ const CHAINS: [what: string, issues: object[], groups: [name: string, rows: stri
     [subIssue("5", "9"), blocked("7", "Todo", "6"), blocked("6", "Todo", "5"), blocked("5", "Todo", "7")],
     [["Blocked", ["6 <5", "  7 <6"]], ["Unblocked", ["9"]], [PARENTS, ["5 <7"]]],
   ],
+  [
+    "only the unblocked backlog issues with no card and no sub-issues are ready to start, over the other sections, which have them too",
+    [blocked("9", "Triage"), blocked("8", "Todo"), blocked("7", "In Progress"), subIssue("5", "6", "Backlog"), blocked("5", "Backlog"), blocked("4", "Backlog", "3"), blocked("3", "Backlog"), blocked("2", "Backlog"), blocked("1", "Backlog", "gone")],
+    [["Ready to start", ["6", "3", "1"]], ["Blocked", ["3", "  4 <3"]], ["Unblocked", ["9", "8", "7", "6", "3", "2*", "1"]], [PARENTS, ["5"]]],
+  ],
   ["no issues have no sections", [], []],
 ];
 for (const [what, issues, groups] of CHAINS) {
@@ -149,6 +154,7 @@ for (const [what, issues, groups] of CHAINS) {
 const CHAIN = [blocked("3", "Todo", "2"), blocked("2", "Todo", "1"), blocked("1", "Todo")];
 const LOOP = [blocked("7", "Todo", "5"), blocked("6", "Todo", "7"), blocked("5", "Todo", "6")];
 const FAMILY = [subIssue("2", "4"), blocked("3", "Todo", "2"), blocked("2", "Todo")];
+const BACKLOG = [subIssue("5", "6", "Backlog"), blocked("5", "Backlog"), blocked("4", "Backlog", "3"), blocked("3", "Backlog"), blocked("1", "Backlog")];
 /** Each row is a whole list, the ids of those that a search finds, and the sections that it then shows. */
 const SEARCHED: [what: string, issues: { id: string }[], finds: string[], groups: [name: string, rows: string[]][]][] = [
   ["only a blocked issue stays blocked, at the top level, and names its blocker", CHAIN, ["3"], [["Blocked", ["3 <2"]]]],
@@ -157,6 +163,12 @@ const SEARCHED: [what: string, issues: { id: string }[], finds: string[], groups
   ["only one of a loop shows it as blocked", LOOP, ["5"], [["Blocked", ["5 <6"]]]],
   ["only a parent, and none of its sub-issues, keeps it in the parents' section", FAMILY, ["2"], [[PARENTS, ["2*"]]]],
   ["only an issue that a parent blocks shows it as blocked, and names the parent", FAMILY, ["3"], [["Blocked", ["3 <2"]]]],
+  [
+    "one issue that is ready to start, a blocked one and a parent shows only the first as ready",
+    BACKLOG,
+    ["5", "4", "1"],
+    [["Ready to start", ["1"]], ["Blocked", ["4 <3"]], ["Unblocked", ["1"]], [PARENTS, ["5"]]],
+  ],
 ];
 for (const [what, issues, finds, groups] of SEARCHED) {
   test(`in the Block Chains tab, a search that finds ${what}`, () => {
