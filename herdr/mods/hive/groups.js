@@ -1,7 +1,8 @@
 // How the two tabs of issues arrange them: Issues by status, with each sub-issue
-// under its parent, and Block Chains with the blocked issues, each under the
-// one that blocks it, over the unblocked ones, and the parents under both. It
-// imports nothing of Herdr's, so that the tests can run it.
+// under its parent, and Block Chains with those that are ready to start at the
+// top, then the blocked issues, each under the one that blocks it, then the
+// unblocked ones, and the parents last. It imports nothing of Herdr's, so that
+// the tests can run it.
 
 /** The types of status, in the order that their groups show. */
 const TYPES = ["started", "unstarted", "backlog", "triage"];
@@ -28,11 +29,13 @@ export function groupsOf(issues, cards) {
 /**
  * The sections of `issues`, which are those of the team's whole list `all` that the search finds. The last one, which is
  * `dulled`, has the parents: those with a sub-issue in `all`, blocked or not. Of the others, Blocked has those with a
- * blocker in `all`, and Unblocked the rest. One with no issues isn't there. A row is as above, with the issue's blockers
- * that are in `all`. In Blocked, an issue comes after the first of them, when that one is found and no parent. The others
- * are at the top level. So is the first of any issues that block each other in a loop, since none of them would be there
- * otherwise. An unblocked issue with any under it is the head of their chain: it is at the top level of Blocked, where its
- * row is marked as `head`, and in Unblocked too. Other than that, the issues keep the order they come in.
+ * blocker in `all`, and Unblocked the rest. The first one, Ready to start, has those of Unblocked again that are in the
+ * backlog and that none of `cards` is of. Its rows are marked as `ready`. One with no issues isn't there. A row is as
+ * above, with the issue's blockers that are in `all`. In Blocked, an issue comes after the first of them, when that one
+ * is found and no parent. The others are at the top level. So is the first of any issues that block each other in a loop,
+ * since none of them would be there otherwise. An unblocked issue with any under it is the head of their chain: it is at
+ * the top level of Blocked, where its row is marked as `head`, and in Unblocked too. Other than that, the issues keep the
+ * order they come in.
  */
 export function chainsOf(issues, all, cards) {
   const listed = new Map(all.map((issue) => [issue.id, issue]));
@@ -52,16 +55,19 @@ export function chainsOf(issues, all, cards) {
   for (const issue of others) if (shown.has(over.get(issue.id))) add(under, over.get(issue.id), issue);
   const isHead = (issue) => !isBlocked(issue) && under.has(issue.id);
   const none = new Map(); // Only Blocked has issues under others.
+  const unblocked = others.filter((issue) => !isBlocked(issue));
+  const hasCard = cardedBy(cards);
   return [
+    { name: "Ready to start", ready: true, dulled: false, under: none, top: unblocked.filter((issue) => issue.state.type === "backlog" && !hasCard(issue)) },
     { name: "Blocked", dulled: false, under, top: others.filter((issue) => isHead(issue) || (isBlocked(issue) && !shown.has(over.get(issue.id)))) },
-    { name: "Unblocked", dulled: false, under: none, top: others.filter((issue) => !isBlocked(issue)) },
+    { name: "Unblocked", dulled: false, under: none, top: unblocked },
     { name: "Has sub-issues, never built", dulled: true, under: none, top: issues.filter(isParent) },
   ]
     .filter(({ top }) => top.length > 0)
-    .map(({ name, dulled, under: below, top }) => ({
+    .map(({ name, ready = false, dulled, under: below, top }) => ({
       name,
       dulled,
-      rows: rowsOf(top, below, cards).map((row) => ({ ...row, blockers: blockers.get(row.issue.id), head: below === under && isHead(row.issue) })),
+      rows: rowsOf(top, below, cards).map((row) => ({ ...row, ready, blockers: blockers.get(row.issue.id), head: below === under && isHead(row.issue) })),
     }));
 }
 
@@ -78,12 +84,18 @@ function isOverItself(id, over) {
 
 /** The rows of the issues `top`, each with those that `under` has for it after it, one level further in. */
 function rowsOf(top, under, cards) {
-  const names = new Set(cards.map(({ id }) => id));
+  const hasCard = cardedBy(cards);
   const rows = (issue, depth) => [
-    { issue, depth, hasCard: names.has(issue.identifier) },
+    { issue, depth, hasCard: hasCard(issue) },
     ...(under.get(issue.id) ?? []).flatMap((each) => rows(each, depth + 1)),
   ];
   return top.flatMap((issue) => rows(issue, 0));
+}
+
+/** What tells whether one of `cards` is of an issue. */
+function cardedBy(cards) {
+  const names = new Set(cards.map(({ id }) => id));
+  return ({ identifier }) => names.has(identifier);
 }
 
 function add(lists, key, issue) {

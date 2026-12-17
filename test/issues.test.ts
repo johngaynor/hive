@@ -76,24 +76,25 @@ test("the issues are read again every minute, whichever tab shows, one read at a
   assert.deepEqual(pill(), ["Issues", "3"], "the count is kept up to date with the Agents tab showing too");
 });
 
-test("the Block Chains tab, after Issues, shows what the one read found, the blocked issues under their blockers over the unblocked ones, and those with sub-issues under both, dulled", async () => {
+test("the Block Chains tab, before Issues, shows what the one read found, those ready to start over the blocked issues under their blockers over the unblocked ones, and those with sub-issues under both, dulled", async () => {
   newWorld({ kept: { ...TEAMS } });
   const { minute, pick, answer, draw, pill } = await panel();
   /** The texts of the list itself, under the row of tabs. */
   const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
   pick("Issues");
-  await answer(LISTS(ISSUE("LAB-4", "LAB-3", "closed", "LAB-1"), { ...ISSUE("LAB-3"), parent: { id: "LAB-0" } }, ISSUE("LAB-2", "LAB-1"), ISSUE("LAB-1"), ISSUE("LAB-0")));
-  assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents", "tab-Issues", "tab-Block Chains"]);
+  await answer(LISTS(ISSUE("LAB-4", "LAB-3", "closed", "LAB-1"), { ...ISSUE("LAB-3"), parent: { id: "LAB-0" } }, ISSUE("LAB-2", "LAB-1"), { ...ISSUE("LAB-1"), state: { name: "Backlog", type: "backlog", position: 0 } }, ISSUE("LAB-0")));
+  assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents", "tab-Block Chains", "tab-Issues"]);
   const rows = (...names: string[]) => names.flatMap((name) => [name, `About ${name}`, "Todo"]);
+  const ready = ["LAB-1", "About LAB-1", "Backlog"];
   /** The colours of an issue's identifier, title and status. */
   const colours = (name: string) => read(draw().ids.get(`issue-${name}`)).texts.map(({ color }) => color);
-  assert.deepEqual(listed("issues"), ["Todo", ...rows("LAB-4", "LAB-2", "LAB-1", "LAB-0", "LAB-3")]);
+  assert.deepEqual(listed("issues"), ["Todo", ...rows("LAB-4", "LAB-2", "LAB-0", "LAB-3"), "Backlog", ...ready]);
   assert.deepEqual(colours("LAB-0"), ["dim", "foreground", "muted"], "a parent isn't dulled in Issues");
 
   pick("Block Chains");
-  const blocked = [...rows("LAB-3"), "LAB-4", "About LAB-4", "by LAB-3 +1", "Todo", ...rows("LAB-1"), "LAB-2", "About LAB-2", "by LAB-1", "Todo"];
-  assert.deepEqual(listed("chains"), ["Blocked", ...blocked, "Unblocked", ...rows("LAB-3", "LAB-1"), "Has sub-issues, never built", ...rows("LAB-0")], "the list is there before the click's own read ends");
-  assert.deepEqual(pill(), ["Issues", "5"], "one that is in two sections counts once");
+  const blocked = [...rows("LAB-3"), "LAB-4", "About LAB-4", "by LAB-3 +1", "Todo", ...ready, "LAB-2", "About LAB-2", "by LAB-1", "Todo"];
+  assert.deepEqual(listed("chains"), ["Ready to start", ...ready, "Blocked", ...blocked, "Unblocked", ...rows("LAB-3"), ...ready, "Has sub-issues, never built", ...rows("LAB-0")], "the list is there before the click's own read ends");
+  assert.deepEqual(pill(), ["Issues", "5"], "one that is in several sections counts once");
   assert.deepEqual(colours("LAB-0"), ["muted", "muted", "muted"]);
   assert.deepEqual(colours("LAB-1"), ["dim", "foreground", "muted"]);
   const { ids } = draw();
@@ -101,8 +102,8 @@ test("the Block Chains tab, after Issues, shows what the one read found, the blo
   assert.deepEqual(bold, ["issue-title-head-LAB-3", "issue-title-head-LAB-1"], "only the unblocked ones in Blocked stand out");
   assert.equal(ids.get("issue-blockers-LAB-4").tip, "Blocked by LAB-3 and LAB-1");
   const opened: string[] = [];
-  for (const id of ["issue-LAB-2", "issue-head-LAB-1", "issue-LAB-1"]) ids.get(id).click({}, { open_url: (url: string) => opened.push(url) });
-  assert.deepEqual(opened, ["LAB-2", "LAB-1", "LAB-1"].map((name) => `https://linear.app/acme/issue/${name}`));
+  for (const id of ["issue-LAB-2", "issue-ready-LAB-1", "issue-head-LAB-1", "issue-LAB-1"]) ids.get(id).click({}, { open_url: (url: string) => opened.push(url) });
+  assert.deepEqual(opened, ["LAB-2", "LAB-1", "LAB-1", "LAB-1"].map((name) => `https://linear.app/acme/issue/${name}`));
 
   await answer(OK("LAB-4")); // The click reads the issues again, as one on Issues does.
   assert.deepEqual(listed("chains"), ["Unblocked", ...rows("LAB-4")]);
