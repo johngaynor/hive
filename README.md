@@ -679,13 +679,14 @@ Both go on when you close Herdr's window, since Herdr keeps its terminals runnin
 - **It says how hive's agents are billed:** `Agents: subscription` or `Agents: API`, or in the tooltip when the sidebar is narrow. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** in the settings shows at once, and a change to `~/.hive/billing` made in another way within two minutes. When that file can't be read, or holds something else, the section says `Billing not known`, and the settings say why.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
-- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows the account that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
+- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
 
   ```sh
   CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
   ```
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
+- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not what hive's agents are billed to.
 
 Below that, **Machines** has a cell for your own computer and for each of the other machines that **Tests** has, two to a row, with your own first. The section is as high as its rows. A cell has:
 

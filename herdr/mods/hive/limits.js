@@ -1,8 +1,10 @@
 // The Usage section: how much of the Claude subscription's five-hour and
 // weekly limits is used, and when each starts again. A bar turns orange, then
 // red, as little is left. It is one section high whatever the number of
-// accounts, and shows the first, the one `claude` is signed in to. Every account
-// is in the settings, under Claude, which get what this read through usage.js.
+// accounts, and shows the one picked in the settings, or else the first, the one
+// `claude` is signed in to. Every account is in the settings, under Claude, which
+// get what this read through usage.js, and the pick goes back through it, so that
+// the section shows it at once.
 // The section also says how hive's agents are billed, which settings.js shares,
 // so that a choice made in the settings shows at once. limits.ts reads all of
 // it. This only draws it.
@@ -11,7 +13,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
 import { isWork } from "./layout.js";
 import { billing, tellBilling } from "./settings.js";
-import { noteOf, row, tellUsage } from "./usage.js";
+import { noteOf, row, shown, tellUsage } from "./usage.js";
 
 const MINUTE = 60_000;
 const READ_MS = 2 * MINUTE;
@@ -88,7 +90,7 @@ export class LimitsSection {
       this.missed = false;
       this.read(cx);
     }
-    const [account] = this.accounts;
+    const account = shown(this.accounts);
     // Before the first read, no billing means only that it hasn't been read.
     const mode = billing() ?? (account === undefined ? undefined : null);
     return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode));
