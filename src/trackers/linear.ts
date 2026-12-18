@@ -213,6 +213,7 @@ export const linear: Tracker = {
         canceled: canceledOf(issue).map(({ identifier }) => identifier),
         subIssues: issue.children.nodes.some(({ trashed }) => !trashed),
         parent: issue.parent && { name: issue.parent.identifier, blocked: isBlocked(issue.parent), canceled: canceledOf(issue.parent).map(({ identifier }) => identifier) },
+        labels: issue.labels.nodes.map(fullName),
       })));
       after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
     } while (after !== undefined);
@@ -296,7 +297,7 @@ const RELATIONS = "inverseRelations(first: 20, includeArchived: true) { nodes { 
 /** One page of a team's issues in Todo: the first page, or the one after the cursor `after`. The pages are small, since Linear caps what one question may cost. */
 const TODO = `query ($team: String!, $after: String) {
   issues(first: 25, after: $after, filter: { team: { key: { eq: $team } }, state: { type: { eq: "unstarted" } } }) {
-    nodes { id identifier title url children(first: 1) { nodes { trashed } } ${RELATIONS} parent { identifier ${RELATIONS} } }
+    nodes { id identifier title url children(first: 1) { nodes { trashed } } labels(first: 20) { nodes { name parent { name } } } ${RELATIONS} parent { identifier ${RELATIONS} } }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -312,6 +313,7 @@ interface ToDoAnswer extends ToDoRelations {
   title: string;
   url: string;
   children: { nodes: { trashed: boolean | null }[] };
+  labels: { nodes: Label[] };
   parent: (ToDoRelations & { identifier: string }) | null;
 }
 

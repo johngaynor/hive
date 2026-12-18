@@ -50,7 +50,7 @@ import { filesChanged, hasOrigin, latestOf, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, resumeRun, sentFor } from "./run.ts";
-import { factoryOf } from "./space.ts";
+import { factoryOf, spaceLabel } from "./space.ts";
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
@@ -1423,7 +1423,10 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
 /**
  * Starts each issue that is in Todo in the place that the repo's hive.yaml names
  * in `issues`, when its tracker has a Todo, and nothing blocks it, its parent,
- * or a card in the repo. A cancelled blocker blocks as stillBlocks says. Each is
+ * or a card in the repo. A cancelled blocker blocks as stillBlocks says. Of those,
+ * it starts only the ones with the label of the repo's space, as spaceLabel gives
+ * it. It says nothing of one with another space's label, and says once why it
+ * doesn't start one with no Space label at all. Each is
  * started in the factory that the repo's space names by then, and none is when
  * that can't be told. It goes by what a list of them says first, and says
  * nothing of one that it leaves alone by that, since every pass finds it again.
@@ -1445,8 +1448,10 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
   if (place === null || tracker === undefined) return;
 
   let factory: string;
+  let label: string;
   try {
     factory = factoryOf(watch.repo);
+    label = spaceLabel(watch.repo); // It can't throw once factoryOf hasn't, since both go by spaceOf.
   } catch (error) {
     if (await halted()) return;
     const why = wrongWith(error);
@@ -1470,6 +1475,11 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       !issue.subIssues && !isBlocked(issue) && !hasCard(watch.repo, issue.name) && (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))),
   );
   for (const issue of free) {
+    if (!issue.labels.includes(label)) {
+      // One with the label of another space is that space's, as its own watch starts it, so this says nothing of it.
+      if (!issue.labels.some((one) => one.startsWith("Space/"))) leaveIssue(watch, issue, FROM_TODO, `it has no Space label: give it ${label} to start it`);
+      continue;
+    }
     if ((await startIssue(watch, factory, issue, FROM_TODO, halted, stop)) === "halted") return;
   }
 }

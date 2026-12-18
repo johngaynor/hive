@@ -53,7 +53,7 @@ test("the watch lists every card, those that need you first, and goes on when th
 
 /** Each row is what the repo's hive.yaml says, whether a watch runs for the repo, whether the repo is in a space, and what hive watching then prints, with the repo's folder for `<repo>`, and `…` at the end for more that isn't told here. */
 const WATCHING: [yaml: string, runs: boolean, space: boolean, says: string][] = [
-  ["issues: LAB\n", true, true, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that nothing blocks.\n"],
+  ["issues: LAB\n", true, true, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the label Space/acme and that nothing blocks.\n"],
   ["issues: LAB\n", true, false, "A hive watch runs for <repo>, but starts none of the issues in Todo of the Linear team LAB:\n<repo> is in no space, so hive can't tell which factory its cards go through. To make a space, with a name and a factory of your choice:\n  mkdir -p …"],
   ["issues: github\n", true, false, "A hive watch runs for <repo>, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.\n"],
   ["issues: LAB\n", false, false, "No hive watch runs for <repo>, so nothing starts an issue in Todo. Start a card with hive run.\n"],

@@ -101,6 +101,8 @@ export interface Todo extends IssueName {
   subIssues: boolean;
   /** The issue it is a part of, by its name, and what blocks that, as above, or null. */
   parent: { name: string; blocked: boolean; canceled: string[] } | null;
+  /** Its own labels, as far as the list reads them, each as `Group/name`, or only its name when it is in no group. */
+  labels: string[];
 }
 
 export interface Issue extends IssueName {
