@@ -351,15 +351,15 @@ async function runKeys(...args) {
   return stdout;
 }
 
-/** What spend.ts prints. It throws an Error that says why when it couldn't run. */
-async function runSpend() {
+/** What spend.ts prints. It throws an Error that says why when it couldn't run. The Usage section runs it too. */
+export async function runSpend() {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/spend.ts`], { timeout: SPEND_MS });
   if (code !== 0) throw new Error(reason(code, stderr));
   return stdout;
 }
 
 /** What spend.ts said in `text`, as `{ spend }` or `{ problem }`, or a problem when that can't be read. */
-function readable(text) {
+export function readable(text) {
   let answer = null;
   try {
     answer = JSON.parse(text);
@@ -416,17 +416,22 @@ function unknown(problem) {
 }
 
 /** What is said of the organization's API spend this month, as `spend` is in Settings, or null for no line. `now` is when it is drawn. */
-function spendLine(spend, now = Date.now()) {
+export function spendLine(spend, now = Date.now()) {
   if (spend === null) return null;
   if (spend.reading) return { text: "Reading the API spend this month…", bad: false };
   if (spend.problem !== undefined) return { text: `hive can't show the API spend this month: ${spend.problem}`, bad: true };
   const { cents, refreshedAt } = spend.spend;
-  const [whole, part] = (cents / 100).toFixed(2).split(".");
-  const dollars = `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${part}`;
+  const dollars = dollarsOf(cents);
   const at = refreshedAt === null ? NaN : Date.parse(refreshedAt);
   if (Number.isNaN(at)) return { text: `API spend this month: about ${dollars}`, bad: false };
   const hours = Math.floor((now - at) / 3_600_000);
   return { text: `API spend this month: about ${dollars}, as of ${hours < 1 ? "under 1h" : `${hours}h`} ago`, bad: false };
+}
+
+/** `cents` in dollars, such as $1,234.56. */
+export function dollarsOf(cents) {
+  const [whole, part] = (cents / 100).toFixed(2).split(".");
+  return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${part}`;
 }
 
 function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals, layout = "vibe", usage = null, picked = null, spend = null }, { close, save, saveKey, bill, remove, lay, pickAccount }) {

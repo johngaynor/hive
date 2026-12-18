@@ -147,13 +147,19 @@ for (const [what, put, billing] of FILES) {
   });
 }
 
-/** The section, which waits for its first read, with the `cx` that it was made with. */
-async function open(kept: object = {}) {
+/** What spend.ts prints when there is no Admin key. */
+const NO_ADMIN_KEY = { code: 0, stdout: `${JSON.stringify({ spend: null })}\n`, stderr: "" };
+
+/** The section, which waits for its first read of the limits, with the `cx` that it was made with. Its first read of the API spend, which it starts after that, gets `spent`. */
+async function open(kept: object = {}, spent: object = NO_ADMIN_KEY) {
   fakeHerdr();
   newWorld({ kept });
   const { LimitsSection }: any = await import("../herdr/mods/hive/limits.js"); // TypeScript takes it for limits.ts, which is beside it.
   const start = context();
-  return { section: new LimitsSection(start), start };
+  const section = new LimitsSection(start);
+  assert.deepEqual(world.asked.map((asked: unknown[]) => (asked[1] as string[])[0]!.split("/").pop()), ["limits.ts", "spend.ts"]);
+  world.reads.pop()(spent);
+  return { section, start };
 }
 
 /** What limits.ts prints of accounts that have used this much of both limits. */
@@ -202,6 +208,76 @@ for (const [billing, says, color, tip] of BILLINGS) {
     assert.deepEqual(world.runs, [["layout.resize", { id: "hive-limits", px: 64 }]]);
   });
 }
+
+/** What spend.ts prints when the organization has spent `cents` this month, by figures from `refreshedAt`. */
+const SPENT = (cents: number, refreshedAt: string | null) => ({ code: 0, stdout: `${JSON.stringify({ spend: { cents, refreshedAt } })}\n`, stderr: "" });
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000 - 60_000).toISOString();
+
+/** What the section shows of the API spend: beside what in the wide one, with which tooltip, and what the narrow one's tooltip says of it. */
+function spending(section: any) {
+  const wide = drawn(section.draw(THEME, false));
+  const at = wide.texts.findIndex(({ text }) => /^\$/.test(text));
+  const figure = wide.ids.get("limits-spend-0");
+  const tip: string = drawn(section.draw(THEME, true)).ids.get("limits-0").tip;
+  return {
+    beside: at === -1 ? null : [wide.texts[at - 1]!.text, wide.texts[at]!.text],
+    tip: figure?.tip ?? null,
+    narrow: tip,
+    said: /API spend/.test(tip),
+  };
+}
+
+/** Each row is how hive's agents are billed, what spend.ts answers, and the figure that the section shows beside the billing with its tooltip, or null for none. */
+const SPENDS: [what: string, billing: string | null, answer: object, figure: [short: string, line: string] | null][] = [
+  ["a total from 2 hours ago", "api", SPENT(1234, hoursAgo(2)), ["$12.34", "API spend this month: about $12.34, as of 2h ago"]],
+  ["a total with no age", "api", SPENT(123456, null), ["$1,234.56", "API spend this month: about $1,234.56"]],
+  ["a total, with Billing Subscription", "subscription", SPENT(1234, hoursAgo(2)), null],
+  ["a total, with the billing not known", null, SPENT(1234, hoursAgo(2)), null],
+  ["no Admin key", "api", NO_ADMIN_KEY, null],
+  ["a problem", "api", { code: 0, stdout: `${JSON.stringify({ problem: "Anthropic refused the Admin key." })}\n`, stderr: "" }, null],
+  ["an answer that can't be read", "api", { code: 0, stdout: "{}\n", stderr: "" }, null],
+  ["that it couldn't run", "api", { code: 1, stdout: "", stderr: "Error: no\n" }, null],
+];
+for (const [what, billing, answer, figure] of SPENDS) {
+  test(`with the billing ${billing} and spend.ts saying ${what}, the section shows ${figure?.[0] ?? "no spend"}`, async () => {
+    const { section, start } = await open({}, answer);
+    world.reads.shift()(printed(billing, { "me@acme.test": 20 }));
+    await Promise.all(start.spawned);
+    const shown = spending(section);
+    if (figure === null) {
+      assert.deepEqual([shown.beside, shown.tip, shown.said], [null, null, false], "it draws as it did before");
+      return;
+    }
+    const [short, line] = figure;
+    assert.deepEqual(shown.beside, ["Agents: API", short]);
+    assert.equal(shown.tip, line);
+    assert.ok(shown.narrow.endsWith(` ${line}.`), `the narrow tooltip ends with it: ${shown.narrow}`);
+  });
+}
+
+test("the section reads the API spend every 15 minutes, and shows at once what the settings share after a save", async () => {
+  const { section, start } = await open({}, SPENT(1234, null));
+  world.reads.shift()(printed("api", { "me@acme.test": 20 }));
+  await Promise.all(start.spawned);
+  assert.deepEqual(spending(section).beside, ["Agents: API", "$12.34"]);
+
+  const { ms, tick } = start.timers[1]!;
+  assert.equal(ms, 15 * 60_000);
+  const later = context();
+  tick(later);
+  assert.equal(world.asked.at(-1)[1][0].split("/").pop(), "spend.ts");
+  world.reads.shift()(SPENT(5000, null));
+  await Promise.all(later.spawned);
+  assert.deepEqual(spending(section).beside, ["Agents: API", "$50.00"]);
+
+  const asked = world.asked.length;
+  const { tellSpend } = await import("../herdr/mods/hive/usage.js");
+  tellSpend({ spend: { cents: 99, refreshedAt: null } }); // As the settings do once spend.ts has read the spend of a new Admin key.
+  assert.deepEqual(spending(section).beside, ["Agents: API", "$0.99"]);
+  tellSpend(null); // As they do once the Admin key is removed.
+  assert.equal(spending(section).beside, null);
+  assert.equal(world.asked.length, asked, "the section hasn't read again");
+});
 
 test("a click in the settings changes what the section says at once, and so does its next read, also one that fails", async () => {
   const { section, start } = await open();

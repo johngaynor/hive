@@ -8,15 +8,21 @@
 // The section also says how hive's agents are billed, which settings.js shares,
 // so that a choice made in the settings shows at once. limits.ts reads all of
 // it. This only draws it.
+// With Billing API, it shows the organization's API spend this month beside the
+// billing, with the settings' whole line in the tooltip. It has spend.ts read it
+// as it starts and then every 15 minutes, and shares the answer through usage.js,
+// as the settings do after a save, so that what either read last shows at once.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
 import { isWork } from "./layout.js";
-import { billing, tellBilling } from "./settings.js";
-import { noteOf, row, shown, tellUsage } from "./usage.js";
+import { billing, dollarsOf, readable, runSpend, spendLine, tellBilling } from "./settings.js";
+import { noteOf, row, shown, spend, tellSpend, tellUsage } from "./usage.js";
 
 const MINUTE = 60_000;
 const READ_MS = 2 * MINUTE;
+/** How often the API spend is read. Anthropic's figures are typically 4 hours behind. */
+const SPEND_MS = 15 * MINUTE;
 /** How high the section is, as the layout has it. */
 const HEIGHT = 64;
 /** Figures older than this say how old they are. With no connection, Claude Code gives the last ones it got. */
@@ -37,6 +43,7 @@ const SAMPLES = [
   [account({ asOf: Infinity, fiveHour: null, weekly: limit(56, "Mon 6am") }), "api"],
   [account({ asOf: Infinity, fiveHour: limit(76, "3:40pm"), weekly: limit(100, "Dec 21 12:30pm") }, null, "someone.with.a.long.name@a-long-company-name.example.com"), "subscription"],
   [account(null, "claude isn't installed, or isn't on your PATH", "second")],
+  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } }],
 ];
 /** Those that a narrow section draws as it does one of the others. The check stops a drawing that takes too long, so they are only drawn wide. */
 const WIDE_SAMPLES = [
@@ -51,12 +58,34 @@ export class LimitsSection {
   busy = false;
   /** Whether a read was left out while the sidebar was in Work. */
   missed = false;
+  /** Whether spend.ts is running. */
+  spendBusy = false;
 
   constructor(cx) {
     if (checking()) return;
     tellUsage(null); // Herdr keeps it from its last run, when it would pass for the figures now.
+    tellSpend(null); // As the usage.
     cx.timer.every(READ_MS, (cx) => this.read(cx));
+    cx.timer.every(SPEND_MS, (cx) => this.readSpend(cx));
     this.read(cx);
+    this.readSpend(cx);
+  }
+
+  /** Has spend.ts read the organization's API spend, and shares what it said. With no Admin key, it asks Anthropic nothing, and the section shows no spend. */
+  readSpend(cx) {
+    if (this.spendBusy) return;
+    this.spendBusy = true;
+    cx.spawn(async (cx) => {
+      let answer;
+      try {
+        answer = readable(await runSpend());
+      } catch (error) {
+        answer = { problem: error.message };
+      }
+      this.spendBusy = false;
+      tellSpend(answer.spend === null ? null : answer);
+      cx.notify();
+    });
   }
 
   read(cx) {
@@ -93,28 +122,29 @@ export class LimitsSection {
     const account = shown(this.accounts);
     // Before the first read, no billing means only that it hasn't been read.
     const mode = billing() ?? (account === undefined ? undefined : null);
-    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode));
+    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode, spend()));
   }
 }
 
 /** Folded, only one with no figures and one with both are drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
-  const wide = [...SAMPLES, ...WIDE_SAMPLES].map(([account, mode], i) => section(t, false, account, `sample-${i}`, mode));
+  const wide = [...SAMPLES, ...WIDE_SAMPLES].map(([account, mode, spent = null], i) => section(t, false, account, `sample-${i}`, mode, spent));
   // One with both figures and the billing, and one with no figures and a problem.
-  const narrow = [2, 3].map((i) => section(t, true, SAMPLES[i][0], `sample-narrow-${i}`, SAMPLES[i][1]));
+  const narrow = [2, 3].map((i) => section(t, true, SAMPLES[i][0], `sample-narrow-${i}`, SAMPLES[i][1], null));
   return [...wide, ...narrow];
 }
 
-/** `mode` is how hive's agents are billed, null when that isn't known, and undefined for a section that says nothing of it. */
-function section(t, narrow, account, id, mode) {
+/** `mode` is how hive's agents are billed, null when that isn't known, and undefined for a section that says nothing of it. `spent` is the API spend as usage.js shares it, which shows only with Billing API, and only as a figure. */
+function section(t, narrow, account, id, mode, spent) {
   const billed = mode === undefined ? null : BILLED[mode] ?? NOT_KNOWN;
+  const figure = mode === "api" && spent?.spend ? { short: dollarsOf(spent.spend.cents), line: spendLine(spent).text } : null;
   const { name = null, limits, problem = null } = account ?? {};
   const rows = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
   const note = noteOf({ limits, problem });
   const box = v_flex().id(`limits-${id}`).flex_none().w_full().h(HEIGHT).overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   if (narrow) {
     const said = note ?? rows.map(({ name, figure, resets }) => `${name}: ${figure}${resets && `, resets ${resets}`}`).join(". ");
-    return box.items_center().tooltip(`Usage${name === null ? "" : ` of ${name}`}. ${said}${billed === null ? "" : `${said.endsWith(".") ? "" : "."} ${billed.tip}`}`)
+    return box.items_center().tooltip(`Usage${name === null ? "" : ` of ${name}`}. ${said}${billed === null ? "" : `${said.endsWith(".") ? "" : "."} ${billed.tip}`}${figure === null ? "" : ` ${figure.line}.`}`)
       .child("Usage").children(rows.map(({ figure, ink }) => div().text_color(ink).child(figure)));
   }
   const age = limits ? Date.now() - limits.asOf : 0;
@@ -122,6 +152,7 @@ function section(t, narrow, account, id, mode) {
     .child(h_flex().flex_none().gap(8)
       .child(div().flex_none().child("Usage"))
       .when(billed !== null, (el) => el.child(div().id(`limits-billing-${id}`).flex_none().text_color(billed.bad ? t.ansi1 : t.muted).tooltip(billed.tip).child(billed.text)))
+      .when(figure !== null, (el) => el.child(div().id(`limits-spend-${id}`).flex_none().text_color(t.muted).tooltip(figure.line).child(figure.short)))
       .child(h_flex().flex_1().min_w(0).justify_end().text_color(t.dim)
         .when(name !== null, (el) => el.child(div().id(`limits-name-${id}`).min_w(0).truncate().tooltip(name).child(name))))
       .when(age > OLD_MS, (el) => el.child(div().flex_none().text_color(t.dim).child(`${ago(age)} ago`))))
