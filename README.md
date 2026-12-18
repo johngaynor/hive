@@ -1058,6 +1058,7 @@ From any checkout of the repo, list the routines, or do one:
 ```sh
 hive do
 hive do flaky-tests
+hive do security
 ```
 
 The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
@@ -1074,6 +1075,19 @@ The tests passed in some runs and failed in others, on the same commit.
 Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and what went wrong. Tests that fail in every run are listed as failing, not as flaky, and so are those that fail in every run on one machine and pass on the others. It looks for no causes.
 
 Last comes one card for all the flaky tests. It has what each failure printed, shortened, and names the folder that has the full output. Its run [starts at research](#the-default-factory), which looks for the causes and asks you what to fix. When no test is flaky, `hive do` says that there is no card to make.
+
+The agent of `security` looks through the repo for security vulnerabilities. It only reads, and runs no tests, so its report starts with `No runs of the tests on abc1234.` It looks at:
+
+- **Text from outside** that reaches a shell, a path, a query or a prompt.
+- **What listens on the network,** and who may connect.
+- **Secrets,** and how they are read, passed on and logged.
+- **The permissions of the files** that the repo's code keeps.
+- **What runs with no human asked,** such as merges and workflows.
+- **The dependencies and their lock file,** by what the repo shows. It can't use the web, so it doesn't check them against published advisories, and the report says so.
+
+The report has each finding, the worst first, with its file and line, how it could be used and by whom, and how bad it is: critical, high, medium or low. Below those is a line for each thing that it looked at and found sound. The agent reads the code and tries nothing out, so a finding can be wrong, and a report with none doesn't prove that there are none.
+
+Last comes one card for all the findings, with all that the report says of each. Its run starts at research too, which checks them and asks you which to fix. With no finding, there is no card. The agent is told to leave the values of keys and tokens out of both. Before you run it in a public repo, read [who can see the card](#where-a-routines-card-goes).
 
 #### Where a routine's card goes
 
@@ -1118,7 +1132,7 @@ hive added what it found to the routine's open issue, as a comment: LAB-123 Fix 
 - **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. On GitHub, which has no groups, that is the repo's label whose whole name is the same, such as `Flow/research`, capitals too. hive makes neither a label nor a group. Without the label, it makes the issue all the same, and says so in one line.
 - **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own. With more than one such issue open, the newest gets the comment. With none, such as once it is closed, hive makes a new one.
 - **On GitHub, only an issue that your own account wrote counts,** which is the one that `gh` is signed in as, since anyone can open an issue with that line in a public repo.
-- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote.
+- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote. With `issues: github` there, the card of `security` shows everyone its findings before they are fixed. To have that card only printed, leave `issues` out of `hive.yaml`, which holds for every routine.
 - **It needs a key for Linear that may write,** or for `github`, `gh` signed in as an account with at least the role Triage in the repo, as [further up](#hive). No agent gets the key, since hive makes the issue or the comment itself once the agent has ended.
 - **In a fork with a remote called `upstream`,** `github` is the repo that this leads to, as for `#12`.
 - **When that can't be done,** such as with no key, no such team, or an account that can't manage the repo's issues, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.
@@ -1132,7 +1146,7 @@ The card to make, with the label Flow/research:
 
 #### What a routine does and keeps
 
-- **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
+- **It works on the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs go through [the dispatcher](#taking-turns-with-the-tests) while that runs,** in a queue under the routine's name. So a card's run that comes meanwhile waits for one of them to end, and not for all. With no dispatcher, they are all on your own machine, one after another. They then don't wait for the runs of your cards, and can run beside one. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
 - **A record of the routines is kept beside it,** `hive-routines.jsonl`, for [the Dashboard in Herdr](#your-cards-in-herdr). Each routine adds a line as it begins, with the time, its name, the name that its report's folder is to have, as `id`, and the process that does it, as `by`. One that ends with no report adds a line with `how`, which is `stopped`, `killed` or `failed`, how many `runs` of the tests had ended, and `why` when it failed. One that has no line for its end, and whose process is gone, was killed with no chance to add it. A routine that ends with a report adds a line with the time, its name, how many runs passed and failed, and why the agent gave no report if so. Another line with the same `id` has what became of its card, and the last such line counts. Deleting a report leaves its lines there.
