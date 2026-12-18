@@ -1060,12 +1060,12 @@ Running research, with foreman. This can take a few minutes.
 
 In a chat, `hive do` has ended by then, so all that this section says it prints is in [the file that it named](#what-a-routine-does-and-keeps).
 
-- **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
+- **The card runs on by itself,** also once the terminal or the chat is closed. It goes through the factory that the repo's [space](#spaces) names, and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
 - **A Linear issue is made in the team's first status of the type unstarted,** by the team's own order, such as Todo, as a [sub-issue](#breaking-a-card-down) is, or in its default status when it has none. It then moves on to In Progress as the card starts.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
 - **When `hive watch` finds the new issue in Todo and starts it first,** `hive do` says `Something else, such as hive watch, has started the card already, so hive do leaves it to that.`, and exits with 0. The watch goes by the issue's own labels, so an issue that didn't get the routine's label then starts at the factory's first step.
-- **When the card can't be started,** `hive do` says why and how to start it, and exits with 1. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
+- **When the card can't be started,** `hive do` says why and how to start it, which is `hive run` with the issue's link, and exits with 1. That is so too when the repo is in no [space](#spaces) or in more than one, or the space's `hive.yaml` can't be used, so put that right first. The Dashboard has the reason as well. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
 
 When the issue that an earlier run of the routine made is still open, hive adds the card's text to it as a comment, and makes no second issue. It then prints only this:
 
@@ -1186,11 +1186,11 @@ ln -s ~/code/api ~/.hive/spaces/acme/repos/
 
 To put another repo in it, make one more link in its `repos`.
 
-- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. For now nothing else does: the cards that hive starts by itself, and the Dashboard's Start, go as their own sections here say.
+- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. So does [the card that a routine makes](#where-a-routines-card-goes). For now nothing else does: the cards that `hive watch` starts, and the Dashboard's Start, go as their own sections here say.
 - **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
 - **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
-- **No card starts when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run` then makes nothing, says what to do, and exits with 1.
+- **No card starts when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run` then makes nothing, says what to do, and exits with 1. `hive do` still does its routine, and [keeps the issue that it made](#where-a-routines-card-goes).
 
 ### What a repo needs
 
