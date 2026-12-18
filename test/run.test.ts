@@ -115,6 +115,33 @@ for (const [answer, next, stop, after] of RESEARCHED) {
   });
 }
 
+test("what a step with the web read stays in its own session, and the steps after it share another, which starts from its hand-off", async (t) => {
+  const claude = fakeClaude(t, [
+    answered("research", { status: "needs-human", handoff: "Do which?" }),
+    answered("research", { status: "done", handoff: "The research.", next: "plan" }),
+    plan,
+    build,
+    passed,
+    pr,
+  ]);
+  const run = { ...newRun("A card", claude.folder), start: "research" };
+  assert.equal(await runCard(factory, run), "gate");
+  answerGate(factory, run, "Do 1");
+  assert.equal(await runCard(factory, run), "end");
+
+  const calls = claude.calls();
+  const resumed = calls.map(({ args }, i) => [run.handoffs[i]!.step, args.find((arg) => arg.startsWith("--resume="))]);
+  assert.deepEqual(resumed, [
+    ["research", undefined],
+    ["research", "--resume=research"],
+    ["plan", undefined],
+    ["build", "--resume=main"],
+    ["review", undefined],
+    ["pr", "--resume=main"],
+  ]);
+  assert.ok(calls[2]!.message.includes("## 2. research\n\nThe research."), calls[2]!.message);
+});
+
 test("what the watch saw sends a finished card back to its last step, which has its own five runs to settle it", async (t) => {
   const claude = fakeClaude(t, [pr]);
   const run = newRun("A card", claude.folder);

@@ -12,7 +12,7 @@ export interface Factory {
   name: string;
   /** Each repo the factory works on, as owner/name. */
   repos: string[];
-  /** The agent that keeps one session for the whole card. Every other agent gets a fresh one. */
+  /** The agent that carries its session on from step to step, but for a fresh one after a step that has the web. Every other agent gets a fresh one each time. */
   mainAgent: string;
   agents: Record<string, Agent>;
   /** The step a card starts at that has none of the labels in `labelled`. */
