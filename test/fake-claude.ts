@@ -412,8 +412,11 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * once it is closed, it is closed wherever it is named. `closes` is the id of
  * each that it was asked to close. It makes sub-issues as linearWith does, and
  * `makes` is what each of those, and each blocking link, was asked for with.
+ * Every branch requires a check by a ruleset, until `rule` says what GitHub
+ * gives of a branch's rulesets and of its protection, where a string is an error
+ * to fail with. `ruleAsks` is the path of each time that it was asked for either.
  */
-export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; updates: () => string[]; tell: (issues: Told[]) => void; closes: () => string[]; makes: () => object[] } {
+export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; updates: () => string[]; tell: (issues: Told[]) => void; closes: () => string[]; makes: () => object[]; rule: (rules: object[] | string, protection?: object | string) => void; ruleAsks: () => string[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const file = path.join(folder, "pulls.json");
   const log = path.join(folder, "merges.jsonl");
@@ -431,8 +434,14 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
     const answers = Object.fromEntries(known.map((told) => [`id-${told.number}`, ghIssue(told, blockedBy(told))]));
     writeFileSync(issues, JSON.stringify({ answers, done: known.filter((told) => told.closed).map(({ number }) => `id-${number}`) }));
   };
+  const branch = path.join(folder, "branch.json");
+  const ruleLog = path.join(folder, "rule-asks.txt");
+  const rule = (rules: object[] | string, protection: object | string = UNPROTECTED) => writeFileSync(branch, JSON.stringify({ rules, protection }));
+  const ruleAsks = () => readFileSync(ruleLog, "utf8").split("\n").slice(0, -1);
   set({});
   tell([]);
+  rule([CHECK_RULE]);
+  writeFileSync(ruleLog, "");
   writeFileSync(closed, "");
   writeFileSync(updated, "");
   writeFileSync(
@@ -447,6 +456,15 @@ if (pr === "api" && compared !== null) {
   if (typeof behind === "string") console.error(behind);
   else console.log(behind);
   process.exit(typeof behind === "string" ? 1 : 0);
+}
+const ofBranch = /^repos\\/{owner}\\/{repo}\\/(rules\\/)?branches\\/[^/?]+(\\?per_page=100)?$/.exec(command);
+if (pr === "api" && ofBranch !== null) {
+  fs.appendFileSync(${JSON.stringify(ruleLog)}, command + "\\n");
+  const { rules, protection } = JSON.parse(fs.readFileSync(${JSON.stringify(branch)}, "utf8"));
+  const answer = ofBranch[1] === undefined ? protection : rules;
+  if (typeof answer === "string") console.error(answer);
+  else console.log(JSON.stringify(answer));
+  process.exit(typeof answer === "string" ? 1 : 0);
 }
 if (pr === "api") {
   const given = Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
@@ -530,8 +548,15 @@ if (typeof answer === "string") {
     process.env.PATH = before;
     rmSync(folder, { recursive: true });
   });
-  return { set, merges, updates, tell, closes, makes };
+  return { set, merges, updates, tell, closes, makes, rule, ruleAsks };
 }
+
+/** A ruleset's rule that requires a check, as GitHub gives it of a branch. */
+export const CHECK_RULE = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "tests" }] } };
+/** What GitHub gives of a branch that no branch protection rule holds for. It says `protected` when a ruleset does. */
+export const UNPROTECTED = { protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: "off", contexts: [], checks: [] } } };
+/** How gh fails when it asks for the rulesets of a private repo on GitHub's free plan. */
+export const FREE_PLAN = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
 
 /** An open pull request that is ready to merge, opened just now, as gh prints it, changed by `change`. */
 export function ghPull(change: object = {}): object {

@@ -13,10 +13,10 @@
 // to Todo, and says how each card stands. It also keeps
 // the default branch in the repo's main folder up to date, and says when another
 // machine can't run the tests. It merges no pull request itself, but has GitHub
-// do it once the checks pass, when the repo's hive.yaml asks for that and the
-// pull request leaves alone what only a human may change. It runs no card that
-// was stopped, and keeps GitHub from merging it, until the human goes on with
-// it, here or in Linear.
+// do it once the checks pass, when the repo's hive.yaml asks for that, its
+// default branch requires a check, and the pull request leaves alone what only a
+// human may change. It runs no card that was stopped, and keeps GitHub from
+// merging it, until the human goes on with it, here or in Linear.
 //
 // The steps of a card run in a hive of the card's own, which the watch starts
 // and follows. How far the watch got is kept with each card's run, so it can be
@@ -40,7 +40,7 @@ import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
 import { END, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { isBehind, readPull, turnOffAutoMerge, turnOnAutoMerge, updateBranch } from "./github.ts";
+import { isBehind, readPull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge, updateBranch } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { keepUnmerged, stopFromLinear } from "./hold.ts";
 import { linesOf, noteDid, stepsLogged } from "./log.ts";
@@ -98,6 +98,8 @@ export interface Watch {
   repliesSaid: Map<string, string>;
   /** Why the statuses of the cards' issues couldn't be read last, so that it isn't said again on every pass, or null once they can be. */
   statusesSaid: string | null;
+  /** Why GitHub couldn't say last whether the default branch requires a check, so that it isn't said again on every pass, or null once it can. */
+  requiredSaid: string | null;
   /** Why each card whose issue is cancelled couldn't be held last, by its folder, so that it isn't said again on every pass. */
   stopsSaid: Map<string, string>;
   /** Why each card that Linear stopped stays so though its issue is in Todo, by its folder, so that it isn't said again on every pass. */
@@ -123,7 +125,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), repliesSaid: new Map(), statusesSaid: null, stopsSaid: new Map(), movesSaid: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), repliesSaid: new Map(), statusesSaid: null, requiredSaid: null, stopsSaid: new Map(), movesSaid: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
@@ -205,13 +207,15 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
   const asksOnce = () => (asks ??= readAsks(watch.repo));
   let statuses: Promise<Statuses> | undefined;
   const statusesOnce = () => (statuses ??= readStatuses(watch, stop));
+  let required: Promise<CheckRule> | undefined;
+  const requiredOnce = (branch: string) => (required ??= readRequired(watch, branch, stop)); // It is always the default branch.
   // First, so that the cards it starts are looked at with the rest.
   const stands: (Status | null)[] = await startLeft(watch, stop);
   const { worktrees } = worktreesOf(watch.repo);
-  stands.push(...(await Promise.all(worktrees.map((worktree) => look(watch, worktree, asksOnce, statusesOnce, stop)))));
+  stands.push(...(await Promise.all(worktrees.map((worktree) => look(watch, worktree, asksOnce, statusesOnce, requiredOnce, stop)))));
   // A card that merged may have had others started, which are to be listed with the rest.
   const started = worktreesOf(watch.repo).worktrees.filter(({ folder }) => !worktrees.some((before) => before.folder === folder));
-  stands.push(...(await Promise.all(started.map((worktree) => look(watch, worktree, asksOnce, statusesOnce, stop)))));
+  stands.push(...(await Promise.all(started.map((worktree) => look(watch, worktree, asksOnce, statusesOnce, requiredOnce, stop)))));
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
   // After the cards, so that what a merge started has a card. What it starts is looked at on the next pass.
@@ -305,9 +309,9 @@ function standsOf(card: Worktree | OffBranch) {
  * Whatever goes wrong is told as how this card stands, so that the watch goes
  * on for the others. What it saw is saved for the Herdr panel.
  */
-async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, statuses: () => Promise<Statuses>, stop?: AbortSignal): Promise<Status | null> {
+async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, statuses: () => Promise<Statuses>, required: AsksRequired, stop?: AbortSignal): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
-  const again = () => look(watch, card, asks, statuses, stop);
+  const again = () => look(watch, card, asks, statuses, required, stop);
   /** Stops the card when its issue is cancelled. Gives back whether to look at it again, since it was stopped, or another hive has taken it up or let go of it while Linear was asked. */
   const hasChanged = async (wasLocked: boolean) => (await stopIfCanceled(watch, card, statuses, stop)) || isLocked(card.folder) !== wasLocked;
   try {
@@ -346,7 +350,7 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
       return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`), pull.url);
     }
     if (await hasChanged(false)) return again();
-    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks, statuses, stop), pull?.url ?? null);
+    return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks, statuses, required, stop), pull?.url ?? null);
   } catch (error) {
     if (!isWorktree(card.folder)) return null; // A hive that broke the card down has removed it meanwhile, or a human has.
     return needsYou(wrongWith(error));
@@ -472,11 +476,11 @@ function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. Once `stop` has come, it leaves a card that was stopped partway to the next watch, since this one starts no more steps. */
-async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks, statuses: () => Promise<Statuses>, stop?: AbortSignal): Promise<Status> {
+async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks, statuses: () => Promise<Statuses>, required: AsksRequired, stop?: AbortSignal): Promise<Status> {
   const { inHand, needsYou, stuck } = standsOf(card);
   if (holdOf(card.folder).by() === "Linear" && (await mayGoOn(watch, run, statuses, stop))) {
     const stands = await goOnFromTodo(watch, card, run, stop);
-    return stands === null ? seeTo(watch, card, run, pull, asks, statuses, stop) : inHand(stands);
+    return stands === null ? seeTo(watch, card, run, pull, asks, statuses, required, stop) : inHand(stands);
   }
   const { waits, held, gate, breaks, next, last, killed, failed } = stopOf(watch, card, run);
   const why = watch.stuck.get(card.folder);
@@ -504,9 +508,13 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
   noteUpdated(card, run, pull);
   const updated = sayUpdated(run, pull);
+  const note = problemOf(pull);
+  if (pull.conflicts === null || note !== null) {
+    const stays = await turnOffUnchecked(card, pull, asks, required);
+    if (stays !== null) return needsYou(`${stays}, ${pull.url}`);
+  }
   if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}${updated}`);
   settle(card, run, pull);
-  const note = problemOf(pull);
   if (note !== null) {
     const update = pull.conflicts ? {} : await seeToUpdate(watch, card, run, pull, stop);
     if (update.stands !== undefined) return inHand(update.stands);
@@ -527,7 +535,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     return inHand(sendBack(watch, card, run, stop, { note, pull, also }));
   }
 
-  const auto = await seeToAutoMerge(watch, card, pull, failed, asks());
+  const auto = await seeToAutoMerge(watch, card, pull, failed, asks(), required);
   if (auto.stays) return needsYou(`${auto.why}, ${pull.url}`);
   const starting = pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
   const checking = starting || pull.checks === "running";
@@ -552,20 +560,79 @@ function readAsks(repo: string): Asks {
   }
 }
 
+/** Whether the default branch requires a check, or that GitHub can't say, or that the watch was stopped while it asked, which may be all that was wrong. */
+type CheckRule = "required" | "none" | "unknown" | "stopped";
+/** Asks it of this branch, which is the default one. */
+type AsksRequired = (branch: string) => Promise<CheckRule>;
+
+/** Asks GitHub whether `branch` requires a check. When GitHub can't say, it says why once, until that changes, and the next pass asks again. It never fails. */
+async function readRequired(watch: Watch, branch: string, stop?: AbortSignal): Promise<CheckRule> {
+  try {
+    const required = await requiresCheck({ folder: watch.repo }, branch);
+    watch.requiredSaid = null;
+    return required ? "required" : "none";
+  } catch (error) {
+    if (stop !== undefined && (await isStopped(stop))) return "stopped";
+    const why = wrongWith(error);
+    if (watch.requiredSaid !== why) {
+      watch.requiredSaid = why;
+      watch.on.chained?.(`Auto-merge stays off until GitHub can say whether ${branch} requires a check, and hive asks again on the next pass:\n${why}`);
+      noteDid(watch.repo, { name: path.basename(watch.repo), text: `Auto-merge stays off: ${firstLine(why)}` });
+    }
+    return "unknown";
+  }
+}
+
+/** Why a pull request is the human's to merge by what the default branch requires, or an empty text when it isn't, or when the watch was stopped before it knew. */
+function whyUnchecked(required: CheckRule): string {
+  if (required === "none") return "the default branch requires no check, so it waits for you to merge it";
+  if (required === "unknown") return "hive couldn't tell whether the default branch requires a check, so it waits for you to merge it";
+  return "";
+}
+
+/**
+ * Turns auto-merge off on a pull request that something is wrong with, or may
+ * be, when the repo asks for auto-merge and GitHub may merge it with no check
+ * passed. Where a check is required, it stays as it is. Gives back why it is
+ * still on when it can't be turned off, or null.
+ */
+async function turnOffUnchecked(card: Worktree, pull: Pull, asks: () => Asks, required: AsksRequired): Promise<string | null> {
+  if (!pull.autoMerge) return null;
+  const asked = asks();
+  if (asked.why !== null || !asked.automerge) return null;
+  const why = whyUnchecked(await required(asked.latest.branch));
+  if (why === "") return null;
+  try {
+    await turnOffAutoMerge(card, pull);
+    pull.autoMerge = false;
+    return null;
+  } catch (error) {
+    return `${why}, but ${wrongWith(error)}`;
+  }
+}
+
 /**
  * Turns GitHub's auto-merge on for an open pull request with nothing wrong,
- * when the repo asks for it, or off when this one is the human's to merge.
- * Gives back whether it is on, or else why not, which is empty when the repo
- * doesn't ask for it or `failed` says why. `stays` is when it is on, shouldn't
- * be, and can't be turned off.
+ * when the repo asks for it and its default branch requires a check, or off when
+ * this one is the human's to merge. Gives back whether it is on, or else why
+ * not, which is empty when the repo doesn't ask for it or `failed` says why.
+ * `stays` is when it is on, shouldn't be, and can't be turned off. GitHub is
+ * asked what the branch requires only when nothing else keeps it off, and when
+ * the watch is stopped meanwhile, auto-merge stays as it is.
  */
-async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, failed: string | null, asks: Asks): Promise<{ on: boolean; why: string; stays?: true }> {
+async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, failed: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true }> {
   if (asks.why !== null) return { on: false, why: asks.why };
   if (!asks.automerge) return { on: false, why: "" };
   let why = "";
   try {
     why = whyYours(repo, pull, asks.latest, asks.except);
-    if (holdOf(card.folder).isOn()) why = JUST_STOPPED;
+    const isHeld = () => holdOf(card.folder).isOn();
+    if (isHeld()) why = JUST_STOPPED;
+    if (why === "" && failed === null) {
+      const checked = await required(asks.latest.branch);
+      why = isHeld() ? JUST_STOPPED : whyUnchecked(checked); // It may have been stopped while GitHub was asked.
+      if (why === "" && checked === "stopped") return { on: pull.autoMerge, why };
+    }
     if (why === "" && failed === null) {
       if (!pull.autoMerge) await turnOnAutoMerge(card, pull);
       return { on: true, why: "" };
@@ -637,8 +704,8 @@ function changeRun(card: Worktree, run: Run, change: () => void): void {
  * once for each commit, and not for the commit that came of it. Gives back how
  * the card stands while that is under way. With no `stands`, the card is to go
  * back, and `why` is what kept the branch from being updated, if anything did.
- * Auto-merge stays as it is: the files that the pull request changes are the
- * same after it.
+ * Auto-merge stays as it is, which is off unless the default branch requires a
+ * check: the files that the pull request changes are the same after it.
  */
 async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal): Promise<{ stands?: string; why?: string }> {
   const { url, base, commit, failed } = pull;
