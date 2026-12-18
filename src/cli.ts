@@ -32,7 +32,7 @@ import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
-import { factoryOf } from "./space.ts";
+import { factoryOf, spaceOf } from "./space.ts";
 import type { Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -196,6 +196,7 @@ function runsOn({ file, after, routine }: Kept): string {
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
+  spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
   await begin(from, folder, await readCard(text), (run) => goOn(factory, run));
 }
 

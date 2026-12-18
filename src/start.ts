@@ -7,6 +7,7 @@ import { hasCard } from "./breakdown.ts";
 import type { Card } from "./card.ts";
 import { HiveError } from "./error.ts";
 import { firstStep, readFactory } from "./factory.ts";
+import { spaceOf } from "./space.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
@@ -35,13 +36,15 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
 
 /**
  * Starts the card in the repo that `checkout` is of, to go through the factory
- * in the folder `factory`. When it can't, it throws a HiveError and leaves
- * nothing behind. Nothing else runs in this process meanwhile, so that two
- * that start the same card can't get in each other's way. `byWatch` is whether
- * a watch starts it, which the run keeps from the first, so that the next watch
- * carries it on whenever its watch is stopped.
+ * in the folder `factory`. The repo has to be in a space, whichever factory that
+ * names. When the card can't start, it throws a HiveError and leaves nothing
+ * behind. Nothing else runs in this process meanwhile, so that two that start
+ * the same card can't get in each other's way. `byWatch` is whether a watch
+ * starts it, which the run keeps from the first, so that the next watch carries
+ * it on whenever its watch is stopped.
  */
 export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false): Started {
+  spaceOf(checkout); // Every start comes through here, so this is what keeps a repo with no space from getting a card.
   const start = firstStep(readFactory(factory), labels); // When the factory can't be read, nothing is made.
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
   const started = lockStart(checkout, cardName(card));

@@ -570,8 +570,9 @@ export function ghPull(change: object = {}): object {
  * A checkout on main, cloned from an origin that is a folder too.
  * `commitToOrigin` puts a commit on origin's main that the checkout hasn't
  * seen, with a file in it when it is given a name, and gives back its hash.
+ * The repo is in a space of its own, unless `space` is false.
  */
-export function clonedRepo(t: TestContext): { origin: string; checkout: string; commitToOrigin: (file?: string, text?: string) => string } {
+export function clonedRepo(t: TestContext, { space = true }: { space?: boolean } = {}): { origin: string; checkout: string; commitToOrigin: (file?: string, text?: string) => string } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(folder, { recursive: true }));
   const origin = path.join(folder, "origin.git");
@@ -596,7 +597,16 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
     git(other, "push", "--quiet", origin, "main");
     return hash;
   };
+  if (space) inSpace(t, checkout, { name: ownSpace(checkout) });
   return { origin, checkout, commitToOrigin };
+}
+
+/** The name of the space that only the clonedRepo in `checkout` is in. */
+const ownSpace = (checkout: string) => path.basename(path.dirname(checkout));
+
+/** Takes a clonedRepo out of its space. */
+export function leaveSpace(checkout: string): void {
+  rmSync(path.join(home, ".hive/spaces", ownSpace(checkout)), { recursive: true });
 }
 
 /** Puts the repo with its main folder in `checkout` in the space called `name`, whose hive.yaml says `file`, or isn't there when that is null. The space is made in the tests' own home folder, and goes when the test ends. Gives back its folder. */

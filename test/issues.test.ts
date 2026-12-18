@@ -137,7 +137,7 @@ test("the Block Chains tab, before Issues, shows what the one read found, those 
 
 const READY = (name: string) => ({ ...ISSUE(name), state: { name: "Backlog", type: "backlog", position: 0 } });
 /** What the panel last read of the repo, as main.js tells it. */
-const SEEN = { space: "s1", repo: "/code/api", cards: [] as object[], start: ["node", "cli.ts", "run", "/hive/factories/default"] };
+const SEEN = { space: "s1", repo: "/code/api", cards: [] as object[], start: ["node", "cli.ts", "run"] };
 const STARTED = { code: 0, stdout: "The card runs in /code/api-worktrees/lab-1.\n", stderr: "" };
 
 /** The panel with Block Chains showing, and the issues `names` ready to start there. */

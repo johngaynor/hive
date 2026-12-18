@@ -25,7 +25,7 @@ Put your repo in [a space](#spaces), which names the factory that its cards go t
 hive run "Add a --json flag"
 ```
 
-To try another factory out, give its folder before the card, as in `hive run <folder> "Add a --json flag"`. The card then goes through that one, and the repo needs no space.
+To try another factory out, give its folder before the card, as in `hive run <folder> "Add a --json flag"`. The card then goes through that one, whichever the space names. The repo has to be in a space all the same.
 
 The card gets a worktree and a branch of its own, named after its first line.
 This one gets the folder `<repo>-worktrees/add-a-json-flag`, beside the repo, and the branch `card/add-a-json-flag`.
@@ -162,7 +162,7 @@ hive prints which sub-issues it started, and what each of the others waits for:
 
 - **One that another sub-issue blocks** [starts once that has merged](#what-a-merge-starts), while `hive watch` runs.
 - **One that waits only since the card's own issue is blocked** is yours to start with `hive run` once that no longer is, since no merge starts it. hive says so.
-- **One that it can't start** is yours too. hive says why, with the link, starts the others, and doesn't try that one again.
+- **One that it can't start,** such as when the repo is in no [space](#spaces) any more, is yours too. hive says why, with the link, starts the others, and doesn't try that one again.
 - **One that you made yourself** under the card's issue is only listed.
 
 Some things hold however the card was broken down:
@@ -259,7 +259,7 @@ The watch says which issues it started, and why it left any other alone. It leav
 Some of it is still yours:
 
 - **Only a merge that the watch sees starts anything.** A blocker that you close by hand, or cancel, starts nothing, unless what it blocked is in [Todo](#what-todo-starts).
-- **It tries once.** When it can't read what an issue blocked, or can't start one of them, it says why, and you start that with `hive run`.
+- **It tries once.** When it can't read what an issue blocked, or can't start one of them, such as when the repo is in no [space](#spaces) any more, it says why, and you start that with `hive run`.
 - **A card that it started may need you,** as any other does, such as when a step asks you something or fails. If the watch is stopped while it runs the card, the next watch goes on with it.
 - **A card that it started may be [broken down](#breaking-a-card-down).** The watch then makes the sub-issues, starts those that nothing blocks, removes the card's worktree and branch, and prints the sub-issues with their links. Merges start the others. If the watch is stopped before all that is done, the next watch does the rest, and starts none twice.
 
@@ -516,10 +516,10 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **Issues that block each other in a loop** are all in Blocked, other than those with sub-issues. With none of those in the loop, the newest is at the top level, with the others under it.
 - **A search moves no issue to another section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it. The head of a chain isn't in Blocked when the search finds none of the issues right under it. An issue with sub-issues stays in its section when the search leaves them all out.
 
-**Start** is on each row of Ready to start. It runs `hive run` for that issue in the repo's main folder, with hive's [`factories/default`](factories/default/factory.yaml), on the first click and with no confirmation. The card then runs on by itself, also once Herdr is closed. A click on the rest of the row still opens the issue in Linear.
+**Start** is on each row of Ready to start. It runs `hive run` for that issue in the repo's main folder, on the first click and with no confirmation. The card goes through the factory that the repo's [space in hive](#spaces) names, which isn't a space of Herdr's. It then runs on by itself, also once Herdr is closed. A click on the rest of the row still opens the issue in Linear.
 
 - **The row says that it is starting,** and Start can't be clicked again, until the card is in Agents. The row then leaves the section. If no card has come about 20 seconds after `hive run` ended well, Start can be clicked again.
-- **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
+- **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team, or that the repo is in no space in hive. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
 - **Start is dimmed, and says why when you point at it,** with no repo, when the repo's cards couldn't be read, and for a moment after you go to another space, until the panel has read that space's repo.
 - **It runs by way of your login shell,** with what that shell's own files set, so `node`, `git`, `claude` and `gh` have to be on the `PATH` there.
 
@@ -529,7 +529,7 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **One that can't start doesn't stop the rest.** Its own row says why. Start all then tries it again, as its own Start does.
 - **It is dimmed** while every issue in the section is starting, and when Start is dimmed on the rows, for the reason that it gives when you point at it.
 
-The gear at the end of the row of tabs opens the settings, which have two sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set.
+The gear at the end of the row of tabs opens the settings, which have three sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set. **Layout** has how the sidebar looks.
 
 - **Each section says whether its key is in the macOS keychain,** in the item `hive-linear` or `hive-anthropic`, also with no space open. It never shows any of the key, and when it can't tell, it says why in red. It looks each time you open the settings.
 - **`LINEAR_API_KEY` goes before the keychain's key,** and the Linear section says so when that is set in the environment that Herdr runs programs with.
@@ -543,6 +543,10 @@ Each space has a team of its own. In the Linear section, type the team's key, su
 Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
 **Billing**, in the Claude section of the same settings, is a choice of **Subscription** or **API** for what hive's agents are billed to. The one that is on is marked, and a click on the other sets it. It is one choice for this computer, whichever space you are in. It covers the agents of cards and routines from their next step on, with no restart of the watch, and not chats. When the choice can't be read or saved, the dialog says why. API needs an Anthropic API key in the macOS keychain. You can set it right below the choice, under **Anthropic key**, where the dialog also says whether there is one.
+
+**Layout**, the last section of the settings, is a choice of **Vibe** or **Work** for the sidebar. Vibe is the layout this section tells of, and is on until you choose another. The one that is on is marked, and a click on the other applies it at once, with no restart. It is one choice for this computer, the same in every space, and Herdr keeps it when it restarts.
+
+The Work sidebar is for work other than hive's cards. It has the word hive and your spaces, as Vibe does, and no Tests, Services, Usage or Machines. At the bottom left is one cell for this Mac, the same one that [Machines](#your-cards-in-herdr) has for it, with its light, name, CPU figure and chart, and memory meter, and nothing beside it. The middle and the right side are as they are in Vibe. While Work is on, the panel no longer reads the usage of your Claude accounts or how busy the other machines are. It still reads how the machines stand, for the cell's light, the pixel hive and the Machines tab.
 
 **Chat**, below Agents, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
@@ -646,9 +650,12 @@ The cards of the other machines have the same parts as this Mac's, with the same
 
 hive takes all the readings of a machine over one SSH connection, by the machine's name, with only what macOS ships, so nothing of hive is needed there for that. A machine that gives no answer in 12 seconds counts as one that can't be read until it does.
 
-The **Web** tab, right after the Machines tab, says whether [`hive web`](#seeing-hive-on-your-phone) runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
+The **Web** tab, right after the Machines tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
 
-- **While it answers,** the tab has the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
+- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a row does nothing yet.
+- **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
+- **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the tab, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
+- **When it is of an older hive,** which can't say what its page shows, the tab says so in place of the phone.
 - **When it doesn't run,** the tab says so, with the command that starts it.
 - **When it runs but doesn't answer,** such as when it gave no answer in 15 seconds, the tab says why, with the commands that end it and start it again. One that [starts at login](#a-page-that-starts-at-login) comes back by itself once it is ended.
 - **With more than one,** the tab has the one on the port in `HIVE_WEB_PORT`, when Herdr runs programs with that set, or else the one on 4484, or else the one that started last.
@@ -708,7 +715,7 @@ The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and 
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
-The page only shows things: it has no buttons, and no request to it changes anything. The Web tab [in Herdr](#your-cards-in-herdr) says whether it is up, and opens it in your browser.
+The page only shows things: it has no buttons, and no request to it changes anything. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
 - **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. This computer needs a Mac for its own figures.
@@ -1206,11 +1213,13 @@ ln -s ~/code/api ~/.hive/spaces/acme/repos/
 
 To put another repo in it, make one more link in its `repos`.
 
-- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. So does [the card that a routine makes](#where-a-routines-card-goes), and so does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself, and the Dashboard's Start, go as their own sections here say.
+- **No card starts in a repo that is in no space, or in more than one,** however it is started: with `hive run`, with or without a factory, as a sub-issue, by a merge, from Todo, by a routine or with the Dashboard's Start. hive then makes no worktree and no branch, and says what to do. `hive run` exits with 1.
+- **A card that is under way needs no space.** When its repo is taken out of its space, `hive resume`, `hive answer` and `hive stop` work as before, and so does the watch that carries the card on or sends it back. Only what the card would start, such as its sub-issues, then doesn't start.
+- **`hive run <card>` goes through the space's factory,** from the repo's main folder and from any of its worktrees. So does Start in [Herdr](#your-cards-in-herdr), so does [the card that a routine makes](#where-a-routines-card-goes), and so does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself go as their own sections here say.
 - **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
 - **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
-- **None of them starts a card when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run <card>` then makes nothing, says what to do, and exits with 1. `hive do` still does its routine, and [keeps the issue that it made](#where-a-routines-card-goes). The watch says it once, starts no issue from Todo, and goes on with the rest. Once it is put right, the next pass starts them.
+- **None of them starts a card either when the space's `hive.yaml` is missing,** isn't YAML, or names no factory that hive has. `hive run <card>` then makes nothing, says what to do, and exits with 1. `hive do` still does its routine, and [keeps the issue that it made](#where-a-routines-card-goes). The watch says it once, starts no issue from Todo, and goes on with the rest. Once it is put right, the next pass starts them. A start that brings its own factory, such as `hive run <folder> <card>`, doesn't read that file.
 
 ### What a repo needs
 

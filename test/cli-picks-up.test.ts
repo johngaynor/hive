@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileOf } from "../src/store.ts";
-import { API_KEY, answered, clonedRepo, event, fakeClaude, fakeKeychain, setBilling } from "./fake-claude.ts";
-import { FACTORY, hive, picksUp } from "./fake-cli.ts";
+import { API_KEY, answered, clonedRepo, event, fakeClaude, fakeKeychain, leaveSpace, setBilling } from "./fake-claude.ts";
+import { FACTORY, asks, hive, picksUp } from "./fake-cli.ts";
 import type { Stopped } from "./fake-cli.ts";
 import "./leftovers.ts";
 
@@ -15,6 +15,20 @@ const STOPPED: Stopped[] = [
 ];
 
 for (const row of STOPPED) picksUp(row);
+
+test("a card whose repo was taken out of its space goes on with resume and with an answer", (t) => {
+  const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." }), asks]);
+  const { checkout } = clonedRepo(t);
+  const folder = `${checkout}-worktrees/a-card`;
+  assert.equal(hive(checkout, "run", FACTORY, "A card").status, 1);
+  leaveSpace(checkout);
+  for (const args of [["resume"], ["answer", "A number."]]) {
+    const { status, stdout, stderr } = hive(folder, ...args);
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /^Running plan, [^]*Text or a number\?/);
+  }
+  assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder, folder, folder]);
+});
 
 test("a card that stopped since the keychain had no Anthropic key goes on with resume once it has one, and hive prints, saves and logs it nowhere", (t) => {
   const claude = fakeClaude(t, [

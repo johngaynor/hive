@@ -9,7 +9,7 @@
 // The readings come from what the Herdr panel runs too, in herdr/mods/hive: cards.ts,
 // tests.ts, reading.ts and macs.ts, as a process of its own for each. So one that
 // fails or hangs spoils no other. No answer waits for macs.ts, since a worker can
-// be slow.
+// be slow. shows.ts makes of them what the page shows.
 
 import { execFile } from "node:child_process";
 import { once } from "node:events";
@@ -27,6 +27,7 @@ import type { Line, Row } from "../herdr/mods/hive/tests.ts";
 import { AlreadyRuns } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { HOST, ownNameOrOwn } from "./reach.ts";
+import { showsOf } from "./shows.ts";
 import { heldSince, lock } from "./store.ts";
 
 /** The port when HIVE_WEB_PORT names none, which is the one after the dispatcher's. */
@@ -113,7 +114,7 @@ export async function serveWeb(port: number, repos: string[], listening: (port: 
   const routes: Record<string, [type: string, body: () => Buffer | Promise<string>]> = {
     "/": ["text/html", () => page],
     "/page.js": ["text/javascript", () => script],
-    "/state": ["application/json", async () => JSON.stringify({ readings: await Promise.all(readings.map((read) => read())) })],
+    "/page.json": ["application/json", async () => JSON.stringify(showsOf(await Promise.all(readings.map((read) => read())), Date.now()))],
   };
   const server = createServer(async (request, to) => {
     to.on("error", () => {}); // Whoever asked has gone.
