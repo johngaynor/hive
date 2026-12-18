@@ -373,13 +373,18 @@ function listRoutines(): string {
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
-/** Says whether a watch runs for the repo of the checkout this is in, and whether it starts the issues in Todo of a team, as the watch decides that. It reads hive.yaml only when one runs. */
+/** Says whether a watch runs for the repo of the checkout this is in, and whether it starts the issues in Todo of a team, as the watch decides that. It reads hive.yaml, and then the repo's space, only when one runs. */
 function watching(): string {
   const { repo } = worktreesOf(checkout());
   if (watchOf(repo) === null) return `No hive watch runs for ${repo}, so nothing starts an issue in Todo. Start a card with hive run.`;
   const { issues } = readRepo(repo);
   const tracker = issues === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(issues));
   if (issues === null || tracker === undefined) return `A hive watch runs for ${repo}, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.`;
+  try {
+    factoryOf(repo);
+  } catch (error) {
+    return `A hive watch runs for ${repo}, but starts none of the issues in Todo of the Linear team ${issues}:\n${wrongWith(error)}`; // hive run would be refused for the same reason, so this doesn't send anyone there.
+  }
   return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that nothing blocks.`;
 }
 
