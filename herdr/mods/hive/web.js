@@ -36,7 +36,7 @@ const SAMPLES = [
     { heading: "Dispatcher", rows: [{ box: false, lines: [[{ text: "On for 4m", stands: "on" }]] }] },
     { heading: "api", folder: "/code/api", rows: [
       { box: false, lines: [[{ text: "Watch off", stands: "stuck" }]] },
-      { box: true, lines: [[{ text: "Asking", title: true, stands: "needs" }, { text: "LAB-12 · 4m", stands: "quiet" }], [{ text: "Add a JSON flag", title: true }], [{ text: "plan asks: Which one?", stands: "quiet" }]] },
+      { box: true, lines: [[{ text: "Asking", title: true, stands: "needs" }, { text: "LAB-12 · 4m", stands: "quiet" }], [{ text: "Add a JSON flag", title: true }], [{ text: "plan asks: Which one?", stands: "quiet" }]], link: "https://linear.app/acme/issue/LAB-12" },
     ] },
   ] } },
   { state: "older", port: 4484 },
@@ -146,15 +146,17 @@ function phone(t, id, { note, sections }) {
           .child(v_flex().id(`${id}-screen`).size_full().overflow_y_scrollbar().px(16).py(24).text_size(16).line_height(1.4).text_color(t.foreground)
             .child(div().flex_none().w_full().text_size(24).font_semibold().child("hive")) // The page has this one in page.html.
             .child(div().flex_none().w_full().text_size(14).text_color(t.muted).child(note))
-            .children(sections.map((section) => sectionOf(t, section)))))));
+            .children(sections.map((section, i) => sectionOf(t, `${id}-section-${i}`, section)))))));
 }
 
-function sectionOf(t, { heading, folder, rows }) {
+function sectionOf(t, id, { heading, folder, rows }) {
   return v_flex().flex_none().w_full().mt(24)
     .child(div().w_full().text_size(18).font_semibold().child(heading))
     .when(folder !== undefined, (el) => el.child(div().w_full().text_size(12).text_color(t.muted).child(folder)))
-    .children(rows.map(({ box, lines }) => v_flex().flex_none().w_full()
+    .children(rows.map(({ box, lines, link }, i) => v_flex().flex_none().w_full()
       .when(box, (el) => el.mt(10).p(12).rounded(10).border_1().border_color(t.border).bg(t.chrome))
+      // As a tap on the page opens it, in a tab of the browser's own.
+      .when(typeof link === "string", (el) => el.id(`${id}-row-${i}`).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => cx.open_url(link)))
       .children(lines.map((parts) => lineOf(t, parts)))));
 }
 

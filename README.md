@@ -652,7 +652,7 @@ hive takes all the readings of a machine over one SSH connection, by the machine
 
 The **Web** tab, right after the Machines tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
 
-- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a row does nothing yet.
+- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
 - **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
 - **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the tab, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
 - **When it is of an older hive,** which can't say what its page shows, the tab says so in place of the phone.
@@ -715,7 +715,7 @@ The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and 
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
-The page only shows things: it has no buttons, and no request to it changes anything. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
+The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
 - **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. This computer needs a Mac for its own figures.
@@ -730,7 +730,7 @@ tailscale serve --bg 4484
 
 That prints the address to open, such as `https://mac.tail1234.ts.net`. It goes on until you turn it off with `tailscale serve --https=443 off`.
 
-- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
+- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the links to their pull requests and issues, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
 - **It answers only to `127.0.0.1`, `localhost` and names that end in `.ts.net`,** with or without a port. Under any other name it refuses the request, so that no web site can read it through your browser. It also refuses any method but GET.
 
 #### A page that starts at login

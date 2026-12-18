@@ -17,6 +17,11 @@ function piece(tag, className, ...children) {
   return { tag, className, children };
 }
 
+/** A link to `href`, which opens in a tab of its own and tells the page there nothing of this one. */
+function linkPiece(href, ...children) {
+  return { ...piece("a", "row", ...children), attributes: { href, target: "_blank", rel: "noreferrer" } };
+}
+
 /** All of the page. `last` is the description that it last got, as `page`, and when, as `at`, or null when it has none yet, and `failed` whether it couldn't read since. */
 export function shown(last, failed, now) {
   const cant = failed ? "hive web can't be reached." : "";
@@ -30,14 +35,15 @@ function sectionPiece({ heading, folder, rows }) {
   return piece("section", "", piece("h2", "", heading), ...(folder === undefined ? [] : [piece("p", "quiet folder", folder)]), ...rowPieces(rows));
 }
 
-/** The rows, where those in a box that follow each other are one list. */
+/** The rows, where those in a box that follow each other are one list. A row in a box that has a link is all a link. */
 function rowPieces(rows) {
   const pieces = [];
-  for (const { box, lines } of rows) {
+  for (const { box, lines, link } of rows) {
     if (!box) pieces.push(...lines.map(linePiece));
     else {
       if (pieces.at(-1)?.tag !== "ul") pieces.push(piece("ul", ""));
-      pieces.at(-1).children.push(piece("li", "", ...lines.map(linePiece)));
+      const parts = lines.map(linePiece);
+      pieces.at(-1).children.push(typeof link === "string" ? piece("li", "linked", linkPiece(link, ...parts)) : piece("li", "", ...parts));
     }
   }
   return pieces;
@@ -58,10 +64,11 @@ function clock(at, now) {
   return then.toDateString() === today.toDateString() ? time : `${then.toDateString().slice(4, 10)} ${time}`;
 }
 
-/** Makes the element that `piece` gave. A string becomes text, whatever it holds. */
-function made({ tag, className, children }) {
+/** Makes the element that `piece` gave. A string becomes text, whatever it holds, and an attribute's value is only that attribute's. */
+function made({ tag, className, children, attributes = {} }) {
   const element = document.createElement(tag);
   element.className = className;
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
   element.append(...children.map((child) => (typeof child === "string" ? child : made(child))));
   return element;
 }
