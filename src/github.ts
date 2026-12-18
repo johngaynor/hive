@@ -1,7 +1,8 @@
 // Reads a card's pull request from GitHub, with the gh sign-in of whoever runs
 // hive, and whether a branch requires a check, turns GitHub's auto-merge on the
-// pull request on and off, and has GitHub bring its branch up to date. It
-// changes nothing else.
+// pull request on and off, merges it as a squash itself, for the watch where no
+// check is required, and has GitHub bring its branch up to date. It changes
+// nothing else.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -57,6 +58,15 @@ export async function readPull({ folder, branch }: Worktree, since = ""): Promis
 /** Has GitHub merge the pull request as a squash once its required checks pass, which is at once when there are none left to wait for. It does nothing when `commit` isn't the newest any more. */
 export async function turnOnAutoMerge({ folder }: Worktree, { url, commit }: Pull): Promise<void> {
   await merge(folder, "on", url, "--auto", "--squash", "--match-head-commit", commit);
+}
+
+/** Merges the pull request as a squash now, with no auto-merge, unless `commit` isn't its newest any more. The branch stays, for the watch to clear away with the card. */
+export async function mergePull({ folder }: Worktree, { url, commit }: Pull): Promise<void> {
+  try {
+    await gh(folder, "pr", "merge", url, "--squash", "--match-head-commit", commit);
+  } catch (error) {
+    throw error instanceof HiveError ? error : new HiveError(`the watch couldn't merge it: ${saidBy(error)}`);
+  }
 }
 
 export async function turnOffAutoMerge({ folder }: Worktree, { url }: Pull): Promise<void> {
