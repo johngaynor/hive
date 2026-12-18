@@ -1,0 +1,156 @@
+// hive web: serves one page that shows how hive stands on this computer, for a
+// phone. It only shows things, so no request to it changes anything.
+//
+// It listens on this computer alone, and whatever puts it on a network, such as
+// tailscale serve, decides who sees it. A site that a browser here has open could
+// still have a name of its own lead to 127.0.0.1, so a request under any name but
+// the few that are known gets nothing.
+//
+// The readings come from what the Herdr panel runs too, herdr/mods/hive/cards.ts,
+// as a process of its own for each. So one that fails or hangs spoils no other.
+
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { Card, Dispatcher, Watch, cardsOf } from "../herdr/mods/hive/cards.ts";
+import { HiveError } from "./error.ts";
+import { HOST } from "./reach.ts";
+
+/** The port when HIVE_WEB_PORT names none, which is the one after the dispatcher's. */
+export const WEB_PORT = 4484;
+
+const CARDS = path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts");
+
+/** How long a reading is kept for whoever asks next, in milliseconds. */
+const KEEP = 3000;
+
+/** How long a reading can take, in milliseconds. The page waits longer than that, so that one that hangs leaves it the others. */
+const LIMIT = 10_000;
+
+/** The most that a reading can print, in bytes. It has all that each card's last step said. */
+const MOST = 64 * 1024 * 1024;
+
+/** The Hosts that a request can be for: this computer's own, and those that tailscale serve has, each with a port or none. */
+const HOSTS = /^(?:127\.0\.0\.1|localhost|(?:[a-z\d-]+\.)+ts\.net)(?::\d+)?$/i;
+
+/** What every answer with something in it says: that no browser is to keep it, and that the page may load and ask nothing but hive web. */
+const HEADERS = {
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "content-security-policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
+
+/** Why a reading couldn't be taken. */
+interface Problem {
+  problem: string;
+}
+
+/** One thing that the page shows, which stands by itself. Each time is in milliseconds since 1970. */
+export type Reading =
+  /** Since when this computer's dispatcher runs, or null when none does. */
+  | ({ kind: "dispatcher" } & ({ running: number | null } | Problem))
+  /** A repo by its main folder, since when its watch runs, or null when none does, how many of its cards run, and its cards, those that need the human first. */
+  | ({ kind: "repo"; name: string; folder: string } & ({ watch: number | null; working: number; cards: Pick<Card, "id" | "title" | "status" | "text" | "since">[] } | Problem));
+
+/** What cards.ts prints. */
+type Printed = Omit<ReturnType<typeof cardsOf>, "watch"> & { watch: Watch | null; dispatcher: Dispatcher | Problem };
+
+/** Serves the page of these repos, each given by its main folder, until `stop`. `listening` is told the port, which is another one when `port` is 0. */
+export async function serveWeb(port: number, repos: string[], listening: (port: number) => void, stop: AbortSignal): Promise<void> {
+  const readings = [() => readDispatcher(stop), ...repos.map((repo) => () => readRepo(repo, stop))].map((take) => keeping(take, KEEP));
+  const file = (name: string) => readFileSync(path.join(import.meta.dirname, name));
+  const [page, script] = [file("page.html"), file("page.js")];
+  /** What each path gives, as its type and how to get it. */
+  const routes: Record<string, [type: string, body: () => Buffer | Promise<string>]> = {
+    "/": ["text/html", () => page],
+    "/page.js": ["text/javascript", () => script],
+    "/state": ["application/json", async () => JSON.stringify({ readings: await Promise.all(readings.map((read) => read())) })],
+  };
+  const server = createServer(async (request, to) => {
+    to.on("error", () => {}); // Whoever asked has gone.
+    const refused = refusal(request);
+    if (refused !== null) return refuse(to, ...refused);
+    const [pathname] = request.url!.split("?") as [string];
+    if (!Object.hasOwn(routes, pathname)) return refuse(to, 404);
+    const [type, body] = routes[pathname]!;
+    const text = await body();
+    to.writeHead(200, { ...HEADERS, "content-type": `${type}; charset=utf-8` }).end(text);
+  });
+  server.listen(port, HOST);
+  try {
+    await once(server, "listening");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    throw new HiveError(`hive web can't listen on port ${port}, since something else does. Set HIVE_WEB_PORT to another port.`);
+  }
+  listening((server.address() as AddressInfo).port);
+  if (!stop.aborted) await once(stop, "abort");
+  server.close();
+  server.closeAllConnections();
+}
+
+/** The status that the request is refused with, and its headers, or null when it may have an answer. */
+function refusal({ method, headers }: IncomingMessage): [status: number, headers?: Record<string, string>] | null {
+  if (!HOSTS.test(headers.host ?? "")) return [403];
+  return method === "GET" ? null : [405, { allow: "GET" }];
+}
+
+function refuse(to: ServerResponse, status: number, headers: Record<string, string> = {}): void {
+  to.writeHead(status, { connection: "close", ...headers }).end();
+}
+
+/** Takes a reading only when the last one is older than `keep` milliseconds. Whoever asks while one is under way gets that one. */
+export function keeping<T>(take: () => Promise<T>, keep: number): () => Promise<T> {
+  let last: Promise<T> | undefined;
+  let until = 0;
+  return () => {
+    if (last !== undefined && performance.now() < until) return last;
+    until = Infinity;
+    return (last = take().finally(() => (until = performance.now() + keep)));
+  };
+}
+
+async function readDispatcher(stop: AbortSignal): Promise<Reading> {
+  const kind = "dispatcher";
+  try {
+    const { dispatcher } = await read([], stop);
+    return "problem" in dispatcher ? { kind, problem: dispatcher.problem } : { kind, running: dispatcher.running?.since ?? null };
+  } catch (error) {
+    return { kind, problem: (error as Error).message };
+  }
+}
+
+async function readRepo(folder: string, stop: AbortSignal): Promise<Reading> {
+  const own = { kind: "repo", name: path.basename(folder), folder } as const;
+  try {
+    const { repo, watch, cards } = await read([folder], stop);
+    if (repo !== folder) return { ...own, problem: "it is no git checkout any more" };
+    return {
+      ...own,
+      watch: watch?.running?.since ?? null,
+      working: cards.filter(({ status }) => status === "Working").length,
+      cards: cards.map(({ id, title, status, text, since }) => ({ id, title, status, text, since })),
+    };
+  } catch (error) {
+    return { ...own, problem: (error as Error).message };
+  }
+}
+
+/** What cards.ts prints of these folders. It throws with why when it fails. */
+async function read(folders: string[], signal: AbortSignal): Promise<Printed> {
+  try {
+    const { stdout } = await promisify(execFile)(process.execPath, [CARDS, ...folders], { maxBuffer: MOST, timeout: LIMIT, killSignal: "SIGKILL", signal });
+    return JSON.parse(stdout) as Printed;
+  } catch (error) {
+    const { killed, stderr, message } = error as Error & { killed?: boolean; stderr?: string };
+    if (killed) throw new Error(`it took longer than ${LIMIT / 1000} seconds`);
+    const said = /^\w*Error(?: \[\w+\])?: (.+)$/m.exec(stderr ?? "")?.[1]; // Node prints the line of code that threw before it.
+    throw new Error(said ?? message.split("\n")[0]);
+  }
+}

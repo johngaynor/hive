@@ -219,9 +219,13 @@ function readWatch(repo: string): Watch {
   };
 }
 
-/** This computer's dispatcher, whatever repo you are in. */
-function readDispatcher(): Dispatcher {
-  return { running: inMilliseconds(dispatcherOf()), did: readDispatched().reverse(), start: [...HIVE, "dispatcher"], folder: homedir() };
+/** This computer's dispatcher, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
+function readDispatcher(): Dispatcher | { problem: string } {
+  try {
+    return { running: inMilliseconds(dispatcherOf()), did: readDispatched().reverse(), start: [...HIVE, "dispatcher"], folder: homedir() };
+  } catch (error) {
+    return { problem: firstLine((error as Error).message) };
+  }
 }
 
 /** A process and since when it runs, as JSON can have it. */
