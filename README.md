@@ -82,14 +82,19 @@ To go back, put `subscription` there in the same way, or remove the file.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
 
-**In Subscription mode, hive's agents can work on another Claude account than `claude` does.** Sign in to it in a folder of its own in `~/.hive/accounts`, with a name that is up to you, and put that name in `~/.hive/account`:
+**In Subscription mode, hive's agents can work on another Claude account than `claude` does.** Sign in to it in a folder of its own in `~/.hive/accounts`, with a name that is up to you:
 
 ```sh
 CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
+```
+
+Then choose it with a click, under **Agents' account** in [Herdr's settings](#your-cards-in-herdr). Or put the folder's name in the file that keeps the choice, `~/.hive/account`:
+
+```sh
 echo second > ~/.hive/account
 ```
 
-To go back to the account that `claude` is signed in to, remove `~/.hive/account`, or leave it empty. What `claude` itself is signed in to never changes.
+To go back to the account that `claude` is signed in to, choose that one in the settings, or remove `~/.hive/account`, or leave it empty. What `claude` itself is signed in to never changes.
 
 - **It holds for every card and routine on this computer,** from the next agent that starts, which gets the folder as its `CLAUDE_CONFIG_DIR`. An agent that is running finishes on the account it started with. Chats in Herdr stay on your Claude Code sign-in. In API mode the file isn't read, since the key pays.
 - **The folder gives the agents its sign-in and Claude Code's own state,** such as their sessions. No agent loads settings, skills, a user `CLAUDE.md` or MCP servers from that folder, nor from `~/.claude`.
@@ -584,7 +589,7 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **One that can't start doesn't stop the rest.** Its own row says why. Start all then tries it again, as its own Start does.
 - **It is dimmed** while every issue in the section is starting, and when Start is dimmed on the rows, for the reason that it gives when you point at it.
 
-The gear at the end of the row of tabs opens the settings, which have three sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, whether your Anthropic API key is set, and your Anthropic Admin key with the API spend that it reads. **Layout** has how the sidebar looks.
+The gear at the end of the row of tabs opens the settings, which have three sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, which Claude account they work on, the usage of every account, whether your Anthropic API key is set, and your Anthropic Admin key with the API spend that it reads. **Layout** has how the sidebar looks.
 
 - **Each section says whether its keys are in the macOS keychain,** in the item `hive-linear`, `hive-anthropic` or `hive-anthropic-admin`, also with no space open. It never shows any of the key, and when it can't tell, it says why in red. It looks each time you open the settings.
 - **`LINEAR_API_KEY` goes before the keychain's key,** and the Linear section says so when that is set in the environment that Herdr runs programs with.
@@ -600,6 +605,8 @@ Each space has a team of its own. In the Linear section, type the team's key, su
 Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
 **Billing**, in the Claude section of the same settings, is a choice of **Subscription** or **API** for what hive's agents are billed to. The one that is on is marked, and a click on the other sets it. It is one choice for this computer, whichever space you are in. It covers the agents of cards and routines from their next step on, with no restart of the watch, and not chats. When the choice can't be read or saved, the dialog says why. API needs an Anthropic API key in the macOS keychain. You can set it right below the choice, under **Anthropic key**, where the dialog also says whether there is one.
+
+**Agents' account**, right below that, is a choice of the Claude account that hive's agents [work on in Subscription mode](#hive). It has each account that the Usage section last read: the one that `claude` is signed in to, which is on until you choose another, and those of the folders in `~/.hive/accounts`. The one that is on is marked, and a click on another sets it for this computer, from the next agent that starts. hive keeps the choice in `~/.hive/account`. When it can't be read or saved, the dialog says why, and one that can't be saved leaves the choice as it was. When the folder of the account is missing, no agent starts in Subscription mode, and the dialog says so in red, with the command that signs in to it again. You can also choose another account then. This choice is apart from the pick under **Usage**, which is only of the account whose bars the Usage section shows.
 
 **Layout**, the last section of the settings, is a choice of **Vibe** or **Work** for the sidebar. Vibe is the layout this section tells of, and is on until you choose another. The one that is on is marked, and a click on the other applies it at once, with no restart. It is one choice for this computer, the same in every space, and Herdr keeps it when it restarts.
 
@@ -743,19 +750,19 @@ Both go on when you close Herdr's window, since Herdr keeps its terminals runnin
 
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
-- **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive) unless `~/.hive/account` names another one, and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
-- **It says how hive's agents are billed:** `Agents: subscription` or `Agents: API`, or in the tooltip when the sidebar is narrow. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** in the settings shows at once, and a change to `~/.hive/billing` made in another way within two minutes. When that file can't be read, or holds something else, the section says `Billing not known`, and the settings say why.
+- **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive) unless you choose another one under **Agents' account** in the settings, and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
+- **It says how hive's agents are billed:** `Agents: API`, or in Subscription mode `Agents: ` and the email of the account that they work on, which can be another one than the bars are of. It has the name of the account's folder when Claude Code gives no email, and is cut to fit, with the whole of it in the tooltip. When the sidebar is narrow, only the tooltip says it. It reads `Agents: subscription` until the accounts are first read, and when Claude Code gives no email for the account that `claude` is signed in to. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** or **Agents' account** in the settings shows at once, and a change to `~/.hive/billing` or `~/.hive/account` made in another way within two minutes. When the folder of the account is missing, the section says so in red, such as `Agents: second missing`, with the command that signs in to it in the tooltip. When one of those files can't be read, or holds something else, the section says `Billing not known` or `Account not known`, and the settings say why.
 - **In API mode, it has the organization's API spend this month beside `Agents: API`,** such as `$12.34`, once you have saved an Admin key in the settings, under **Claude**. Its tooltip, and the section's tooltip when the sidebar is narrow, has the settings' whole line with how old Anthropic's figures are, such as "API spend this month: about $12.34, as of 4h ago". The section reads it when it starts and then every 15 minutes, as its usage only while it shows and the window can be seen, and shows a figure that the settings read, such as after you save a key, at once. In Subscription mode, with no Admin key, or when the spend can't be read, the section shows no figure, and the settings say why.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
-- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it until you put the name of the other folder in [`~/.hive/account`](#hive):
+- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it until you choose the other one under **Agents' account**:
 
   ```sh
   CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
   ```
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
-- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not which account hive's agents work on or what they are billed to.
+- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not which account hive's agents work on or what they are billed to. Those are the choices under **Agents' account** and **Billing**, which in turn leave the bars as they are.
 
 Below that, **Machines** has a cell for your own computer and for each of the other machines that **Tests** has, two to a row, with your own first. The section is as high as its rows. A cell has:
 
