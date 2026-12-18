@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
-import type { IncomingHttpHeaders } from "node:http";
+import type { IncomingHttpHeaders, RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,10 +15,11 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { levelOf, memoryLevel } from "../herdr/mods/hive/cells.js";
 import type { Reading as Load } from "../herdr/mods/hive/reading.ts";
 import type { Row } from "../herdr/mods/hive/tests.ts";
+import { webNow } from "../herdr/mods/hive/web.ts";
 import { EVERY, GIVE_UP, shown, start } from "../src/page.js";
 import { DISPATCHING, HOST, OWN, dispatcherFile, dispatcherOf } from "../src/reach.ts";
 import { git, lock, lockRun, lockWatch, saveRun, watchOf } from "../src/store.ts";
-import { keeping, latest } from "../src/web.ts";
+import { WEB_PORT, keeping, latest, runningWeb } from "../src/web.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, LIMIT, answerAt, otherComputer, ownAddresses, portOf, startDispatcher, startTest, startWorker, tokenOf } from "./dispatching.ts";
 import { clonedHive, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
@@ -496,6 +497,98 @@ test("hive web serves the page and its script, which may reach nothing but hive 
   assert.equal(page!.headers["content-security-policy"], "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
   for (const { headers } of [page!, script!, state!]) assert.deepEqual([headers["cache-control"], headers["x-content-type-options"]], ["no-store", "nosniff"]);
 });
+
+/** What the Web tab's script prints. */
+function webSays(): unknown {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/web.ts")], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
+  assert.equal(status, 0, stderr);
+  return JSON.parse(stdout);
+}
+
+const locksOfWeb = () => path.join(process.env.HOME!, ".hive");
+const lockOfWeb = (port: number) => path.join(locksOfWeb(), `web-${port}.lock`);
+
+/** Holds the lock of a hive web on that port, as this process, until the test is over. */
+function holdWeb(t: TestContext, port: number): void {
+  mkdirSync(locksOfWeb(), { recursive: true });
+  t.after(lock(lockOfWeb(port), "a test holds it")!);
+}
+
+test("the Web tab's script follows a hive web as it starts and stops, with its port, also one that was killed", async (t) => {
+  const { checkout } = clonedRepo(t);
+  rmSync(locksOfWeb(), { recursive: true, force: true });
+  assert.deepEqual(webSays(), { state: "off" });
+  for (const signal of ["SIGINT", "SIGKILL"] as const) {
+    const { process: web, port } = await startWeb(checkout);
+    await until("it has its lock", () => existsSync(lockOfWeb(port)));
+    assert.deepEqual(webSays(), { state: "on", port });
+    remember();
+    const ended = once(web, "close");
+    web.kill(signal);
+    await ended;
+    assert.equal(existsSync(lockOfWeb(port)), signal === "SIGKILL");
+    assert.deepEqual(webSays(), { state: "off" });
+  }
+});
+
+/** Serves on a free port with the lock of a hive web, and answers as `answer` does. */
+async function fakeWeb(t: TestContext, answer: RequestListener): Promise<{ port: number; pid: number }> {
+  const server = createServer(answer);
+  await once(server.listen(0, HOST), "listening");
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const { port } = server.address() as AddressInfo;
+  holdWeb(t, port);
+  return { port, pid: process.pid };
+}
+
+/** Each row is how a hive web that runs gives no answer, what makes it so, which gives its port and its process, and why. */
+const SILENT: [how: string, make: (t: TestContext) => Promise<{ port: number; pid: number }>, why: (port: number) => string][] = [
+  ["is paused", async (t) => {
+    const { process: web, port } = await startWeb(clonedRepo(t).checkout);
+    await until("it has its lock", () => existsSync(lockOfWeb(port)));
+    web.kill("SIGSTOP");
+    return { port, pid: web.pid! };
+  }, () => "it gave no answer in 0.5 seconds"],
+  ["begins an answer and doesn't end it", (t) => fakeWeb(t, (_, to) => void to.writeHead(200).write("{")), () => "it gave no answer in 0.5 seconds"],
+  ["answers with an error", (t) => fakeWeb(t, (_, to) => void to.writeHead(500).end()), () => "it answered with 500"],
+  ["no longer listens", async (t) => {
+    const other = createServer();
+    await once(other.listen(0, HOST), "listening");
+    const { port } = other.address() as AddressInfo;
+    await once(other.close(), "close");
+    holdWeb(t, port);
+    return { port, pid: process.pid };
+  }, (port) => `connect ECONNREFUSED ${HOST}:${port}`],
+];
+for (const [how, make, why] of SILENT) {
+  test(`a hive web that ${how} runs but doesn't answer, and the Web tab's script says why`, async (t) => {
+    const { port, pid } = await make(t);
+    assert.deepEqual(await webNow(500), { state: "silent", port, pid, why: why(port) });
+  });
+}
+
+/** Each row is HIVE_WEB_PORT, the ports that a hive web holds, the one that started last at the end, and the port that counts. */
+const CHOICES: [what: string, set: string | undefined, held: number[], port: number][] = [
+  ["the one in HIVE_WEB_PORT", "5001", [5001, WEB_PORT, 5002], 5001],
+  ["the usual one when HIVE_WEB_PORT isn't set", undefined, [WEB_PORT, 5001], WEB_PORT],
+  ["the usual one when none runs on HIVE_WEB_PORT", "5003", [WEB_PORT, 5001], WEB_PORT],
+  ["the one that started last when neither runs", "no port", [5002, 5001], 5001],
+];
+for (const [what, set, held, port] of CHOICES) {
+  test(`with more than one hive web, the one that counts is ${what}`, (t) => {
+    setEnv(t, "HIVE_WEB_PORT", set);
+    for (const [i, each] of held.entries()) {
+      holdWeb(t, each);
+      utimesSync(lockOfWeb(each), 1000 + i, 1000 + i);
+    }
+    writeFileSync(`${lockOfWeb(5009)}.${process.pid}`, readFileSync(lockOfWeb(port))); // As while a hive web makes its lock.
+    t.after(() => rmSync(`${lockOfWeb(5009)}.${process.pid}`));
+    assert.deepEqual(runningWeb(), { port, pid: process.pid });
+  });
+}
 
 /** An element as far as the page uses one, where `append` makes text of a string, as in a browser. */
 class Element {
