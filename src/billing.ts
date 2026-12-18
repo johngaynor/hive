@@ -5,6 +5,10 @@
 //
 // The subscription is that of the account that Claude Code is signed in to, unless
 // a second file, which the panel can set too, names another one.
+//
+// The keychain can hold several keys, each under a name. The one in the item
+// hive-anthropic is called default, and pays unless a third file, ~/.hive/api-key,
+// names another, whose key is in the item hive-anthropic/<name>.
 
 import { execFile } from "node:child_process";
 import { readFileSync, rmSync, statSync } from "node:fs";
@@ -37,12 +41,52 @@ export async function whoPays(stop?: AbortSignal): Promise<Payer> {
 }
 
 async function keyToBill(stop?: AbortSignal): Promise<string> {
+  const name = readApiKey();
+  const item = keyItem(name);
   // Whatever goes wrong, there is no key to be had there, such as with no such item, or on a computer that isn't a Mac.
-  const asked = promisify(execFile)("security", ["find-generic-password", "-s", ANTHROPIC_ITEM, "-w"], { timeout: PATIENCE, signal: stop });
+  const asked = promisify(execFile)("security", ["find-generic-password", "-s", item, "-w"], { timeout: PATIENCE, signal: stop });
   const key = await asked.then(({ stdout }) => stdout.trim(), () => "");
   if (isKey(key)) return key;
-  const why = key === "" ? `hive found no key in the macOS keychain, in the item ${ANTHROPIC_ITEM}` : `what is in the keychain item ${ANTHROPIC_ITEM} isn't a key, since it has spaces or other characters that no key has`;
-  throw new HiveError(`${billingFile()} says api, and ${why}. Create a key in the Claude Console, and save it in the Claude section of Herdr's settings, or put it there with this, which asks for it:\n  security add-generic-password -U -s ${ANTHROPIC_ITEM} -a "$USER" -w`);
+  const why = key === "" ? `hive found no key in the macOS keychain, in the item ${item}` : `what is in the keychain item ${item} isn't a key, since it has spaces or other characters that no key has`;
+  const add = `security add-generic-password -U -s ${item} -a "$USER" -w`;
+  if (name === DEFAULT_KEY) throw new HiveError(`${billingFile()} says api, and ${why}. Create a key in the Claude Console, and save it in the Claude section of Herdr's settings, or put it there with this, which asks for it:\n  ${add}`);
+  // A name can be passed on, since one is too short to be a key.
+  throw new HiveError(`${billingFile()} says api, and ${apiKeyFile()} picks the key ${name}, but ${why}. Pick another key there, or create one in the Claude Console and put it there with this, which asks for it:\n  ${add}`);
+}
+
+/** The name of the key in the item ANTHROPIC_ITEM, which pays when no other is picked. */
+export const DEFAULT_KEY = "default";
+
+/** The keychain item of the API key called `name`. */
+export function keyItem(name: string): string {
+  return name === DEFAULT_KEY ? ANTHROPIC_ITEM : `${ANTHROPIC_ITEM}/${name}`;
+}
+
+/** The file in which the user can pick the API key that pays, by its name. */
+function apiKeyFile(): string {
+  return path.join(homedir(), ".hive", "api-key");
+}
+
+/** Whether `name` can be that of an API key: letters, digits, `.`, `_` and `-`, up to 64 of them, which is shorter than any key. */
+export function isKeyName(name: string): boolean {
+  return /^[A-Za-z0-9._-]{1,64}$/.test(name);
+}
+
+/** The name of the API key that `~/.hive/api-key` picks. With no such file, or nothing in it, it is DEFAULT_KEY. It throws a HiveError when it can't tell. */
+export function readApiKey(): string {
+  const file = apiKeyFile();
+  const choices = `Put the name of a key there, whose key is in the keychain item ${ANTHROPIC_ITEM}/<name>, or remove the file to bill hive's agents to the key in ${ANTHROPIC_ITEM}.`;
+  let name: string;
+  try {
+    name = readFileSync(file, "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_KEY;
+    throw new HiveError(`Which API key hive's agents are billed to can't be read from ${file}: ${(error as Error).message}. ${choices}`);
+  }
+  if (name === "") return DEFAULT_KEY;
+  // What it says isn't passed on, since someone may have put the key itself there.
+  if (!isKeyName(name)) throw new HiveError(`${file} has something other than the name of a key in it, so hive can't tell which API key its agents are billed to. ${choices}`);
+  return name;
 }
 
 /** Whether `text` has only characters that a key can have, and at least one. */

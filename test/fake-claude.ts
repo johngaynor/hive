@@ -322,11 +322,16 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
   return { requests, changes: () => changesIn(requests) };
 }
 
-/** Puts a macOS keychain first on the PATH that holds `key`. Gives back what it was asked, a line for each time. */
-export function fakeKeychain(t: TestContext, key: string): () => string[] {
+/** Puts a macOS keychain first on the PATH that holds `key` in every item, or when `key` is a map, the key of each item that it has, and no other item. Gives back what it was asked, a line for each time. */
+export function fakeKeychain(t: TestContext, key: string | Record<string, string>): () => string[] {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "asked");
-  writeFileSync(path.join(folder, "security"), `#!/bin/sh\necho "$*" >> "${log}"\necho '${key}'\n`, { mode: 0o755 });
+  // As security does, it ends with 44 when it has no such item.
+  const answer =
+    typeof key === "string"
+      ? `echo '${key}'\n`
+      : `case "$3" in\n${Object.entries(key).map(([item, value]) => `  '${item}') echo '${value}';;\n`).join("")}  *) echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2; exit 44;;\nesac\n`;
+  writeFileSync(path.join(folder, "security"), `#!/bin/sh\necho "$*" >> "${log}"\n${answer}`, { mode: 0o755 });
   setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
   t.after(() => rmSync(folder, { recursive: true }));
   return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
@@ -341,6 +346,15 @@ export function setBilling(t: TestContext, text: string | null): void {
   mkdirSync(path.dirname(file), { recursive: true });
   if (text === null) rmSync(file, { force: true });
   else writeFileSync(file, text);
+  t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
+}
+
+/** Has `~/.hive/api-key` say `text` until the test ends, or not be there when that is null. */
+export function setApiKey(t: TestContext, text: string | null): void {
+  const file = path.join(home, ".hive/api-key");
+  mkdirSync(path.dirname(file), { recursive: true });
+  rmSync(file, { recursive: true, force: true });
+  if (text !== null) writeFileSync(file, text);
   t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
 }
 

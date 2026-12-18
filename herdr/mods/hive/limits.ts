@@ -5,15 +5,16 @@
 // The first account is the one that claude is signed in to. Each folder in
 // ~/.hive/accounts is a Claude Code folder that is signed in to another one.
 //
-// Beside the accounts, it prints how hive's agents are billed, and which account
-// they work on in Subscription mode.
+// Beside the accounts, it prints how hive's agents are billed, which account
+// they work on in Subscription mode, and the name of the key that they are billed
+// to in API mode, never the key itself.
 
 import { execFile } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { readAccount, readBilling } from "../../../src/billing.ts";
+import { readAccount, readApiKey, readBilling } from "../../../src/billing.ts";
 import type { AgentsAccount, Billing } from "../../../src/billing.ts";
 
 /** All that this prints. */
@@ -22,6 +23,8 @@ export interface Reading {
   billing: Billing | null;
   /** The account that they work on in Subscription mode, or null when that can't be told. */
   account: AgentsAccount | null;
+  /** The name of the API key that they are billed to in API mode, or null when that can't be told. */
+  apiKey: string | null;
   accounts: Account[];
 }
 
@@ -176,7 +179,7 @@ function orNull<T>(read: () => T): T | null {
 
 if (import.meta.main) {
   const all = await accounts();
-  // Both are read last, since the accounts can take a minute, and the settings dialog may have set them meanwhile.
-  const reading: Reading = { billing: orNull(readBilling), account: orNull(readAccount), accounts: all };
+  // They are read last, since the accounts can take a minute, and the settings dialog may have set them meanwhile.
+  const reading: Reading = { billing: orNull(readBilling), account: orNull(readAccount), apiKey: orNull(readApiKey), accounts: all };
   console.log(JSON.stringify(reading));
 }
