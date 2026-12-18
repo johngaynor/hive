@@ -59,12 +59,22 @@ export interface Tracker {
    */
   statusTypes?(links: string[]): Promise<Map<string, string>>;
   /**
+   * Asks who moved the issue that `link` leads to to its present status, when
+   * that is one of those that are to do, as Todo is. Gives null in place of a
+   * promise when it isn't a link to one of this tracker's. Throws as read does. A
+   * tracker that leaves out statusTypes leaves this out too.
+   */
+  whoMovedToTodo?(link: URL): Promise<Mover> | null;
+  /**
    * Reads every issue that `issue` blocks, the closed ones too, for the watch to
    * start once `issue` is closed. Each has `parked`, the name of its status when
    * that parks it, as the backlog and triage do, or else null. Throws as read does.
    */
   dependents(issue: Issue): Promise<(IssueName & Pick<Issue, "home"> & { parked: string | null })[]>;
 }
+
+/** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
+export type Mover = "owner" | "other" | "unnamed" | null;
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */
 export function hasLine(text: string, line: string): boolean {
