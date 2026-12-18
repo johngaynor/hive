@@ -20,6 +20,7 @@ import { HiveError, saidBy } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
+import { keylessEnv } from "./keys.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { markReader } from "./marks.ts";
@@ -480,12 +481,12 @@ async function testHere(folder: string, { out, areas = [] }: Own): Promise<Teste
   });
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. */
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. */
 async function testInto(folder: string, out: number | "inherit", areas: string[]): Promise<Tested> {
   noteTests(folder, "running the tests", areas);
   const report = testsReport(folder);
   const watch = await watchRun(report, out);
-  const tests = spawn("/bin/sh", ["-c", MEASURED, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
+  const tests = spawn("/bin/sh", ["-c", MEASURED, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
   watch.begin(tests);
   let times = "";
   tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));

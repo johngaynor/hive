@@ -5,12 +5,13 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { keyToBill } from "./billing.ts";
+import { shownAccount, signIn, whoPays } from "./billing.ts";
+import type { Payer } from "./billing.ts";
 import type { Settings } from "./commands.ts";
 import { HiveError } from "./error.ts";
+import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "./stop.ts";
 import { agentNote } from "./store.ts";
-import { TRACKERS } from "./trackers/index.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -25,8 +26,8 @@ export interface SessionSpec {
   message: string;
   /** The shape its answer must have, as a JSON Schema. Claude Code holds it to this. */
   answer: object;
-  /** What it may do beside reading: change files and run what ALLOWED has, run the tests, or nothing. */
-  may: "change" | "test" | "read";
+  /** What it may do beside reading: change files and run what ALLOWED has, change files and run what ALLOWED_NO_PUSH has, run the tests, or nothing. */
+  may: "change" | "edit" | "test" | "read";
   /** Whether it may search the web and read pages. */
   web: boolean;
   /** More commands that it may run, each exactly as it is here. */
@@ -84,19 +85,20 @@ interface Result extends Event {
   structured_output?: unknown;
 }
 
-/** Runs a session until it ends. `billing` is the key that it is billed to, or null for the subscription, and is read as it starts. */
-export async function runSession(spec: SessionSpec, billing = keyToBill(spec.stop)): Promise<Session & { answer: unknown }> {
+/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and is read as it starts. */
+export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)): Promise<Session & { answer: unknown }> {
   await Promise.allSettled([billing]); // What is wrong with it is said only below, since an interrupt ends the keychain's command too.
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
   const { doing, stop } = spec;
   if (stop?.aborted) throw new SessionError("the session was stopped before it began");
-  const key = await billing.catch((error: Error) => {
+  const payer = await billing.catch((error: Error) => {
     throw new SessionError(error.message);
   });
+  const { key, folder: account } = payer;
   /** What Claude Code prints, without the key, since hive shows, saves and logs much of it. */
   const keyless = (text: string) => (key === null ? text : text.replaceAll(key, "<the key>"));
-  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(key), maxBuffer: Infinity });
+  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(payer), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -133,13 +135,14 @@ export async function runSession(spec: SessionSpec, billing = keyToBill(spec.sto
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
   if (code !== 0 && spec.resume !== undefined && stderr.includes("No conversation found")) return runSession({ ...spec, resume: undefined }, billing);
 
+  /** Says why there is no answer, and on a chosen account also which one, on the first line, since the panel shows only that. */
+  const noAnswer = (why: string) =>
+    account === null ? `the session ended with no answer: ${why}` : `the session on ${shownAccount(account)} ended with no answer: ${why}\nIf that account is signed out, sign in to it with:\n  ${signIn(account)}`;
   // It isn't always the last event.
   const result = stdout.split("\n").map(eventIn).findLast((event) => event?.type === "result") as Result | undefined;
-  if (result === undefined) throw new SessionError(`the session ended with no answer: ${stderr.trim() || `claude exited with ${code}`}`);
+  if (result === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`));
   const session = { id: result.session_id, cost: result.total_cost_usd };
-  if (code !== 0 || result.structured_output === undefined) {
-    throw new SessionError(`the session ended with no answer: ${result.result || "claude gave no reason"}`, session);
-  }
+  if (code !== 0 || result.structured_output === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason"), session);
   return { ...session, answer: result.structured_output };
 }
 
@@ -172,17 +175,21 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. */
-function sessionEnv(key: string | null): NodeJS.ProcessEnv {
+/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. */
+function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../bin");
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...keylessEnv(),
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
   };
-  for (const name of [...TRACKERS.flatMap(({ keys }) => keys), "ANTHROPIC_API_KEY"]) delete env[name];
-  if (key !== null) env.ANTHROPIC_API_KEY = key;
+  if (key !== null) env[ANTHROPIC_KEY] = key;
+  if (folder !== null) {
+    env.CLAUDE_CONFIG_DIR = folder;
+    // Claude Code would put either before the folder's sign-in, and so run on another account.
+    for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) delete env[name];
+  }
   return env;
 }
 
@@ -218,6 +225,17 @@ export const ALLOWED = {
   ],
 };
 
+/** Those of ALLOWED that commit, push, open a pull request, or change the repo or its index on the way there. */
+const PUSHING = ["git add", "git commit", "git fetch", "git merge", "git push", "git checkout", "git mv", "gh pr create", "gh pr edit"];
+
+/** What an agent that may change files, but not commit or push them, can run beside commands that only read. */
+export const ALLOWED_NO_PUSH: typeof ALLOWED = { ...ALLOWED, withAny: ALLOWED.withAny.filter((command) => !PUSHING.includes(command)) };
+
+/** The rules for Bash that let an agent run these. */
+function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
+  return [...exact, ...withAny.map((command) => `${command}:*`)];
+}
+
 /**
  * The settings that a session gets: the repo's own, and the hook of unlimited for an agent
  * that may run the tests. Of what the repo says on permissions, only what it
@@ -238,7 +256,7 @@ const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
 function sessionArgs({ resume, model, prompt, answer, may, web, commands, settings: repo }: SessionSpec): string[] {
   const settings = sessionSettings(repo, may);
-  const always = { change: [...ALLOWED.exact, ...ALLOWED.withAny.map((command) => `${command}:*`)], test: [TESTS], read: [] };
+  const always = { change: rulesFor(ALLOWED), edit: rulesFor(ALLOWED_NO_PUSH), test: [TESTS], read: [] };
   const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
   return [
     "--print",
@@ -256,6 +274,6 @@ function sessionArgs({ resume, model, prompt, answer, may, web, commands, settin
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
-    ...(may === "change" ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
+    ...(may === "change" || may === "edit" ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
   ];
 }
