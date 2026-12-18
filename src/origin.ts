@@ -54,6 +54,13 @@ export function readAt(checkout: string, commit: string, file: string): string |
   return git(checkout, "cat-file", "blob", `${commit}:${file}`);
 }
 
+/** The same, but a link is followed to the file it names in the commit. One that leads out of the repo, or to nothing, gives null. */
+export function readLinkedAt(checkout: string, commit: string, file: string): string | null {
+  const found = execFileSync("git", ["--no-replace-objects", "cat-file", "--batch-check", "--follow-symlinks"], { cwd: checkout, encoding: "utf8", input: `${commit}:${file}\n`, stdio: ["pipe", "pipe", "pipe"] });
+  const blob = /^([0-9a-f]{40,64}) blob \d+\n$/.exec(found)?.[1]; // For any other, git says what it is instead, such as dangling.
+  return blob === undefined ? null : git(checkout, "cat-file", "blob", blob);
+}
+
 /**
  * The files that a pull request with `commit` as its newest changes, by their
  * paths from the repo's root. A renamed one is there by both its names. GitHub
