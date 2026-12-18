@@ -16,7 +16,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
 import { isWork } from "./layout.js";
-import { billing, dollarsOf, readable, runSpend, spendLine, tellBilling } from "./settings.js";
+import { billing, money, readable, runSpend, spendLine, tellBilling } from "./settings.js";
 import { noteOf, row, shown, spend, tellSpend, tellUsage } from "./usage.js";
 
 const MINUTE = 60_000;
@@ -148,7 +148,7 @@ export function samples(t) {
 /** `mode` is how hive's agents are billed, null when that isn't known, and undefined for a section that says nothing of it. `spent` is the API spend as usage.js shares it, which shows only with Billing API, and only as a figure. */
 function section(t, narrow, account, id, mode, spent) {
   const billed = mode === undefined ? null : BILLED[mode] ?? NOT_KNOWN;
-  const figure = mode === "api" && spent?.spend ? { short: dollarsOf(spent.spend.cents), line: spendLine(spent).text } : null;
+  const figure = mode === "api" && spent?.spend ? { short: money(spent.spend.cents), line: spendLine(spent).text } : null;
   const { name = null, limits, problem = null } = account ?? {};
   const rows = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
   const note = noteOf({ limits, problem });

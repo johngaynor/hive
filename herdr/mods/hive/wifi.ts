@@ -3,6 +3,10 @@
 // only what system_profiler says of the interface, which sends nothing over the
 // network, so a read costs no data, also on a tethered connection. Run as a
 // script, it prints that as JSON. An error ends it with one line that says why.
+//
+// Run with --test, and only then, it runs one measured test of download and
+// upload with macOS's networkQuality, which does use data, and prints what it
+// measured. Only a click on the Wi-Fi cell asks for that.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -49,9 +53,41 @@ export async function readWifi(): Promise<Wifi> {
   return wifiOf((await run(file, args)).stdout);
 }
 
+/** What a measured test gave, in Mbps, or why it gave nothing. */
+export type Speed = { down: number; up: number } | { problem: string };
+
+/** The one command that a measured test runs, which uses data. */
+export const TEST_COMMAND: [file: string, args: string[]] = ["/usr/bin/networkQuality", ["-c"]];
+/** How long a measured test may take. */
+const TEST_MS = 90_000;
+
+/** Reads what `networkQuality -c` prints, where `dl_throughput` and `ul_throughput` are in bits per second. */
+export function speedOf(json: string): Speed {
+  let said: { dl_throughput?: unknown; ul_throughput?: unknown };
+  try {
+    said = JSON.parse(json);
+  } catch {
+    return { problem: "networkQuality didn't say how the test went" };
+  }
+  const [down, up] = [said?.dl_throughput, said?.ul_throughput].map((bits) => (typeof bits === "number" && Number.isFinite(bits) && bits > 0 ? bits / 1e6 : null));
+  if (down == null || up == null) return { problem: "networkQuality gave no figures" };
+  return { down, up };
+}
+
+/** Runs one measured test, which uses data. It throws an Error that says why when networkQuality can't run, fails or takes too long. */
+export async function testSpeed(): Promise<Speed> {
+  const [file, args] = TEST_COMMAND;
+  try {
+    return speedOf((await run(file, args, { timeout: TEST_MS })).stdout);
+  } catch (error: any) {
+    if (error?.killed) throw new Error(`networkQuality gave no answer in ${TEST_MS / 1000} seconds`);
+    throw error;
+  }
+}
+
 if (import.meta.main) {
   try {
-    console.log(JSON.stringify(await readWifi()));
+    console.log(JSON.stringify(process.argv.includes("--test") ? await testSpeed() : await readWifi()));
   } catch (error) {
     // One line, which work.js shows as why.
     console.error(`Error: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}`);
