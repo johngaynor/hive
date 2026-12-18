@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
 import { hasLine } from "./tracker.ts";
-import type { Issue, IssueName, Todo, Tracker } from "./tracker.ts";
+import type { Issue, IssueName, Mover, Todo, Tracker } from "./tracker.ts";
 
 const API = "https://api.linear.app/graphql";
 const KEY = "LINEAR_API_KEY";
@@ -210,8 +210,9 @@ export const linear: Tracker = {
       found.push(...issues.nodes.map((issue) => ({
         ...nameOf({ ...issue, trashed: null, state: { type: "unstarted" } }),
         blocked: isBlocked(issue),
+        canceled: canceledOf(issue).map(({ identifier }) => identifier),
         subIssues: issue.children.nodes.some(({ trashed }) => !trashed),
-        parent: issue.parent && { name: issue.parent.identifier, blocked: isBlocked(issue.parent) },
+        parent: issue.parent && { name: issue.parent.identifier, blocked: isBlocked(issue.parent), canceled: canceledOf(issue.parent).map(({ identifier }) => identifier) },
       })));
       after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
     } while (after !== undefined);
@@ -238,7 +239,42 @@ export const linear: Tracker = {
     for (const { link, key } of wanted) if (found.has(key)) types.set(link, found.get(key)!);
     return types;
   },
+  whoMovedToTodo(link) {
+    const at = partsOf(link);
+    return at && moverOf(at.id);
+  },
 };
+
+/** Who made the newest move of the issue `id`, as whoMovedToTodo gives it. What the issue was moved from doesn't count, since Linear can make one entry of two quick moves. */
+async function moverOf(id: string): Promise<Mover> {
+  type Entry = { createdAt: string; actor: { id: string } | null; toState: { type: string } | null };
+  type Page = { viewer: { id: string }; issue: { state: { type: string }; history: { nodes: Entry[]; pageInfo: { hasNextPage: boolean; endCursor: string } } } };
+  const moves: Entry[] = [];
+  let owner: string;
+  let after: string | undefined; // The first page has no cursor.
+  do {
+    const { viewer, issue } = await ask<Page>(`say who moved ${id} to Todo`, canSee, HISTORY, { id, after });
+    if (issue.state.type !== "unstarted") return null;
+    owner = viewer.id;
+    moves.push(...issue.history.nodes.filter(({ toState }) => toState));
+    after = issue.history.pageInfo.hasNextPage ? issue.history.pageInfo.endCursor : undefined;
+  } while (after !== undefined);
+  const [newest] = moves.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  if (newest?.toState?.type !== "unstarted" || !newest.actor) return "unnamed";
+  return newest.actor.id === owner ? "owner" : "other";
+}
+
+/** Who hive's key belongs to, and one page of what was changed in the issue `id`: the first page, or the one after the cursor `after`. A change of its status has the new one as `toState`, and one that no user made has no `actor`. */
+const HISTORY = `query ($id: String!, $after: String) {
+  viewer { id }
+  issue(id: $id) {
+    state { type }
+    history(first: 50, after: $after) {
+      nodes { createdAt actor { id } toState { type } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
 
 /** The workspace and the name of the issue that `link` leads to, or null when it isn't a link to one of Linear's. */
 function partsOf({ hostname, pathname }: URL): { workspace: string; id: string } | null {
@@ -255,8 +291,8 @@ const STATUSES = `query ($filter: IssueFilter!, $after: String) {
 }`;
 const canSeeIssues = (place: string) => `Check that the account the key in ${place} belongs to can see the cards' issues.`;
 
-/** What other issues are to one, as the list of a team's issues in Todo reads it. */
-const RELATIONS = "inverseRelations(first: 20) { nodes { type issue { trashed state { type } } } pageInfo { hasNextPage } }";
+/** What other issues are to one, as the list of a team's issues in Todo reads it. The archived count too, since Linear archives an issue some time after it was cancelled. */
+const RELATIONS = "inverseRelations(first: 20, includeArchived: true) { nodes { type issue { identifier trashed state { type } } } pageInfo { hasNextPage } }";
 /** One page of a team's issues in Todo: the first page, or the one after the cursor `after`. The pages are small, since Linear caps what one question may cost. */
 const TODO = `query ($team: String!, $after: String) {
   issues(first: 25, after: $after, filter: { team: { key: { eq: $team } }, state: { type: { eq: "unstarted" } } }) {
@@ -267,7 +303,7 @@ const TODO = `query ($team: String!, $after: String) {
 
 /** What the relations of an issue in Todo are, as Linear gives them. */
 interface ToDoRelations {
-  inverseRelations: List<{ type: string; issue: Pick<Name, "trashed" | "state"> }>;
+  inverseRelations: List<{ type: string; issue: Pick<Name, "identifier" | "trashed" | "state"> }>;
 }
 /** An issue in Todo, as Linear gives it. */
 interface ToDoAnswer extends ToDoRelations {
@@ -467,7 +503,8 @@ async function readIssue(id: string, workspace?: string): Promise<Issue> {
     description: issue.description ?? "",
     labels: issue.labels.nodes.map(fullName),
     blockers: blockersOf(issue),
-    parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent) },
+    canceled: canceledOf(issue).map(nameOf),
+    parent: parent && { ...nameOf(parent), description: parent.description ?? "", blockers: blockersOf(parent), canceled: canceledOf(parent).map(nameOf) },
     subIssues: children
       .filter(({ trashed }) => !trashed)
       .map((sub) => ({ ...nameOf(sub), closed: isClosed(sub), blockers: blockersOf(sub) })),
@@ -502,6 +539,11 @@ function isClosed({ state, trashed }: Pick<Name, "state" | "trashed">): boolean 
 function blockersOf(issue: Blocked): IssueName[] {
   const blockers = allRelations(issue).filter(({ type }) => type === "blocks");
   return blockers.map(({ issue }) => issue).filter((blocker) => !isClosed(blocker)).map(nameOf);
+}
+
+/** The blockers of an issue that are cancelled, of those that were read. */
+function canceledOf<T extends Pick<Name, "state">>({ inverseRelations: { nodes } }: { inverseRelations: List<{ type: string; issue: T }> }): T[] {
+  return nodes.filter(({ type, issue }) => type === "blocks" && issue.state.type === "canceled").map(({ issue }) => issue);
 }
 
 /** An issue's relations in full. When there are more than were read, it is refused, since an open blocker may be in the rest. */

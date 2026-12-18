@@ -59,12 +59,22 @@ export interface Tracker {
    */
   statusTypes?(links: string[]): Promise<Map<string, string>>;
   /**
+   * Asks who moved the issue that `link` leads to to its present status, when
+   * that is one of those that are to do, as Todo is. Gives null in place of a
+   * promise when it isn't a link to one of this tracker's. Throws as read does. A
+   * tracker that leaves out statusTypes leaves this out too.
+   */
+  whoMovedToTodo?(link: URL): Promise<Mover> | null;
+  /**
    * Reads every issue that `issue` blocks, the closed ones too, for the watch to
    * start once `issue` is closed. Each has `parked`, the name of its status when
    * that parks it, as the backlog and triage do, or else null. Throws as read does.
    */
   dependents(issue: Issue): Promise<(IssueName & Pick<Issue, "home"> & { parked: string | null })[]>;
 }
+
+/** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
+export type Mover = "owner" | "other" | "unnamed" | null;
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */
 export function hasLine(text: string, line: string): boolean {
@@ -85,10 +95,12 @@ export interface IssueName {
 export interface Todo extends IssueName {
   /** Whether an open issue blocks it, as far as its first relations say. */
   blocked: boolean;
+  /** The names of its blockers that are cancelled, which aren't open, as far as its first relations say. */
+  canceled: string[];
   /** Whether it has a sub-issue. */
   subIssues: boolean;
-  /** The issue it is a part of, by its name, and whether an open issue blocks that, or null. */
-  parent: { name: string; blocked: boolean } | null;
+  /** The issue it is a part of, by its name, and what blocks that, as above, or null. */
+  parent: { name: string; blocked: boolean; canceled: string[] } | null;
 }
 
 export interface Issue extends IssueName {
@@ -105,8 +117,10 @@ export interface Issue extends IssueName {
   labels: string[];
   /** The open issues that have to be closed before it can start. */
   blockers: IssueName[];
-  /** The issue it is a part of, or null. */
-  parent: (IssueName & { description: string; blockers: IssueName[] }) | null;
+  /** Its blockers that are cancelled, which aren't open. Empty for a tracker that has no such status. */
+  canceled: IssueName[];
+  /** The issue it is a part of, with what blocks that, as above, or null. */
+  parent: (IssueName & { description: string; blockers: IssueName[]; canceled: IssueName[] }) | null;
   /** The issues it was broken down into. `blockers` are only those that are open, as above. */
   subIssues: (IssueName & { closed: boolean; blockers: IssueName[] })[];
 }

@@ -9,16 +9,30 @@ export const GIVE_UP = 15_000;
 
 /** What each card's status has for a colour, by the name that page.html has for it. */
 const TONES = { Stuck: "stuck", "No PR": "needs", "Approve?": "needs", Asking: "needs", "See PR": "needs", Working: "on", "On PR": "quiet", Finished: "quiet" };
+/** How each state of a machine shows, as its word and its colour. */
+const STATES = { busy: ["Busy", "on"], idle: ["Idle", "quiet"], unreachable: ["Unreachable", "stuck"] };
 
 /** How each kind of reading shows. One that this page doesn't know, such as from a later hive, is left out. */
 const KINDS = {
   dispatcher: ({ running }, now) => [service("", running, now)],
+  tests: ({ waiting, rows }, now) => [
+    piece("p", "", howMany(waiting, "run", "wait")),
+    piece("ul", "", ...rows.map((row) => machinePiece(row, now))),
+  ],
   repo: ({ watch, working, cards }, now) => [
     service("Watch ", watch, now),
-    piece("p", "", `${working === 0 ? "No" : working} card${working > 1 ? "s" : ""} run${working > 1 ? "" : "s"}`),
+    piece("p", "", howMany(working, "card", "run")),
     cards.length === 0 ? piece("p", "quiet", "There are no cards.") : piece("ul", "", ...cards.map((card) => cardPiece(card, now))),
   ],
 };
+
+/** The heading of each kind that has no name of its own. */
+const HEADINGS = { dispatcher: "Dispatcher", tests: "Tests" };
+
+/** How many things do something, such as `No card runs`, `1 card runs` or `2 cards run`. */
+function howMany(count, thing, does) {
+  return `${count === 0 ? "No" : count} ${thing}${count > 1 ? "s" : ""} ${does}${count > 1 ? "" : "s"}`;
+}
 
 /** An element of the page, as its tag, its class and what is in it: other elements, and text. */
 function piece(tag, className, ...children) {
@@ -36,7 +50,7 @@ export function shown(last, failed, now) {
 
 function readingPiece(reading, now) {
   if (!Object.hasOwn(KINDS, reading.kind)) return [];
-  const { name = "Dispatcher", folder, problem } = reading;
+  const { name = HEADINGS[reading.kind], folder, problem } = reading;
   return [piece("section", "",
     piece("h2", "", name),
     ...(folder === undefined ? [] : [piece("p", "quiet folder", folder)]), // Two repos can have the same name.
@@ -54,6 +68,26 @@ function cardPiece({ id, title, status, text, since }, now) {
     piece("p", "head", piece("strong", TONES[status] ?? "quiet", status), piece("span", "quiet", [id, age(since, now)].filter((part) => part !== null).join(" · "))),
     piece("p", "title", title),
     piece("p", "quiet", text));
+}
+
+/** A machine that runs tests. One that is busy has what it runs and how far that is, and one that can't run any has why. */
+function machinePiece({ name, state, text, more, since, tests }, now) {
+  const [word, tone] = STATES[state];
+  const count = countIn(tests);
+  return piece("li", "",
+    piece("p", "head", piece("strong", tone, word), ...(since === null ? [] : [piece("span", "quiet", age(since, now))])), // No one may know since when.
+    piece("p", "title", name),
+    ...(state === "busy" ? [piece("p", "quiet", text)] : []),
+    ...(state === "unreachable" ? [piece("p", "stuck", more)] : []),
+    ...(count === null ? [] : [piece("p", "quiet", count)]));
+}
+
+/** Such as `212 of 580 tests ended, 1 failed`, or null when no count is known. */
+function countIn(tests) {
+  if (tests === null || (tests.ended === 0 && tests.all === null)) return null;
+  const { ended, failed, all } = tests;
+  const says = all === null ? `${ended} test${ended === 1 ? "" : "s"} ended so far` : `${ended} of ${all} test${all === 1 ? "" : "s"} ended`;
+  return `${says}, ${failed === 0 ? "none" : failed} failed`;
 }
 
 /** How long ago, such as 30s, 4m, 2h or 3d. The phone's clock can be behind the computer's. */

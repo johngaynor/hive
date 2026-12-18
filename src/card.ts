@@ -11,7 +11,7 @@ import type { Gate } from "./factory.ts";
 import type { ReportCard } from "./routine.ts";
 import type { Run } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import type { Issue, IssueName, Tracker } from "./trackers/tracker.ts";
+import type { Issue, IssueName, Mover, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";
 
 export interface Card {
@@ -69,13 +69,15 @@ export class NotACard extends HiveError {
  * The card that `text` is, or that it leads to when it is an issue's link or
  * name, such as `#12`, and nothing else. An issue that was broken down into
  * others, or that is closed or blocked, isn't a card to start, and it throws a
- * NotACard.
+ * NotACard. A cancelled blocker is closed, and blocks only when `stillBlocks`
+ * says so of it.
  */
-export async function readCard(text: string): Promise<Card> {
+export async function readCard(text: string, stillBlocks: (blocker: IssueName) => boolean = () => false): Promise<Card> {
   const found = await findIssue(text.trim());
   if (found === null) return { card: text, labels: [] };
 
-  const { tracker, issue } = found;
+  const { tracker } = found;
+  const issue = withCanceled(found.issue, stillBlocks);
   if (issue.subIssues.length > 0) throw new NotACard(brokenDown(issue), "it has sub-issues of its own");
   // It is easy to mistype a number, and get an issue that was done long ago.
   if (issue.closed) throw new NotACard(`${title(issue)} is closed, so hive doesn't start it: ${issue.link}\nIf it is to be built after all, reopen it, and then start this again.`, "it is closed");
@@ -95,7 +97,23 @@ async function begin(tracker: Tracker, issue: Issue): Promise<string> {
   try {
     return `${issue.name} is now ${await tracker.start!(issue)}.`;
   } catch (error) {
-    return `hive couldn't move ${issue.name} to In Progress, so move it yourself: ${issue.link}. ${wrongWith(error).replace(/\s+/g, " ")}`;
+    return notBegun(issue, error);
+  }
+}
+
+function notBegun({ name, link }: { name: string; link: string }, error: unknown): string {
+  return `hive couldn't move ${name} to In Progress, so move it yourself: ${link}. ${oneLine(error)}`;
+}
+
+/** Moves the issue that a card came from to the status for work in hand, as the card goes on. It never throws, and gives the line to say, or null when its tracker has no such status. */
+export async function beginAgain(card: string): Promise<string | null> {
+  const asked = withTracker(card, "start");
+  if (asked === null) return null;
+  try {
+    const { tracker, issue } = await asked.found();
+    return await begin(tracker, issue);
+  } catch (error) {
+    return notBegun(asked.source, error);
   }
 }
 
@@ -175,7 +193,7 @@ export async function replyToQuestion(run: Run): Promise<string | null> {
  * and how to read it. Which tracker that is goes by the link alone, so that no
  * other card sends a request, and nothing is read until `found` is called.
  */
-function withTracker(card: string, can: "ask" | "settle"): { source: { name: string; link: string }; found: () => Promise<{ tracker: Tracker; issue: Issue }> } | null {
+function withTracker(card: string, can: "ask" | "settle" | "start"): { source: { name: string; link: string }; found: () => Promise<{ tracker: Tracker; issue: Issue }> } | null {
   const source = sourceOf(card);
   if (source === null || !URL.canParse(source.link)) return null;
   for (const tracker of TRACKERS.filter((one) => one[can] !== undefined)) {
@@ -300,6 +318,15 @@ export async function statusTypesOf(cards: string[]): Promise<Map<string, string
   const links = [...new Set(cards.flatMap((card) => sourceOf(card)?.link ?? []))].filter((link) => URL.canParse(link));
   const types = await Promise.all(TRACKERS.map((tracker) => tracker.statusTypes?.(links)));
   return new Map(types.flatMap((some) => [...(some ?? [])]));
+}
+
+/** Who moved the issue at `link` to Todo, or null when it isn't there any more, or is in a tracker that has no Todo. Throws a HiveError that says why when that can't be read. */
+export async function whoMovedToTodo(link: string): Promise<Mover> {
+  for (const tracker of TRACKERS) {
+    const asked = tracker.whoMovedToTodo?.(new URL(link)) ?? null;
+    if (asked !== null) return asked;
+  }
+  return null;
 }
 
 /** An issue that another one blocked. */
@@ -493,6 +520,12 @@ function listed(issue: Issue, { free, blocked, left, total }: Parts, note: (part
   if (blocked.length > 0) parts.push(`Blocked:\n${blocked.map((sub) => `- ${linked(sub)}\n  It waits for ${sub.blockers.map(title).join(" and ")}.${note(sub)}`).join("\n")}`);
   if (left.length > 0) parts.push(`Left from before the card was sent back, and still open. Close each one, or it looks like a card to start:\n${left.map((sub) => `- ${linked(sub)}`).join("\n")}`);
   return parts.join("\n\n");
+}
+
+/** The issue with those of its cancelled blockers that `stillBlocks` finds among its blockers, and so for its parent. */
+function withCanceled(issue: Issue, stillBlocks: (blocker: IssueName) => boolean): Issue {
+  const all = ({ blockers, canceled }: Pick<Issue, "blockers" | "canceled">) => [...blockers, ...canceled.filter(stillBlocks)];
+  return { ...issue, blockers: all(issue), parent: issue.parent && { ...issue.parent, blockers: all(issue.parent) } };
 }
 
 /** What an issue waits for, itself or through the issue it is a part of. */

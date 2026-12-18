@@ -6,8 +6,9 @@
 // still have a name of its own lead to 127.0.0.1, so a request under any name but
 // the few that are known gets nothing.
 //
-// The readings come from what the Herdr panel runs too, herdr/mods/hive/cards.ts,
-// as a process of its own for each. So one that fails or hangs spoils no other.
+// The readings come from what the Herdr panel runs too, cards.ts and tests.ts in
+// herdr/mods/hive, as a process of its own for each. So one that fails or hangs
+// spoils no other.
 
 import { execFile } from "node:child_process";
 import { once } from "node:events";
@@ -19,6 +20,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Card, Dispatcher, Watch, cardsOf } from "../herdr/mods/hive/cards.ts";
+import type { Line, Row } from "../herdr/mods/hive/tests.ts";
 import { AlreadyRuns } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { HOST } from "./reach.ts";
@@ -27,7 +29,7 @@ import { heldSince, lock } from "./store.ts";
 /** The port when HIVE_WEB_PORT names none, which is the one after the dispatcher's. */
 export const WEB_PORT = 4484;
 
-const CARDS = path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts");
+const SCRIPTS = path.join(import.meta.dirname, "../herdr/mods/hive");
 
 /** How long a reading is kept for whoever asks next, in milliseconds. */
 const KEEP = 3000;
@@ -58,15 +60,20 @@ interface Problem {
 export type Reading =
   /** Since when this computer's dispatcher runs, or null when none does. */
   | ({ kind: "dispatcher" } & ({ running: number | null } | Problem))
+  /** How many runs of the tests wait, and each machine that runs them. With no dispatcher, that is this computer alone. */
+  | ({ kind: "tests" } & ((Omit<Line, "rows"> & { rows: Omit<Row, "id">[] }) | Problem))
   /** A repo by its main folder, since when its watch runs, or null when none does, how many of its cards run, and its cards, those that need the human first. */
   | ({ kind: "repo"; name: string; folder: string } & ({ watch: number | null; working: number; cards: Pick<Card, "id" | "title" | "status" | "text" | "since">[] } | Problem));
 
-/** What cards.ts prints. */
-type Printed = Omit<ReturnType<typeof cardsOf>, "watch"> & { watch: Watch | null; dispatcher: Dispatcher | Problem };
+/** What each script prints, as far as it is used here. */
+interface Printed {
+  "cards.ts": Omit<ReturnType<typeof cardsOf>, "watch"> & { watch: Watch | null; dispatcher: Dispatcher | Problem };
+  "tests.ts": Line | Problem;
+}
 
 /** Serves the page of these repos, each given by its main folder, until `stop`. `listening` is told the port, which is another one when `port` is 0. */
 export async function serveWeb(port: number, repos: string[], listening: (port: number) => void, stop: AbortSignal): Promise<void> {
-  const readings = [() => readDispatcher(stop), ...repos.map((repo) => () => readRepo(repo, stop))].map((take) => keeping(take, KEEP));
+  const readings = [() => readDispatcher(stop), () => readTests(stop), ...repos.map((repo) => () => readRepo(repo, stop))].map((take) => keeping(take, KEEP));
   const file = (name: string) => readFileSync(path.join(import.meta.dirname, name));
   const [page, script] = [file("page.html"), file("page.js")];
   /** What each path gives, as its type and how to get it. */
@@ -142,8 +149,20 @@ export function keeping<T>(take: () => Promise<T>, keep: number): () => Promise<
 async function readDispatcher(stop: AbortSignal): Promise<Reading> {
   const kind = "dispatcher";
   try {
-    const { dispatcher } = await read([], stop);
+    const { dispatcher } = await read("cards.ts", [], stop);
     return "problem" in dispatcher ? { kind, problem: dispatcher.problem } : { kind, running: dispatcher.running?.since ?? null };
+  } catch (error) {
+    return { kind, problem: (error as Error).message };
+  }
+}
+
+async function readTests(stop: AbortSignal): Promise<Reading> {
+  const kind = "tests";
+  try {
+    const line = await read("tests.ts", [], stop);
+    if ("problem" in line) return { kind, problem: line.problem };
+    const { waiting, rows, dispatcher } = line;
+    return { kind, waiting, rows: rows.map(({ name, state, text, more, since, tests }) => ({ name, state, text, more, since, tests })), dispatcher };
   } catch (error) {
     return { kind, problem: (error as Error).message };
   }
@@ -152,7 +171,7 @@ async function readDispatcher(stop: AbortSignal): Promise<Reading> {
 async function readRepo(folder: string, stop: AbortSignal): Promise<Reading> {
   const own = { kind: "repo", name: path.basename(folder), folder } as const;
   try {
-    const { repo, watch, cards } = await read([folder], stop);
+    const { repo, watch, cards } = await read("cards.ts", [folder], stop);
     if (repo !== folder) return { ...own, problem: "it is no git checkout any more" };
     return {
       ...own,
@@ -165,11 +184,11 @@ async function readRepo(folder: string, stop: AbortSignal): Promise<Reading> {
   }
 }
 
-/** What cards.ts prints of these folders. It throws with why when it fails. */
-async function read(folders: string[], signal: AbortSignal): Promise<Printed> {
+/** What the script prints when it is given these folders. It throws with why when it fails. */
+async function read<Script extends keyof Printed>(script: Script, folders: string[], signal: AbortSignal): Promise<Printed[Script]> {
   try {
-    const { stdout } = await promisify(execFile)(process.execPath, [CARDS, ...folders], { maxBuffer: MOST, timeout: LIMIT, killSignal: "SIGKILL", signal });
-    return JSON.parse(stdout) as Printed;
+    const { stdout } = await promisify(execFile)(process.execPath, [path.join(SCRIPTS, script), ...folders], { maxBuffer: MOST, timeout: LIMIT, killSignal: "SIGKILL", signal });
+    return JSON.parse(stdout) as Printed[Script];
   } catch (error) {
     const { killed, stderr, message } = error as Error & { killed?: boolean; stderr?: string };
     if (killed) throw new Error(`it took longer than ${LIMIT / 1000} seconds`);
