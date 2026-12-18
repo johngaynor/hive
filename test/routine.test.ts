@@ -331,7 +331,7 @@ cat << 'EOF'
 ${answered("main", { status: "needs-human", handoff: "Which are to be done?" })}
 EOF`,
   });
-  const { checkout, commitToOrigin } = clonedRepo(t);
+  const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
   commitToOrigin("hive.yaml", `issues: ${place}\n`);
   inSpace(t, checkout);
   const [linear, log] = ["linear.mjs", "asked.jsonl"].map((name) => path.join(path.dirname(checkout), name)) as [string, string];

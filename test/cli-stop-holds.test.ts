@@ -69,12 +69,12 @@ for (const [where, folderOf, says] of UNSTOPPABLE) {
   });
 }
 
-/** A card that has been through all its steps, with what GitHub says of its pull request. */
+/** A card that has been through all its steps, with what GitHub says of its pull request. Its repo is in no space, which only a start needs. */
 function ended(t: TestContext, pull: object | string) {
   const claude = fakeClaude(t, [asks]);
   const gh = fakeGh(t);
   gh.set({ "card/a-card": pull });
-  const { checkout } = clonedRepo(t);
+  const { checkout } = clonedRepo(t, { space: false });
   const { folder } = makeWorktree(checkout, "A card");
   saveRun({ ...newRun("A card", folder), handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
   return { checkout, folder, calls: claude.calls, merges: () => gh.merges().map(({ asked }) => asked) };

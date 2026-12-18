@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { Handoff } from "../src/step.ts";
 import { git, lockRun, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { ghPull, linearWith, until } from "./fake-claude.ts";
+import { ghPull, leaveSpace, linearWith, until } from "./fake-claude.ts";
 import { BRANCH, CONFLICT, DONE, NEXT, REVIEWED, SLICED, asks, chain, didFor, fixed, folderOf, handoff, idle, slicing, waitingClaude, watched } from "./fake-watch.ts";
 import { remember } from "./leftovers.ts";
 
@@ -42,6 +42,8 @@ for (const [handoffs, step] of CARRIED_ON) {
 
 interface TakenOver {
   what: string;
+  /** Whether the repo is taken out of its space before the next watch starts. */
+  noSpace?: true;
   /** Where the card has got to, and what each of its sessions then answers. */
   handoffs: Handoff[];
   claude: string[];
@@ -58,7 +60,7 @@ interface TakenOver {
 const REVIEW_DONE = [handoff("review", "pr")];
 const TAKEN_OVER: TakenOver[] = [
   { what: "goes through its next steps", handoffs: REVIEW_DONE, claude: REVIEWED, pull: () => ({}), stands: /^ready to merge/, told: ["a-card: pr", "a-card: review", "a-card: pr"], noted: ["pr is done, on to review", "review is done, on to pr", "pr is done"], changes: [] },
-  { what: "is sent back", handoffs: REVIEW_DONE, claude: [fixed, asks], pull: () => CONFLICT, stands: /^pr is running, .* conflicts with main$/, told: ["a-card: pr", "a-card: pr"], noted: ["pr is done", "Sent back to pr, since #1 conflicts with main", "pr asks you"], changes: [] },
+  { what: "is sent back, in a repo that is in no space by then,", noSpace: true, handoffs: REVIEW_DONE, claude: [fixed, asks], pull: () => CONFLICT, stands: /^pr is running, .* conflicts with main$/, told: ["a-card: pr", "a-card: pr"], noted: ["pr is done", "Sent back to pr, since #1 conflicts with main", "pr asks you"], changes: [] },
   {
     what: "is broken down into sub-issues",
     handoffs: [],
@@ -81,7 +83,7 @@ const TAKEN_OVER: TakenOver[] = [
   },
 ];
 
-for (const { what, handoffs, claude, pull, stands, told, noted, changes } of TAKEN_OVER) {
+for (const { what, noSpace = false, handoffs, claude, pull, stands, told, noted, changes } of TAKEN_OVER) {
   test(`a card whose session runs on as its watch ends ${what} by the next one, which tells of each hand-off once`, async (t) => {
     const { checkout, folder, gh, calls } = watched(t, handoffs, claude);
     const issue = "https://linear.app/acme/issue/LAB-13";
@@ -92,6 +94,7 @@ for (const { what, handoffs, claude, pull, stands, told, noted, changes } of TAK
     remember();
     first.kill("SIGKILL");
     await once(first, "exit");
+    if (noSpace) leaveSpace(checkout);
 
     const linear = linearWith(t, [{ number: 13, title: "A card" }]);
     const tells: string[] = [];

@@ -6,7 +6,7 @@ import type { Slice } from "../src/card.ts";
 import { git, outputOf, readRun, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { STATES, ghIssue, ghLink, linearInTurn, linearIssue, newRun } from "./fake-claude.ts";
+import { STATES, ghIssue, ghLink, leaveSpace, linearInTurn, linearIssue, newRun } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { CLI, FACTORY, QUESTION, cardsIn, hive, leftSliced, stops, twoSlices } from "./fake-cli.ts";
 import "./leftovers.ts";
@@ -92,6 +92,18 @@ test("when a sub-issue can't be started, hive says why and how to start it, star
   rmSync(path.join(folder, "notes.txt"));
   assert.equal(hive(folder, "resume").status, 0);
   assert.deepEqual([cardsIn(checkout), claude.calls().length, gh.calls().length], [["14-keep-the-filters"], 1, 5]);
+});
+
+test("in a repo that is in no space, hive resume breaks a card down and clears it away, and says why it starts no sub-issue", (t) => {
+  const { gh, claude, checkout, folder, orders, csv, filters, link, made } = leftSliced(t, []);
+  leaveSpace(checkout);
+  gh.answers = [ghIssue(orders), made(csv), made(filters)];
+  const { status, stdout, stderr } = hive(folder, "resume");
+  assert.equal(status, 0, stderr);
+  assert.deepEqual([cardsIn(checkout), git(checkout, "branch", "--format=%(refname:short)"), claude.calls().length], [[], "main", 0]);
+  for (const number of [13, 14]) assert.ok(stdout.includes(`\nhive couldn't start #${number} after #12 was broken down: ${link(number)}\n${checkout} is in no space, `), stdout);
+  assert.equal(stdout.match(/\n {2}hive didn't start it, so start it yourself\.\n/g)?.length, 2, stdout);
+  assert.ok(stdout.includes("This card's own worktree and branch are gone."), stdout);
 });
 
 /** Each row is how far a hive had got that was stopped just after it had started the first of two sub-issues. */

@@ -13,6 +13,7 @@ import { END } from "../src/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
 import { HOST, dispatcherOf } from "../src/reach.ts";
+import type { Shows } from "../src/shows.ts";
 import { git, isLocked, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, LIMIT, LOST, NAMED, WAITS, answerAt, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
@@ -123,9 +124,13 @@ async function webMac(t: TestContext): Promise<Mac & { port: number }> {
 
 /** Waits until hive web answers on that port, and gives the folder of each repo that it shows, with why it can't be read, if so. */
 async function reposAt(port: number): Promise<[folder: string, problem?: string][]> {
-  await until("hive web answers", async () => (await answerAt(HOST, port)) === 200, 30);
-  const { readings } = (await (await fetch(`http://${HOST}:${port}/state`)).json()) as { readings: { kind: string; folder: string; problem?: string }[] };
-  return readings.filter(({ kind }) => kind === "repo").map(({ folder, problem }) => (problem === undefined ? [folder] : [folder, problem]));
+  await until("hive web answers", async () => (await answerAt(HOST, port, "/page.json")) === 200, 30);
+  const { sections } = (await (await fetch(`http://${HOST}:${port}/page.json`)).json()) as Shows;
+  return sections.flatMap(({ folder, rows }) => {
+    if (folder === undefined) return [];
+    const [, problem] = /^Can't be read: (.+)$/.exec(rows[0]!.lines[0]![0].text) ?? [];
+    return [problem === undefined ? [folder] : [folder, problem]];
+  });
 }
 
 /** Runs hive uninstall. It isn't mini.hive, which holds up this process. What launchd started is this one's child here, and would count as running until it is asked how that ended. */

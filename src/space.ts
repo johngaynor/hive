@@ -1,8 +1,9 @@
-// Finds the space of a repo, and the factory that the space has its cards go
-// through. A space is a folder in ~/.hive/spaces for repos that belong together.
-// Its repos/ has a link to the main folder of each, and its hive.yaml names the
-// factory, as one of those that hive has. It is outside every worktree, so no
-// card's agent has it in its checkout, and it is read again each time.
+// Finds the space of a repo, without which none of its cards starts, and the
+// factory that the space has its cards go through. A space is a folder in
+// ~/.hive/spaces for repos that belong together. Its repos/ has a link to the
+// main folder of each, and its hive.yaml names the factory, as one of those that
+// hive has. It is outside every worktree, so no card's agent has it in its
+// checkout, and it is read again each time.
 
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -13,8 +14,8 @@ import { worktreesOf } from "./worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../factories");
 
-/** The folder of the factory that the space of the repo that `checkout` is of names. It throws a HiveError that says what to do when the repo isn't in exactly one space, or that space names no factory that hive has. */
-export function factoryOf(checkout: string): string {
+/** The folder of the space of the repo that `checkout` is of. It throws a HiveError that says what to do when the repo isn't in exactly one. Whether that space names a factory that hive has isn't looked at. */
+export function spaceOf(checkout: string): string {
   const { repo } = worktreesOf(checkout);
   const all = path.join(homedir(), ".hive/spaces");
   const [space, ...others] = spacesWith(repo, all);
@@ -23,7 +24,12 @@ export function factoryOf(checkout: string): string {
     const list = [space, ...others].map((one) => `  ${one}`).join("\n");
     throw new HiveError(`${repo} is in more than one space, so hive can't tell which factory its cards go through:\n${list}\nRemove the link to it from the folder repos of all but one.`);
   }
-  return path.join(FACTORIES, factoryIn(path.join(space, "hive.yaml")));
+  return space;
+}
+
+/** The folder of the factory that the space of the repo that `checkout` is of names. It throws a HiveError that says what to do when spaceOf does, or when that space names no factory that hive has. */
+export function factoryOf(checkout: string): string {
+  return path.join(FACTORIES, factoryIn(path.join(spaceOf(checkout), "hive.yaml")));
 }
 
 /** The names of the factories that hive has. */

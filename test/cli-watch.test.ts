@@ -60,7 +60,7 @@ const WATCHING: [yaml: string, runs: boolean, space: boolean, says: string][] = 
 ];
 for (const [yaml, runs, space, says] of WATCHING) {
   test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"}, hive.yaml has ${yaml.trim()} and the repo is in ${space ? "a" : "no"} space`, (t) => {
-    const { checkout, commitToOrigin } = clonedRepo(t);
+    const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
     commitToOrigin("hive.yaml", yaml);
     if (space) inSpace(t, checkout);
     if (runs) t.after(lockWatch(checkout)!);

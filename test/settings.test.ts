@@ -264,7 +264,8 @@ async function openWithKey(key: Key) {
   const shows = (of = key) => {
     const { texts, ids } = read(settings.draw(THEME));
     const claude = texts.findIndex(({ text }) => text === "Claude");
-    const section = of === "linear" ? texts.slice(0, claude) : texts.slice(claude);
+    const layout = texts.findIndex(({ text }) => text === "Layout"); // The section after Claude's.
+    const section = of === "linear" ? texts.slice(0, claude) : texts.slice(claude, layout);
     const said = section.slice(section.findIndex(({ text }) => text === "Save") + 1);
     return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get(SAVED[of].button).alpha === 0.5 };
   };
