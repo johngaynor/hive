@@ -70,14 +70,14 @@ const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
 const asksFor = (view: string) => ["layout.select", { stack: "right-body", child: view }];
 
-test("the row has the tabs Dashboard, Watch, Dispatcher, Tests, Machines and Web with their counts, then the icons of the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
+test("the row has the tabs Dashboard, Watch, Dispatcher, Web, Tests and Machines with their counts, then the icons of the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
   fakeHerdr();
   newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }] }, "hive-all-machines": { count: 3, level: "critical" } } });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Watch", "Dispatcher", "Tests", "Machines", "3", "Web"]);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-watches", "view-dispatchers", "view-runs", "view-machines", "view-web", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Watch", "Dispatcher", "Web", "Tests", "Machines", "3"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-watches", "view-dispatchers", "view-web", "view-runs", "view-machines", "view-work", "view-pixel", "view-settings"]);
   assert.deepEqual(["view-work", "view-pixel", "view-settings"].map((id) => ids.get(id).tip), ["Terminals", "Hive", "Settings"]);
 
   const { find }: any = await import("../herdr/mods/hive/chat.js");
