@@ -8,6 +8,10 @@
 // Claude's sets how hive's agents are billed, which is one choice for this
 // computer, whatever space you are in. ~/.hive/billing has it, and billing.ts
 // reads and writes that. What the dialog marks is always what billing.ts said last.
+// Claude's also shows the usage of every account, with its figures or why it has
+// none, as the Usage section on the left last read it and shared it through
+// usage.js. Until that section's first read in this run of Herdr, it says that
+// the usage is being read.
 //
 // Each section ends with whether its API key is in the macOS keychain, as keys.ts
 // says when the dialog opens. A key that is set has a Remove button, which has
@@ -27,6 +31,7 @@ import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, s
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { LAYOUTS, layoutChoice, setLayout } from "./layout.js";
 import { keyOf } from "./teams.js";
+import { noteOf, row, usage } from "./usage.js";
 
 const SIZE = { width: 520, height: 720 };
 /** How long keys.ts gets, in milliseconds. It gives the keychain 30 seconds, and then has to say so. */
@@ -64,11 +69,23 @@ export function tellBilling(mode) {
 /** The billing before it is first read. `mode` is the one that is on, or null while that isn't known. */
 const UNREAD = { mode: null, busy: true, say: { text: "Reading how hive's agents are billed…", bad: false } };
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing and one of the keys, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, and `removals` is as in Settings. */
+/** Accounts as the Usage section shares them, for STATES. */
+const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
+const account = (name, limits, problem = null) => ({ name, limits, problem });
+const ONE = [account("you@example.com", { asOf: Infinity, fiveHour: limit(40, "3pm"), weekly: limit(56, "Mon 6am") })];
+const SEVERAL = [
+  ...ONE,
+  account("someone.with.a.long.name@a-long-company-name.example.com", { asOf: Infinity, fiveHour: null, weekly: limit(92, "Dec 21 12:30pm") }),
+  account("out", null),
+  account("broken", null, "Claude Code can't say how much is used: no answer"),
+  account(null, null, "claude isn't installed, or isn't on your PATH"),
+];
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, and `usage` is as usage.js has it, or null while it is being read. */
 const STATES = [
-  { space: null, say: null, billing: UNREAD, keys: null, layout: "work" },
-  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, environment: false } },
-  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, environment: true } },
+  { space: null, say: null, billing: UNREAD, keys: null, layout: "work", usage: null },
+  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, environment: false }, usage: SEVERAL },
+  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, environment: true }, usage: ONE },
   { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, anthropic: { set: true }, environment: true }, removals: { linear: removing("linear"), anthropic: refused("anthropic", "security: SecKeychainItemDelete: User interaction is not allowed.") } },
   { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, anthropic: { problem: "it gave no answer in 30 seconds" }, environment: false }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
   {
@@ -113,7 +130,7 @@ export class Settings {
     const of = (say, box) => (say?.of === box.value() ? say : null);
     const { linear, anthropic } = this.keyBoxes;
     const saves = { busy: this.keyBusy, linear: of(this.keySays.linear, linear), anthropic: of(this.keySays.anthropic, anthropic) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, keys: this.keys, removals: this.removals, layout: layoutChoice() };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage() };
     const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), remove: (key, cx) => this.remove(key, cx), lay: (choice, cx) => this.lay(choice, cx) };
     return page(t, this.box, this.keyBoxes, state, does);
   }
@@ -328,7 +345,7 @@ function unknown(problem) {
   return { linear: { problem }, anthropic: { problem } };
 }
 
-function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals, layout = "vibe" }, { close, save, saveKey, bill, remove, lay }) {
+function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals, layout = "vibe", usage = null }, { close, save, saveKey, bill, remove, lay }) {
   /** All there is of a key: its box, what is said of its last save, and how it stands. */
   const keyPart = (key) => [
     div().pt(4).text_color(t.foreground).child(`${KEYS[key].name} key`),
@@ -356,10 +373,30 @@ function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, bil
       .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on, and not chats."))
       .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(MODES).map(([mode, label]) => choice(t, `settings-billing-${mode}`, label, mode === billing.mode, billing.busy, (cx) => bill(mode, cx)))))
       .when(billing.say !== null, (el) => el.child(said(t, billing.say)))
+      .child(div().pt(4).text_color(t.foreground).child("Usage"))
+      .child(div().text_color(t.muted).child("How much of each Claude account's limits is used, as the Usage section last read it."))
+      .children(usage === null
+        ? [said(t, { text: "Reading the usage of your Claude accounts…", bad: false })]
+        : usage.map((account, i) => usageRow(t, account, i)))
       .children(keyPart("anthropic"))
       .child(heading(t, "Layout").pt(12))
       .child(div().text_color(t.muted).child("How the sidebar looks on this computer, in every space. Vibe has hive's Tests, Services, Usage and Machines. Work has none of those, and only a cell for this Mac at the bottom. It changes at once."))
       .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(LAYOUTS).map(([name, label]) => choice(t, `settings-layout-${name}`, label, name === layout, false, (cx) => lay(name, cx))))));
+}
+
+/** An account in the Usage part: its name, when it has one, and its figures, or why it has none. */
+function usageRow(t, account, i) {
+  const { name = null, limits = null, problem = null } = account;
+  const note = noteOf({ limits, problem });
+  const figures = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
+  return v_flex().id(`settings-usage-${i}`).flex_none().gap(2).pl(8).border_l(2).border_color(t.border)
+    .when(name !== null, (el) => el.child(div().id(`settings-usage-name-${i}`).truncate().text_color(t.foreground).tooltip(name).child(name)))
+    .child(note === null
+      ? h_flex().flex_none().gap(16).children(figures.map(({ name, figure, ink, resets }) => h_flex().flex_none().gap(6)
+        .child(div().text_color(t.muted).child(name))
+        .child(div().font_semibold().text_color(ink).child(figure))
+        .when(resets !== "", (el) => el.child(div().text_color(t.muted).child(resets)))))
+      : div().text_color(problem === null ? t.dim : t.ansi1).child(note));
 }
 
 const heading = (t, text) => div().font_semibold().text_size(13).text_color(t.foreground).child(text);

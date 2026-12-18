@@ -173,7 +173,7 @@ const BILLINGS: [billing: string | null, says: string, color: string, tip: RegEx
   [null, "Billing not known", "ansi1", /It isn't known how hive's agents are billed\./],
 ];
 for (const [billing, says, color, tip] of BILLINGS) {
-  test(`with the billing ${billing}, the first account's section says ${says}, and both sections have their limits`, async () => {
+  test(`with the billing ${billing} and two accounts, the one section is the first account's, says ${says}, and stays one section high`, async () => {
     const { section, start } = await open();
     assert.deepEqual(billed(section), [], "nothing is said before the first read ends");
     world.reads.shift()(printed(billing, { "me@acme.test": 20, "b@acme.test": 40 }));
@@ -182,13 +182,24 @@ for (const [billing, says, color, tip] of BILLINGS) {
     const wide = drawn(section.draw(THEME, false));
     assert.deepEqual(billed(section), [{ text: says, color }]);
     assert.match(wide.ids.get("limits-billing-0").tip, tip);
-    assert.equal(wide.ids.has("limits-billing-1"), false);
-    assert.deepEqual(wide.texts.map(({ text }) => text).filter((text) => /%$|@/.test(text)), ["me@acme.test", "20%", "20%", "b@acme.test", "40%", "40%"]);
+    assert.equal(wide.ids.has("limits-1"), false);
+    assert.deepEqual(wide.texts.map(({ text }) => text).filter((text) => /%$|@/.test(text)), ["me@acme.test", "20%", "20%"]);
 
     const { ids } = drawn(section.draw(THEME, true));
     assert.match(ids.get("limits-0").tip, tip);
     assert.match(ids.get("limits-0").tip, /me@acme\.test.*5-hour: 20%.*Weekly: 20%/);
-    assert.doesNotMatch(ids.get("limits-1").tip, /billed/);
+    assert.doesNotMatch(ids.get("limits-0").tip, /b@acme\.test|40%/);
+    assert.equal(ids.has("limits-1"), false);
+
+    // A read that finds the same, and one with more accounts, change nothing of its height.
+    const reads: Record<string, number>[] = [{ "me@acme.test": 20, "b@acme.test": 40 }, { "me@acme.test": 20, "b@acme.test": 40, "c@acme.test": 60 }];
+    for (const accounts of reads) {
+      const later = context();
+      start.timers[0]!.tick(later);
+      world.reads.shift()(printed(billing, accounts));
+      await Promise.all(later.spawned);
+    }
+    assert.deepEqual(world.runs, [["layout.resize", { id: "hive-limits", px: 64 }]]);
   });
 }
 

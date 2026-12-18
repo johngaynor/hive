@@ -201,6 +201,45 @@ for (const [what, space, answer, linear, anthropic] of KEY_LINES) {
   });
 }
 
+/** An account as the Usage section shares it, with how much of each limit is used, or null for one with no figure. */
+const ACCOUNT = (name: string | null, fiveHour: number | null, weekly: number | null) => {
+  const limit = (used: number | null, resets: string) => (used === null ? null : { used, resets, resetsAt: new Date(2100, 0, 1).getTime() });
+  return { name, limits: { asOf: Date.now(), fiveHour: limit(fiveHour, "3pm"), weekly: limit(weekly, "Mon 6am") }, problem: null };
+};
+const FIGURES = (fiveHour: string[], weekly: string[]) => [["5-hour", "muted"], fiveHour, ...(fiveHour[0] === "–" ? [] : [["3pm", "muted"]]), ["Weekly", "muted"], weekly, ...(weekly[0] === "–" ? [] : [["Mon 6am", "muted"]])];
+const NAMED = (name: string) => [name, "foreground"];
+const PROBLEM = "Claude Code can't say how much is used: no answer";
+
+/** Each row is what the Usage section last shared of the accounts, or undefined before its first read in this run of Herdr, and what the dialog's Usage part then shows, each text with its colour. */
+const USAGES: [what: string, shared: object[] | undefined, shown: string[][]][] = [
+  ["nothing is read yet", undefined, [["Reading the usage of your Claude accounts…", "muted"]]],
+  ["two accounts have figures", [ACCOUNT("me@acme.test", 20, 56), ACCOUNT("b@acme.test", null, 40)], [
+    NAMED("me@acme.test"), ...FIGURES(["20%", "foreground"], ["56%", "foreground"]),
+    NAMED("b@acme.test"), ...FIGURES(["–", "dim"], ["40%", "foreground"]),
+  ]],
+  ["one has no limits", [ACCOUNT("me@acme.test", 76, 100), { name: "out", limits: null, problem: null }], [
+    NAMED("me@acme.test"), ...FIGURES(["76%", "foreground"], ["100%", "foreground"]),
+    NAMED("out"), ["None: signed out, or on an API key.", "dim"],
+  ]],
+  ["one has a problem, and the read of another failed", [ACCOUNT("me@acme.test", 20, 56), { name: "broken", limits: null, problem: PROBLEM }, { name: null, limits: null, problem: "node ended with 1" }], [
+    NAMED("me@acme.test"), ...FIGURES(["20%", "foreground"], ["56%", "foreground"]),
+    NAMED("broken"), [PROBLEM, "ansi1"],
+    ["node ended with 1", "ansi1"],
+  ]],
+];
+for (const [what, shared, shown] of USAGES) {
+  test(`under Claude, Usage shows each account's figures when ${what}`, async () => {
+    const { settings } = await open(shared === undefined ? {} : { kept: { "hive-usage": shared } });
+    const { texts } = read(settings.draw(THEME));
+    const usage = texts.findIndex(({ text }) => text === "Usage");
+    const key = texts.findIndex(({ text }) => text === "Anthropic key");
+    assert.ok(usage > texts.findIndex(({ text }) => text === "API"), "it comes after Billing's choices");
+    assert.equal(texts[usage]!.color, "foreground");
+    assert.match(texts[usage + 1]!.text, /^How much of each Claude account's limits is used/);
+    assert.deepEqual(texts.slice(usage + 2, key).filter(({ text }) => text !== "").map(({ text, color }) => [text, color]), shown);
+  });
+}
+
 /** Each key that the dialog can save: what it calls it, its item in the keychain, the key as it is pasted into the box, the file that it goes through, the button that saves it, and what is said meanwhile. */
 const SAVED = {
   linear: { name: "Linear", item: "hive-linear", pasted: "lin_api_pasted", file: "/home/.hive/keys/linear", button: "settings-key-save", saving: "Checking the key with Linear…" },
