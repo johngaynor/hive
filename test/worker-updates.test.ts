@@ -9,7 +9,7 @@ import { codeIn } from "../src/code.ts";
 import { HOST } from "../src/reach.ts";
 import { git } from "../src/store.ts";
 import { work } from "../src/worker.ts";
-import { LIMIT, NAMED, dispatchHere, hasBegun, isGoing, letEnd, network, otherComputer, ownHome, portOf, startDispatcher, startNamed, startWorker, tokenOf } from "./dispatching.ts";
+import { KEY_NAMES, LIMIT, NAMED, dispatchHere, hasBegun, isGoing, letEnd, network, otherComputer, ownHome, portOf, startDispatcher, startNamed, startWorker, tokenOf } from "./dispatching.ts";
 import { clonedHive, commands, until as untilIn } from "./fake-claude.ts";
 import "./leftovers.ts";
 
@@ -43,9 +43,9 @@ test("a worker whose hive doesn't match updates it, installs its packages, start
   await until("a runs", () => hasBegun(home, "a"));
   const { checkout, latest } = behindHive(t);
   const mini = otherComputer(t, tokenOf(home));
-  mini.put("npm", `echo "$PWD: $*, key: $LINEAR_API_KEY, awake: $HIVE_WORKER_AWAKE" >> "$HOME/npm-ran"`);
+  mini.put("npm", `echo "$PWD: $*, keys: $LINEAR_API_KEY$ANTHROPIC_API_KEY, awake: $HIVE_WORKER_AWAKE" >> "$HOME/npm-ran"`);
   mini.put("caffeinate", 'echo "$$ $*" >> "$HOME/caffeinated"; while kill -0 "$3" 2> /dev/null; do sleep 0.1; done');
-  mini.env.LINEAR_API_KEY = "a secret";
+  for (const name of KEY_NAMES) mini.env[name] = "made-up";
   const worker = startWorker({ ...mini, cli: path.join(checkout, "src/cli.ts") }, portOf(home), "mini");
   await until("it starts again", () => worker.said().includes(STARTS_AGAIN));
   const b = startNamed(t, "b");
@@ -57,7 +57,7 @@ test("a worker whose hive doesn't match updates it, installs its packages, start
   assert.equal(awake.length, 1, "what keeps its Mac awake goes on after the restart, which starts no second one");
   assert.ok(isGoing(worker.process.pid!));
   assert.equal(git(checkout, "rev-parse", "HEAD"), latest);
-  assert.equal(readFileSync(path.join(mini.home, "npm-ran"), "utf8"), `${checkout}: install --no-save, key: , awake: \n`, "once, with no tracker's key, and not as if it were the worker itself");
+  assert.equal(readFileSync(path.join(mini.home, "npm-ran"), "utf8"), `${checkout}: install --no-save, keys: , awake: \n`, "once, with none of hive's keys, and not as if it were the worker itself");
   assert.ok(said().endsWith(`mini: can't run the tests: ${NO_MATCH}\nmini: was stopped.\nmini: takes runs.\n`), said());
   for (const [run, on] of [[b, mini.home], [a, home]] as const) {
     letEnd(on, run.name);

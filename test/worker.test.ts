@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { workerReadings } from "../herdr/mods/hive/macs.ts";
@@ -11,9 +12,9 @@ import { addressIn } from "../src/reach.ts";
 import { lockWatch, noteRoutine } from "../src/store.ts";
 import { scriptText } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { HERE, LIMIT, NAMED, TAKES, WAITS, didIn, dispatchHere, finish, hasBegun, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
+import { HERE, KEY_NAMES, LIMIT, NAMED, SAYS_KEYS, TAKES, WAITS, didIn, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
 import type { Computer, Named } from "./dispatching.ts";
-import { commands, didOf, fakeGh } from "./fake-claude.ts";
+import { commands, didOf, fakeGh, setEnv } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 test("a worker on another computer takes runs from the same queues, hive test says which machine has its run and shows its output as it comes, the log and the count name it, and each run has only the areas it was given", async (t) => {
@@ -64,6 +65,22 @@ test("a worker from before an update, which gives worker.sh only the machine's n
   assert.equal(code, 3, said);
   assert.match(said, /just was given: test$/m); // A count can come right before it.
 });
+
+/** Each row is where a worker's machine has hive's keys, and what sets them there. */
+const KEYS_IN: [where: string, set: (t: TestContext) => void][] = [
+  ["the worker's environment", (t) => KEY_NAMES.forEach((name) => setEnv(t, name, "made-up"))],
+  ["the profile of the login shell", () => writeFileSync(process.env.SHELL!, `#!/bin/sh\nexport ${KEY_NAMES.map((name) => `${name}=made-up`).join(" ")}\nexec sh -c "$2"\n`)],
+];
+
+for (const [where, set] of KEYS_IN) {
+  test(`the tests that a worker runs have none of hive's keys, also when ${where} has them`, async (t) => {
+    const home = ownHome(t, SAYS_KEYS);
+    set(t);
+    await dispatcherIn(home);
+    const { status, stdout, stderr } = hiveTest(repoWithFile(t).checkout);
+    assert.deepEqual([status, stdout], [0, "keys:\n"], stderr);
+  });
+}
 
 test("the panel and the watch say whose tests each machine runs, how far they are, and who waits in the order that the runs go out, while workers come and go", async (t) => {
   const { home, said } = await startDispatcher(t, `printf "total 3\\npassed\\n" >> "$HIVE_TESTS_REPORT"; ${NAMED}`);
