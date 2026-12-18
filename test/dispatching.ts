@@ -6,9 +6,10 @@ import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { connect, createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { test as anyTest } from "node:test";
@@ -17,6 +18,7 @@ import { lineNow } from "../herdr/mods/hive/tests.ts";
 import type { Use } from "../src/compute.ts";
 import { dispatch } from "../src/dispatcher.ts";
 import type { Did, Entry } from "../src/log.ts";
+import { ask } from "../src/reach.ts";
 import { git, lockRun, readTests, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
@@ -244,6 +246,24 @@ export const names = async () => (await lineNow()).rows.map(({ name }) => name);
 /** The port that the dispatcher of that home folder listens on, and its token. */
 export const portOf = (home: string) => Number(readFileSync(path.join(home, ".hive/dispatcher/port"), "utf8"));
 export const tokenOf = (home: string) => readFileSync(path.join(home, ".hive/dispatcher/token"), "utf8");
+
+/** What a request with no token gets at that address: a status, or the code of the error. */
+export async function answerAt(host: string, port: number): Promise<number | string | undefined> {
+  const request = ask({ host, port, token: "" }, "GET", "/state", {}, AbortSignal.timeout(5000)).end();
+  return once(request, "response").then(([{ statusCode }]) => statusCode as number, (error: NodeJS.ErrnoException) => error.code);
+}
+
+/** The addresses at which this computer reaches a server of its own that listens on every network. Those that only count together with a network, as fe80::1 does, are left out. So is one that no server here could answer itself on, as a Mac's own Tailscale IPv6 address can be. */
+export async function ownAddresses(): Promise<string[]> {
+  const all = new Set(Object.values(networkInterfaces()).flatMap((some) => some!.flatMap((one) => (one.family === "IPv6" && one.scopeid !== 0 ? [] : [one.address]))));
+  const server = createHttpServer((_, to) => void to.writeHead(204).end());
+  await once(server.listen(0), "listening");
+  const { port } = server.address() as AddressInfo;
+  const reached = await Promise.all([...all].map(async (host) => ((await answerAt(host, port)) === 204 ? [host] : [])));
+  server.close();
+  server.closeAllConnections();
+  return reached.flat();
+}
 
 /** What another computer has of its own. */
 export interface Computer {
