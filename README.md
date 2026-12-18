@@ -693,7 +693,7 @@ The page only shows things: it has no buttons, and no request to it changes anyt
 - **A worker that SSH can't read shows as unreachable,** and the other machines keep their figures. The workers are read together, every few seconds while a page is open. The page never waits for a slow one: it says that they are still being read, or shows the last figures, with how old they are once that is over 15 seconds.
 - **It starts itself again after a change to hive's own code,** as the dispatcher does. Ctrl-C stops it.
 
-It listens on `127.0.0.1`, port 4484, and on no other address, so hive itself opens no port to the network. Set `HIVE_WEB_PORT` in its terminal for another port. To reach it from your phone, have [Tailscale](https://tailscale.com) on both, and put the page on your tailnet over HTTPS:
+It listens on `127.0.0.1`, port 4484, and on no other address, so hive itself opens no port to the network. Set `HIVE_WEB_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-page-that-starts-at-login). To reach it from your phone, have [Tailscale](https://tailscale.com) on both, and put the page on your tailnet over HTTPS:
 
 ```sh
 tailscale serve --bg 4484
@@ -703,6 +703,29 @@ That prints the address to open, such as `https://mac.tail1234.ts.net`. It goes 
 
 - **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
 - **It answers only to `127.0.0.1`, `localhost` and names that end in `.ts.net`,** with or without a port. Under any other name it refuses the request, so that no web site can read it through your browser. It also refuses any method but GET.
+
+#### A page that starts at login
+
+On a Mac, one command has launchd start `hive web` at once, at each login, and again about 10 seconds after it crashes, is killed or ends with an error. Name each repo that the page is to show, by any folder in it, or run it in the repo when there is only one:
+
+```sh
+hive install web ~/code/api ~/code/shop
+```
+
+It says where the page is. Another command stops that one, and has it start no more:
+
+```sh
+hive uninstall web
+```
+
+- **One install has all the repos.** A new one takes the place of the one before, so to add a repo, name them all again with the new one.
+- **One that runs already goes on,** such as one in a terminal, with the repos that it has, and the install says so. Once that one ends, launchd starts none before the next login or another install. The uninstall leaves it alone too.
+- **What it says goes to `~/.hive/web.log`,** which only you can read. When the page isn't there, such as when something else listens on its port, the reason is there.
+- **Set `HIVE_WEB_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_WEB_PORT=5001`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
+- **`node` and `git` have to be on the `PATH` of a login shell.** The install checks only `node`, and says so when it isn't there.
+- **The repos and the checkout of hive have to stay where they are.** Once you have moved one, install it again. Until then the page says that a repo that has moved can't be read, and shows the others.
+
+When nobody is signed in on the Mac's screen, as when you install it over SSH, it starts at the next login there, and hive says so.
 
 ### The tests
 
