@@ -16,7 +16,7 @@ import { runRoutine } from "../src/routine.ts";
 import { git, isLocked, lockStart, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
-import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, inSpace, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
+import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, inSpace, linearIssue, setAccount, setBilling, setEnv, swap, until } from "./fake-claude.ts";
 import { STOP } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -231,6 +231,15 @@ test("a routine's agent gets the keychain's Anthropic key when ~/.hive/billing s
   const { status, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
   assert.equal(status, 0, stderr);
   assert.equal(readFileSync(path.join(folder, "billed"), "utf8"), `${API_KEY}\n`);
+});
+
+test("a routine's agent runs on the account that ~/.hive/account names", (t) => {
+  const folder = commands(t, { claude: `echo "$CLAUDE_CONFIG_DIR" > "$(dirname "$0")/ran-on"; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+  setEnv(t, "CLAUDE_CONFIG_DIR", undefined);
+  const accounts = setAccount(t, "second\n", "second");
+  const { status, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+  assert.equal(status, 0, stderr);
+  assert.equal(readFileSync(path.join(folder, "ran-on"), "utf8"), `${path.join(accounts, "second")}\n`);
 });
 
 test("only the agent of a routine with x-card is asked for a card, and told of it", async (t) => {
