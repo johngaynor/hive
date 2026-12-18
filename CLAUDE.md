@@ -35,6 +35,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | In `herdr/mods/hive/`: `limits.ts` | `limits` |
 | In `herdr/mods/hive/`: `web.ts` | `web` `web-tab` |
 | In `herdr/mods/hive/`: `idle.ts` | `closing` |
+| In `herdr/mods/hive/`: `layout.js`, `work.js` | `work` `settings` `cells` `limits` `switches` `herdr` `tests-section` |
 | In `herdr/mods/hive/`: `stop.ts` | `cli-stop` `cli-stop-holds` `routine` |
 | In `herdr/mods/hive/`: `runs.ts` | `compute` |
 | In `herdr/mods/hive/`: `billing.ts`, `keys.ts` | `settings` |

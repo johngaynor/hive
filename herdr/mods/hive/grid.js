@@ -9,11 +9,13 @@
 // dispatcher's, are read over SSH. tests.js asks for that, and shares what they
 // gave. cells.js works out what to draw, and this only draws it. The
 // section is as high as its rows, as the Usage section is: Herdr is asked to
-// resize its block when that changes.
+// resize its block when that changes. In Work, which hides the grid, it reads
+// nothing, and work.js draws this computer's cell as this does.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
 import { GAP, HEAD, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf, headingOf, heightOf } from "./cells.js";
+import { isWork } from "./layout.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
 import { here, hereName, light, machines, readings } from "./tests.js";
@@ -70,7 +72,7 @@ export class MachinesGrid {
   }
 
   read(cx) {
-    if (this.busy || window()?.visible === false) return;
+    if (this.busy || window()?.visible === false || isWork()) return; // Work hides the grid, and its block reads this computer then.
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
@@ -121,7 +123,7 @@ export function samples(t) {
 
 /** Herdr has no name of its own for a warning. The colour of what needs you is the same orange. */
 const fill = (t, level) => ({ normal: t.accent, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
-const ink = (t, level) => ({ normal: t.foreground, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
+export const ink = (t, level) => ({ normal: t.foreground, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
 const faded = (level) => (level === "off" ? 0.5 : 1);
 
 function section(t, narrow, cells, width) {
@@ -140,8 +142,8 @@ function section(t, narrow, cells, width) {
     .child(v_flex().flex_none().gap(GAP).children(pairs.map((pair) => h_flex().flex_none().gap(GAP).children(pair.map(({ cell, at }) => square(t, cell, at, side))))));
 }
 
-/** One machine, as high as it is wide. */
-function square(t, cell, at, side) {
+/** One machine, as high as it is wide. The Work block draws this computer's with it too. */
+export function square(t, cell, at, side) {
   // The newest bar is the last, so only as many as fit are kept.
   const fits = Math.max(1, Math.floor((side - 2 * PAD - 2 + 1) / (BAR + 1)));
   return v_flex().id(`machine-${at}`).flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(cell.tip)

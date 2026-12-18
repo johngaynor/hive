@@ -8,13 +8,14 @@
 // the version, and whether this computer's dispatcher runs. Those two are of no
 // repo, so they are read also where the cards can't be.
 //
-// The layout has this mod sixteen times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod seventeen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
-// are billed and whether the keys for both are set: for the word, the Agents section, which agents.js draws, with the
+// are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, with the
 // Block Chains and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the grid of Machines, which grid.js
-// draws, the Dashboard, which dashboard.js draws, the Watch tab, which watches.js
+// draws, the Work block, which work.js draws in their place while the layout is
+// Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the Watch tab, which watches.js
 // draws, the Dispatcher tab, which dispatchers.js draws, the pixel hive, which
 // pixel.js draws, the Tests tab, which runs.js draws, the Machines tab, which
 // machines.js draws, the Web tab, which web.js draws, and the row of tabs and
@@ -39,6 +40,8 @@ import { TestsSection, samples as testsSamples } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
 import { WatchView, samples as watchesSamples } from "./watches.js";
 import { WebView, samples as webSamples } from "./web.js";
+import { WorkSection, samples as workSamples } from "./work.js";
+import { applyLayout } from "./layout.js";
 import { GAP, SIDE, TOP, WORD, pixelsOf, rectanglesOf } from "./wordmark.js";
 
 const READ_MS = 5000;
@@ -52,6 +55,7 @@ const SECTIONS = {
   services: () => new ServicesSection(),
   limits: (cx) => new LimitsSection(cx),
   load: (cx) => new MachinesGrid(cx),
+  work: (cx) => new WorkSection(cx),
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
@@ -121,6 +125,7 @@ export default class Hive extends View {
       this.settings = new Settings(cx);
       return;
     }
+    applyLayout(); // The one that was chosen, which Herdr kept over a restart.
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
   }
@@ -163,7 +168,7 @@ export default class Hive extends View {
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. The samples
     // share that time, so keep them few. A view of their own for each section isn't drawn there, so a mistake in one would pass.
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...watchesSamples(t), ...dispatchersSamples(t), ...runsSamples(t), ...machinesSamples(t), ...webSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...workSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...watchesSamples(t), ...dispatchersSamples(t), ...runsSamples(t), ...machinesSamples(t), ...webSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;
