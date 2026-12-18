@@ -27,6 +27,7 @@ test("the default factory reads as plan, build, review, pr, with research first 
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
   assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
+  assert.deepEqual(steps.filter(({ push }) => !push).map(({ name }) => name), ["research"], "the step that reads them may not push");
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
 });
 
@@ -111,6 +112,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an empty name for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", 'worker: foreman\n      x-model: ""', "factory.yaml research: its x-model must be the name of a model"],
   ["text for whether a step has the web", "factory.yaml", "to: build\n", 'to: build\n      x-web: "true"\n', "factory.yaml plan: its x-web must be true or false"],
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
+  ["text for whether a step may push", "factory.yaml", "to: build\n", 'to: build\n      x-push: "false"\n', "factory.yaml plan: its x-push must be true or false"],
+  ["nothing for whether a step may push", "factory.yaml", "to: build\n", "to: build\n      x-push: null\n", "factory.yaml plan: its x-push must be true or false"],
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];

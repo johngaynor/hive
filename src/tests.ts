@@ -6,7 +6,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, ftruncateSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, ftruncateSync, lstatSync, readFileSync, rmSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -20,6 +20,7 @@ import { HiveError, saidBy } from "./error.ts";
 import { readFactory } from "./factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
+import { keylessEnv } from "./keys.ts";
 import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { markReader } from "./marks.ts";
@@ -29,7 +30,7 @@ import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownNam
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
-import { countTests, fileOf, isLocked, lockTests, noteTester, noteTests, readReport, readRun, reportTests, routineIn, testsReport } from "./store.ts";
+import { countTests, fileOf, isLocked, lockTests, noteTester, noteTests, openOwn, readReport, readRun, reportTests, routineIn, testsReport } from "./store.ts";
 import type { RoutineNote } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -458,7 +459,7 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
   }
   const name = fileOf(folder, OUTPUT);
   rmSync(name, { force: true }); // A hive that was killed may have left it.
-  const file = openSync(name, "a"); // One file for all of it, as in keepRun. Each write goes to its end, also after it was emptied.
+  const file = openOwn(name, "a"); // One file for all of it, as in keepRun. Each write goes to its end, also after it was emptied.
   try {
     const ran = await run({ file, startAnew: () => ftruncateSync(file) }).catch((error: unknown) => {
       process.stdout.write(forAgent(readFileSync(name), "")); // It may say why.
@@ -480,12 +481,12 @@ async function testHere(folder: string, { out, areas = [] }: Own): Promise<Teste
   });
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. */
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. */
 async function testInto(folder: string, out: number | "inherit", areas: string[]): Promise<Tested> {
   noteTests(folder, "running the tests", areas);
   const report = testsReport(folder);
   const watch = await watchRun(report, out);
-  const tests = spawn("/bin/sh", ["-c", MEASURED, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...process.env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
+  const tests = spawn("/bin/sh", ["-c", MEASURED, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
   watch.begin(tests);
   let times = "";
   tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
