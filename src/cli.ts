@@ -39,6 +39,7 @@ import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName } from "./trackers/tracker.ts";
+import { WEB_PORT, serveWeb } from "./web.ts";
 import { keepAwake, work } from "./worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
@@ -82,6 +83,9 @@ const USAGE = `Usage:
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names
+  hive web [<repo folder>...]
+                              Serve a page for your phone, on this computer alone, until you stop it. It shows whether the dispatcher runs,
+                              and for each of these repos, or the one you are in, whether its watch runs and how its cards stand
   hive install watch <repo folder>...
                               On a Mac, have a watch of each of these repos start at each login, and only then
   hive uninstall watch [<repo folder>...]
@@ -116,6 +120,7 @@ try {
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
   else if (command === "watching" && args.length === 0) say(watching());
+  else if (command === "web") await web(args);
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
 } catch (error) {
@@ -423,37 +428,51 @@ async function dispatcher(): Promise<void> {
   const port = portIn(process.env);
   const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined; // It stays in this process's environment, also when the new code takes its place.
   try {
-    await untilStopped(async (stop) => {
-      let again = false;
-      const ending = new AbortController();
-      stop.addEventListener("abort", () => ending.abort());
-      const looking = whenChanged(() => {
-        say("\nhive itself has changed, so the dispatcher starts again.");
-        again = true;
-        ending.abort();
-      }, ending.signal);
-      try {
-        await dispatch(
-          port,
-          {
-            listening: (own, address) => {
-              say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
-              if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
-            },
-            says: complain,
-          },
-          ending.signal,
-        );
-      } finally {
-        ending.abort(); // It may have failed, and then nothing else ends the looking.
-        await looking;
-      }
-      return again;
-    }, isFromLaunchd ? 0 : 130);
+    await untilStopped((stop) => untilChanged("the dispatcher", stop, (ending) => dispatch(
+      port,
+      {
+        listening: (own, address) => {
+          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
+          if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
+        },
+        says: complain,
+      },
+      ending,
+    )), isFromLaunchd ? 0 : 130);
   } catch (error) {
     if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
     fail(error.message, 0);
   }
+}
+
+/** Does `work`, which is to end on its signal: on `stop`, or once hive's own code has changed, which it says that `what` starts again for. Gives back whether that is why it ended. */
+async function untilChanged(what: string, stop: AbortSignal, work: (ending: AbortSignal) => Promise<void>): Promise<boolean> {
+  let changed = false;
+  const ending = new AbortController();
+  stop.addEventListener("abort", () => ending.abort());
+  const looking = whenChanged(() => {
+    say(`\nhive itself has changed, so ${what} starts again.`);
+    changed = true;
+    ending.abort();
+  }, ending.signal);
+  try {
+    await work(ending.signal);
+  } finally {
+    ending.abort(); // It may have failed, and then nothing else ends the looking.
+    await looking;
+  }
+  return changed;
+}
+
+/** Serves the page that shows how hive stands, with the repos of these folders, or of the one it is run in when there are none, until it is stopped. With new code of its own it starts again. */
+async function web(folders: string[]): Promise<void> {
+  const port = portIn(process.env, "HIVE_WEB_PORT", WEB_PORT);
+  const repos = reposOf(folders.length === 0 ? [process.cwd()] : folders, "hive web can't start", "its cards are read there");
+  process.argv.splice(3, Infinity, ...repos); // It starts again from another folder, where the ones it was given would lead elsewhere.
+  await untilStopped((stop) => untilChanged("hive web", stop, (ending) => serveWeb(port, repos, (own) => {
+    say(`The page is at http://${HOST}:${own} on this computer, and no other one reaches it there. It shows the dispatcher, and the watch and the cards of:\n${repos.map((repo) => `  ${repo}`).join("\n")}\nStop it with Ctrl-C.`);
+    if (port === 0) process.env.HIVE_WEB_PORT = String(own); // Or an open page would lose it when it starts again.
+  }, ending)));
 }
 
 /** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, or on every network when that is null. */
@@ -526,12 +545,7 @@ async function removeKind(kind: Kind): Promise<void> {
 
 /** Has a watch start at login for the repo of each folder, or for none when one of them can't have it. */
 function addWatches(folders: string[]): void {
-  const repos = [...new Set(folders.map((folder) => {
-    const repo = mainFolderOf(folder);
-    if (repo === null) throw new HiveError(`Nothing is installed, since ${path.resolve(folder)} is in no git checkout.`);
-    if (checkoutOf(repo) === null) throw new HiveError(`Nothing is installed, since the main folder of the repo of ${path.resolve(folder)}, ${repo}, is no checkout, and the watch runs there.`);
-    return repo;
-  }))];
+  const repos = reposOf(folders, "Nothing is installed", "the watch runs there");
   const logs = installWatches(repos);
   say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}`);
 }
@@ -541,6 +555,16 @@ function removeWatches(folders: string[]): void {
   const repos = [...new Set(folders.map((folder) => mainFolderOf(folder) ?? path.resolve(folder)))]; // The folder may have gone since.
   uninstallWatches(repos);
   say(`${repos.length === 0 ? "No watch starts at login any more." : `No watch starts at login any more for:\n${repos.map((repo) => `  ${repo}`).join("\n")}`}\nOne that runs now goes on until you stop it.`);
+}
+
+/** The main folder of the repo of each folder, each once. When one has none that is a checkout, it throws with `so`, which is what comes of that, and `needs`, which is why it has to be one. */
+function reposOf(folders: string[], so: string, needs: string): string[] {
+  return [...new Set(folders.map((folder) => {
+    const repo = mainFolderOf(folder);
+    if (repo === null) throw new HiveError(`${so}, since ${path.resolve(folder)} is in no git checkout.`);
+    if (checkoutOf(repo) === null) throw new HiveError(`${so}, since the main folder of the repo of ${path.resolve(folder)}, ${repo}, is no checkout, and ${needs}.`);
+    return repo;
+  }))];
 }
 
 /** The main folder of the repo that `folder` is in, or null when it is in no checkout. */

@@ -672,6 +672,32 @@ Your own computer needs a Mac to be read. Its cell has dashes on another system,
 
 The layout has colours of its own, which are at the top of [`herdr/layouts/hive.json`](herdr/layouts/hive.json).
 
+### Seeing hive on your phone
+
+`hive web` serves one page, laid out for a phone, that shows how hive stands on this computer. Run it in a terminal of its own, in a checkout of the repo, or from anywhere with a folder of each repo to show:
+
+```sh
+hive web
+hive web ~/code/api ~/code/shop
+```
+
+The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and for each repo whether [its watch](#watching-the-cards) runs, how many cards run, and how each card stands, in the words that [Agents in Herdr](#your-cards-in-herdr) has. It only shows things: it has no buttons, and no request to it changes anything.
+
+- **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
+- **What can't be read says why in its place,** such as a repo whose folder has gone, and the rest still shows.
+- **It starts itself again after a change to hive's own code,** as the dispatcher does. Ctrl-C stops it.
+
+It listens on `127.0.0.1`, port 4484, and on no other address, so hive itself opens no port to the network. Set `HIVE_WEB_PORT` in its terminal for another port. To reach it from your phone, have [Tailscale](https://tailscale.com) on both, and put the page on your tailnet over HTTPS:
+
+```sh
+tailscale serve --bg 4484
+```
+
+That prints the address to open, such as `https://mac.tail1234.ts.net`. It goes on until you turn it off with `tailscale serve --https=443 off`.
+
+- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits. Don't use `tailscale funnel` for it, which would put it on the open internet.
+- **It answers only to `127.0.0.1`, `localhost` and names that end in `.ts.net`,** with or without a port. Under any other name it refuses the request, so that no web site can read it through your browser. It also refuses any method but GET.
+
 ### The tests
 
 Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, unless [the repo's `hive.yaml`](#more-commands-for-the-agents) names it, which it shouldn't. So hive always knows when tests are running:

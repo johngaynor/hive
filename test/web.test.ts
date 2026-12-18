@@ -1,0 +1,365 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createServer, request } from "node:http";
+import type { IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { text } from "node:stream/consumers";
+import { test as anyTest } from "node:test";
+import type { TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import { EVERY, GIVE_UP, shown, start } from "../src/page.js";
+import { DISPATCHING, HOST, dispatcherFile, dispatcherOf } from "../src/reach.ts";
+import { git, lock, lockRun, lockWatch, saveRun, watchOf } from "../src/store.ts";
+import { keeping } from "../src/web.ts";
+import { makeWorktree } from "../src/worktree.ts";
+import { CLI, LIMIT, answerAt, ownAddresses } from "./dispatching.ts";
+import { clonedHive, clonedRepo, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
+import { remember } from "./leftovers.ts";
+
+process.env.HIVE_WEB_PORT = "0"; // Any that is free, since whoever runs the tests may have a hive web on the usual one.
+
+/** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
+const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
+const until = (what: string, isSo: () => boolean | Promise<boolean>) => untilIn(what, isSo, 30);
+
+/** Each address that hive web has said its page is at. */
+const addressesIn = (said: string) => [...said.matchAll(/^The page is at http:\/\/127\.0\.0\.1:(\d+)\b/gm)].map(([, port]) => Number(port));
+
+/** Starts hive web in `cwd` with these folders, and waits until it says where its page is. */
+async function startWeb(cwd: string, folders: string[] = [], cli = CLI) {
+  const running = spawn(process.execPath, [cli, "web", ...folders], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  await until("hive web says where its page is", () => addressesIn(said).length > 0 || running.exitCode !== null);
+  assert.equal(running.exitCode, null, said);
+  return { process: running, port: addressesIn(said)[0]!, said: () => said };
+}
+
+/** What hive web answers to a request with that method and Host. */
+async function asked(port: number, route: string, { method = "GET", host = `${HOST}:${port}` } = {}): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+  const [answer] = await once(request({ host: HOST, port, path: route, method, headers: { host }, setHost: false, agent: false }).end(), "response");
+  return { status: answer.statusCode, headers: answer.headers, body: await text(answer) };
+}
+
+interface Reading {
+  kind: string;
+  folder?: string;
+  problem?: string;
+  running?: number | null;
+  watch?: number | null;
+}
+const readingsOf = async (port: number) => (JSON.parse((await asked(port, "/state")).body) as { readings: Reading[] }).readings;
+
+interface Piece {
+  tag: string;
+  className: string;
+  children: (Piece | string)[];
+}
+/** The words of the page, with a line for each piece that has some. */
+const wordsOf = (piece: Piece | string): string => (typeof piece === "string" ? piece : piece.children.map(wordsOf).join("\n"));
+const pageOf = (readings: unknown[], now = Date.now()) => wordsOf(shown({ readings, at: now }, false, now) as Piece);
+
+/** Where the lock of this computer's dispatcher goes, in a folder that goes after the test. */
+function dispatcherLock(t: TestContext): string {
+  const file = dispatcherFile("lock");
+  mkdirSync(path.dirname(file), { recursive: true });
+  t.after(() => rmSync(path.dirname(file), { recursive: true }));
+  return file;
+}
+
+/** A card in a worktree of its own, at its first step, or waiting for an answer to what it `asks`. */
+function cardAt(checkout: string, card: string, asks?: string): string {
+  const { folder } = makeWorktree(checkout, card.split("\n")[0]!);
+  saveRun({ ...newRun(card, folder), handoffs: asks === undefined ? [] : [{ step: "plan", text: asks, next: null, needsHuman: true, session: "main", answers: [] }] });
+  return folder;
+}
+
+test("hive web answers on 127.0.0.1 alone", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const all = await ownAddresses();
+  for (const host of [HOST, "::1"]) assert.ok(all.includes(host), host);
+  const { port } = await startWeb(checkout);
+  const answers = await Promise.all(all.map(async (host) => [host, await answerAt(host, port)]));
+  assert.deepEqual(answers, all.map((host) => [host, host === HOST ? 200 : "ECONNREFUSED"]));
+});
+
+/** Each row is the folders that it is given, where it runs, and the repos whose readings it has then. */
+const FOLDERS: [what: string, given: (a: string, card: string, b: string) => string[], cwd: (a: string, card: string) => string, repos: (a: string, b: string) => string[]][] = [
+  ["no folder", () => [], (a) => a, (a) => [a]],
+  ["no folder, in a card's worktree", () => [], (_, card) => card, (a) => [a]],
+  ["two folders of one repo", (a, card) => [card, path.join(a, ".")], () => tmpdir(), (a) => [a]],
+  ["folders of two repos", (a, _, b) => [b, a], () => tmpdir(), (a, b) => [b, a]],
+];
+for (const [what, given, cwd, repos] of FOLDERS) {
+  test(`given ${what}, hive web reads the dispatcher and each repo once, and says which`, async (t) => {
+    const [a, b] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+    const card = cardAt(a, "A card");
+    const { port, said } = await startWeb(cwd(a, card), given(a, card, b));
+    assert.deepEqual((await readingsOf(port)).map(({ kind, folder }) => folder ?? kind), ["dispatcher", ...repos(a, b)]);
+    for (const repo of repos(a, b)) assert.ok(said().includes(`\n  ${repo}\n`), said());
+  });
+}
+
+/** Each row is why hive web can't start, the folders it is given, what makes it so, where `nowhere` is in no checkout and is where it runs, and what it says. */
+const NO_START: [why: string, folders: string[], set: (t: TestContext, taken: number) => void, says: (nowhere: string, taken: number) => string][] = [
+  ["a folder is in no checkout", ["repo", "none"], () => {}, (nowhere) => `hive web can't start, since ${nowhere}/none is in no git checkout.\n`],
+  ["it is given no folder and runs in no checkout", [], () => {}, (nowhere) => `hive web can't start, since ${nowhere} is in no git checkout.\n`],
+  ["its port is no port", ["repo"], (t) => setEnv(t, "HIVE_WEB_PORT", "70000"), () => "HIVE_WEB_PORT is to be a port, from 0 to 65535, and not 70000.\n"],
+  ["something else listens on its port", ["repo"], (t, taken) => setEnv(t, "HIVE_WEB_PORT", String(taken)), (_, taken) => `hive web can't listen on port ${taken}, since something else does. Set HIVE_WEB_PORT to another port.\n`],
+];
+for (const [why, folders, set, says] of NO_START) {
+  test(`hive web says so and ends when ${why}`, async (t) => {
+    const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(nowhere, { recursive: true }));
+    mkdirSync(path.join(nowhere, "none"));
+    git(nowhere, "init", "--quiet", "repo");
+    const other = createServer();
+    await once(other.listen(0, HOST), "listening");
+    t.after(() => void other.close());
+    const { port: taken } = other.address() as AddressInfo;
+    set(t, taken);
+    const { status, stderr } = spawnSync(process.execPath, [CLI, "web", ...folders], { cwd: nowhere, encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
+    assert.deepEqual([status, stderr], [1, says(nowhere, taken)]);
+  });
+}
+
+test("hive web starts itself again with new code, on the same port and with the repo of a folder given from where it was started", async (t) => {
+  const { checkout, commitToOrigin } = clonedHive(t);
+  const { process: web, port, said } = await startWeb(checkout, ["."], "src/cli.ts");
+  commitToOrigin("src/new.ts", "");
+  git(checkout, "pull", "--quiet", "--ff-only");
+  await until("it has started again", () => addressesIn(said()).length === 2 || web.exitCode !== null);
+  assert.ok(said().includes("\nhive itself has changed, so hive web starts again.\n"), said());
+  assert.deepEqual(addressesIn(said()), [port, port]);
+  assert.deepEqual((await readingsOf(port)).map(({ folder }) => folder), [undefined, checkout]);
+  remember();
+  const ended = once(web, "close");
+  web.kill("SIGINT");
+  assert.equal((await ended)[0], 130, said());
+});
+
+test("hive web gives how the watch, the dispatcher and each card stand, and nothing else of them, as they start and stop", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const runs = cardAt(checkout, "LAB-12 Runs\n\nLink: https://linear.app/acme/issue/LAB-12");
+  cardAt(checkout, "Asks", "Which one?\nMore that isn't for the page.");
+  t.after(lockRun(runs)!);
+  const free = [lockWatch(checkout)!, lock(dispatcherLock(t), DISPATCHING)!];
+  const [watch, running] = [watchOf(checkout)!.since.getTime(), dispatcherOf()!.since.getTime()];
+  const since = Object.fromEntries(cardsOf([checkout]).cards.map((card) => [card.title, card.since]));
+  const { port } = await startWeb(checkout);
+
+  const repo = {
+    kind: "repo",
+    name: "repo",
+    folder: checkout,
+    watch,
+    working: 1,
+    cards: [
+      { id: null, title: "Asks", status: "Asking", text: "plan asks: Which one?", since: since.Asks },
+      { id: "LAB-12", title: "Runs", status: "Working", text: "plan", since: since.Runs },
+    ],
+  };
+  const up = await readingsOf(port);
+  assert.deepEqual(up, [{ kind: "dispatcher", running }, repo]);
+  const now = Math.max(...Object.values(since)) + 240_000;
+  const page = pageOf(up, now);
+  for (const words of ["Dispatcher\nOn for ", "repo\n", "Watch on for ", "1 card runs", "Asking\n4m\nAsks\nplan asks: Which one?", "Working\nLAB-12 · 4m\nRuns\nplan"]) assert.ok(page.includes(words), `${words} in ${page}`);
+
+  for (const stop of free) stop();
+  await until("both are off", async () => (await readingsOf(port)).every((one) => one.running === null || one.watch === null));
+  const down = await readingsOf(port);
+  assert.deepEqual(down, [{ kind: "dispatcher", running: null }, { ...repo, watch: null }]);
+  for (const words of ["Dispatcher\nOff", "Watch off", "1 card runs", "Asking"]) assert.ok(pageOf(down).includes(words), pageOf(down));
+});
+
+/** Each row is a reading that can't be taken, what makes it so once hive web runs, which of the dispatcher, the repo `bad` and the repo `good` it is, and why. */
+const FAILS: [what: string, spoil: (t: TestContext, bad: string) => void, which: number, why: RegExp][] = [
+  ["a repo whose folder has gone", (_, bad) => rmSync(bad, { recursive: true }), 1, /^it is no git checkout any more$/],
+  ["a repo whose watch can't be told of", (_, bad) => mkdirSync(path.join(bad, ".git/hive-watch.lock")), 1, /^EISDIR: /],
+  ["the dispatcher", (t) => mkdirSync(dispatcherLock(t)), 0, /^EISDIR: /],
+];
+for (const [what, spoil, which, why] of FAILS) {
+  test(`${what}, when it can't be read, says why in its place and leaves the others`, async (t) => {
+    const [bad, good] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+    const { port } = await startWeb(tmpdir(), [bad, good]);
+    spoil(t, bad);
+    const readings = await readingsOf(port);
+    const kinds = [{ kind: "dispatcher" }, { kind: "repo", name: "repo", folder: bad }, { kind: "repo", name: "repo", folder: good }];
+    const { problem } = readings[which]!;
+    assert.match(problem ?? "", why);
+    const fine = [{ running: null }, { watch: null, working: 0, cards: [] }, { watch: null, working: 0, cards: [] }];
+    assert.deepEqual(readings, kinds.map((one, i) => ({ ...one, ...(i === which ? { problem } : fine[i]) })));
+
+    const page = pageOf(readings);
+    assert.equal(page.split(`Can't be read: ${problem}`).length, 2, page);
+    const repos = which === 0 ? 2 : 1;
+    assert.equal(page.split("Watch off\nNo card runs\nThere are no cards.").length, repos + 1, page);
+    assert.equal(page.includes("Dispatcher\nOff"), which !== 0, page);
+  });
+}
+
+test("pages that ask at once share a reading, and it is kept for a while after it was taken", async (t) => {
+  t.mock.method(performance, "now", () => now);
+  let [now, taken] = [0, 0];
+  let finish = (_: number) => {};
+  const read = keeping(() => {
+    taken++;
+    return new Promise<number>((resolve) => (finish = resolve));
+  }, 3000);
+  const first = read();
+  now = 60_000;
+  const second = read();
+  finish(1);
+  assert.deepEqual([await first, await second, taken], [1, 1, 1]);
+  now += 2999;
+  assert.deepEqual([await read(), taken], [1, 1]);
+  now += 1;
+  const third = read();
+  finish(2);
+  assert.deepEqual([await third, taken], [2, 2]);
+});
+
+/** Each row is a request, as its method and Host, and the status it gets. With no Host it is the one that hive web says. */
+const REQUESTS: [method: string, host: string | undefined, status: number][] = [
+  ["GET", undefined, 200],
+  ...["127.0.0.1", "localhost", "localhost:4484", "LOCALHOST", "mac.tail1234.ts.net", "mac.tail1234.ts.net:443"].map((host): (typeof REQUESTS)[number] => ["GET", host, 200]),
+  ...["evil.test", "evil.test:4484", "127.0.0.1.evil.test", "x.ts.net.evil.test", "evilts.net", ".ts.net", "evil.test/x.ts.net", "evil.test:80@x.ts.net", "192.168.1.2", "localhost:", ""].map((host): (typeof REQUESTS)[number] => ["GET", host, 403]),
+  ...["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map((method): (typeof REQUESTS)[number] => [method, undefined, 405]),
+];
+test("hive web refuses any method but GET and any Host that isn't its own, and gives no reading then", async (t) => {
+  const { port } = await startWeb(clonedRepo(t).checkout);
+  const got = [];
+  for (const [method, host] of REQUESTS) {
+    for (const route of ["/state", "/", "/page.js"]) {
+      const { status, body } = await asked(port, route, { method, ...(host === undefined ? {} : { host }) });
+      got.push([method, host, route, status, body !== ""]);
+    }
+  }
+  assert.deepEqual(got, REQUESTS.flatMap(([method, host, status]) => ["/state", "/", "/page.js"].map((route) => [method, host, route, status, status === 200])));
+});
+
+test("hive web serves the page and its script, which may reach nothing but hive web, and no other path", async (t) => {
+  const { port } = await startWeb(clonedRepo(t).checkout);
+  const [page, script, state, other] = await Promise.all(["/", "/page.js", "/state?now", "/src/cli.ts"].map((route) => asked(port, route)));
+  assert.deepEqual([page, script, state, other].map((one) => [one!.status, one!.headers["content-type"]]), [[200, "text/html; charset=utf-8"], [200, "text/javascript; charset=utf-8"], [200, "application/json; charset=utf-8"], [404, undefined]]);
+  assert.match(page!.body, /<script type="module" src="\/page\.js"><\/script>/);
+  assert.match(page!.body, /<meta name="viewport" content="width=device-width, initial-scale=1/);
+  assert.equal(page!.headers["content-security-policy"], "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  for (const { headers } of [page!, script!, state!]) assert.deepEqual([headers["cache-control"], headers["x-content-type-options"]], ["no-store", "nosniff"]);
+});
+
+/** An element as far as the page uses one, where `append` makes text of a string, as in a browser. */
+class Element {
+  tag: string;
+  className = "";
+  children: (Element | string)[] = [];
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+  append(...more: (Element | string)[]): void {
+    this.children.push(...more);
+  }
+  replaceChildren(...more: (Element | string)[]): void {
+    this.children = more;
+  }
+}
+
+/** Runs the page's script in a stand-in for a browser, whose clock moves only with `pass`. `answer` is what each read gets. */
+function browser(t: TestContext, answer: (signal: AbortSignal) => Promise<unknown>) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: new Date(2026, 11, 18, 14, 5, 10) });
+  const root = new Element("main");
+  let seen = () => {};
+  const page = { visibilityState: "visible", createElement: (tag: string) => new Element(tag), getElementById: () => root, addEventListener: (_: string, told: () => void) => (seen = told) };
+  const at = { answer, reads: 0 };
+  const stand = { document: page, fetch: (route: string, { signal }: { signal: AbortSignal }) => {
+    assert.equal(route, "/state");
+    at.reads++;
+    return at.answer(signal);
+  } };
+  for (const [name, value] of Object.entries(stand)) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    t.after(() => (before === undefined ? Reflect.deleteProperty(globalThis, name) : Object.defineProperty(globalThis, name, before)));
+  }
+  const pass = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await setImmediate(); // What was waiting for that goes on.
+  };
+  const look = async (state: string) => {
+    page.visibilityState = state;
+    seen();
+    await setImmediate();
+  };
+  start();
+  return { at, root, pass, look, words: () => wordsOf(root as Piece) };
+}
+
+const good = (title = "A card") => async () => ({ ok: true, json: async () => ({ readings: [
+  { kind: "dispatcher", running: null },
+  { kind: "repo", name: "api", folder: "/code/api", watch: null, working: 0, cards: [{ id: null, title, status: "Stuck", text: "build failed", since: 0 }] },
+  { kind: "of a later hive" },
+] }) });
+
+/** Each row is how a read fails, and how long that takes. */
+const UNREACHED: [how: string, answer: (signal: AbortSignal) => Promise<unknown>, takes: number][] = [
+  ["the connection is refused", () => Promise.reject(new TypeError("Failed to fetch")), 0],
+  ["the answer is an error, as tailscale serve gives once hive web has stopped", async () => ({ ok: false, status: 502, json: async () => ({ readings: [] }) }), 0],
+  ["no answer comes in time", (signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))), GIVE_UP],
+];
+for (const [how, answer, takes] of UNREACHED) {
+  test(`the page reads again by itself, and when ${how}, it keeps its figures and says since when they are old`, async (t) => {
+    const { at, pass, words } = browser(t, good());
+    await pass(0);
+    assert.ok(words().startsWith("Last read at 14:05:10\n"), words());
+    assert.ok(words().includes("\nA card\nbuild failed"), words());
+    await pass(EVERY);
+    assert.equal(at.reads, 2);
+    assert.ok(words().startsWith("Last read at 14:05:15\n"), words());
+
+    at.answer = answer;
+    for (let times = 1; times <= 2; times++) {
+      await pass(EVERY);
+      assert.equal(at.reads, 2 + times);
+      await pass(takes);
+      assert.ok(words().startsWith("hive web can't be reached. These figures are from 14:05:15.\n"), words());
+      assert.ok(words().includes("\nA card\nbuild failed"), words());
+    }
+
+    at.answer = good("Another card");
+    await pass(EVERY);
+    assert.match(words(), /^Last read at 14:0\d:\d\d\n[^]*\nAnother card\n/);
+  });
+}
+
+test("the page reads at once when it comes back into view, and shows its figures as old until then", async (t) => {
+  const { at, pass, look, words } = browser(t, good());
+  await pass(0);
+  at.answer = () => new Promise(() => {});
+  t.mock.timers.setTime(new Date(2026, 11, 19, 8, 0, 0).getTime()); // The phone slept, and none of its timers went.
+  await look("hidden");
+  const { reads } = at;
+  assert.equal(reads, 1);
+  await look("visible");
+  assert.equal(at.reads, 2);
+  assert.ok(words().startsWith("These figures are from Dec 18 14:05:10.\n"), words());
+});
+
+test("a page that has read nothing yet says when it can't", async (t) => {
+  const { pass, words } = browser(t, () => Promise.reject(new TypeError("Failed to fetch")));
+  await pass(0);
+  assert.equal(words(), "hive web can't be reached.");
+});
+
+test("the page puts a card's words in as text, whatever they hold", async (t) => {
+  const title = "<img src=x onerror=alert(1)>";
+  const { pass, root } = browser(t, good(title));
+  await pass(0);
+  const all = (one: Element | string): (Element | string)[] => (typeof one === "string" ? [one] : [one, ...one.children.flatMap(all)]);
+  assert.ok(all(root).includes(title));
+  assert.ok(!all(root).some((one) => one instanceof Element && one.tag === "img"));
+});

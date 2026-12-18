@@ -144,11 +144,11 @@ interface Standing {
   since: number;
 }
 
-/** The port that HIVE_DISPATCHER_PORT names, where 0 is any that is free. */
-export function portIn(env: NodeJS.ProcessEnv): number {
-  const { HIVE_DISPATCHER_PORT: said = String(PORT) } = env;
+/** The port that the variable `name` has, where 0 is any that is free, or `usual` when it isn't set. */
+export function portIn(env: NodeJS.ProcessEnv, name = "HIVE_DISPATCHER_PORT", usual = PORT): number {
+  const said = env[name] ?? String(usual);
   const port = /^\d+$/.test(said) ? Number(said) : Infinity;
-  if (port > 65535) throw new HiveError(`HIVE_DISPATCHER_PORT is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
+  if (port > 65535) throw new HiveError(`${name} is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
   return port;
 }
 

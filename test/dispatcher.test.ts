@@ -5,7 +5,6 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
@@ -13,9 +12,9 @@ import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { dispatch } from "../src/dispatcher.ts";
 import { openQueue } from "../src/queue.ts";
-import { DISPATCHING, HOST, PROTOCOL, asText, ask, dispatcherFile } from "../src/reach.ts";
+import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../src/reach.ts";
 import { lock, noteRoutine, saveRun } from "../src/store.ts";
-import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, answerAt, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownAddresses, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Named } from "./dispatching.ts";
 import { KEY, commitAll, newRun, setEnv, until } from "./fake-claude.ts";
 import { HEADING } from "./last-part.ts";
@@ -578,23 +577,6 @@ function setIn(home: string, file: "name" | "address", text: string): void {
   writeFileSync(path.join(home, ".hive", file), text);
 }
 
-/** What a request with no token gets at that address: a status, or the code of the error. */
-async function answerAt(host: string, port: number): Promise<number | string | undefined> {
-  const request = ask({ host, port, token: "" }, "GET", "/state", {}, AbortSignal.timeout(5000)).end();
-  return once(request, "response").then(([{ statusCode }]) => statusCode as number, (error: NodeJS.ErrnoException) => error.code);
-}
-
-/** The addresses at which this computer reaches a server of its own that listens on every network. Those that only count together with a network, as fe80::1 does, are left out. So is one that no server here could answer itself on, as a Mac's own Tailscale IPv6 address can be. */
-async function ownAddresses(): Promise<string[]> {
-  const all = new Set(Object.values(networkInterfaces()).flatMap((some) => some!.flatMap((one) => (one.family === "IPv6" && one.scopeid !== 0 ? [] : [one.address]))));
-  const server = createServer((_, to) => void to.writeHead(204).end());
-  await once(server.listen(0), "listening");
-  const { port } = server.address() as AddressInfo;
-  const reached = await Promise.all([...all].map(async (host) => ((await answerAt(host, port)) === 204 ? [host] : [])));
-  server.close();
-  server.closeAllConnections();
-  return reached.flat();
-}
 /** What ownAddresses gave the first test that asked. */
 let addresses: Promise<string[]> | undefined;
 

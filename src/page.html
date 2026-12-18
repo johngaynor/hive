@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>hive</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --back: light-dark(#faf6ee, #0f0d0c);
+    --raised: light-dark(#ffffff, #1b1610);
+    --line: light-dark(#e4dac6, #2b2419);
+    --text: light-dark(#2b2419, #f3e8d2);
+    --quiet: light-dark(#6b604c, #b8a888);
+    --on: light-dark(#8a5a00, #ffaf00);
+    --needs: light-dark(#b04a00, #ff8700);
+    --stuck: light-dark(#c01f1f, #ff5f5f);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--back);
+    color: var(--text);
+    font: 16px/1.4 system-ui, sans-serif;
+    max-width: 40rem;
+    margin: 0 auto;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    overflow-wrap: anywhere;
+    -webkit-text-size-adjust: 100%;
+  }
+  h1 { font-size: 1.5rem; }
+  h2 { font-size: 1.125rem; }
+  section { margin-top: 24px; }
+  ul { list-style: none; }
+  li { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; margin-top: 10px; padding: 12px; }
+  .note { color: var(--quiet); font-size: 0.875rem; }
+  .old { color: var(--stuck); font-weight: 600; }
+  .faded section { opacity: 0.6; }
+  .folder { font-size: 0.75rem; }
+  .head { display: flex; justify-content: space-between; gap: 12px; }
+  .title { font-weight: 600; }
+  .quiet { color: var(--quiet); }
+  .on { color: var(--on); }
+  .needs { color: var(--needs); }
+  .stuck { color: var(--stuck); }
+</style>
+</head>
+<body>
+<h1>hive</h1>
+<main id="page"></main>
+<noscript><p>This page needs JavaScript to read how hive stands.</p></noscript>
+<script type="module" src="/page.js"></script>
+</body>
+</html>
