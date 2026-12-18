@@ -11,15 +11,18 @@
 
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Card, Dispatcher, Watch, cardsOf } from "../herdr/mods/hive/cards.ts";
+import { AlreadyRuns } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { HOST } from "./reach.ts";
+import { heldSince, lock } from "./store.ts";
 
 /** The port when HIVE_WEB_PORT names none, which is the one after the dispatcher's. */
 export const WEB_PORT = 4484;
@@ -87,12 +90,32 @@ export async function serveWeb(port: number, repos: string[], listening: (port: 
     await once(server, "listening");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    if (webOf(port) !== null) throw new AlreadyRuns(`A hive web is running already on port ${port} of this computer. To run it here instead, stop that one first, or set HIVE_WEB_PORT to another port.`);
     throw new HiveError(`hive web can't listen on port ${port}, since something else does. Set HIVE_WEB_PORT to another port.`);
   }
-  listening((server.address() as AddressInfo).port);
-  if (!stop.aborted) await once(stop, "abort");
-  server.close();
-  server.closeAllConnections();
+  const own = (server.address() as AddressInfo).port;
+  let free: (() => void) | null = null;
+  try {
+    mkdirSync(path.dirname(lockOf(own)), { recursive: true, mode: 0o700 });
+    free = lock(lockOf(own), SERVING); // It only says whose the port is, since no two can listen on it.
+    listening(own);
+    if (!stop.aborted) await once(stop, "abort");
+  } finally {
+    free?.(); // While the port is still its own, or this could be the lock of the next one.
+    server.close();
+    server.closeAllConnections();
+  }
+}
+
+/** The file that names the process of the hive web on that port. */
+const lockOf = (port: number) => path.join(homedir(), ".hive", `web-${port}.lock`);
+
+/** What is so while that lock is held. */
+const SERVING = "a hive web is running on this port";
+
+/** The process of the hive web that serves on that port of this computer, and since when, or null when none does. */
+export function webOf(port: number): { pid: number; since: Date } | null {
+  return heldSince(lockOf(port), SERVING);
 }
 
 /** The status that the request is refused with, and its headers, or null when it may have an answer. */

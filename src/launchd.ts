@@ -1,8 +1,9 @@
 // Has launchd, which starts what runs by itself on a Mac, start a process of hive
 // for whoever is signed in there, and takes that away again. Each such process has
 // an agent, which is a file that launchd reads at login. There is one worker at
-// most, which launchd keeps running, one dispatcher, which it starts again after
-// an error, and a watch for each repo, which it starts at login and then leaves alone.
+// most, which launchd keeps running, one dispatcher and one hive web, which it
+// starts again after an error, and a watch for each repo, which it starts at login
+// and then leaves alone.
 //
 // launchctl is always called by its name alone, so that the tests can put a
 // stand-in for it on the PATH.
@@ -16,8 +17,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import { quoted } from "./tests.ts";
 
-/** Which process of hive an agent runs, of which there is one at most: the worker or the dispatcher. */
-export type Kind = "worker" | "dispatcher";
+/** Which process of hive an agent runs, of which there is one at most: the worker, the dispatcher or hive web. */
+export type Kind = "worker" | "dispatcher" | "web";
 
 /** Which process of hive an agent runs: one of those, or the watch of one repo. */
 type Name = Kind | `${typeof WATCH}${string}`;
@@ -51,6 +52,8 @@ const CHECK_LIMIT = 30_000;
 const BARE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 const domain = () => `gui/${process.getuid!()}`;
+/** What an agent is called in a message. */
+const called = (name: Name) => (name === "web" ? "hive web" : name);
 const label = (name: Name) => `hive.${name}`;
 const service = (name: Name) => `${domain()}/${label(name)}`;
 /** Where launchd looks for agents at login. */
@@ -69,14 +72,14 @@ export async function installKind(name: Kind, args: string[], again: "always" | 
   if (failed === null) return { starts: "now", log };
   if (launchctl("print", domain()) !== null) return { starts: "at login", log }; // The domain is there only while the user is signed in on the screen.
   rmSync(plist);
-  throw new HiveError(`launchd couldn't start the ${name}, so it isn't installed: ${failed}`);
+  throw new HiveError(`launchd couldn't start the ${called(name)}, so it isn't installed: ${failed}`);
 }
 
 /** Stops the agent of this kind that is installed, and removes it. `limit` is how long that can take to stop, in milliseconds. */
 export async function uninstallKind(name: Kind, limit = GONE): Promise<void> {
   const plist = plistOf(name);
   const wasLoaded = await stop(name, limit);
-  if (!wasLoaded && !existsSync(plist)) throw new HiveError(`No ${name} is installed on this computer, so there is none to remove.`);
+  if (!wasLoaded && !existsSync(plist)) throw new HiveError(`No ${called(name)} is installed on this computer, so there is none to remove.`);
   rmSync(plist, { force: true });
 }
 
@@ -125,7 +128,7 @@ async function stop(name: Name, limit: number): Promise<boolean> {
   if (!isLoaded()) return false;
   const failed = launchctl("bootout", service(name)); // It can also fail since the process hasn't ended yet, so whether the agent goes is what counts.
   for (const end = Date.now() + limit; isLoaded(); await wait(100)) {
-    if (Date.now() > end) throw new HiveError(`launchd couldn't stop the ${name} that is installed, so that one is still there: ${failed ?? `it still runs after ${limit / 1000} seconds`}`);
+    if (Date.now() > end) throw new HiveError(`launchd couldn't stop the ${called(name)} that is installed, so that one is still there: ${failed ?? `it still runs after ${limit / 1000} seconds`}`);
   }
   return true;
 }
@@ -140,16 +143,31 @@ function launchctl(...args: string[]): string | null {
 
 /** The user's login shell. Throws a HiveError when that wouldn't find node once launchd starts it. It has none of this terminal's environment then, whose PATH may have more. */
 function loginShell(): string {
-  const { username, shell: own } = userInfo();
-  const shell = process.env.SHELL || own || "/bin/sh";
-  const env = { HOME: homedir(), USER: username, LOGNAME: username, SHELL: shell, PATH: BARE_PATH };
-  const { status, error } = spawnSync(shell, ["-lc", "command -v node"], { env, stdio: "ignore", timeout: CHECK_LIMIT, killSignal: "SIGKILL" });
+  const shell = process.env.SHELL || userInfo().shell || "/bin/sh";
+  const { status, error } = inLoginShell(shell, "command -v node");
   if (status === 0) return shell;
   const why =
     error === undefined ? "node isn't installed, or isn't on the PATH of a login shell, which on a Mac is set in ~/.zprofile"
     : (error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `the login shell ${shell} didn't say in ${CHECK_LIMIT / 1000} seconds whether it finds node`
     : `the login shell ${shell} can't be run: ${error.message}`;
   throw new HiveError(`Nothing is installed, since ${why}.`);
+}
+
+/** Has the login shell do `command` with the environment that launchd gives it. What it prints is only read with `pipe`, since what a profile leaves running can hold that open. */
+function inLoginShell(shell: string, command: string, prints: "ignore" | "pipe" = "ignore") {
+  const { username } = userInfo();
+  const env = { HOME: homedir(), USER: username, LOGNAME: username, SHELL: shell, PATH: BARE_PATH };
+  return spawnSync(shell, ["-lc", command], { env, encoding: "utf8", stdio: ["ignore", prints, "ignore"], timeout: CHECK_LIMIT, killSignal: "SIGKILL" });
+}
+
+/** What the variable `name` is for what launchd starts, which has it from the login shell and not from this terminal, or undefined when it isn't set. Throws a HiveError when that shell wouldn't find node, as an install does. */
+export function setAtLogin(name: string): string | undefined {
+  const { stdout } = inLoginShell(loginShell(), `exec node -p 'JSON.stringify(process.env.${name} ?? null)'`, "pipe"); // By node, since not every shell can tell one that isn't set in the same way.
+  try {
+    return (JSON.parse(stdout.trim().split("\n").at(-1)!) as string | null) ?? undefined; // What the profile prints comes before it.
+  } catch {
+    throw new HiveError(`Nothing is installed, since the login shell didn't say what ${name} is.`);
+  }
 }
 
 type Value = string | number | boolean | string[] | { [key: string]: Value };
