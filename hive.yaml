@@ -9,12 +9,49 @@ commands:
 # See "Merging without you" in README.md.
 automerge: true
 
-# A pull request that changes any of these waits for a human to merge it, since
-# they say what the agents may do and what checks their work. This file always
-# does, with no need to list it.
+# A pull request that changes any of these waits for a human to merge it. A repo
+# should list what checks the agents' work, since a pull request could otherwise
+# weaken the check that it has to pass, and what instructs the agents or says
+# what they may do, since it could otherwise widen that. This file always waits,
+# with no need to list it.
 automerge-except:
-  - .claude/
+  # What runs the tests.
   - .github/workflows/
+  - justfile
+  - test/run.sh
+  - test/run.ts
+  - test/count.ts
+  - test/report.ts
+  # Packages, whose code runs with the tests, and where they come from. There is
+  # no .npmrc yet, and it is here in case one is added.
+  - package.json
+  - package-lock.json
+  - .npmrc
+  # What instructs the agents and sets them up. There is no .claude/ or .mcp.json
+  # yet, and they are here in case one is added.
+  - .claude/
+  - .mcp.json
+  - CLAUDE.md
+  - factories/
+  - routines/
+  # What the agents may run.
+  - herdr/bees.ts
+  - bin/
+  # The part of hive that decides what agents may do, what merges, where tests
+  # run and who may connect.
+  - src/claude.ts
+  - src/step.ts
+  - src/routine.ts
+  - src/commands.ts
+  - src/origin.ts
+  - src/watch.ts
+  - src/github.ts
+  - src/tests.ts
+  - src/worker.ts
+  - src/worker.sh
+  - src/dispatcher.ts
+  - src/reach.ts
+  - src/no-limit.ts
 
 # A routine's card becomes an issue of this Linear team, and starts. See "Where
 # a routine's card goes" in README.md.

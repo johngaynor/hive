@@ -32,7 +32,7 @@ import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
-import { factoryOf, spaceOf } from "./space.ts";
+import { factoryOf, spaceLabel, spaceOf } from "./space.ts";
 import type { Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -381,12 +381,14 @@ function watching(): string {
   const { issues } = readRepo(repo);
   const tracker = issues === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(issues));
   if (issues === null || tracker === undefined) return `A hive watch runs for ${repo}, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.`;
+  let label: string;
   try {
     factoryOf(repo);
+    label = spaceLabel(repo);
   } catch (error) {
     return `A hive watch runs for ${repo}, but starts none of the issues in Todo of the Linear team ${issues}:\n${wrongWith(error)}`; // hive run would be refused for the same reason, so this doesn't send anyone there.
   }
-  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that nothing blocks.`;
+  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks.`;
 }
 
 async function watch(): Promise<void> {
