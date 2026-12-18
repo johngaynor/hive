@@ -34,6 +34,10 @@ export const until = (what: string, isSo: () => boolean | Promise<boolean>, seco
 /** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
 export const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
 
+/** The variables that hold hive's keys, and a stand-in for just that says which of them it has. */
+export const KEY_NAMES = ["LINEAR_API_KEY", "ANTHROPIC_API_KEY"];
+export const SAYS_KEYS = `has=; for name in ${KEY_NAMES.join(" ")}; do ! printenv "$name" > /dev/null || has="$has $name"; done; echo "keys:$has"`;
+
 /** What hive test says first when no dispatcher runs. */
 export const RUNS_HERE = "No dispatcher is running, so the tests run here.\n";
 

@@ -8,13 +8,13 @@
 // why a card has stopped, and leaves one whose hive was killed to the human. It
 // decides nothing by the other two files.
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "./claude.ts";
 import { dispatcherFile, ownName } from "./reach.ts";
 import type { Handoff } from "./step.ts";
 import { whenKilled } from "./stop.ts";
-import { countTests, git, holdOf, save, sharedFile } from "./store.ts";
+import { countTests, git, holdOf, save, sharedFile, writeOwn } from "./store.ts";
 import type { Run } from "./store.ts";
 
 /** One line of the log. */
@@ -218,7 +218,7 @@ function isDid(line: Partial<Did> | null): boolean {
 export function appendLine(file: string, line: object): void {
   try {
     mkdirSync(path.dirname(file), { recursive: true });
-    appendFileSync(file, `${JSON.stringify(line)}\n`); // In one write, since several hives may be at it at once.
+    writeOwn(file, `${JSON.stringify(line)}\n`, "a"); // In one write, since several hives may be at it at once.
   } catch {
     // Such as a disk that is full. What was done counts for more than its line here.
   }

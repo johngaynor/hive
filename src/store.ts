@@ -4,7 +4,8 @@
 // worktree is removed. A repo's watch is kept to one hive in the same way.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, fchmodSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { Closing } from "./card.ts";
 import { HiveError } from "./error.ts";
@@ -73,8 +74,39 @@ export function saveRun(run: Run): void {
 
 /** Saves a file whole or not at all, since the watch may read it at any moment. */
 export function save(file: string, text: string): void {
-  writeFileSync(`${file}.new`, text);
+  writeOwn(`${file}.new`, text);
   renameSync(`${file}.new`, file);
+}
+
+/** Writes a file that only the user can read or write. */
+export function writeOwn(file: string, text: string, flags = "w"): void {
+  const opened = openOwn(file, flags);
+  try {
+    writeFileSync(opened, text);
+  } finally {
+    closeSync(opened);
+  }
+}
+
+/** Opens a file to write it, and has only the user read or write it from then on, also when it was there before. Other users of the computer aren't to read the cards and the code. hive sets no umask for that, since git and the tests would get it too. */
+export function openOwn(file: string, flags: string): number {
+  const opened = openSync(file, flags, 0o600);
+  try {
+    fchmodSync(opened, 0o600); // The mode above counts only for a file that is made.
+  } catch (error) {
+    closeSync(opened);
+    throw error;
+  }
+  return opened;
+}
+
+/** The folder `names` in ~/.hive, or that one itself. It is made when it isn't there, and only the user can open ~/.hive from then on, also when others could before. */
+export function hiveFolder(...names: string[]): string {
+  const all = path.join(homedir(), ".hive");
+  const folder = path.join(all, ...names);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if ((statSync(all).mode & 0o077) !== 0) chmodSync(all, 0o700);
+  return folder;
 }
 
 /** The run kept in `checkout`, or null when none was started there. */
@@ -169,7 +201,7 @@ export function saveEnding(checkout: string, why: string): void {
 /** Gives a function that notes which process is the agent at work in `checkout`, since an agent goes on when its hive is killed. Get it before the agent starts, as it runs git, which Ctrl-C stops too. The function throws a HiveError when ps fails. */
 export function agentNote(checkout: string): (pid: number) => void {
   const file = fileOf(checkout, AGENT_LOCK);
-  return (pid) => writeFileSync(file, holder(pid));
+  return (pid) => writeOwn(file, holder(pid));
 }
 
 /** The process of the agent that is at work in `checkout`, or null when there is none. */
@@ -208,7 +240,7 @@ export function holdOf(checkout: string): {
   };
   const put = (by: StoppedBy = "you") => {
     if (by === "Linear") return writeNew(file, by);
-    writeFileSync(file, "");
+    writeOwn(file, "");
     return true;
   };
   return { isOn: () => existsSync(file), by, put, lift: () => rmSync(file, { force: true }) };
@@ -217,7 +249,7 @@ export function holdOf(checkout: string): {
 /** Writes `file` unless there is one already, and gives back whether it did. */
 function writeNew(file: string, text: string): boolean {
   try {
-    writeFileSync(file, text, { flag: "wx" });
+    writeOwn(file, text, "wx");
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -234,7 +266,7 @@ function writeNew(file: string, text: string): boolean {
  */
 export function cancellationOf(checkout: string): { isSeen: () => boolean; see: () => void; forget: () => void } {
   const file = fileOf(checkout, CANCELED);
-  return { isSeen: () => existsSync(file), see: () => writeFileSync(file, ""), forget: () => rmSync(file, { force: true }) };
+  return { isSeen: () => existsSync(file), see: () => writeOwn(file, ""), forget: () => rmSync(file, { force: true }) };
 }
 
 /** The file that has what the hive that startApart or startCarrying started last prints as it runs the card in `checkout`. */
@@ -542,7 +574,7 @@ export function lock(file: string, what: string): (() => void) | null {
   const free = () => rmSync(file, { force: true });
   if (left !== null && read(file) === left) free(); // A hive that was stopped leaves its lock behind. Another hive may have seen so too, and have put its own there meanwhile.
   const own = `${file}.${process.pid}`;
-  writeFileSync(own, self);
+  writeOwn(own, self);
   try {
     linkSync(own, file); // Unlike a write, it fails when another hive got there first.
   } catch (error) {

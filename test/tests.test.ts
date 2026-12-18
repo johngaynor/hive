@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { readFactory } from "../src/factory.ts";
@@ -10,8 +11,8 @@ import { runCard } from "../src/run.ts";
 import { git, lockRun, noteRoutine, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, uses } from "./dispatching.ts";
-import { answered, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
+import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "./dispatching.ts";
+import { answered, clonedRepo, commands, fakeGh, modeOf, newRun, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
@@ -43,6 +44,23 @@ test("with no dispatcher, hive test runs the tests here at once, also beside ano
   t.after(noteInUse("/code/api")!);
   assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "ran\n", stderr: RUNS_HERE });
   assert.ok(!existsSync(path.join(folder, "asked")));
+});
+
+test("only the user can read what hive keeps of a run of the tests in git's folder, and open ~/.hive, also when all could before", (t) => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
+  t.after(() => rmSync(home, { recursive: true }));
+  setEnv(t, "HOME", home);
+  setEnv(t, "HIVE_FOR_AGENT", "yes");
+  const own = path.join(home, ".hive");
+  mkdirSync(own);
+  chmodSync(own, 0o755);
+  commands(t, { just: 'cd "$(dirname "$HIVE_TESTS_REPORT")" && ls -l | grep hive-' });
+  const { checkout } = clonedRepo(t);
+  const { status, stdout, stderr } = hiveTest(checkout);
+  assert.equal(status, 0, stderr);
+  const seen = stdout.trim().split("\n").map((line) => [line.split(" ").at(-1), line.slice(0, 10)]);
+  assert.deepEqual(seen, ["hive-tests-output.txt", "hive-tests-report.txt", "hive-tests.lock", "hive-tests.txt"].map((name) => [name, "-rw-------"]));
+  assert.deepEqual([own, path.join(own, "compute.jsonl")].map(modeOf), [0o700, 0o600]);
 });
 
 const OWN = readFileSync(path.join(import.meta.dirname, "../justfile"), "utf8");
@@ -105,6 +123,13 @@ test("hive test gives the tests none of the variables that git sets to say which
   const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, env, encoding: "utf8" });
   assert.equal(status, 0, stderr);
   assert.deepEqual(stdout.trim().split("\n").sort(), Object.keys(settings));
+});
+
+test("with no dispatcher, hive test gives the tests none of hive's keys", (t) => {
+  for (const name of KEY_NAMES) setEnv(t, name, "made-up");
+  commands(t, { just: SAYS_KEYS });
+  const { checkout } = clonedRepo(t);
+  assert.deepEqual(hiveTest(checkout), { status: 0, stdout: "keys:\n", stderr: RUNS_HERE });
 });
 
 test("while a step runs the tests, the watch says so, and the log has when they started and how they ended", async (t) => {
