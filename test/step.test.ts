@@ -11,7 +11,7 @@ import { END, readFactory } from "../src/factory.ts";
 import { runRoutine } from "../src/routine.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { API_KEY, KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setAccount, setBilling, setEnv, swap } from "./fake-claude.ts";
+import { API_KEY, KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -825,26 +825,36 @@ test("a session isn't given the key that hive reads cards with", async (t) => {
   assert.deepEqual(claude.calls().map(({ hadKey }) => hadKey), [false, false, false]);
 });
 
-/** Each row is a step that starts after the one above it: what ~/.hive/billing has then, or null when it isn't there, the ANTHROPIC_API_KEY of hive's own environment, and the one that the agent gets. */
-const BILLED: [file: string | null, own: string | undefined, key: string | null][] = [
-  [null, undefined, null],
-  [null, "sk-ant-own", null],
-  ["api\n", "sk-ant-own", API_KEY],
-  ["api", undefined, API_KEY],
-  ["subscription\n", "sk-ant-own", null],
-  ["subscription", undefined, null],
+/** The keys in the keychain, by item: the default one, and one called work. */
+const WORK_KEY = "sk-ant-work-secret";
+const KEYCHAIN = { "hive-anthropic": API_KEY, "hive-anthropic/work": WORK_KEY };
+
+/** Each row is a step that starts after the one above it: what ~/.hive/billing has then, or null when it isn't there, what ~/.hive/api-key has, or null when it isn't there, the ANTHROPIC_API_KEY of hive's own environment, the keychain item that is asked, or null when none is, and the key that the agent gets. */
+const BILLED: [file: string | null, apiKey: string | null, own: string | undefined, item: string | null, key: string | null][] = [
+  [null, null, undefined, null, null],
+  [null, "work", "sk-ant-own", null, null],
+  ["api\n", null, "sk-ant-own", "hive-anthropic", API_KEY],
+  ["api", null, undefined, "hive-anthropic", API_KEY],
+  ["api", "work\n", undefined, "hive-anthropic/work", WORK_KEY],
+  ["api", "default\n", "sk-ant-own", "hive-anthropic", API_KEY],
+  ["api", " work ", undefined, "hive-anthropic/work", WORK_KEY],
+  ["api", "", undefined, "hive-anthropic", API_KEY],
+  ["api", "\n", undefined, "hive-anthropic", API_KEY],
+  ["subscription\n", "../x", "sk-ant-own", null, null],
+  ["subscription", null, undefined, null, null],
 ];
 
-test("each step goes by what ~/.hive/billing says as it starts, whatever key hive's own environment has, and the keychain is asked only for api", async (t) => {
+test("each step goes by what ~/.hive/billing and ~/.hive/api-key say as it starts, whatever key hive's own environment has, and the keychain is asked only for api", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
-  const asked = fakeKeychain(t, API_KEY);
-  for (const [i, [file, own, key]] of BILLED.entries()) {
+  const asked = fakeKeychain(t, KEYCHAIN);
+  for (const [i, [file, apiKey, own, item, key]] of BILLED.entries()) {
     const before = asked().length;
     setBilling(t, file);
+    setApiKey(t, apiKey);
     setEnv(t, "ANTHROPIC_API_KEY", own);
     await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
     assert.equal(claude.calls()[i]!.billedTo, key, `row ${i}`);
-    assert.deepEqual(asked().slice(before), key === null ? [] : ["find-generic-password -s hive-anthropic -w"], `row ${i}`);
+    assert.deepEqual(asked().slice(before), item === null ? [] : [`find-generic-password -s ${item} -w`], `row ${i}`);
   }
 });
 
@@ -911,25 +921,41 @@ echo '${answered("new", { status: "done", handoff: "Done." })}'
 
 const NO_KEY = /hive-anthropic[^]*Claude section of Herdr's settings[^]*security add-generic-password -U -s hive-anthropic -a "\$USER" -w/;
 const NO_MODE = /\.hive\/billing[^]*\bapi\b[^]*\bsubscription\b/;
+/** What a step says when the key that ~/.hive/api-key picks, `name`, isn't to be had. */
+const NO_NAMED_KEY = (name: string) => new RegExp(`\\.hive/api-key[^]*hive-anthropic/${name}\\b[^]*\\n {2}security add-generic-password -U -s hive-anthropic/${name} -a "\\$USER" -w$`);
+const NO_KEY_NAME = /\.hive\/api-key has something other than the name of a key/;
+/** A key as the Claude Console makes them, which is too long to be a name. */
+const LONG_KEY = `sk-ant-api03-${"a".repeat(95)}`;
 
-/** Each row is why a step can't tell how to bill: what ~/.hive/billing has, or null when it is a folder, what the keychain gives, or null when it has no such item, and what the step says. */
-const NOT_BILLED: [what: string, file: string | null, key: string | null, says: RegExp][] = [
-  ["the keychain has no such item", "api", null, NO_KEY],
-  ["the key is blank", "api", " ", NO_KEY],
-  ["the key has a space in it", "api", "sk-ant secret", NO_KEY],
-  ["the key has a line break in it", "api", "sk-ant\nsecret", NO_KEY],
-  ["the file has something else, such as the key itself", API_KEY, API_KEY, NO_MODE],
-  ["the file is empty", "", API_KEY, NO_MODE],
-  ["the file can't be read", null, API_KEY, NO_MODE],
+/** Each row is why a step can't tell how to bill: what ~/.hive/billing has, or null when it is a folder, what ~/.hive/api-key has, or null when it is a folder, what the keychain gives in the item that it names, or null when it has no such item, and what the step says. */
+const NOT_BILLED: [what: string, file: string | null, apiKey: string | null, key: string | null, says: RegExp][] = [
+  ["the keychain has no such item", "api", "default", null, NO_KEY],
+  ["the key is blank", "api", "", " ", NO_KEY],
+  ["the key has a space in it", "api", "default", "sk-ant secret", NO_KEY],
+  ["the key has a line break in it", "api", "default", "sk-ant\nsecret", NO_KEY],
+  ["the keychain has no item for the key that ~/.hive/api-key picks", "api", "gone", null, NO_NAMED_KEY("gone")],
+  ["the key that ~/.hive/api-key picks is blank", "api", "work", " ", NO_NAMED_KEY("work")],
+  ["the key that ~/.hive/api-key picks has a space in it", "api", "work", "sk-ant secret", NO_NAMED_KEY("work")],
+  ["~/.hive/api-key has a key in it", "api", LONG_KEY, API_KEY, NO_KEY_NAME],
+  ["~/.hive/api-key has a path", "api", "../x", API_KEY, NO_KEY_NAME],
+  ["~/.hive/api-key has two lines", "api", "work\nother", API_KEY, NO_KEY_NAME],
+  ["~/.hive/api-key can't be read", "api", null, API_KEY, /can't be read from [^\n]*\.hive\/api-key:/],
+  ["the file has something else, such as the key itself", API_KEY, "default", API_KEY, NO_MODE],
+  ["the file is empty", "", "default", API_KEY, NO_MODE],
+  ["the file can't be read", null, "default", API_KEY, NO_MODE],
 ];
 
-for (const [what, file, key, says] of NOT_BILLED) {
+for (const [what, file, apiKey, key, says] of NOT_BILLED) {
   test(`when ${what}, a step stops before its agent starts and says how to put it right`, async (t) => {
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
     setEnv(t, "ANTHROPIC_API_KEY", "sk-ant-own");
-    if (key !== null) fakeKeychain(t, key);
+    // The keychain has the key only in the item that the file picks, so that no other is fallen back to.
+    const item = apiKey === null || /^\s*(default)?\s*$/.test(apiKey) ? "hive-anthropic" : `hive-anthropic/${apiKey.trim()}`;
+    fakeKeychain(t, key === null ? {} : { [item]: key });
     setBilling(t, file);
     if (file === null) mkdirSync(path.join(process.env.HOME!, ".hive/billing"));
+    setApiKey(t, apiKey);
+    if (apiKey === null) mkdirSync(path.join(process.env.HOME!, ".hive/api-key"));
     await assert.rejects(runStep(factory, factory.steps.plan!, newRun("A card", claude.folder)), (error) => {
       assert.ok(error instanceof SessionError);
       assert.match(error.message, says);

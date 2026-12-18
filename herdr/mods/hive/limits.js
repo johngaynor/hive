@@ -5,9 +5,10 @@
 // `claude` is signed in to. Every account is in the settings, under Claude, which
 // get what this read through usage.js, and the pick goes back through it, so that
 // the section shows it at once.
-// The section also says how hive's agents are billed, and in Subscription mode to
-// which account, whichever one the bars are of. settings.js shares both, so that
-// a choice made in the settings shows at once. limits.ts reads all of it. This
+// The section also says how hive's agents are billed, in Subscription mode to
+// which account, whichever one the bars are of, and in API mode to which key, by
+// its name. settings.js shares the billing and the account, so that a choice
+// made in the settings shows at once. limits.ts reads all of it. This
 // only draws it.
 // With Billing API, it shows the organization's API spend this month beside the
 // billing, with the settings' whole line in the tooltip. It has spend.ts read it
@@ -36,11 +37,18 @@ const BILLED = {
 };
 const NOT_KNOWN = { text: "Billing not known", tip: "It isn't known how hive's agents are billed. The settings, behind the gear, say why.", bad: true };
 const ACCOUNT_NOT_KNOWN = { text: "Account not known", tip: "It isn't known which account hive's agents work on. The settings, behind the gear, say why.", bad: true };
+const KEY_NOT_KNOWN = { text: "Key not known", tip: "It isn't known which Anthropic API key hive's agents are billed to, since ~/.hive/api-key can't be read, or holds something other than the name of a key. With no such file, they are billed to the key in the keychain item hive-anthropic.", bad: true };
 
-/** What the section says of how hive's agents are billed with the billing `mode`, or null when it says nothing. In Subscription mode, that has the name of the account they work on, which is `chosen` as account.ts gives it, or null when that isn't known. `accounts` are those that the section read, the first undefined before that. `long` says that the text has a name in it, and is cut to fit. */
-function billedTo(mode, accounts, chosen) {
+/** What the section says of how hive's agents are billed with the billing `mode`, or null when it says nothing. In Subscription mode, that has the name of the account they work on, which is `chosen` as account.ts gives it, or null when that isn't known. In API mode, it has `apiKey`, the name of the key that they are billed to as limits.ts gives it, null when that isn't known, and undefined before it is first read. `accounts` are those that the section read, the first undefined before that. `long` says that the text has a name in it, and is cut to fit. */
+function billedTo(mode, accounts, chosen, apiKey) {
   if (mode === undefined) return null;
-  if (mode !== "subscription") return BILLED[mode] ?? NOT_KNOWN;
+  if (mode === "api") {
+    if (apiKey === undefined) return BILLED.api;
+    if (apiKey === null) return KEY_NOT_KNOWN;
+    const item = apiKey === "default" ? "hive-anthropic" : `hive-anthropic/${apiKey}`;
+    return { text: `Agents: API ${apiKey}`, tip: `hive's agents are billed to the Anthropic API key ${apiKey}, in the keychain item ${item}, not to your Claude subscription.`, long: true };
+  }
+  if (mode !== "subscription") return NOT_KNOWN;
   if (accounts[0] === undefined) return BILLED.subscription; // What Herdr kept of the account from its last run may be old.
   if (chosen === null) return ACCOUNT_NOT_KNOWN;
   if (chosen.signIn !== null) return { text: `Agents: ${chosen.folder} missing`, tip: missing(chosen), bad: true, long: true };
@@ -49,7 +57,7 @@ function billedTo(mode, accounts, chosen) {
   return { text: `Agents: ${name}`, tip: `hive's agents are billed to the Claude subscription of ${name}.`, long: true };
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each is an account, the billing and the API spend, as `section` takes them, and the agents' account, as `billedTo` does. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each is an account, the billing and the API spend, as `section` takes them, and the agents' account and API key, as `billedTo` does. */
 const OWN = { folder: null, signIn: null };
 const limit = (used, resets, resetsAt = Infinity) => ({ used, resets, resetsAt });
 const account = (limits, problem = null, name = "you@example.com") => ({ name, folders: [null], limits, problem });
@@ -65,10 +73,14 @@ const WIDE_SAMPLES = [
   [undefined],
   [account({ asOf: 0, fiveHour: limit(40, "3pm", 0), weekly: limit(2, "Sun 9am") }), "subscription", null, { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }],
   [account(null), "subscription", null, null],
+  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: null } }, OWN, "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures"],
+  [account(null), "api", null, OWN, null],
 ];
 
 export class LimitsSection {
   accounts = [undefined]; // One that isn't known yet.
+  /** The name of the API key that hive's agents are billed to in API mode, as limits.ts last read it: null when that isn't known, and undefined before the first read. Only this section shows it, so it isn't shared. */
+  apiKey = undefined;
   /** Whether the layout has been asked for the section's height, which it may have from an older hive that grew it with each account. */
   sized = false;
   busy = false;
@@ -123,13 +135,15 @@ export class LimitsSection {
       // As with the figures, old ones would pass for those now.
       let mode = null;
       let chosen = null;
+      let apiKey = null;
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/limits.ts`]);
         if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
-        ({ billing: mode, account: chosen, accounts: this.accounts } = JSON.parse(stdout));
+        ({ billing: mode, account: chosen, apiKey = null, accounts: this.accounts } = JSON.parse(stdout));
       } catch (error) {
         this.accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
       }
+      this.apiKey = apiKey;
       this.busy = false;
       if (!this.sized) run("layout.resize", { id: "hive-limits", px: HEIGHT });
       this.sized = true;
@@ -152,13 +166,13 @@ export class LimitsSection {
     const account = shown(this.accounts);
     // Before the first read, no billing means only that it hasn't been read.
     const mode = billing() ?? (account === undefined ? undefined : null);
-    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode, spend(), billedTo(mode, this.accounts, agentsAccount())));
+    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode, spend(), billedTo(mode, this.accounts, agentsAccount(), this.apiKey)));
   }
 }
 
 /** Folded, only one with no figures and one with both are drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
-  const draw = (narrow, id, [account, mode, spent = null, chosen = OWN]) => section(t, narrow, account, id, mode, spent, billedTo(mode, [account], chosen));
+  const draw = (narrow, id, [account, mode, spent = null, chosen = OWN, apiKey = "default"]) => section(t, narrow, account, id, mode, spent, billedTo(mode, [account], chosen, apiKey));
   const wide = [...SAMPLES, ...WIDE_SAMPLES].map((sample, i) => draw(false, `sample-${i}`, sample));
   // One with both figures and the billing, and one with no figures and a problem.
   const narrow = [2, 3].map((i) => draw(true, `sample-narrow-${i}`, SAMPLES[i]));
