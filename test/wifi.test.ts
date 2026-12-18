@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { COMMAND, wifiOf } from "../herdr/mods/hive/wifi.ts";
-import type { Wifi } from "../herdr/mods/hive/wifi.ts";
+import { COMMAND, TEST_COMMAND, speedOf, wifiOf } from "../herdr/mods/hive/wifi.ts";
+import type { Speed, Wifi } from "../herdr/mods/hive/wifi.ts";
 
 /** What system_profiler prints for these interfaces. */
 const profiler = (...interfaces: object[]) => JSON.stringify({ SPAirPortDataType: [{ spairport_airport_interfaces: interfaces }] });
@@ -31,11 +31,25 @@ for (const [what, json, wifi] of FORMS) {
   });
 }
 
-test("the read runs only system_profiler, which sends nothing over the network, and never networkQuality", () => {
+// Each row is what `networkQuality -c` prints, and what the test gave.
+const TESTS: [what: string, json: string, speed: Speed][] = [
+  ["a good result", JSON.stringify({ dl_throughput: 212_400_000, ul_throughput: 48_100_000, responsiveness: 1200 }), { down: 212.4, up: 48.1 }],
+  ["with no figures", JSON.stringify({ responsiveness: 1200 }), { problem: "networkQuality gave no figures" }],
+  ["with figures of nothing", JSON.stringify({ dl_throughput: 0, ul_throughput: 48_100_000 }), { problem: "networkQuality gave no figures" }],
+  ["garbled", "{ not json", { problem: "networkQuality didn't say how the test went" }],
+];
+for (const [what, json, speed] of TESTS) {
+  test(`a measured test as networkQuality says it, ${what}`, () => {
+    assert.deepEqual(speedOf(json), speed);
+  });
+}
+
+test("the read runs only system_profiler, which sends nothing over the network; networkQuality runs only with --test, which work.js asks for in one place", () => {
   assert.deepEqual(COMMAND, ["/usr/sbin/system_profiler", ["SPAirPortDataType", "-json"]]);
-  for (const file of ["wifi.ts", "work.js"]) {
-    assert.doesNotMatch(readFileSync(path.join(import.meta.dirname, "../herdr/mods/hive", file), "utf8"), /networkQuality/i, file);
-  }
+  assert.deepEqual(TEST_COMMAND, ["/usr/bin/networkQuality", ["-c"]]);
+  const work = readFileSync(path.join(import.meta.dirname, "../herdr/mods/hive/work.js"), "utf8");
+  assert.equal(work.match(/--test/g)?.length, 1);
+  assert.doesNotMatch(work, /\/usr\/bin\/networkQuality|"networkQuality"/, "work.js runs it only through wifi.ts");
 });
 
 test("this Mac tells how its Wi-Fi stands, as JSON, on a Mac", { skip: process.platform !== "darwin" && "it reads macOS's own tools" }, () => {

@@ -11,10 +11,14 @@
 // Work is on, this also reads tests.ts, as the Tests section does in Vibe, so
 // that the cell's light, the pixel hive and the Machines tab keep how the
 // machines stand. In Vibe it reads nothing.
+//
+// A click on the Wi-Fi cell, and nothing else, runs one measured test of
+// download and upload, which uses data. The cell then shows what it measured
+// and how long ago, or why it measured nothing. No timer or draw asks for one.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
-import { GAP, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf } from "./cells.js";
+import { GAP, HERE, KEPT, NARROW_ROW, PAD, SIDE, age, cellSide, cellsOf } from "./cells.js";
 import { ink, square } from "./grid.js";
 import { isWork } from "./layout.js";
 import { workingCount } from "./pieces.js";
@@ -23,6 +27,8 @@ import { here, hereName, light, machines, readTests } from "./tests.js";
 
 const READ_MS = 2000;
 const WIFI_MS = 5000;
+/** How long Herdr leaves a measured test, which is longer than the 90 seconds that wifi.ts gives networkQuality. */
+const TEST_MS = 100_000;
 
 /** Why a script failed, in its own words: the line of its error, or how it ended. */
 const whyFailed = (code, stderr) => stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`;
@@ -44,6 +50,12 @@ const WIFI_SAMPLES = {
   none: { none: true },
   failed: { problem: "macOS didn't say the Wi-Fi signal" },
 };
+/** Each state of the measured test, which `herdr-app check` draws in a connected Wi-Fi cell. `ago` is how long before the draw it ended. */
+const TEST_SAMPLES = {
+  testing: { speed: null, busy: true },
+  tested: { speed: { down: 212.4, up: 48.1, ago: 120_000 }, busy: false },
+  failed: { speed: { problem: "networkQuality gave no answer in 90 seconds" }, busy: false },
+};
 
 /** How high the block is for this width: the line above it, its padding and one cell. Null while the width isn't known. */
 export function workHeight(width, narrow) {
@@ -61,6 +73,9 @@ export class WorkSection {
   /** This Mac's Wi-Fi as wifi.ts last said it, or `{ problem }` when that failed, or null before the first read ends. */
   wifi = null;
   wifiBusy = false;
+  /** What the last measured test gave, in Mbps, with when it ended, or `{ problem }` when it gave nothing, or null before the first. */
+  speed = null;
+  speedBusy = false;
   height = null; // What the layout was last asked for, so that the first draw always asks.
 
   constructor(cx) {
@@ -121,6 +136,26 @@ export class WorkSection {
     });
   }
 
+  /** One measured test of download and upload, which uses data, so only a click asks for it. */
+  test(cx) {
+    if (this.speedBusy || checking()) return; // A second click while one runs starts no second.
+    this.speedBusy = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        // Herdr's own limit would end it at 30 seconds: wifi.ts gives the test 90, and says why when it takes longer.
+        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/wifi.ts`, "--test"], { timeout: TEST_MS });
+        if (code !== 0) throw new Error(whyFailed(code, stderr));
+        const said = JSON.parse(stdout);
+        this.speed = "problem" in said ? said : { ...said, at: Date.now() };
+      } catch (error) {
+        this.speed = { problem: error.message }; // The earlier figures aren't what it gives now.
+      }
+      this.speedBusy = false;
+      cx.notify();
+    });
+  }
+
   /** What the Tests section reads in Vibe. The cell shows what it shares. */
   readTests(cx) {
     if (this.testsBusy) return;
@@ -139,7 +174,8 @@ export class WorkSection {
     const row = machines()[0] ?? (here() === null ? null : { ...here(), name });
     const cell = cellOf(row, { history: this.history, now: this.now }, agents, this.problem, name);
     this.fit(workHeight(width, narrow));
-    return block(t, narrow, cell, width, this.wifi);
+    const speed = { line: speedText(this.speed, this.speedBusy), test: (cx) => this.test(cx) };
+    return block(t, narrow, cell, width, this.wifi, speed);
   }
 
   fit(height) {
@@ -156,17 +192,29 @@ function cellOf(row, gauge, agents, problem, name) {
 }
 
 export function samples(t) {
-  const sample = ({ row, history, now, problem = null }, narrow, id, wifi = WIFI_SAMPLES.connected) => {
+  const sample = ({ row, history, now, problem = null }, narrow, id, wifi = WIFI_SAMPLES.connected, { speed, busy } = { speed: null, busy: false }) => {
     const at = row === null ? null : { ...row, since: row.since === null ? null : Date.now() + row.since * 60_000 };
     const width = narrow ? 44 : 320;
     const cell = cellOf(at, { history, now }, at?.state === "busy" ? 1 : 0, problem, row?.name ?? HERE);
-    return div().id(`work-sample-${id}`).w(width).h(workHeight(width, narrow)).flex_none().child(block(t, narrow, cell, width, wifi));
+    const ended = speed !== null && "ago" in speed ? { down: speed.down, up: speed.up, at: Date.now() - speed.ago } : speed;
+    const tested = { line: speedText(ended, busy), test() {} };
+    return div().id(`work-sample-${id}`).w(width).h(workHeight(width, narrow)).flex_none().child(block(t, narrow, cell, width, wifi, tested));
   };
   return [
     ...SAMPLES.map((each, i) => sample(each, false, i)),
     sample(SAMPLES.at(-1), true, "narrow"),
     ...Object.entries(WIFI_SAMPLES).map(([state, wifi]) => sample(SAMPLES[1], false, `wifi-${state}`, wifi)),
+    ...Object.entries(TEST_SAMPLES).map(([state, test]) => sample(SAMPLES[1], false, `wifi-${state === "failed" ? "test-failed" : state}`, WIFI_SAMPLES.connected, test)),
   ];
+}
+
+/** The measured test's line in the Wi-Fi cell: what it gave and how long ago, or that it runs, or why it gave nothing, or that a click runs one. */
+export function speedText(speed, busy, now = Date.now()) {
+  if (busy) return { text: "Testing…", problem: false };
+  if (speed === null) return { text: "Click to test speed", problem: false };
+  if ("problem" in speed) return { text: speed.problem, problem: true };
+  const seconds = (now - speed.at) / 1000;
+  return { text: `↓${Math.round(speed.down)} ↑${Math.round(speed.up)} Mbps · ${seconds < 60 ? "just now" : `${age(speed.at, now)} ago`}`, problem: false };
 }
 
 /** What the Wi-Fi cell says: the rate and signal, each a dash when there is none now, and what stands in place of them. */
@@ -177,17 +225,19 @@ export function wifiText(wifi) {
 }
 
 /** This Mac's Wi-Fi, as high as it is wide, framed as a machine's cell is. */
-function wifiCell(t, wifi, side) {
+function wifiCell(t, wifi, side, { line, test }) {
   const { rate, signal, note, problem } = wifiText(wifi);
   return v_flex().id("wifi").flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(note)
+    .cursor_pointer().on_click((_event, cx) => test(cx))
     .child(h_flex().flex_none().items_center().child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child("Wi-Fi")))
     .child(v_flex().flex_1().min_h(0).justify_center().gap(4)
       .child(div().flex_none().font_family("JetBrains Mono").text_size(16).line_height(1.1).font_semibold().text_color(t.foreground).child(rate))
       .child(div().flex_none().font_family("JetBrains Mono").child(signal)))
+    .child(div().id("wifi-test").flex_none().truncate().text_color(line.problem ? t.ansi1 : t.muted).tooltip(line.text).child(line.text))
     .child(div().flex_none().truncate().text_color(problem ? t.ansi1 : t.muted).child(note));
 }
 
-function block(t, narrow, cell, width, wifi) {
+function block(t, narrow, cell, width, wifi, speed) {
   const box = v_flex().id("work").size_full().overflow_hidden().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   if (narrow) {
     return box.items_center().py(PAD).child(h_flex().id("machine-0").flex_none().h(NARROW_ROW).gap(4).items_center().tooltip(`${cell.name}: ${cell.tip}`)
@@ -195,5 +245,5 @@ function block(t, narrow, cell, width, wifi) {
       .child(div().text_color(ink(t, cell.cpuLevel)).child(cell.cpu)));
   }
   const side = cellSide(width);
-  return box.px(SIDE).py(PAD).child(h_flex().flex_none().gap(GAP).child(square(t, cell, 0, side)).child(wifiCell(t, wifi, side)));
+  return box.px(SIDE).py(PAD).child(h_flex().flex_none().gap(GAP).child(square(t, cell, 0, side)).child(wifiCell(t, wifi, side, speed)));
 }
