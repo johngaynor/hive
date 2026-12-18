@@ -179,6 +179,8 @@ Nothing starts the watch for you, unless you have it [start at login](#a-watch-t
 hive watch
 ```
 
+`hive watching`, from any checkout of the repo, says whether a watch runs for it, and changes nothing. It prints one of three lines, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues`, and which team that is; that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
+
 It looks at every card of the repo once a minute, and prints how they stand whenever that changes, with those that need you first.
 For each card's pull request, it does what GitHub's answer calls for:
 
@@ -500,6 +502,8 @@ The prompt has the chat ask you before it creates a Linear card, or starts work 
 The prompt also has the chat check the team's open issues, before it proposes a card, for any that the card has to wait for, or that have to wait for it. The proposal says which issue blocks which, or that there are none, so your yes covers that too. The chat sets those relations in Linear when it creates the card, and its reply says which ones it set, and any that it couldn't set. For a card that you ask for yourself, it sets what it finds without asking again.
 
 When the chat proposes several cards together, it gives the order between them in the same way: the proposal says which card blocks which, or that none of them waits for another. It sets each of these relations once both of its cards exist, and names it in its reply with the others. If you say yes to only some of the cards, the reply also says which relations it left out.
+
+The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the watch starts it within a few minutes, and the chat doesn't run `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. It also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there.
 
 All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations are right.
 

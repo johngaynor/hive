@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { END } from "../src/factory.ts";
 import { readDid } from "../src/log.ts";
-import { git, isLocked, lockRun, readLook, readRun, saveRun } from "../src/store.ts";
+import { git, isLocked, lockRun, lockWatch, readLook, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
 import { CLI, FACTORY, STOPS, asks, hive } from "./fake-cli.ts";
@@ -50,6 +50,24 @@ test("the watch lists every card, those that need you first, and goes on when th
   assert.ok(printed.includes(`Needs you:\n${two}${failed}${unstarted}In hand:`), printed);
   assert.equal(existsSync(three), false);
 });
+
+/** Each row is what the repo's hive.yaml says, whether a watch runs for the repo, and what hive watching then prints, with the repo's folder for `<repo>`. */
+const WATCHING: [yaml: string, runs: boolean, says: string][] = [
+  ["issues: LAB\n", true, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that nothing blocks."],
+  ["issues: github\n", true, "A hive watch runs for <repo>, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run."],
+  ["issues: LAB\n", false, "No hive watch runs for <repo>, so nothing starts an issue in Todo. Start a card with hive run."],
+];
+for (const [yaml, runs, says] of WATCHING) {
+  test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"} and hive.yaml has ${yaml.trim()}`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", yaml);
+    if (runs) t.after(lockWatch(checkout)!);
+    const { status, stdout, stderr } = hive(checkout, "watching");
+    assert.equal(stderr, "");
+    assert.equal(stdout, `${says.replace("<repo>", checkout)}\n`);
+    assert.equal(status, 0);
+  });
+}
 
 for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits for its sessions to end, so that the next one never runs a second beside them`, async (t) => {
   const { PATH } = process.env;
