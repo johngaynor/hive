@@ -32,8 +32,12 @@ export interface Tracker {
   start?(issue: Issue): Promise<string>;
   /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
   todo?(place: string): Promise<Todo[]>;
-  /** Reads every issue that `issue` blocks, the closed ones too, for the watch to start once `issue` is closed. Throws as read does. */
-  dependents(issue: Issue): Promise<(IssueName & Pick<Issue, "home">)[]>;
+  /**
+   * Reads every issue that `issue` blocks, the closed ones too, for the watch to
+   * start once `issue` is closed. Each has `parked`, the name of its status when
+   * that parks it, as the backlog and triage do, or else null. Throws as read does.
+   */
+  dependents(issue: Issue): Promise<(IssueName & Pick<Issue, "home"> & { parked: string | null })[]>;
 }
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */

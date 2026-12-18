@@ -64,7 +64,7 @@ export const github: Tracker = {
       found.push(...nodes);
       after = pageInfo.hasNextPage ? pageInfo.endCursor : undefined;
     } while (after !== undefined);
-    return found.map((issue) => ({ ...nameOf(issue), home: issue.repository.id }));
+    return found.map((issue) => ({ ...nameOf(issue), home: issue.repository.id, parked: null })); // An issue has no status that parks it, only open and closed.
   },
 };
 
