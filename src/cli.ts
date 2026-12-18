@@ -29,7 +29,7 @@ import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding } from "./store.ts";
+import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
@@ -37,6 +37,7 @@ import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
+import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { keepAwake, work } from "./worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
@@ -79,6 +80,8 @@ const USAGE = `Usage:
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
+  hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
+                              of the Linear team that the repo's hive.yaml names
   hive install watch <repo folder>...
                               On a Mac, have a watch of each of these repos start at each login, and only then
   hive uninstall watch [<repo folder>...]
@@ -112,6 +115,7 @@ try {
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
+  else if (command === "watching" && args.length === 0) say(watching());
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
 } catch (error) {
@@ -349,6 +353,16 @@ function listRoutines(): string {
   const all = routines().map(readRoutine);
   const width = Math.max(...all.map(({ name }) => name.length));
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
+}
+
+/** Says whether a watch runs for the repo of the checkout this is in, and whether it starts the issues in Todo of a team, as the watch decides that. It reads hive.yaml only when one runs. */
+function watching(): string {
+  const { repo } = worktreesOf(checkout());
+  if (watchOf(repo) === null) return `No hive watch runs for ${repo}, so nothing starts an issue in Todo. Start a card with hive run.`;
+  const { issues } = readRepo(repo);
+  const tracker = issues === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(issues));
+  if (issues === null || tracker === undefined) return `A hive watch runs for ${repo}, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.`;
+  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that nothing blocks.`;
 }
 
 async function watch(): Promise<void> {
