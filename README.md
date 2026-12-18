@@ -652,17 +652,26 @@ The cards of the other machines have the same parts as this Mac's, with the same
 
 hive takes all the readings of a machine over one SSH connection, by the machine's name, with only what macOS ships, so nothing of hive is needed there for that. A machine that gives no answer in 12 seconds counts as one that can't be read until it does.
 
-The **Web** tab, right after the Dispatcher tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
+The **Web** tab, right after the Dispatcher tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows.
+
+At its top, as in the Watch and Dispatcher tabs, a row says whether `hive web` runs, and has one button to start or stop it:
+
+- **While none runs,** the row says `off, so the page for your phone isn't up`, with **Start**. Start runs `hive web` in a new tab of its own, called `hive web`, which stays in the background, in the space you are in and in the main folder of its repo, so the page shows that repo's cards. The row says `starting…` and Start is dimmed until it runs, or for 10 seconds, after which you can press it again. In a space with no repo, or one on another computer, Start is dimmed, and the row says to open a terminal in a repo on this computer.
+- **While one runs,** the row says on which port and since when, such as `running on port 4484 since 14:02`, with **Stop**. That is so whether it answers or not, and also for one that was started outside Herdr, such as in a terminal of its own or at login. Stop interrupts it, as Ctrl-C does, and the row says `stopping…` with Stop dimmed. If it hasn't ended after 20 seconds, the row says so, and you can press Stop again, which ends it at once. If it couldn't be interrupted, the row says why, in red, and you can press Stop again at once.
+- **One that [starts at login](#a-page-that-starts-at-login)** ends with exit code 0 when it is stopped, so launchd leaves it off until the next login, another `hive install web`, or a Start. Should it run again, under another process, the tab shows it running, with Stop, at its next look.
+- **Before the first look,** the row says `Looking…`, and when the tab can't tell whether `hive web` runs, it says `unknown` and why, in red. Neither has a button.
+
+Under the row:
 
 - **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
 - **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
 - **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the tab, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
 - **When it is of an older hive,** which can't say what its page shows, the tab says so in place of the phone.
-- **When it doesn't run,** the tab says so, with the command that starts it.
-- **When it runs but doesn't answer,** such as when it gave no answer in 15 seconds, the tab says why, with the commands that end it and start it again. One that [starts at login](#a-page-that-starts-at-login) comes back by itself once it is ended.
+- **When it doesn't run,** the row says so, and there is nothing under it.
+- **When it runs but doesn't answer,** such as when it gave no answer in 15 seconds, the tab says why, in red, with the commands that end it and start it again, since one that hangs doesn't hear Ctrl-C. One that [starts at login](#a-page-that-starts-at-login) comes back by itself once it is ended.
 - **With more than one,** the tab has the one on the port in `HIVE_WEB_PORT`, when Herdr runs programs with that set, or else the one on 4484, or else the one that started last.
 
-The tab neither starts nor stops it. Going to another of Herdr's tabs shows your terminals again.
+Going to another of Herdr's tabs shows your terminals again.
 
 Further down, **Services** has an icon for each of three services, and one button for the first two. The eye is `hive watch` for that repo. The lines in a queue are [`hive dispatcher`](#taking-turns-with-the-tests), of which your computer has one, so it is the same in every space, also in one with no repo. The globe is `hive web` on your computer, which is also the same in every space, also in one with no repo or on another computer. It only shows how `hive web` stands, since the button is for the watch and the dispatcher, and neither starts nor stops it. With the sidebar folded, there are only the three icons, one above the other.
 

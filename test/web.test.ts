@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { IncomingHttpHeaders, RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -474,6 +474,10 @@ function webSays(): Web {
 
 const locksOfWeb = () => path.join(process.env.HOME!, ".hive");
 const lockOfWeb = (port: number) => path.join(locksOfWeb(), `web-${port}.lock`);
+/** Since when the hive web on that port runs, as the Web tab's script gives it. */
+const sinceOf = (port: number) => statSync(lockOfWeb(port)).mtime.getTime();
+/** The command that the Web tab's script gives for Start. */
+const START_WEB = ["node", CLI, "web"];
 
 /** Holds the lock of a hive web on that port, as this process, until the test is over. */
 function holdWeb(t: TestContext, port: number): void {
@@ -484,21 +488,31 @@ function holdWeb(t: TestContext, port: number): void {
 test("the Web tab's script follows a hive web as it starts and stops, with its port and what its page shows, also one that was killed", async (t) => {
   const { checkout } = clonedRepo(t);
   rmSync(locksOfWeb(), { recursive: true, force: true });
-  assert.deepEqual(webSays(), { state: "off" });
+  assert.deepEqual(webSays(), { state: "off", start: START_WEB });
   for (const signal of ["SIGINT", "SIGKILL"] as const) {
     const { process: web, port } = await startWeb(checkout);
     await until("it has its lock", () => existsSync(lockOfWeb(port)));
     const asksAt = Date.now();
     const says = webSays();
     assert.ok(says.state === "on" && says.at >= asksAt && says.at <= Date.now(), JSON.stringify(says));
-    assert.deepEqual([says.port, says.page.sections.map(({ heading }) => heading)], [port, ["Dispatcher", "Machines", "Tests", "repo"]]);
+    assert.deepEqual([says.port, says.pid, says.since, says.start, says.page.sections.map(({ heading }) => heading)], [port, web.pid, sinceOf(port), START_WEB, ["Dispatcher", "Machines", "Tests", "repo"]]);
     remember();
     const ended = once(web, "close");
     web.kill(signal);
     await ended;
     assert.equal(existsSync(lockOfWeb(port)), signal === "SIGKILL");
-    assert.deepEqual(webSays(), { state: "off" });
+    assert.deepEqual(webSays(), { state: "off", start: START_WEB });
   }
+});
+
+test("a hive web that launchd started ends with 0 when it is interrupted, so that launchd leaves it off", async (t) => {
+  const { checkout } = clonedRepo(t);
+  setEnv(t, "HIVE_FROM_LAUNCHD", "1");
+  const { process: web, said } = await startWeb(checkout, [checkout]);
+  remember();
+  const ended = once(web, "close");
+  web.kill("SIGINT");
+  assert.equal((await ended)[0], 0, said());
 });
 
 /** Serves on a free port with the lock of a hive web, and answers as `answer` does. */
@@ -536,13 +550,13 @@ const SILENT: [how: string, make: (t: TestContext) => Promise<{ port: number; pi
 for (const [how, make, why] of SILENT) {
   test(`a hive web that ${how} runs but doesn't answer, and the Web tab's script says why`, async (t) => {
     const { port, pid } = await make(t);
-    assert.deepEqual(await webNow(500), { state: "silent", port, pid, why: why(port) });
+    assert.deepEqual(await webNow(500), { state: "silent", port, pid, since: sinceOf(port), why: why(port), start: START_WEB });
   });
 }
 
 test("a hive web that has no description to give is of an older hive, and the Web tab's script says so", async (t) => {
-  const { port } = await fakeWeb(t, ({ url }, to) => void to.writeHead(url === "/state" ? 200 : 404).end());
-  assert.deepEqual(await webNow(LIMIT), { state: "older", port });
+  const { port, pid } = await fakeWeb(t, ({ url }, to) => void to.writeHead(url === "/state" ? 200 : 404).end());
+  assert.deepEqual(await webNow(LIMIT), { state: "older", port, pid, since: sinceOf(port), start: START_WEB });
 });
 
 /** A description that no hive gives, such as one of a later hive, with a section, a row and a way to stand that this one doesn't have. */
@@ -564,7 +578,7 @@ const COLOURS = { text: "foreground", on: "accent", needs: "blocked", stuck: "an
 
 /** Each row is a description, and how the Web tab's script comes to print it. */
 const DESCRIBED: [what: string, says: (t: TestContext) => Promise<Web>][] = [
-  ["that no hive gives", async () => ({ state: "on", port: 4484, at: Date.now(), page: MADE as unknown as Shows })],
+  ["that no hive gives", async () => ({ state: "on", port: 4484, pid: 7, since: Date.now(), at: Date.now(), page: MADE as unknown as Shows, start: START_WEB })],
   ["that hive web serves", async (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "Asks", "Which one?");
@@ -586,8 +600,8 @@ for (const [what, says] of DESCRIBED) {
     draw();
     world.reads.shift()({ code: 0, stdout: JSON.stringify(said), stderr: "" });
     await setImmediate();
-    const [address, open, ...phone] = draw();
-    assert.deepEqual([address!.text, open!.text], [`http://127.0.0.1:${said.port}`, "Open in browser"]);
+    const [named, , stop, address, open, ...phone] = draw(); // The status row comes first.
+    assert.deepEqual([named!.text, stop!.text, address!.text, open!.text], ["Web", "Stop", `http://127.0.0.1:${said.port}`, "Open in browser"]);
 
     const coloured = (one: Piece | string, color: string): { text: string; color: string }[] => {
       if (typeof one === "string") return [{ text: one, color }];
