@@ -49,7 +49,7 @@ An issue that is part of another has its parent's title, link and description in
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in. To break cards down, close their issues and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes), its account has to be allowed to manage the repo's issues, which takes the role Triage or a higher one.
-- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues, [post a card's question on its issue](#a-cards-question-on-its-linear-issue) and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
+- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues, [archive closed ones](#what-the-watch-archives), [post a card's question on its issue](#a-cards-question-on-its-linear-issue) and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
 
   ```sh
   security add-generic-password -U -s hive-linear -a "$USER" -w
@@ -218,6 +218,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
 - **It starts each Linear issue in Todo that nothing blocks,** in the team that the repo's `hive.yaml` names, as [What Todo starts](#what-todo-starts) says.
+- **It archives that team's issues that have been closed for more than a day,** about once an hour, as [What the watch archives](#what-the-watch-archives) says.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent with another open sub-issue stays open, and so does all above it.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
@@ -295,6 +296,22 @@ When hive can't tell the factory, since the repo is in no space or in more than 
 
 This is for Linear only. With `issues: github`, or no `issues` at all, the watch reads no issues in Todo, since a GitHub issue has only open and closed.
 
+#### What the watch archives
+
+Linear's free plan takes no new issue once a workspace has more than 250 that aren't archived. So with a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB`, the watch archives that team's issues that were completed or canceled more than a day ago, whoever made or closed them. It does so on its first pass and then about once an hour, up to 250 each time, and the Watch tab notes how many.
+
+**Archiving deletes nothing.** You find an archived issue in Linear among the team's archived issues, or by a search, and can restore it there. One that you restore and leave closed is archived again within about an hour, so reopen it to keep it. hive still reads archived issues, such as a closed blocker or sub-issue.
+
+It leaves these alone:
+
+- **An open issue, and any of another team.** So is one in a status of Linear's type duplicate.
+- **A closed issue with an open sub-issue,** until the last of those is closed, since hive gives the parent's text to each sub-issue's card.
+- **A closed issue whose card still has its worktree in the repo,** such as one that you [stopped from Linear](#stopping-a-card-from-linear), so that a move to Todo can still have it go on. It is archived within about an hour once the worktree is gone. A card in another repo doesn't count.
+
+When Linear can't be reached or refuses, the watch says why once, goes on with all else that it does, and tries again an hour later. It says so again only when the reason changes, or after a try that went well. An issue that Linear refuses doesn't keep the others from being archived, but after three refused in a row the watch leaves the rest to the next try.
+
+This is for Linear only. With `issues: github`, or no `issues` at all, the watch archives nothing.
+
 #### A card's question on its Linear issue
 
 When a card from a Linear issue stops to ask you something, or at a gate in its factory, hive posts the question in full as a comment on the issue, and moves the issue to Needs Human. So the board, such as in Linear's app on your phone, shows which cards wait for you, and what they ask. Whoever runs the card does this, `hive run`, `hive answer`, `hive resume` or the watch, and the card waits for you in Herdr and its worktree as before.
@@ -321,6 +338,7 @@ While `hive watch` runs, move a card's Linear issue to Canceled to stop the card
 - **Move the issue to Todo to go on with it,** also from your phone. Any status of the type unstarted counts, in any team, whatever `issues` in `hive.yaml` says. Within about a minute, or on the first pass of the next watch when none runs, the card goes on from the step it was at, as with `hive resume`, and the issue moves to In Progress. The Watch tab notes `Goes on, since its issue was moved to Todo`. From then on the watch sees the card through, also one that your own `hive run` started. A card that had no step to run goes on as it stood: the watch sees to its pull request again, or it waits at its question again, where a reply in the thread counts. When the issue can't be moved to In Progress, the watch says so in one line, and the card goes on all the same.
 - **Only a move to Todo by the owner of hive's Linear key counts,** which is you. The watch goes by the newest move in the issue's history. After one by anyone else, or one that Linear names no one for, the card stays stopped, and the watch says so once. When it can't read who made the move, it says why once, and tries again on the next pass.
 - **You can also go on with it** with `hive resume` or `hive answer` in its worktree, or in Herdr. The issue then stays where it is. The same cancellation doesn't stop the card again. Once the issue has left Canceled, another move there does.
+- **The watch doesn't [archive](#what-the-watch-archives) the issue** while the card has its worktree.
 - **The watch starts nothing that the issue blocks,** though the issue is canceled, as long as the card is in the repo and hasn't merged. To give the card up and have the rest go on, remove its worktree and branch. What it blocked in [Todo](#what-todo-starts) then starts on the next pass, and you start any other with `hive run`, which doesn't wait for a canceled issue.
 - **A card that you have stopped already stays as it is,** as stopped by you, also when its issue is moved to Todo later, and what its issue blocks doesn't wait for it once the issue is canceled.
 - **A card whose worktree is on no branch is stopped too,** but the watch doesn't look at its pull request, so auto-merge there is turned off only once the worktree is back on its branch. A move to Todo has it go on only then too.
@@ -473,6 +491,7 @@ Under it is what the watch did, the newest first, each with its time, or the day
 - **A card it broke down,** and into how many sub-issues, or why it couldn't.
 - **A sub-issue of such a card that nothing blocks,** and that it started it, or why not.
 - **A pull request that merged,** once its card's worktree and branch are gone.
+- **How many closed issues it [archived](#what-the-watch-archives),** by the team's key, or why it couldn't.
 - **An issue that a merged one blocked, or a closed one above that,** and that it started it, or why not. So is an issue that couldn't be closed, or whose blocked issues couldn't be read.
 - **A parent whose last open sub-issue merged, or was closed since its own did,** and that it was closed for that, or why it couldn't be read or closed.
 - **The repo's default branch,** when the main folder got the latest of it.
