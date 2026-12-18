@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { appendLine, linesIn, readLines } from "./log.ts";
 import { isOwnName, ownName } from "./reach.ts";
+import { hiveFolder } from "./store.ts";
 import { worktreesOf } from "./worktree.ts";
 
 /** One run of the tests that ended by itself. */
@@ -50,6 +51,11 @@ const LONG_WAIT = 3;
 /** Counts a run of the tests of `checkout`. */
 export function countUse(checkout: string, run: Omit<Use, "time" | "repo">): void {
   const use: Use = { time: new Date().toISOString(), repo: path.basename(worktreesOf(checkout).repo), ...run };
+  try {
+    hiveFolder();
+  } catch {
+    // As when the line can't be added, the run counts for more.
+  }
   appendLine(file(), use);
 }
 

@@ -1,4 +1,4 @@
-// Prints how each card of a repo stands, whether the repo has a watch, the
+// Prints how each card of a repo stands, the label in Linear of its space, whether the repo has a watch, the
 // command that starts a card in it, which routines run on it and which ended,
 // this computer's dispatcher and what it did, its hive web, and the version of
 // this hive, as JSON, for the panel to draw. It is given folders, and the repo is
@@ -21,6 +21,7 @@ import { dispatcherOf } from "../../../src/reach.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
 import { readRuns } from "../../../src/runs.ts";
 import { standsHere } from "../../../src/stands.ts";
+import { spaceLabel } from "../../../src/space.ts";
 import { runningWeb } from "../../../src/web.ts";
 import { checkoutOf, isLocked, isTesting, readLook, readRun, readSeen, readTests, routineRunning, runnerOf, savedAt, testersIn, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
@@ -165,15 +166,18 @@ export interface Web {
   running: (NonNullable<Watch["running"]> & { port: number }) | null;
 }
 
-/** The repo's main folder, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end. With no repo, since none of the folders is in a checkout, there is none of these. */
-export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null; start: string[] | null } {
+/**
+ * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end. With no repo, since none of the folders is in a checkout, there is none of these.
+ * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own.
+ */
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null } {
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
-  if (checkout === undefined) return { repo: null, cards: [], watch: null, start: null };
+  if (checkout === undefined) return { repo: null, label: null, cards: [], watch: null, start: null };
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch, start: [...HIVE, "run"] };
+  return { repo, label: unlessGone(() => spaceLabel(checkout)), cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch, start: [...HIVE, "run"] };
 }
 
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
@@ -202,7 +206,7 @@ function waitingIn(folder: string, testing: string[]): number {
   return Math.max(0, testersIn(folder).length - going); // A worker can still be at one whose hive test was killed.
 }
 
-/** What `read` finds in a routine's checkout, or null when it can't be read, as when the checkout goes meanwhile. The panel looks again soon. */
+/** What `read` finds in a routine's checkout, or null when it can't be read, as when the checkout goes meanwhile. The panel looks again soon. Also the label of a repo's space, or null when it can't be told. */
 function unlessGone<T>(read: () => T): T | null {
   try {
     return read();

@@ -1,11 +1,26 @@
 // How the two tabs of issues arrange them: Issues by status, with each sub-issue
 // under its parent, and Block Chains with those that are ready to start at the
 // top, then the blocked issues, each under the one that blocks it, then the
-// unblocked ones, and the parents last. It imports nothing of Herdr's, so that
-// the tests can run it.
+// unblocked ones, and the parents last. Both list only the space's own issues,
+// which ownIssues gives, but the blockers come from the team's whole list, and
+// Block Chains shows another space's issue that blocks one of them, only as its
+// blocker. It imports nothing of Herdr's, so that the tests can run it.
 
 /** The types of status, in the order that their groups show. */
 const TYPES = ["started", "unstarted", "backlog", "triage"];
+
+/** The start of the labels that tell an issue's space, as the watch has them. */
+const SPACE = "Space/";
+
+/**
+ * The issues of the team's list `issues` that are the space's own: those with the space's label, `label`, and those
+ * with no label of a space at all, which every space has as its own. With `label` null, since the space can't be told,
+ * it is all of them. An issue read with no labels has none.
+ */
+export function ownIssues(issues, label) {
+  if (label === null) return issues;
+  return issues.filter(({ labels = [] }) => labels.includes(label) || !labels.some((name) => name.startsWith(SPACE)));
+}
 
 /**
  * The groups of `issues`, one for each status, by its type and then by the team's own order. A row is an issue, how
@@ -36,8 +51,12 @@ export function groupsOf(issues, cards) {
  * since none of them would be there otherwise. An unblocked issue with any under it is the head of their chain: it is at
  * the top level of Blocked, where its row is marked as `head`, and in Unblocked too. Other than that, the issues keep the
  * order they come in.
+ *
+ * `label` is the space's, as ownIssues has it. An issue of `all` that isn't the space's own, and that is the first blocker
+ * of one in Blocked, is placed in Blocked too, as any blocker is, and nowhere else. Its rows have the name of its space,
+ * after `Space/`, as `space`, where the others have null. With `label` null, every issue is the space's own.
  */
-export function chainsOf(issues, all, cards) {
+export function chainsOf(issues, all, cards, label) {
   const listed = new Map(all.map((issue) => [issue.id, issue]));
   const blockers = new Map(all.map((issue) => [issue.id, issue.blockers.map(({ id }) => listed.get(id)).filter(Boolean)])); // Those of each issue that are listed, by its id.
   const parents = new Set(all.map(({ parent }) => parent?.id));
@@ -50,16 +69,23 @@ export function chainsOf(issues, all, cards) {
   }
   for (const { id } of all) if (isOverItself(id, over)) over.delete(id);
   const others = issues.filter((issue) => !isParent(issue));
-  const shown = new Set(others.map(({ id }) => id));
+  const own = new Set(ownIssues(all, label).map(({ id }) => id));
+  const firsts = new Set(others.map(({ id }) => over.get(id)));
+  const foreign = all.filter(({ id }) => !own.has(id) && firsts.has(id)); // Another space's issues that are the first blocker of one shown, which are only in Blocked.
+  const order = new Map(all.map(({ id }, at) => [id, at]));
+  const placed = [...others, ...foreign].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)); // Those in Blocked, in the order of the whole list.
+  const shown = new Set(placed.map(({ id }) => id));
   const under = new Map();
-  for (const issue of others) if (shown.has(over.get(issue.id))) add(under, over.get(issue.id), issue);
+  for (const issue of placed) if (shown.has(over.get(issue.id))) add(under, over.get(issue.id), issue);
   const isHead = (issue) => !isBlocked(issue) && under.has(issue.id);
   const none = new Map(); // Only Blocked has issues under others.
   const unblocked = others.filter((issue) => !isBlocked(issue));
   const hasCard = cardedBy(cards);
+  /** The name of another space that an issue is of, or null for the space's own. */
+  const spaceOf = ({ id, labels = [] }) => (own.has(id) ? null : (labels.find((name) => name.startsWith(SPACE))?.slice(SPACE.length) ?? null));
   return [
     { name: "Ready to start", ready: true, dulled: false, under: none, top: unblocked.filter((issue) => issue.state.type === "backlog" && !hasCard(issue)) },
-    { name: "Blocked", dulled: false, under, top: others.filter((issue) => isHead(issue) || (isBlocked(issue) && !shown.has(over.get(issue.id)))) },
+    { name: "Blocked", dulled: false, under, top: placed.filter((issue) => isHead(issue) || (isBlocked(issue) && !shown.has(over.get(issue.id)))) },
     { name: "Unblocked", dulled: false, under: none, top: unblocked },
     { name: "Has sub-issues, never built", dulled: true, under: none, top: issues.filter(isParent) },
   ]
@@ -67,7 +93,7 @@ export function chainsOf(issues, all, cards) {
     .map(({ name, ready = false, dulled, under: below, top }) => ({
       name,
       dulled,
-      rows: rowsOf(top, below, cards).map((row) => ({ ...row, ready, blockers: blockers.get(row.issue.id), head: below === under && isHead(row.issue) })),
+      rows: rowsOf(top, below, cards).map((row) => ({ ...row, ready, space: spaceOf(row.issue), blockers: blockers.get(row.issue.id), head: below === under && isHead(row.issue) })),
     }));
 }
 

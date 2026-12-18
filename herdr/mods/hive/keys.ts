@@ -22,12 +22,13 @@
 // fails, its one line of stderr starts with `Error: `, and it exits with 1.
 
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ANTHROPIC_ITEM, isKey } from "../../../src/billing.ts";
 import { HiveError } from "../../../src/error.ts";
+import { hiveFolder } from "../../../src/store.ts";
 import { LINEAR_ITEM, checkKey, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
 import { reasonOf } from "./issues.ts";
 import { ADMIN_ITEM } from "./spend.ts";
@@ -152,7 +153,7 @@ if (what === undefined) {
     const file = path.join(HANDOVER, item);
     if (what === "--ready") {
       clear();
-      mkdirSync(HANDOVER, { recursive: true, mode: 0o700 });
+      hiveFolder("keys");
       console.log(file);
     } else {
       const key = take(file);

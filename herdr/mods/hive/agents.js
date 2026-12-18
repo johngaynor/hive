@@ -90,7 +90,8 @@ export class AgentsSection {
     this.issues.follow(cx);
     const view = {
       tab: this.tab,
-      issues: this.issues.state(),
+      // Just after you go to another space, what was read is still of the one before, whose label isn't this one's.
+      issues: this.issues.state(at.space === activeSpace()?.id ? at.label ?? null : null),
       pick: (tab, cx) => {
         this.tab = tab;
         if (tab in ISSUE_TABS) this.issues.open(cx);

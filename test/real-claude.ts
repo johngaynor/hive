@@ -20,7 +20,7 @@ import { git, works } from "../src/store.ts";
 const WORD = "MARMALADE";
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "" });
-const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, card: "", prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
+const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, push: true, card: "", prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
   repos: [],
