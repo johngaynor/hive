@@ -61,7 +61,7 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 
   Each new [chat in Herdr](#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key.
 
-**hive's agents are billed to your Claude subscription, or to an Anthropic API key.** With nothing set up, hive is in Subscription mode, where they use your Claude Code sign-in. For API mode, create a key in the [Claude Console](https://platform.claude.com/settings/keys), and keep it in the macOS keychain, in an item called `hive-anthropic`. This asks for the key, and puts it there in place of any before it:
+**hive's agents are billed to your Claude subscription, or to an Anthropic API key.** With nothing set up, hive is in Subscription mode, where they use your Claude Code sign-in, or another account that you choose, as told below. For API mode, create a key in the [Claude Console](https://platform.claude.com/settings/keys), and keep it in the macOS keychain, in an item called `hive-anthropic`. This asks for the key, and puts it there in place of any before it:
 
 ```sh
 security add-generic-password -U -s hive-anthropic -a "$USER" -w
@@ -81,6 +81,21 @@ To go back, put `subscription` there in the same way, or remove the file.
 - **In API mode, the agent can read the key, and so can what it runs,** such as the repo's tests, since it gets the key as `ANTHROPIC_API_KEY`. Other than when you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
+
+**In Subscription mode, hive's agents can work on another Claude account than `claude` does.** Sign in to it in a folder of its own in `~/.hive/accounts`, with a name that is up to you, and put that name in `~/.hive/account`:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
+echo second > ~/.hive/account
+```
+
+To go back to the account that `claude` is signed in to, remove `~/.hive/account`, or leave it empty. What `claude` itself is signed in to never changes.
+
+- **It holds for every card and routine on this computer,** from the next agent that starts, which gets the folder as its `CLAUDE_CONFIG_DIR`. An agent that is running finishes on the account it started with. Chats in Herdr stay on your Claude Code sign-in. In API mode the file isn't read, since the key pays.
+- **The folder gives the agents its sign-in and Claude Code's own state,** such as their sessions. No agent loads settings, skills, a user `CLAUDE.md` or MCP servers from that folder, nor from `~/.claude`.
+- **A card whose account changes between two steps loses the conversation, not the step.** Claude Code keeps its sessions by folder, so the next step starts a new one, with all that the steps before it handed off. To open a session on a chosen account yourself, put its folder first, as in `CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude --resume <session>`.
+- **hive never falls back to another account.** When the folder isn't there, or the file can't be read or holds anything but the name of a folder, such as a path, the step stops before its agent starts and says why. hive doesn't check the sign-in first. A session that ends with no answer, as when the account is signed out, fails with Claude Code's reason and the folder that it ran on. For a folder that is missing or may be signed out, the error has the command that signs in to it. `hive resume` then goes on.
+- **Only the file decides.** On a chosen account, no agent gets a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_AUTH_TOKEN` from the environment that hive runs in, since Claude Code would use that and not the folder's sign-in.
 
 **When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it, other than [Needs Human](#a-cards-question-on-its-linear-issue). An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
 
@@ -686,19 +701,19 @@ Both go on when you close Herdr's window, since Herdr keeps its terminals runnin
 
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
-- **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive), and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
+- **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive) unless `~/.hive/account` names another one, and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
 - **It says how hive's agents are billed:** `Agents: subscription` or `Agents: API`, or in the tooltip when the sidebar is narrow. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** in the settings shows at once, and a change to `~/.hive/billing` made in another way within two minutes. When that file can't be read, or holds something else, the section says `Billing not known`, and the settings say why.
 - **In API mode, it has the organization's API spend this month beside `Agents: API`,** such as `$12.34`, once you have saved an Admin key in the settings, under **Claude**. Its tooltip, and the section's tooltip when the sidebar is narrow, has the settings' whole line with how old Anthropic's figures are, such as "API spend this month: about $12.34, as of 4h ago". The section reads it when it starts and then every 15 minutes, as its usage only while it shows and the window can be seen, and shows a figure that the settings read, such as after you save a key, at once. In Subscription mode, with no Admin key, or when the spend can't be read, the section shows no figure, and the settings say why.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
-- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
+- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it until you put the name of the other folder in [`~/.hive/account`](#hive):
 
   ```sh
   CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
   ```
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
-- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not what hive's agents are billed to.
+- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not which account hive's agents work on or what they are billed to.
 
 Below that, **Machines** has a cell for your own computer and for each of the other machines that **Tests** has, two to a row, with your own first. The section is as high as its rows. A cell has:
 
@@ -1137,7 +1152,7 @@ The card to make, with the label Flow/research:
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
 - **A record of the routines is kept beside it,** `hive-routines.jsonl`, for [the Dashboard in Herdr](#your-cards-in-herdr). Each routine adds a line as it begins, with the time, its name, the name that its report's folder is to have, as `id`, and the process that does it, as `by`. One that ends with no report adds a line with `how`, which is `stopped`, `killed` or `failed`, how many `runs` of the tests had ended, and `why` when it failed. One that has no line for its end, and whose process is gone, was killed with no chance to add it. A routine that ends with a report adds a line with the time, its name, how many runs passed and failed, and why the agent gave no report if so. Another line with the same `id` has what became of its card, and the last such line counts. Deleting a report leaves its lines there.
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
-- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in in [Subscription mode](#hive), and on your Anthropic API key in API mode. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
+- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in, or the account that `~/.hive/account` names, in [Subscription mode](#hive), and on your Anthropic API key in API mode. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, in Subscription mode, or when the keychain has no key, in API mode, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
 - **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before, only the line in the record that it was stopped, and after how many runs. Stop on the routine's row [in Herdr's Dashboard](#your-cards-in-herdr) does the same. So does `kill`, but the line then says that it was killed. `kill -9` ends only the hive that does the routine, so the routine's checkout stays, and its agent can go on.
 - **In a chat, the routine runs on by itself,** also once [the chat](#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there or in the Dashboard how the routine ended, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, Stop on the routine's row in the Dashboard ends it, and so does the `kill` with the routine's process that the command also prints.
@@ -1276,8 +1291,8 @@ When a command is refused, and a Done when item can't be shown without it, the s
 
 ### What an agent can do
 
-Each step runs in Claude Code with no one at the keyboard. It uses your Claude Code sign-in in [Subscription mode](#hive), and your Anthropic API key in API mode.
-The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run these commands:
+Each step runs in Claude Code with no one at the keyboard. It uses your Claude Code sign-in, or the account that `~/.hive/account` names, in [Subscription mode](#hive), and your Anthropic API key in API mode.
+The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away or the card's account has changed. It can change files in the card's worktree, and can run these commands:
 
 - **`hive test`**, for all the tests or with the [areas](#test-areas) to run.
 - **`git branch --show-current`**, exactly as it is here.
@@ -1293,7 +1308,7 @@ The agent of a [routine](#routines) can read, run commands that only read, and r
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
-Sessions load the factory and these parts of the repo, and no settings of yours:
+Sessions load the factory and these parts of the repo, and no settings of yours, neither from `~/.claude` nor from the folder of [another account](#hive):
 
 - **`.claude/settings.json`, from the default branch on GitHub,** as with [`hive.yaml`](#more-commands-for-the-agents). Its hooks run in every step. A hook that a card's branch adds or changes there doesn't run until it is merged. Of its `permissions`, only `deny` and `ask` count, since only `hive.yaml` can allow more.
 - **`CLAUDE.md` and `.claude/CLAUDE.md`, from the card's worktree.** hive gives each agent their text, and tells it to read those in the folders that it works in. One that links to a file outside the worktree is left out.
@@ -1301,7 +1316,7 @@ Sessions load the factory and these parts of the repo, and no settings of yours:
 Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.
 A script in the repo that one of those hooks runs, or a command in `hive.yaml`, is the card's own version of it, which an agent can have changed.
 
-The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, and follows `CLAUDE.md`, run `node test/real-claude.ts` in hive's own checkout. It starts two short sessions, on your sign-in in Subscription mode and on your key in API mode.
+The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, and follows `CLAUDE.md`, run `node test/real-claude.ts` in hive's own checkout. It starts two short sessions, on your sign-in, or the account that `~/.hive/account` names, in Subscription mode and on your key in API mode.
 
 ### Designs on claude.ai
 
