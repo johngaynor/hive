@@ -11,7 +11,7 @@ It has two parts:
 
 It also does [routines](#routines), which end in a report and not in a pull request. Each one is a folder in `routines/`.
 
-It needs `npm install` once, and then it runs as `node src/cli.ts`, written `hive` here.
+It needs `npm install --ignore-scripts` once, and then it runs as `node src/cli.ts`, written `hive` here.
 
 Check a factory and print its steps:
 
@@ -49,7 +49,7 @@ An issue that is part of another has its parent's title, link and description in
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in. To break cards down, close their issues and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes), its account has to be allowed to manage the repo's issues, which takes the role Triage or a higher one.
-- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues, [post a card's question on its issue](#a-cards-question-on-its-linear-issue) and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
+- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues, [archive closed ones](#what-the-watch-archives), [post a card's question on its issue](#a-cards-question-on-its-linear-issue) and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
 
   ```sh
   security add-generic-password -U -s hive-linear -a "$USER" -w
@@ -61,7 +61,7 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 
   Each new [chat in Herdr](#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key.
 
-**hive's agents are billed to your Claude subscription, or to an Anthropic API key.** With nothing set up, hive is in Subscription mode, where they use your Claude Code sign-in. For API mode, create a key in the [Claude Console](https://platform.claude.com/settings/keys), and keep it in the macOS keychain, in an item called `hive-anthropic`. This asks for the key, and puts it there in place of any before it:
+**hive's agents are billed to your Claude subscription, or to an Anthropic API key.** With nothing set up, hive is in Subscription mode, where they use your Claude Code sign-in, or another account that you choose, as told below. For API mode, create a key in the [Claude Console](https://platform.claude.com/settings/keys), and keep it in the macOS keychain, in an item called `hive-anthropic`. This asks for the key, and puts it there in place of any before it:
 
 ```sh
 security add-generic-password -U -s hive-anthropic -a "$USER" -w
@@ -81,6 +81,21 @@ To go back, put `subscription` there in the same way, or remove the file.
 - **In API mode, the agent can read the key, and so can what it runs,** such as the repo's tests, since it gets the key as `ANTHROPIC_API_KEY`. Other than when you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
+
+**In Subscription mode, hive's agents can work on another Claude account than `claude` does.** Sign in to it in a folder of its own in `~/.hive/accounts`, with a name that is up to you, and put that name in `~/.hive/account`:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
+echo second > ~/.hive/account
+```
+
+To go back to the account that `claude` is signed in to, remove `~/.hive/account`, or leave it empty. What `claude` itself is signed in to never changes.
+
+- **It holds for every card and routine on this computer,** from the next agent that starts, which gets the folder as its `CLAUDE_CONFIG_DIR`. An agent that is running finishes on the account it started with. Chats in Herdr stay on your Claude Code sign-in. In API mode the file isn't read, since the key pays.
+- **The folder gives the agents its sign-in and Claude Code's own state,** such as their sessions. No agent loads settings, skills, a user `CLAUDE.md` or MCP servers from that folder, nor from `~/.claude`.
+- **A card whose account changes between two steps loses the conversation, not the step.** Claude Code keeps its sessions by folder, so the next step starts a new one, with all that the steps before it handed off. To open a session on a chosen account yourself, put its folder first, as in `CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude --resume <session>`.
+- **hive never falls back to another account.** When the folder isn't there, or the file can't be read or holds anything but the name of a folder, such as a path, the step stops before its agent starts and says why. hive doesn't check the sign-in first. A session that ends with no answer, as when the account is signed out, fails with Claude Code's reason and the folder that it ran on. For a folder that is missing or may be signed out, the error has the command that signs in to it. `hive resume` then goes on.
+- **Only the file decides.** On a chosen account, no agent gets a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_AUTH_TOKEN` from the environment that hive runs in, since Claude Code would use that and not the folder's sign-in.
 
 **When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it, other than [Needs Human](#a-cards-question-on-its-linear-issue). An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
 
@@ -181,7 +196,7 @@ Nothing starts the watch for you, unless you have it [start at login](#a-watch-t
 hive watch
 ```
 
-`hive watching`, from any checkout of the repo, says whether a watch runs for it, and changes nothing. It prints one of four things, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues`, and which team that is; that a watch runs but starts none of that team's issues in Todo, and why, since hive can't tell the factory from the repo's [space](#spaces); that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. In the second, `hive run <card>` starts nothing either until the space is put right. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
+`hive watching`, from any checkout of the repo, says whether a watch runs for it, and changes nothing. It prints one of four things, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues` that have the label of the repo's space and that nothing blocks, with which team and which label, as in `Space/hive`; that a watch runs but starts none of that team's issues in Todo, and why, since hive can't tell the factory from the repo's [space](#spaces); that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. In the second, `hive run <card>` starts nothing either until the space is put right. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
 
 It looks at every card of the repo once a minute, and prints how they stand whenever that changes, with those that need you first.
 For each card's pull request, it does what GitHub's answer calls for:
@@ -202,7 +217,8 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr or [at login](#a-watch-that-starts-at-login) has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
-- **It starts each Linear issue in Todo that nothing blocks,** in the team that the repo's `hive.yaml` names, as [What Todo starts](#what-todo-starts) says.
+- **It starts each Linear issue in Todo that has the label of the repo's space and that nothing blocks,** in the team that the repo's `hive.yaml` names, as [What Todo starts](#what-todo-starts) says.
+- **It archives that team's issues that have been closed for more than a day,** about once an hour, as [What the watch archives](#what-the-watch-archives) says.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent with another open sub-issue stays open, and so does all above it.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
@@ -214,7 +230,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
 - **It lists a card whose start was cut off,** such as by Ctrl-C while git made the worktree, with the commands that clear it away. It doesn't run them itself. Until you do, starting the card again gives you the same commands. When they would lose work, it says so.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
-- **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why.
+- **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why. When that step finds that the card's change doesn't explain the failure, the card waits for you, and [its hand-off ends with a card](#the-default-factory) for each test that failed.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict and no failed check.
 
 #### A watch that starts at login
@@ -267,6 +283,8 @@ Some of it is still yours:
 
 With a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB` for [a routine's card](#where-a-routines-card-goes), the watch reads that team's issues in Todo once a pass, which is about once a minute. Todo is any status of Linear's type unstarted, whatever the team calls it. So you can start a card from anywhere Linear runs, such as its app on your phone, by moving its issue to Todo. The watch goes by the status, not by the move, so an issue that you moved while no watch ran starts when one runs again.
 
+It starts only an issue with the label of the repo's [space](#spaces): `Space/<name>`, after the name of the space's folder in `~/.hive/spaces`, as in `Space/hive`, a label `hive` in a group `Space`. So spaces that share a team, as `hive` and `hive-demo` share LAB, each start only their own cards. Make the label by hand in Linear for now. An issue with the label of another space is left alone, and the watch says nothing of it, since that space's watch starts it. An issue with no `Space` label isn't started, and the watch says why once, and again only when that changes, as in `hive didn't start LAB-5 from Todo, since it has no Space label: give it Space/acme to start it: …`. That is after the rules below, so a blocked issue gets no such line. [`hive watching`](#watching-the-cards) names the label. `hive run` starts an issue whatever its labels.
+
 It starts each one as `hive run` would, in the factory that the repo's [space](#spaces) names, and moves it to In Progress. It reads the space on each pass, so a change there counts for the next start, with no restart of the watch. It says so, as in `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in …`. It leaves one alone, and says nothing of it, that:
 
 - **is blocked by an open issue,** or is part of an issue that is. It starts on the first pass after its last blocker is closed, whoever closed it. A blocker that is canceled counts as closed, except while [its card is stopped from Linear](#stopping-a-card-from-linear), or is about to be. A card that you stopped with `hive stop` or in Herdr doesn't keep it back.
@@ -279,6 +297,22 @@ None starts twice. A new issue gets no time of grace, so when another issue has 
 When hive can't tell the factory, since the repo is in no space or in more than one, or the space's `hive.yaml` can't be used, the watch starts no issue from Todo. It says why and what to do, once and again only when the reason changes, and goes on with all else that it does. Once that is put right, the next pass starts them.
 
 This is for Linear only. With `issues: github`, or no `issues` at all, the watch reads no issues in Todo, since a GitHub issue has only open and closed.
+
+#### What the watch archives
+
+Linear's free plan takes no new issue once a workspace has more than 250 that aren't archived. So with a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB`, the watch archives that team's issues that were completed or canceled more than a day ago, whoever made or closed them. It does so on its first pass and then about once an hour, up to 250 each time, and the Watch tab notes how many.
+
+**Archiving deletes nothing.** You find an archived issue in Linear among the team's archived issues, or by a search, and can restore it there. One that you restore and leave closed is archived again within about an hour, so reopen it to keep it. hive still reads archived issues, such as a closed blocker or sub-issue.
+
+It leaves these alone:
+
+- **An open issue, and any of another team.** So is one in a status of Linear's type duplicate.
+- **A closed issue with an open sub-issue,** until the last of those is closed, since hive gives the parent's text to each sub-issue's card.
+- **A closed issue whose card still has its worktree in the repo,** such as one that you [stopped from Linear](#stopping-a-card-from-linear), so that a move to Todo can still have it go on. It is archived within about an hour once the worktree is gone. A card in another repo doesn't count.
+
+When Linear can't be reached or refuses, the watch says why once, goes on with all else that it does, and tries again an hour later. It says so again only when the reason changes, or after a try that went well. An issue that Linear refuses doesn't keep the others from being archived, but after three refused in a row the watch leaves the rest to the next try.
+
+This is for Linear only. With `issues: github`, or no `issues` at all, the watch archives nothing.
 
 #### A card's question on its Linear issue
 
@@ -306,6 +340,7 @@ While `hive watch` runs, move a card's Linear issue to Canceled to stop the card
 - **Move the issue to Todo to go on with it,** also from your phone. Any status of the type unstarted counts, in any team, whatever `issues` in `hive.yaml` says. Within about a minute, or on the first pass of the next watch when none runs, the card goes on from the step it was at, as with `hive resume`, and the issue moves to In Progress. The Watch tab notes `Goes on, since its issue was moved to Todo`. From then on the watch sees the card through, also one that your own `hive run` started. A card that had no step to run goes on as it stood: the watch sees to its pull request again, or it waits at its question again, where a reply in the thread counts. When the issue can't be moved to In Progress, the watch says so in one line, and the card goes on all the same.
 - **Only a move to Todo by the owner of hive's Linear key counts,** which is you. The watch goes by the newest move in the issue's history. After one by anyone else, or one that Linear names no one for, the card stays stopped, and the watch says so once. When it can't read who made the move, it says why once, and tries again on the next pass.
 - **You can also go on with it** with `hive resume` or `hive answer` in its worktree, or in Herdr. The issue then stays where it is. The same cancellation doesn't stop the card again. Once the issue has left Canceled, another move there does.
+- **The watch doesn't [archive](#what-the-watch-archives) the issue** while the card has its worktree.
 - **The watch starts nothing that the issue blocks,** though the issue is canceled, as long as the card is in the repo and hasn't merged. To give the card up and have the rest go on, remove its worktree and branch. What it blocked in [Todo](#what-todo-starts) then starts on the next pass, and you start any other with `hive run`, which doesn't wait for a canceled issue.
 - **A card that you have stopped already stays as it is,** as stopped by you, also when its issue is moved to Todo later, and what its issue blocks doesn't wait for it once the issue is canceled.
 - **A card whose worktree is on no branch is stopped too,** but the watch doesn't look at its pull request, so auto-merge there is turned off only once the worktree is back on its branch. A move to Todo has it go on only then too.
@@ -339,13 +374,29 @@ Where a check is required, GitHub has to allow auto-merge and squash merges in t
 gh repo edit --enable-auto-merge --enable-squash-merge
 ```
 
-**Then list the files that only you should merge,** under `automerge-except`. With no list, only `hive.yaml` is protected. So a repo with `automerge: true` should list the files that say what its agents may do and what checks their work, such as `.claude/` and its CI workflows. Add any others that matter, such as its migrations:
+**Then list the files that only you should merge,** under `automerge-except`. With no list, only `hive.yaml` is protected. So a repo with `automerge: true` should list the files that check its agents' work and that say what they may do. Otherwise a pull request can weaken the check that it has to pass, or widen what agents may do, and merge with nobody looking. These are the kinds to list:
+
+| Kind | Such as | Why |
+|---|---|---|
+| What runs the tests | The CI workflows, the `justfile`, and scripts that the tests are run with | A change can skip tests, or have them pass whatever they find |
+| Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
+| What instructs agents | `CLAUDE.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
+| What agents may run | The scripts that [`commands`](#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
+| Code that decides who may do what | In hive's own repo, the files in `src/` that decide what agents may do and what merges | A change can take a limit away for all that comes after it |
+
+List a file before it is there, such as `.mcp.json`, when adding it would matter as much. Add any others that matter, such as the repo's migrations:
 
 ```yaml
 automerge: true
 automerge-except:
-  - .claude/
   - .github/workflows/
+  - justfile
+  - package.json
+  - package-lock.json
+  - .npmrc
+  - CLAUDE.md
+  - .claude/
+  - .mcp.json
   - db/migrations/
 ```
 
@@ -458,6 +509,7 @@ Under it is what the watch did, the newest first, each with its time, or the day
 - **A card it broke down,** and into how many sub-issues, or why it couldn't.
 - **A sub-issue of such a card that nothing blocks,** and that it started it, or why not.
 - **A pull request that merged,** once its card's worktree and branch are gone.
+- **How many closed issues it [archived](#what-the-watch-archives),** by the team's key, or why it couldn't.
 - **An issue that a merged one blocked, or a closed one above that,** and that it started it, or why not. So is an issue that couldn't be closed, or whose blocked issues couldn't be read.
 - **A parent whose last open sub-issue merged, or was closed since its own did,** and that it was closed for that, or why it couldn't be read or closed.
 - **The repo's default branch,** when the main folder got the latest of it.
@@ -560,9 +612,11 @@ When the chat proposes several cards together, it gives the order between them i
 
 A card that another one blocks is never in Todo without that relation, since the watch could start it at once. The chat makes the blocker first, and then the card with the relation set from the start. Where it can't do that, it makes the card in the backlog, sets the relation, and then moves the card to Todo.
 
-The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the watch starts it on its next pass, within about a minute, and the chat doesn't run `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. When the watch starts none since hive can't tell the factory from the repo's [space](#spaces), `hive run` wouldn't either, so the proposal says that, and the chat asks you how to put the space right. The chat also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there. It makes that card in the backlog, so that the watch doesn't start it first.
+The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the chat gives the card the label that `hive watching` names, such as `Space/hive`, and the watch starts it on its next pass, within about a minute, and the chat doesn't run `hive run`. When the chat can't set that label, it says so in its reply and starts the card with `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. When the watch starts none since hive can't tell the factory from the repo's [space](#spaces), `hive run` wouldn't either, so the proposal says that, and the chat asks you how to put the space right. The chat also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there. It makes that card in the backlog, so that the watch doesn't start it first.
 
-All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations are right.
+A card that asks a question instead of asking for a change, such as how something works, which way to go, or whether something is wrong, gets the label `research` of the label group `Flow` from the chat, so that it [starts at research](#the-default-factory). The proposal says so, and your yes covers that too. The chat sets the label as it creates the card, and not after, since the watch may start a card in Todo at once, and goes by the labels that the issue has then. When neither the team nor the whole workspace has that label, the chat makes neither the label nor the group, and the proposal says that the label is missing and that the card would start at plan. For a card that you ask for yourself, it sets the label without asking again, and its reply says that it did, or that the label is missing. Such a card always gets an issue: the chat doesn't start it with `hive run` and its text, since a card that is only text has no label.
+
+All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations or the label are right.
 
 The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change. With the file empty or gone, a chat has no prompt from hive.
 
@@ -686,19 +740,19 @@ Both go on when you close Herdr's window, since Herdr keeps its terminals runnin
 
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
-- **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive), and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
+- **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive) unless `~/.hive/account` names another one, and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
 - **It says how hive's agents are billed:** `Agents: subscription` or `Agents: API`, or in the tooltip when the sidebar is narrow. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** in the settings shows at once, and a change to `~/.hive/billing` made in another way within two minutes. When that file can't be read, or holds something else, the section says `Billing not known`, and the settings say why.
 - **In API mode, it has the organization's API spend this month beside `Agents: API`,** such as `$12.34`, once you have saved an Admin key in the settings, under **Claude**. Its tooltip, and the section's tooltip when the sidebar is narrow, has the settings' whole line with how old Anthropic's figures are, such as "API spend this month: about $12.34, as of 4h ago". The section reads it when it starts and then every 15 minutes, as its usage only while it shows and the window can be seen, and shows a figure that the settings read, such as after you save a key, at once. In Subscription mode, with no Admin key, or when the spend can't be read, the section shows no figure, and the settings say why.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
-- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
+- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it until you put the name of the other folder in [`~/.hive/account`](#hive):
 
   ```sh
   CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
   ```
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
-- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not what hive's agents are billed to.
+- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not which account hive's agents work on or what they are billed to.
 
 Below that, **Machines** has a cell for your own computer and for each of the other machines that **Tests** has, two to a row, with your own first. The section is as high as its rows. A cell has:
 
@@ -956,7 +1010,7 @@ Add the port when it isn't 4483, as in `mac.local:5000`. On a network that you t
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once. One that [starts by itself](#a-worker-that-starts-by-itself) is stopped with `hive uninstall worker`.
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
-- **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
+- **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install --ignore-scripts` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
   - When it can't update, it says why, also in the dispatcher's terminal, and tries again about once a minute until it works. That is so when a change of your own in the checkout is in the way, the checkout is on another branch, origin can't be reached or `npm install` fails. Your own work in the checkout stays as it is.
   - When the latest hive doesn't match either, it says that too, and doesn't start again. The dispatcher's hive may be the older one then. Update hive on its computer, and it starts itself again.
   - When the new code can't start, the worker ends with the reason, and is yours to start again.
@@ -964,7 +1018,7 @@ Add the port when it isn't 4483, as in `mac.local:5000`. On a network that you t
 
 Each machine needs:
 
-- **Node 24 or newer, and hive,** with `npm install` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
+- **Node 24 or newer, and hive,** with `npm install --ignore-scripts` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
 
@@ -1058,6 +1112,7 @@ From any checkout of the repo, list the routines, or do one:
 ```sh
 hive do
 hive do flaky-tests
+hive do security
 ```
 
 The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
@@ -1074,6 +1129,19 @@ The tests passed in some runs and failed in others, on the same commit.
 Below that is what the agent found. It names each test that passed in some runs and failed in others, with how many runs it failed in and what went wrong. Tests that fail in every run are listed as failing, not as flaky, and so are those that fail in every run on one machine and pass on the others. It looks for no causes.
 
 Last comes one card for all the flaky tests. It has what each failure printed, shortened, and names the folder that has the full output. Its run [starts at research](#the-default-factory), which looks for the causes and asks you what to fix. When no test is flaky, `hive do` says that there is no card to make.
+
+The agent of `security` looks through the repo for security vulnerabilities. It only reads, and runs no tests, so its report starts with `No runs of the tests on abc1234.` It looks at:
+
+- **Text from outside** that reaches a shell, a path, a query or a prompt.
+- **What listens on the network,** and who may connect.
+- **Secrets,** and how they are read, passed on and logged.
+- **The permissions of the files** that the repo's code keeps.
+- **What runs with no human asked,** such as merges and workflows.
+- **The dependencies and their lock file,** by what the repo shows. It can't use the web, so it doesn't check them against published advisories, and the report says so.
+
+The report has each finding, the worst first, with its file and line, how it could be used and by whom, and how bad it is: critical, high, medium or low. Below those is a line for each thing that it looked at and found sound. The agent reads the code and tries nothing out, so a finding can be wrong, and a report with none doesn't prove that there are none.
+
+Last comes one card for all the findings, with all that the report says of each. Its run starts at research too, which checks them and asks you which to fix. With no finding, there is no card. The agent is told to leave the values of keys and tokens out of both. Before you run it in a public repo, read [who can see the card](#where-a-routines-card-goes).
 
 #### Where a routine's card goes
 
@@ -1118,7 +1186,7 @@ hive added what it found to the routine's open issue, as a comment: LAB-123 Fix 
 - **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. On GitHub, which has no groups, that is the repo's label whose whole name is the same, such as `Flow/research`, capitals too. hive makes neither a label nor a group. Without the label, it makes the issue all the same, and says so in one line.
 - **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own. With more than one such issue open, the newest gets the comment. With none, such as once it is closed, hive makes a new one.
 - **On GitHub, only an issue that your own account wrote counts,** which is the one that `gh` is signed in as, since anyone can open an issue with that line in a public repo.
-- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote.
+- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote. With `issues: github` there, the card of `security` shows everyone its findings before they are fixed. To have that card only printed, leave `issues` out of `hive.yaml`, which holds for every routine.
 - **It needs a key for Linear that may write,** or for `github`, `gh` signed in as an account with at least the role Triage in the repo, as [further up](#hive). No agent gets the key, since hive makes the issue or the comment itself once the agent has ended.
 - **In a fork with a remote called `upstream`,** `github` is the repo that this leads to, as for `#12`.
 - **When that can't be done,** such as with no key, no such team, or an account that can't manage the repo's issues, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.
@@ -1132,12 +1200,12 @@ The card to make, with the label Flow/research:
 
 #### What a routine does and keeps
 
-- **It tests the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
+- **It works on the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs go through [the dispatcher](#taking-turns-with-the-tests) while that runs,** in a queue under the routine's name. So a card's run that comes meanwhile waits for one of them to end, and not for all. With no dispatcher, they are all on your own machine, one after another. They then don't wait for the runs of your cards, and can run beside one. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
 - **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
 - **A record of the routines is kept beside it,** `hive-routines.jsonl`, for [the Dashboard in Herdr](#your-cards-in-herdr). Each routine adds a line as it begins, with the time, its name, the name that its report's folder is to have, as `id`, and the process that does it, as `by`. One that ends with no report adds a line with `how`, which is `stopped`, `killed` or `failed`, how many `runs` of the tests had ended, and `why` when it failed. One that has no line for its end, and whose process is gone, was killed with no chance to add it. A routine that ends with a report adds a line with the time, its name, how many runs passed and failed, and why the agent gave no report if so. Another line with the same `id` has what became of its card, and the last such line counts. Deleting a report leaves its lines there.
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
-- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in in [Subscription mode](#hive), and on your Anthropic API key in API mode. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
+- **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in, or the account that `~/.hive/account` names, in [Subscription mode](#hive), and on your Anthropic API key in API mode. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
 - **When the agent gives no answer,** such as when Claude Code isn't signed in, in Subscription mode, or when the keychain has no key, in API mode, the report has hive's counts and why there is no more. `hive do` then says why and fails, and the output of the runs is kept.
 - **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before, only the line in the record that it was stopped, and after how many runs. Stop on the routine's row [in Herdr's Dashboard](#your-cards-in-herdr) does the same. So does `kill`, but the line then says that it was killed. `kill -9` ends only the hive that does the routine, so the routine's checkout stays, and its agent can go on.
 - **In a chat, the routine runs on by itself,** also once [the chat](#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there or in the Dashboard how the routine ended, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, Stop on the routine's row in the Dashboard ends it, and so does the `kill` with the routine's process that the command also prints.
@@ -1167,7 +1235,7 @@ blueprint:
 - **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate or `x-web`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
-- **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. The steps of a factory don't use it.
+- **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive adds them to the end of the hand-off with the label to give them. hive makes no issue of those.
 
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
@@ -1276,8 +1344,8 @@ When a command is refused, and a Done when item can't be shown without it, the s
 
 ### What an agent can do
 
-Each step runs in Claude Code with no one at the keyboard. It uses your Claude Code sign-in in [Subscription mode](#hive), and your Anthropic API key in API mode.
-The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away. It can change files in the card's worktree, and can run these commands:
+Each step runs in Claude Code with no one at the keyboard. It uses your Claude Code sign-in, or the account that `~/.hive/account` names, in [Subscription mode](#hive), and your Anthropic API key in API mode.
+The main agent carries its session on from step to step. It starts a new one after a step that [can use the web](#letting-a-step-use-the-web), when Claude Code has cleared the old one away, and when the card's account has changed. It can change files in the card's worktree, and can run these commands:
 
 - **`hive test`**, for all the tests or with the [areas](#test-areas) to run.
 - **`git branch --show-current`**, exactly as it is here.
@@ -1289,19 +1357,19 @@ Both can also run commands that only read, as Claude Code judges them, and those
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can search the web and read pages.
 
-The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
+The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` too, all from the commit that the routine is on.
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
-Sessions load the factory and these parts of the repo, and no settings of yours:
+Sessions load the factory and these parts of the repo, and no settings of yours, neither from `~/.claude` nor from the folder of [another account](#hive):
 
 - **`.claude/settings.json`, from the default branch on GitHub,** as with [`hive.yaml`](#more-commands-for-the-agents). Its hooks run in every step. A hook that a card's branch adds or changes there doesn't run until it is merged. Of its `permissions`, only `deny` and `ask` count, since only `hive.yaml` can allow more.
-- **`CLAUDE.md` and `.claude/CLAUDE.md`, from the card's worktree.** hive gives each agent their text, and tells it to read those in the folders that it works in. One that links to a file outside the worktree is left out.
+- **`CLAUDE.md` and `.claude/CLAUDE.md`.** hive gives each agent their text, and tells it to read those in the folders that it works in. The main agent gets them from the card's worktree. Any other agent, such as the reviewer, gets them from the default branch on GitHub, at the same commit as `hive.yaml`, so the agent that built a change can't use them to tell its reviewer what to do. In a repo with no origin, it gets them from the worktree too. One that links to a file outside the repo is left out.
 
 Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.
 A script in the repo that one of those hooks runs, or a command in `hive.yaml`, is the card's own version of it, which an agent can have changed.
 
-The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, and follows `CLAUDE.md`, run `node test/real-claude.ts` in hive's own checkout. It starts two short sessions, on your sign-in in Subscription mode and on your key in API mode.
+The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, and follows `CLAUDE.md`, run `node test/real-claude.ts` in hive's own checkout. It starts two short sessions, on your sign-in, or the account that `~/.hive/account` names, in Subscription mode and on your key in API mode.
 
 ### Designs on claude.ai
 
@@ -1339,7 +1407,7 @@ The first of these that is set counts, and `hive show` prints what each step end
 3. The factory's default, in `workerDefaults`.
 4. Claude Code's own choice.
 
-The main agent carries on its one session when the model changes between two of its steps, and remembers all it did.
+The main agent carries on its session when the model changes between two of its steps, and remembers what it did there. Only [a step that can use the web](#letting-a-step-use-the-web) has the next one start afresh.
 Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
 When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
 
@@ -1355,7 +1423,7 @@ research:
 
 Its agent is told so, and nobody is asked. With `false`, or without the key, a search is refused. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
-- **It holds for that step alone,** also when the main agent carries on its session at the next one. What it read stays in that session, though, so the later steps have seen it.
+- **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. When the same step runs again, such as after your answer, it goes on in its own session.
 - **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](#what-an-agent-can-do) is refused, since there is no one to ask.
 
@@ -1392,16 +1460,16 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
-4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](#watching-the-cards) doesn't put right. A human merges it, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
+4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](#watching-the-cards) doesn't put right. When the card's change doesn't explain the failed check, such as for a flaky test, it changes nothing and asks you, with a card at the end of its hand-off for each test that failed, for you to make an issue of as it is. A human merges the pull request, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
 
-**A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. hive makes neither the label nor the group. The card then starts at one more step, before plan:
+**A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](#your-cards-in-herdr) does that for a card that it makes. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 
-- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web.
+- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off.
 - **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
 - **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
 
 Each step [names its model](#setting-a-steps-model): research, plan, build and review run on Opus, and pr on Sonnet.
-The session changes its model only once, from build to pr.
+The session that plan, build and pr share changes its model only once, from build to pr.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
 Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. A fix for a test that never ends is the exception: when the card says which test hangs and how that was seen, that counts as the failure, and the test first runs after the change. Once it is built, all the tests run twice: at the end of the build step, and as a check on the pull request.

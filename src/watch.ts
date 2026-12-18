@@ -10,7 +10,8 @@
 // asks with the first reply in its question's thread on its Linear issue by the
 // owner of hive's key, stops a card whose Linear issue was moved to Canceled,
 // whatever runs it, goes on with such a card once that owner has moved the issue
-// to Todo, and says how each card stands. It also keeps
+// to Todo, and says how each card stands. About once an hour it archives that
+// team's issues that were closed more than a day ago. It also keeps
 // the default branch in the repo's main folder up to date, and says when another
 // machine can't run the tests. When the repo's hive.yaml asks for auto-merge,
 // and the pull request leaves alone what only a human may change, it has GitHub
@@ -50,14 +51,14 @@ import { filesChanged, hasOrigin, latestOf, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, resumeRun, sentFor } from "./run.ts";
-import { factoryOf } from "./space.ts";
+import { factoryOf, spaceLabel } from "./space.ts";
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
 import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, readSeen, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, StoppedBy, Updated } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import type { IssueName, Todo } from "./trackers/tracker.ts";
+import type { IssueName, Todo, Tracker } from "./trackers/tracker.ts";
 import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
 
@@ -96,6 +97,10 @@ export interface Watch {
   foundParents: Map<string, Closing["closed"]>;
   /** What was said last of each issue in Todo that couldn't be started, and of the team when its issues there couldn't be read or the factory for them couldn't be told, by its name, so that it isn't said again on every pass. */
   todoSaid: Map<string, string>;
+  /** When it last tried to archive the team's closed issues, in milliseconds, or null when it hasn't yet. */
+  archiveTried: number | null;
+  /** Why they couldn't all be archived last, so that it isn't said again on every try, or null once they can be. */
+  archiveSaid: string | null;
   /** Why the replies to the question of each card that waits at one couldn't be read last, by its folder, so that it isn't said again on every pass. It goes once they can be. */
   repliesSaid: Map<string, string>;
   /** Why the statuses of the cards' issues couldn't be read last, so that it isn't said again on every pass, or null once they can be. */
@@ -129,7 +134,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), repliesSaid: new Map(), statusesSaid: null, requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
@@ -224,6 +229,7 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
   const updated = await update(watch);
   // After the cards, so that what a merge started has a card. What it starts is looked at on the next pass.
   await startTodo(watch, asksOnce, stop);
+  await archiveClosed(watch, asksOnce, stop);
   const { asked, problem } = await machines;
   const broken = asked.flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));
   const down = broken.map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false, answer: false }));
@@ -1434,7 +1440,10 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
 /**
  * Starts each issue that is in Todo in the place that the repo's hive.yaml names
  * in `issues`, when its tracker has a Todo, and nothing blocks it, its parent,
- * or a card in the repo. A cancelled blocker blocks as stillBlocks says. Each is
+ * or a card in the repo. A cancelled blocker blocks as stillBlocks says. Of those,
+ * it starts only the ones with the label of the repo's space, as spaceLabel gives
+ * it. It says nothing of one with another space's label, and says once why it
+ * doesn't start one with no Space label at all. Each is
  * started in the factory that the repo's space names by then, and none is when
  * that can't be told. It goes by what a list of them says first, and says
  * nothing of one that it leaves alone by that, since every pass finds it again.
@@ -1447,17 +1456,16 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  */
 async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
   const halted = async () => watch.ending || (stop !== undefined && (await isStopped(stop)));
-  if (watch.ending || stop?.aborted || !hasOrigin(watch.repo)) return;
-  const asked = asks();
-  if (asked.why !== null) return; // What a card's auto-merge and the update of the default branch say has it.
-  const file = readAt(watch.repo, asked.latest.commit, COMMANDS_FILE);
-  const place = file === null ? null : parseHiveFile(file).issues;
-  const tracker = place === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(place));
-  if (place === null || tracker === undefined) return;
+  if (watch.ending || stop?.aborted) return;
+  const named = placeOf(watch, asks, "todo");
+  if (named === null) return;
+  const { place, tracker } = named;
 
   let factory: string;
+  let label: string;
   try {
     factory = factoryOf(watch.repo);
+    label = spaceLabel(watch.repo); // It can't throw once factoryOf hasn't, since both go by spaceOf.
   } catch (error) {
     if (await halted()) return;
     const why = wrongWith(error);
@@ -1481,8 +1489,82 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       !issue.subIssues && !isBlocked(issue) && !hasCard(watch.repo, issue.name) && (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))),
   );
   for (const issue of free) {
+    if (!issue.labels.includes(label)) {
+      // One with the label of another space is that space's, as its own watch starts it, so this says nothing of it.
+      if (!issue.labels.some((one) => one.startsWith("Space/"))) leaveIssue(watch, issue, FROM_TODO, `it has no Space label: give it ${label} to start it`);
+      continue;
+    }
     if ((await startIssue(watch, factory, issue, FROM_TODO, halted, stop)) === "halted") return;
   }
+}
+
+/** The place that the repo's hive.yaml on origin's default branch names in `issues`, with its tracker, when that can do `can`. Otherwise, or when that can't be told, it is null. */
+function placeOf({ repo }: Watch, asks: () => Asks, can: "todo" | "closedLongAgo"): { place: string; tracker: Tracker } | null {
+  if (!hasOrigin(repo)) return null;
+  const asked = asks();
+  if (asked.why !== null) return null; // What a card's auto-merge and the update of the default branch say has it.
+  const file = readAt(repo, asked.latest.commit, COMMANDS_FILE);
+  const place = file === null ? null : parseHiveFile(file).issues;
+  const tracker = place === null ? undefined : TRACKERS.find((one) => one[can] !== undefined && one.isPlace(place));
+  return place === null || tracker === undefined ? null : { place, tracker };
+}
+
+/** How long after it tried to archive the closed issues the watch does so again. */
+const ARCHIVE_EVERY = 60 * MINUTE;
+/** How many issues in a row can't be archived before the watch leaves the rest to its next try, since each can take long to fail when the tracker can't be reached. */
+const MOST_REFUSED = 3;
+
+/**
+ * Archives the issues that were closed more than a day ago in the place that the
+ * repo's hive.yaml names in `issues`, when its tracker archives any, on the
+ * first pass and then once an hour. One whose card has a worktree in the repo is
+ * left for later, since the card may go on and change its issue. What goes
+ * wrong is said once, until that changes or a try goes well, and doesn't keep
+ * the other issues from it. Nothing is said when the watch was stopped
+ * meanwhile, which may be all that was wrong. It never fails.
+ */
+async function archiveClosed(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
+  const isEnding = () => watch.ending || stop?.aborted === true;
+  if (isEnding() || (watch.archiveTried !== null && Date.now() - watch.archiveTried < ARCHIVE_EVERY)) return;
+  const named = placeOf(watch, asks, "closedLongAgo");
+  if (named === null) return;
+  const { place, tracker } = named;
+  watch.archiveTried = Date.now();
+
+  const halted = async () => watch.ending || (stop !== undefined && (await isStopped(stop)));
+  const complain = (why: string, line: string, did: string) => {
+    if (watch.archiveSaid === why) return;
+    watch.archiveSaid = why;
+    watch.on.chained?.(`hive couldn't ${line}, and tries again in an hour:\n${why}`);
+    noteDid(watch.repo, { name: place, text: `${did}: ${firstLine(why)}` });
+  };
+  let closed: IssueName[];
+  try {
+    closed = await tracker.closedLongAgo!(place);
+  } catch (error) {
+    if (!(await halted())) complain(wrongWith(error), `read the closed issues of the team ${place}, so it archived none of them`, "Its closed issues couldn't be read, so none was archived");
+    return;
+  }
+
+  let archived = 0;
+  let refused = 0; // In a row.
+  let wrong: string | null = null;
+  for (const issue of closed) {
+    if (isEnding() || refused === MOST_REFUSED) break;
+    try {
+      if (hasCard(watch.repo, issue.name)) continue;
+      await tracker.archive!(issue);
+      archived++;
+      refused = 0;
+    } catch (error) {
+      if (await halted()) break;
+      wrong ??= wrongWith(error);
+      refused++;
+    }
+  }
+  if (archived > 0) noteDid(watch.repo, { name: place, text: `Archived ${archived} issue${archived === 1 ? " that was" : "s that were"} closed for more than a day` });
+  if (wrong !== null) complain(wrong, `archive every closed issue of the team ${place}`, "Not every closed issue could be archived");
+  else if (!isEnding()) watch.archiveSaid = null;
 }
 
 function running({ folder }: Worktree | OffBranch): string {

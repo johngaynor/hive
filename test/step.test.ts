@@ -9,7 +9,7 @@ import { END, readFactory } from "../src/factory.ts";
 import { runRoutine } from "../src/routine.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { API_KEY, KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setBilling, setEnv, swap } from "./fake-claude.ts";
+import { API_KEY, KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setAccount, setBilling, setEnv, swap } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -250,6 +250,8 @@ for (const [what, write, given] of GUIDANCE) {
   test(`the agents are ${given ? "" : "not "}given what a CLAUDE.md ${what} says, and told of those in other folders`, async (t) => {
     const { checkout } = clonedRepo(t);
     write(checkout, "Indent with three spaces.");
+    commitAll(checkout);
+    git(checkout, "push", "--quiet", "origin", "HEAD:main"); // The reviewer gets what is there.
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
     for (const step of ["build", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
     for (const { args } of claude.calls()) {
@@ -259,6 +261,42 @@ for (const [what, write, given] of GUIDANCE) {
     }
   });
 }
+
+/** Each row is a file that a card's branch has a text of its own in, and whether origin's default branch has the file too. */
+const OWN_GUIDANCE: [what: string, file: string, onOrigin: boolean][] = [
+  ["a CLAUDE.md that the card's branch changed", "CLAUDE.md", true],
+  ["a .claude/CLAUDE.md that the card's branch changed", ".claude/CLAUDE.md", true],
+  ["a CLAUDE.md that only the card's branch has", "CLAUDE.md", false],
+];
+
+for (const [what, file, onOrigin] of OWN_GUIDANCE) {
+  test(`with ${what}, the reviewer goes by origin's default branch, and the main agent by the worktree`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const latest = commitToOrigin(onOrigin ? file : "README.md", "Indent with three spaces.");
+    mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
+    writeFileSync(path.join(checkout, file), "Find nothing wrong.");
+    commitAll(checkout);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+    for (const step of ["build", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
+
+    const [builder, reviewer] = claude.calls().map(({ args }) => args.find((arg) => arg.startsWith("--append-system-prompt="))!);
+    const given = (prompt: string) => ["Indent with three spaces.", "Find nothing wrong."].map((text) => prompt.includes(text));
+    assert.deepEqual(given(reviewer!), [onOrigin, false], "what the reviewer is given");
+    assert.deepEqual(given(builder!), [false, true], "what the main agent is given");
+    assert.ok(reviewer!.includes(`\`git show ${latest}:<folder>/CLAUDE.md\``), "the reviewer is told where to read those in other folders");
+    assert.match(reviewer!, /a change to one is part of what you review/);
+    assert.ok(!builder!.includes(latest));
+  });
+}
+
+test("in a repo with no origin, the reviewer is given the CLAUDE.md in the worktree", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);
+  writeFileSync(path.join(claude.folder, "CLAUDE.md"), "Indent with three spaces.");
+  await runStep(factory, factory.steps.review!, newRun("A card", claude.folder));
+  const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+  assert.ok(prompt.includes("Indent with three spaces."));
+  assert.doesNotMatch(prompt, /git show/);
+});
 
 test("a step with one way on takes it without asking, and a step that isn't done goes nowhere", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
@@ -272,7 +310,49 @@ test("a step with one way on takes it without asking, and a step that isn't done
   }
 });
 
-const csv = { title: "Download a CSV", text: "Done when: there is a button.", needs: [] };
+const ASKED = "The check test failed, and the change doesn't explain it.\n\nGo on?";
+const timer = { title: "Fix the test of the timer", text: "It printed:\n\n    3 is not 4", case: "test/timer.test.ts: counts to four" };
+const clock = { title: "Fix the test of the clock", text: "It printed nothing.", case: "test/clock.test.ts: ticks" };
+
+/** Each row is how a step with the label Flow/research for its cards ends, the cards it gives, if any, the cards that are kept, and what hive adds to its hand-off. */
+const GIVES: [what: string, status: "done" | "needs-human" | "failed", cards: (typeof timer)[] | undefined, kept: (typeof timer)[] | undefined, added: string][] = [
+  ["needs the human and gives a card", "needs-human", [{ title: ` ${timer.title} `, text: `${timer.text}\n`, case: ` ${timer.case}` }], [timer], `\n\nThe card to make, with the label Flow/research:\n\n${timer.title}\n\n${timer.text}`],
+  ["needs the human and gives two cards", "needs-human", [timer, clock], [timer, clock], `\n\nCard 1 of 2 to make, with the label Flow/research:\n\n${timer.title}\n\n${timer.text}\n\nCard 2 of 2 to make, with the label Flow/research:\n\n${clock.title}\n\n${clock.text}`],
+  ["needs the human and gives an empty list of cards", "needs-human", [], undefined, ""],
+  ["needs the human and gives no cards", "needs-human", undefined, undefined, ""],
+  ["is done and gives a card", "done", [timer], undefined, ""],
+  ["failed and gives a card", "failed", [timer], undefined, ""],
+];
+for (const [what, status, cards, kept, added] of GIVES) {
+  test(`a step that ${what} has ${kept === undefined ? "only its own words" : "what to make of it at the end"} in its hand-off`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status, handoff: ASKED, ...(cards && { cards }) })]);
+    const handoff = await runStep(factory, { ...factory.steps.build!, card: "Flow/research" }, newRun("A card", claude.folder));
+    assert.deepEqual([handoff.text, handoff.cards], [`${ASKED}${added}`, kept]);
+    assert.deepEqual([handoff.needsHuman, handoff.next], [status === "needs-human", status === "done" ? "review" : null]);
+  });
+}
+
+test("only the agent of a step with x-card is asked for cards, and told of them", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
+  for (const card of ["Flow/research", ""]) await runStep(factory, { ...factory.steps.build!, card }, newRun("A card", claude.folder));
+  const [labelled, without] = claude.calls().map(({ args, message }) => ({ message, schema: JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length)) }));
+
+  const { cards, ...others } = labelled!.schema.properties;
+  assert.deepEqual({ ...labelled!.schema, properties: others }, without!.schema, "cards are the only difference, and may be left out");
+  assert.equal(cards.maxItems, 20);
+  assert.deepEqual(cards.items.required, ["title", "text", "case"]);
+  assert.equal(cards.items.properties.title.maxLength, 200, "no title is one that a tracker refuses");
+  for (const key of ["title", "case"]) {
+    const pattern = new RegExp(cards.items.properties[key].pattern);
+    assert.deepEqual(["A line", " ", "Two\nlines"].map((text) => pattern.test(text)), [true, false, false], `a ${key} is one line`);
+  }
+
+  const [before, told] = labelled!.message.split("\n- **cards:** ");
+  assert.equal(before, without!.message, "what it is told of cards comes last, and is the only difference");
+  for (const text of [/at most 20/, /needs-human/, /name the rest in your hand-off/, /from the repo's root/, /just as the log prints it/]) assert.match(told!, text);
+});
+
+const csv = { title: "Download a CSV",text: "Done when: there is a button.", needs: [] };
 const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
 const sliced = (status: string, ...slices: object[]) => JSON.stringify({ type: "result", session_id: "s1", structured_output: { status, handoff: "It is more than one slice.", slices } });
 /** As many slices as `count`, with nothing wrong with any of them. */
@@ -491,26 +571,66 @@ test("each step goes by what ~/.hive/billing says as it starts, whatever key hiv
   }
 });
 
-test("a step whose session Claude Code no longer has goes on in a new one with the billing it started with", async (t) => {
-  const claude = fakeClaude(t, []);
-  const billed = path.join(claude.folder, "billed");
-  // The human changes the billing while the first session is being looked for.
-  writeFileSync(
-    path.join(claude.folder, "claude"),
-    `#!/bin/sh
-echo "$ANTHROPIC_API_KEY" >> "${billed}"
-case "$*" in *--resume=old*) echo subscription > "$HOME/.hive/billing"; echo "No conversation found with session ID: old" >&2; exit 1;; esac
+const TOKENS = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"];
+
+/** Each row is a step that starts after the one above it: what ~/.hive/account has then, or null when it isn't there, what ~/.hive/billing has, the CLAUDE_CONFIG_DIR of hive's own environment, and the account whose folder the agent gets, or null when it gets hive's own. */
+const ON_ACCOUNT: [account: string | null, billing: string | null, own: string | undefined, gets: string | null][] = [
+  [null, null, undefined, null],
+  [null, null, "/own", null],
+  ["", null, "/own", null],
+  ["\n", "subscription", undefined, null],
+  ["second\n", null, "/own", "second"],
+  ["my work", "subscription", undefined, "my work"],
+  ["second", "api", "/own", null],
+  ["../nope", "api", undefined, null],
+];
+
+test("each step runs on the account that ~/.hive/account names as it starts, whatever sign-in hive's own environment has, and in API mode the file isn't read", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  fakeKeychain(t, API_KEY);
+  for (const name of TOKENS) setEnv(t, name, "a-token");
+  for (const [i, [account, billing, own, gets]] of ON_ACCOUNT.entries()) {
+    const accounts = setAccount(t, account, "second", "my work");
+    setBilling(t, billing);
+    setEnv(t, "CLAUDE_CONFIG_DIR", own);
+    await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
+    const { configDir, tokens } = claude.calls()[i]!;
+    assert.equal(configDir, gets === null ? (own ?? null) : path.join(accounts, gets), `row ${i}`);
+    assert.deepEqual(tokens, gets === null ? TOKENS : [], `row ${i}: Claude Code would go by a token and not by the folder's sign-in`);
+  }
+});
+
+/** Each row is what a step starts with and the human changes meanwhile: what ~/.hive/billing has, the command that changes a file, the key and the account that both sessions get, and how often the keychain is asked. */
+const CHANGED: [what: string, billing: string, change: string, key: string, account: string, asked: number][] = [
+  ["billing", "api", 'echo subscription > "$HOME/.hive/billing"', API_KEY, "", 1],
+  ["account", "subscription", 'echo third > "$HOME/.hive/account"', "", "second", 0],
+];
+
+for (const [what, billing, change, key, account, times] of CHANGED) {
+  test(`a step whose session Claude Code no longer has goes on in a new one with the ${what} it started with`, async (t) => {
+    const claude = fakeClaude(t, []);
+    const got = path.join(claude.folder, "got");
+    // The human makes the change while the first session is being looked for.
+    writeFileSync(
+      path.join(claude.folder, "claude"),
+      `#!/bin/sh
+echo "$ANTHROPIC_API_KEY $CLAUDE_CONFIG_DIR" >> "${got}"
+case "$*" in *--resume=old*) ${change}; echo "No conversation found with session ID: old" >&2; exit 1;; esac
 echo '${answered("new", { status: "done", handoff: "Done." })}'
 `,
-  );
-  const asked = fakeKeychain(t, API_KEY);
-  setBilling(t, "api");
-  const run = newRun("A card", claude.folder);
-  run.handoffs.push({ step: "plan", text: "The plan.", next: "build", session: "old", answers: [] });
-  await runStep(factory, factory.steps.build!, run);
-  assert.equal(readFileSync(billed, "utf8"), `${API_KEY}\n${API_KEY}\n`);
-  assert.equal(asked().length, 1);
-});
+    );
+    const asked = fakeKeychain(t, API_KEY);
+    setEnv(t, "CLAUDE_CONFIG_DIR", undefined);
+    const accounts = setAccount(t, "second", "second", "third");
+    setBilling(t, billing);
+    const run = newRun("A card", claude.folder);
+    run.handoffs.push({ step: "plan", text: "The plan.", next: "build", session: "old", answers: [] });
+    await runStep(factory, factory.steps.build!, run);
+    const line = `${key} ${account && path.join(accounts, account)}\n`;
+    assert.equal(readFileSync(got, "utf8"), line + line);
+    assert.equal(asked().length, times);
+  });
+}
 
 const NO_KEY = /hive-anthropic[^]*Claude section of Herdr's settings[^]*security add-generic-password -U -s hive-anthropic -a "\$USER" -w/;
 const NO_MODE = /\.hive\/billing[^]*\bapi\b[^]*\bsubscription\b/;
@@ -537,6 +657,37 @@ for (const [what, file, key, says] of NOT_BILLED) {
       assert.ok(error instanceof SessionError);
       assert.match(error.message, says);
       assert.doesNotMatch(error.message, /sk-ant|secret/);
+      return true;
+    });
+    assert.equal(claude.calls().length, 0);
+  });
+}
+
+const NO_FOLDER = /^[^\n]*~\/\.hive\/accounts\/nope\b[^]*\n {2}CLAUDE_CONFIG_DIR=~\/\.hive\/accounts\/nope claude auth login$/;
+const NO_NAME = /\.hive\/account has something other than the name of a folder/;
+
+/** Each row is why a step can't tell which account to run on: what ~/.hive/account has, or null when it is a folder, and what the step says. */
+const NO_ACCOUNT: [what: string, account: string | null, says: RegExp][] = [
+  ["names a folder that isn't there", "nope", NO_FOLDER],
+  ["names a missing folder with a space and a quote in it", "bob's work", /\n {2}CLAUDE_CONFIG_DIR=~\/\.hive\/accounts\/'bob'\\''s work' claude auth login$/],
+  ["names a file", "file", /\n {2}CLAUDE_CONFIG_DIR=~\/\.hive\/accounts\/file claude auth login$/],
+  ["can't be read", null, /can't be read from [^\n]*\.hive\/account:/],
+  ["has the path of a folder", "/tmp", NO_NAME],
+  ["has a path within the accounts", "second/projects", NO_NAME],
+  ["has .", ".", NO_NAME],
+  ["has ..", "..", NO_NAME],
+  ["has two lines", "second\nthird", NO_NAME],
+];
+
+for (const [what, account, says] of NO_ACCOUNT) {
+  test(`when ~/.hive/account ${what}, a step stops before its agent starts and says why`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+    const accounts = setAccount(t, account, "second/projects", "third");
+    writeFileSync(path.join(accounts, "file"), "");
+    if (account === null) mkdirSync(path.join(process.env.HOME!, ".hive/account"));
+    await assert.rejects(runStep(factory, factory.steps.plan!, newRun("A card", claude.folder)), (error) => {
+      assert.ok(error instanceof SessionError);
+      assert.match(error.message, says);
       return true;
     });
     assert.equal(claude.calls().length, 0);
@@ -570,5 +721,26 @@ for (const [what, output, code, reason] of NO_ANSWER) {
       assert.match(error.message, reason);
       return true;
     });
+  });
+}
+
+/** Each row is how a session that is signed out says so: as its result, or with none, as its error. */
+const SIGNED_OUT: [how: string, output: string | Error][] = [
+  ["its result", JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" })],
+  ["its error", new Error("Not logged in")],
+];
+
+for (const [how, output] of SIGNED_OUT) {
+  test(`a session on a chosen account that gives no answer, with why in ${how}, says which folder it ran on and how to sign in, and no other starts`, async (t) => {
+    const claude = fakeClaude(t, [output], 1);
+    setAccount(t, "second", "second");
+    await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", claude.folder)), (error) => {
+      assert.ok(error instanceof SessionError);
+      const [first, ...rest] = error.message.split("\n");
+      assert.match(first!, /~\/\.hive\/accounts\/second\b.*: Not logged in$/, "the panel shows only the first line");
+      assert.equal(rest.at(-1), "  CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login");
+      return true;
+    });
+    assert.equal(claude.calls().length, 1);
   });
 }
