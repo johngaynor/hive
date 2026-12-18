@@ -146,6 +146,7 @@ Only a hive that has no chance to do so, as with `kill -9`, leaves its agent to 
 
 The step that a card with no label starts at can break it down into parts that are each a card of their own. It still can when the card came to it from [a step that only a label leads to](#starting-at-another-step-by-a-label). No other step can.
 hive then makes each part a sub-issue of the card's issue, blocked by the parts it needs, without asking you first. A step still asks when it has a doubt.
+In Linear, each sub-issue is made in the team's first status of the type unstarted, by the team's own order, such as Todo, so that the board shows it as about to start. A team that has no such status gets it in its default status.
 
 The plan step of [the default factory](#the-default-factory) does this whenever a card holds more than one thin slice, which is a piece that works end to end and gives some value by itself. Each part says what that value is, and how to see it work: what to run or click, and what you then see. The step's hand-off says why each part needs the parts it does, or why it needs none, so you can check their order. A card stays whole only when it is one thin slice already, or when no cut leaves parts that each work. The step asks you first when such a card is large.
 
@@ -946,6 +947,7 @@ Running research, with foreman. This can take a few minutes.
 In a chat, `hive do` has ended by then, so all that this section says it prints is in [the file that it named](#what-a-routine-does-and-keeps).
 
 - **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
+- **A Linear issue is made in the team's first status of the type unstarted,** by the team's own order, such as Todo, as a [sub-issue](#breaking-a-card-down) is, or in its default status when it has none. It then moves on to In Progress as the card starts.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
 - **When the card can't be started,** `hive do` says why and how to start it, and exits with 1. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.

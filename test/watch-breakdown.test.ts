@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { git, readRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, worktreesOf } from "../src/worktree.ts";
-import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicing, slicingApart } from "./fake-watch.ts";
+import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicedIn, slicing, slicingApart } from "./fake-watch.ts";
 import type { Chained } from "./fake-watch.ts";
 
 /** Each row is a card that a merge started, its tracker, and whether its issue is blocked by another one by the time that it is broken down. */
@@ -26,7 +26,7 @@ for (const [what, tracker, blocked] of BREAKS) {
     await pass(watch);
     if (blocked) next.blockers = [FIRST, LOGIN];
     await go();
-    assert.deepEqual(madeOf(changes()), SLICED);
+    assert.deepEqual(madeOf(changes()), slicedIn(tracker));
 
     const card = cardName(`${name(14)} Download a CSV`);
     const own = folderOf(checkout, card);

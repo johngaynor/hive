@@ -6,7 +6,7 @@ import type { Slice } from "../src/card.ts";
 import { git, outputOf, readRun, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { ghIssue, ghLink, linearInTurn, linearIssue, newRun } from "./fake-claude.ts";
+import { STATES, ghIssue, ghLink, linearInTurn, linearIssue, newRun } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { CLI, FACTORY, QUESTION, cardsIn, hive, leftSliced, stops, twoSlices } from "./fake-cli.ts";
 import "./leftovers.ts";
@@ -33,7 +33,8 @@ for (const [what, tracker, args, handoffs, blocked = false] of BREAKS) {
     if (isLinear) {
       const issue = (told: Told) => ({ issue: linearIssue(told) });
       const states = { team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } } };
-      asked = linearInTurn(t, [issue(orders), issue(orders), { issueCreate: issue(csv) }, { issueCreate: issue(filters) }, { issueRelationCreate: { success: true } }, issue({ ...sub, state: "backlog" }), states, { issueUpdate: { success: true } }]);
+      const todo = { team: { states: { nodes: STATES.unstarted } } };
+      asked = linearInTurn(t, [issue(orders), issue(orders), todo, { issueCreate: issue(csv) }, todo, { issueCreate: issue(filters) }, { issueRelationCreate: { success: true } }, issue({ ...sub, state: "backlog" }), states, { issueUpdate: { success: true } }]);
     } else gh.answers = [...(handoffs === null ? [ghIssue(orders)] : []), ghIssue(blocked ? { ...orders, blockers: [login] } : orders), made(csv), made(filters), "{}", ghIssue(sub)];
     const folder = folderOf(card("12-export-orders"));
     if (handoffs !== null) {
