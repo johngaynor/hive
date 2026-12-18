@@ -78,7 +78,7 @@ mkdir -p ~/.hive && echo api > ~/.hive/billing
 To go back, put `subscription` there in the same way, or remove the file.
 
 - **It holds for every card and routine on this computer,** from the next step that starts, with no restart of the watch. A step that is running finishes on what it started with. Chats in Herdr stay on your Claude Code sign-in.
-- **In API mode, the agent can read the key, and so can what it runs,** such as the repo's tests, since it gets the key as `ANTHROPIC_API_KEY`. Other than when you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
+- **In API mode, the agent can read the key, and so can the commands it runs,** since it gets the key as `ANTHROPIC_API_KEY`. The repo's tests [don't get it](#the-tests). Other than when you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
 
@@ -857,6 +857,8 @@ It has about 5,000 characters at most, and cuts a long error short. So when many
 You can run `hive test` yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 
+**The tests get none of hive's keys.** hive takes `LINEAR_API_KEY` and `ANTHROPIC_API_KEY` out of their environment, so that a test that prints it doesn't put a key in a log or a report. That holds wherever they run and whoever runs them, also when you set the variable yourself, in a terminal or in your shell's profile. A repo whose tests need such a key has to give it to them in another way, such as in a variable with another name.
+
 #### Test areas
 
 To run only some of the tests, name their areas, as a card's agent does. With none, they all run:
@@ -939,7 +941,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. Once your computer [has a name](#running-the-tests-on-other-machines), that is there in place of `this Mac`. The place goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
 - **A run of only [some areas](#the-tests) keeps them,** also when it goes back in its queue or [the dispatcher starts again](#when-the-dispatcher-stops). A dispatcher that still runs an older hive would run all the tests instead. So `hive test` with areas then cancels its run, and says to start the dispatcher again.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. Only you can open `~/hive-tests`. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
-- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without the key that hive reads Linear with.
+- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without [hive's keys](#the-tests).
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
 - **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
@@ -1033,7 +1035,7 @@ When macOS on the dispatcher's computer asks whether `node` may accept incoming 
 
 **On a network that you don't trust, have the dispatcher listen on one address,** such as its computer's Tailscale address, as [below](#listening-on-one-address). All of it goes over plain HTTP, so the token and your code cross the network unencrypted. Whoever reads the token there can run any command as you on each of these machines.
 
-The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself). A test can do anything on each machine that your account there can.
+The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself), and without [hive's keys](#the-tests) there too. A test can do anything on each machine that your account there can.
 
 #### A worker that starts by itself
 

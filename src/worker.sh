@@ -179,9 +179,11 @@ keep_counting() {
 # its own, how much all that it has waited for has.
 # The areas are in the text of the command, since shells such as fish have no $@.
 # hive lets through only names that mean nothing to a shell (see AREA in tests.ts).
+# env takes out hive's keys, which the shell's profile may have set. The worker
+# says which in keyless, but for one from before an update. unset isn't in fish.
 just_test() {
   export HIVE_TESTS_REPORT=$report
-  "${SHELL:-bash}" -lc "exec just test $areas" 3<&- 4<&-
+  "${SHELL:-bash}" -lc "exec env ${keyless-} just test $areas" 3<&- 4<&-
   local code=$?
   times > "$own/times"
   return "$code"
