@@ -679,7 +679,7 @@ for (const [what, set, held, port] of CHOICES) {
     }
     writeFileSync(`${lockOfWeb(5009)}.${process.pid}`, readFileSync(lockOfWeb(port))); // As while a hive web makes its lock.
     t.after(() => rmSync(`${lockOfWeb(5009)}.${process.pid}`));
-    assert.deepEqual(runningWeb(), { port, pid: process.pid, since: new Date((1000 + held.indexOf(port)) * 1000) });
+    assert.deepEqual(runningWeb(), { port, pid: process.pid, since: new Date((1000 + held.indexOf(port)) * 1000) }, "since when its own lock says");
   });
 }
 

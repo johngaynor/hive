@@ -159,7 +159,7 @@ export function webOf(port: number): { pid: number; since: Date } | null {
   return heldSince(lockOf(port), SERVING);
 }
 
-/** The hive web that runs on this computer, by its port, its process and since when, or null when none does. With more than one, it is the one on the port of HIVE_WEB_PORT, or else on the usual one, or else the one that started last. */
+/** The hive web that runs on this computer, by its port and its process, and since when, or null when none does. With more than one, it is the one on the port of HIVE_WEB_PORT, or else on the usual one, or else the one that started last. */
 export function runningWeb(): { port: number; pid: number; since: Date } | null {
   const folder = path.dirname(lockOf(WEB_PORT));
   const ports = existsSync(folder) ? readdirSync(folder).flatMap((name) => /^web-(\d+)\.lock$/.exec(name)?.[1] ?? []).map(Number) : [];
