@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import type { Closing } from "../src/card.ts";
 import { END } from "../src/factory.ts";
 import { MOST_TIMES } from "../src/run.ts";
@@ -226,14 +227,16 @@ export const startsIn = (said: string[]) => said.flatMap((line) => /^\S+ has sta
 
 /** What a plan step answers that breaks its card down into two, the second after the first. */
 export const slicing = answered("main", { status: "done", handoff: "Too big.", slices: [SLICE, { title: "Keep the filters", text: "The ones on screen.", needs: [1] }] });
-/** What Linear is asked for then, when the card came from LAB-13. */
-export const SLICED = [
-  { home: "home", parent: "id-13", title: "Download a CSV", text: "A button." },
-  { home: "home", parent: "id-13", title: "Keep the filters", text: "The ones on screen." },
+/** What `tracker` is asked for then, when the card came from issue 13. Linear makes each sub-issue in the team's first status to do. */
+export const slicedIn = (tracker: Chained) => [
+  { home: "home", parent: "id-13", ...(tracker === LINEAR ? { state: "todo" } : {}), title: "Download a CSV", text: "A button." },
+  { home: "home", parent: "id-13", ...(tracker === LINEAR ? { state: "todo" } : {}), title: "Keep the filters", text: "The ones on screen." },
   { issue: "id-15", blocker: "id-14" },
 ];
-/** Those of the changes that Linear was asked for that don't move an issue to another status. */
-export const madeOf = (changes: object[]) => changes.filter((change) => !("state" in change));
+/** What Linear is asked for then. */
+export const SLICED = slicedIn(LINEAR);
+/** Those of the changes that the tracker was asked for that don't move an issue to another status. */
+export const madeOf = (changes: object[]) => changes.filter((change) => !isDeepStrictEqual(Object.keys(change), ["issue", "state"]));
 
 /** What a plan step answers that breaks its card down into two, neither of which needs the other. */
 export const slicingApart = answered("main", { status: "done", handoff: "Too big.", slices: [SLICE, { title: "Keep the filters", text: "The ones on screen.", needs: [] }] });

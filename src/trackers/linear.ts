@@ -58,12 +58,13 @@ const DEPENDENTS = `query ($id: String!, $after: String) {
   }
 }
 ${NAME}`;
-const ADD = `mutation ($home: String!, $parent: String!, $title: String!, $text: String!) {
-  issueCreate(input: { teamId: $home, parentId: $parent, title: $title, description: $text }) { issue { id identifier title url trashed state { type } } }
+/** Makes a sub-issue in the status `state`, or in the team's default one when that isn't given. */
+const ADD = `mutation ($home: String!, $parent: String!, $state: String, $title: String!, $text: String!) {
+  issueCreate(input: { teamId: $home, parentId: $parent, stateId: $state, title: $title, description: $text }) { issue { id identifier title url trashed state { type } } }
 }`;
-/** Makes an issue that is part of no other. */
-const ADD_ALONE = `mutation ($home: String!, $title: String!, $text: String!, $labels: [String!]!) {
-  issueCreate(input: { teamId: $home, title: $title, description: $text, labelIds: $labels }) { issue { id identifier title url trashed state { type } } }
+/** Makes an issue that is part of no other, in the status `state` as ADD does. */
+const ADD_ALONE = `mutation ($home: String!, $state: String, $title: String!, $text: String!, $labels: [String!]!) {
+  issueCreate(input: { teamId: $home, stateId: $state, title: $title, description: $text, labelIds: $labels }) { issue { id identifier title url trashed state { type } } }
 }`;
 /** The labels with the name `name`, in any group, and of any team or the whole workspace. */
 const LABELS = `query ($name: String!) {
@@ -105,19 +106,25 @@ export const linear: Tracker = {
       throw error instanceof HiveError ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
     });
   },
+  /** It is made in the team's to do, so that the board shows it as about to start. */
   async addSubIssue({ id, home }, title, text) {
-    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the sub-issue ${title}`, canChange, ADD, { home, parent: id, title, text });
+    const what = `make the sub-issue ${title}`;
+    const state = (await firstState(home, "unstarted", what))?.id;
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD, { home, parent: id, state, title, text });
     return nameOf(issueCreate.issue);
   },
   /** A team's key, such as LAB. */
   isPlace(name) {
     return /^[A-Z][A-Z\d]*$/.test(name);
   },
+  /** It is made in the team's to do, as a sub-issue is. */
   async addIssue(place, title, text, label) {
     const team = await teamOf(place);
     if (team === null) throw new HiveError(`Linear has no team with the key ${place}, or the account that hive's key belongs to can't see it.`);
+    const what = `make the issue ${title}`;
+    const state = (await firstState(team.id, "unstarted", what))?.id;
     const labels = await labelsOf(team.id, label);
-    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(`make the issue ${title}`, canChange, ADD_ALONE, { home: team.id, title, text, labels });
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD_ALONE, { home: team.id, state, title, text, labels });
     return { issue: nameOf(issueCreate.issue), labelled: labels.length > 0 };
   },
   async findOpen(place, line) {
@@ -228,10 +235,15 @@ async function labelsOf(team: string, label: string): Promise<string[]> {
   return found === undefined ? [] : [found.id];
 }
 
-/** Moves `issue` to the team's first status of the type `type`, as the team has them in order, since those after it can mean more, such as that it is released. Gives back its name. */
-async function moveTo({ id, home }: IssueName & { home: string }, what: string, type: string, kind: string): Promise<string> {
+/** The first status of the type `type` of the team with the id `home`, as the team has them in order, since those after it can mean more, such as that it is released. It is undefined when the team has none. `what` is what it is read for, for a message. */
+async function firstState(home: string, type: string, what: string): Promise<{ id: string; name: string } | undefined> {
   const { team } = await ask<{ team: { states: { nodes: { id: string; name: string; position: number }[] } } }>(what, canChange, STATES, { team: home, type });
-  const [first] = team.states.nodes.sort((a, b) => a.position - b.position);
+  return team.states.nodes.sort((a, b) => a.position - b.position)[0];
+}
+
+/** Moves `issue` to the team's first status of the type `type`. Gives back its name. */
+async function moveTo({ id, home }: IssueName & { home: string }, what: string, type: string, kind: string): Promise<string> {
+  const first = await firstState(home, type, what);
   if (first === undefined) throw new HiveError(`Linear couldn't ${what}: its team has no status that ${kind}.`);
   const { issueUpdate, place } = await ask<{ issueUpdate: { success: boolean } }>(what, canChange, MOVE, { issue: id, state: first.id });
   if (!issueUpdate.success) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);

@@ -6,7 +6,7 @@ import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { checkKey, openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
 import { cardName } from "../src/worktree.ts";
-import { KEY, OTHER, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, ghLink, linearIssue, setEnv } from "./fake-claude.ts";
+import { KEY, OTHER, STATES, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, ghLink, linearIssue, setEnv } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 const GITHUB = "https://github.com/acme/api/issues/12";
@@ -172,10 +172,11 @@ To start one that nothing blocks, give hive its link in place of this one.`,
   });
 }
 
-/** What a mutation gives the tracker's API, under the API's own names. */
+/** What a mutation gives the tracker's API, under the API's own names. A field whose variable isn't given is left out, as GraphQL does. */
 function inputOf(query: string, variables: Record<string, string>): object {
   const fields = /input: \{([^}]*)\}/.exec(query)![1]!.split(",").map((field) => field.trim().split(": ") as [string, string]);
-  return Object.fromEntries(fields.map(([name, value]) => [name, value.startsWith("$") ? variables[value.slice(1)] : value]));
+  const given = fields.filter(([, value]) => !value.startsWith("$") || value.slice(1) in variables);
+  return Object.fromEntries(given.map(([name, value]) => [name, value.startsWith("$") ? variables[value.slice(1)] : value]));
 }
 
 /** The query and its variables, by name, in the arguments that gh was given. With `-F` as the flag, it is those that gh fills in. */
@@ -190,7 +191,7 @@ const pageInfo = (pages: unknown[], page: number) => ({ hasNextPage: page < page
 interface Maker {
   link: (number: number) => string;
   /** Has it give each answer in turn. Gives back what it was asked to make. */
-  tell: (t: TestContext, answers: (Told | "blocked" | Error)[]) => () => object[];
+  tell: (t: TestContext, answers: (Told | "blocked" | Error)[], unstarted?: boolean) => () => object[];
   /** What it is asked for a sub-issue of id-10, and for one issue that blocks another. */
   make: (title: string, text: string) => object;
   block: (issue: string, blocker: string) => object;
@@ -216,18 +217,24 @@ const MAKERS: Record<string, Maker> = {
   },
   Linear: {
     link: (number) => `https://linear.app/acme/issue/LAB-${number}`,
-    tell: (t, answers) => {
+    // The team's statuses are asked for apart from the answers, as the team has them, or with none of the type unstarted.
+    tell: (t, answers, unstarted = true) => {
       const requests = fakeLinear(t, {});
+      let told = 0;
       t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-        const answer = answers[requests.push({ url, init }) - 1]!;
+        requests.push({ url, init });
+        const { query, variables } = JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
+        if (/team\(/.test(query)) return new Response(JSON.stringify({ data: { team: { states: { nodes: unstarted ? STATES[variables.type!] : [] } } } }));
+        const answer = answers[told++]!;
         if (answer instanceof Error) return new Response(JSON.stringify({ errors: [{ message: `${answer.message} ${KEY}` }] }));
         if (answer === "blocked") return new Response(JSON.stringify({ data: { issueRelationCreate: { success: true } } }));
         const issue = linearIssue(answer);
-        return new Response(JSON.stringify({ data: requests.length === 1 ? { issue } : { issueCreate: { issue } } }));
+        return new Response(JSON.stringify({ data: told === 1 ? { issue } : { issueCreate: { issue } } }));
       });
-      return () => requests.slice(1).map(({ init }) => JSON.parse(init.body as string)).map(({ query, variables }) => inputOf(query, variables));
+      return () => requests.map(({ init }) => JSON.parse(init.body as string)).filter(({ query }) => query.startsWith("mutation")).map(({ query, variables }) => inputOf(query, variables));
     },
-    make: (title, description) => ({ teamId: "home", parentId: "id-10", title, description }),
+    // The first of the team's statuses of the type unstarted, by position.
+    make: (title, description) => ({ teamId: "home", parentId: "id-10", stateId: "todo", title, description }),
     // Linear's relation goes from the issue that blocks.
     block: (issue, blocker) => ({ issueId: blocker, relatedIssueId: issue, type: "blocks" }),
   },
@@ -326,6 +333,7 @@ test("a breakdown goes on where it stopped when Linear gives the issue's sub-iss
   const requests = fakeLinear(t, (query: string, { after }: Record<string, string>) => {
     if (query.includes("issueCreate")) return { data: { issueCreate: { issue: linearIssue(dates) } } };
     if (query.includes("issueRelationCreate")) return { data: { issueRelationCreate: { success: true } } };
+    if (/team\(/.test(query)) return closing(dates)(query, { type: "unstarted" });
     const page = after === undefined ? 0 : Number(after.replace("cursor-", ""));
     const children = { nodes: pages[page]!.map(linearIssue), pageInfo: { hasNextPage: page < 2, endCursor: `cursor-${page + 1}` } };
     return { data: { issue: { ...linearIssue({ number: 10, title: "Export orders" }), children } } };
@@ -335,7 +343,7 @@ test("a breakdown goes on where it stopped when Linear gives the issue's sub-iss
   const issue = await breakDown(link(10), own, old.map(noted), () => {});
 
   const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> });
-  const reads = asked.filter(({ query }) => query.startsWith("query"));
+  const reads = asked.filter(({ query }) => query.startsWith("query") && !/team\(/.test(query));
   assert.deepEqual(reads.map(({ variables }) => variables.after), [undefined, "cursor-1", "cursor-2"], "each page is asked for once, from where the one before ended");
   for (const { query } of reads) assert.match(query, /children\([^)]*includeArchived: true\)/, "an archived one isn't made again");
   assert.deepEqual(
@@ -386,9 +394,10 @@ const KEEPERS: Record<"LAB" | "github", Keeper> = {
       const requests = fakeLinear(t, forRoutine(nodes, labels));
       return () => requests.map(({ init }) => JSON.parse(init.body as string));
     },
-    reads: (line, label) => [{ team: "LAB", line }, { key: "LAB" }, { name: label.split("/").at(-1) }],
+    reads: (line, label) => [{ team: "LAB", line }, { key: "LAB" }, { team: "home", type: "unstarted" }, { name: label.split("/").at(-1) }],
     label: /nodes \{ id name parent \{ name \} team \{ id \} \}/,
-    issue: ["issueCreate", (title, description, labelIds) => ({ teamId: "home", title, description, labelIds })],
+    // The first of the team's statuses of the type unstarted, by position.
+    issue: ["issueCreate", (title, description, labelIds) => ({ teamId: "home", stateId: "todo", title, description, labelIds })],
     comment: ["commentCreate", (issueId, body) => ({ issueId, body })],
     finds: [
       (line) => ({ team: "LAB", line }),
@@ -413,8 +422,8 @@ const KEEPERS: Record<"LAB" | "github", Keeper> = {
     },
     reads: (_, label) => [HERE, { ...HERE, label }],
     label: /label\(name: \$label\) \{ id name \}/,
-    // GitHub takes the one id as a list of one.
-    issue: ["createIssue", (title, body, [labelIds]) => ({ repositoryId: "home", title, body, labelIds })],
+    // GitHub takes the one id as a list of one, and with none, gh isn't given it.
+    issue: ["createIssue", (title, body, [labelIds]) => ({ repositoryId: "home", title, body, ...(labelIds === undefined ? {} : { labelIds }) })],
     comment: ["addComment", (subjectId, body) => ({ subjectId, body })],
     finds: [
       () => HERE,
@@ -449,10 +458,11 @@ const PICKED: [what: string, label: string, has: object[], gets: string[], place
   ["has the label only in other capitals", "Flow/research", [{ id: "small", name: "flow/research" }], [], "github"],
 ];
 
-/** What Linear answers as a routine's card is put in an issue, with `open` as what it finds of the issues there, and `labels` as its labels. An issue that it makes is LAB-12. */
-const forRoutine = (open: object[], labels: object[]) => (query: string) => ({
+/** What Linear answers as a routine's card is put in an issue, with `open` as what it finds of the issues there, and `labels` as its labels. An issue that it makes is LAB-12. The team has the statuses of STATES, or none of the type unstarted when `unstarted` is false. */
+const forRoutine = (open: object[], labels: object[], unstarted = true) => (query: string, variables: Record<string, string>) => ({
   data: /issues\(/.test(query) ? { issues: { nodes: open } }
     : /teams\(/.test(query) ? { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } }
+    : /team\(/.test(query) ? { team: { states: { nodes: unstarted ? STATES[variables.type!] : [] } } }
     : /issueLabels\(/.test(query) ? { issueLabels: { nodes: labels } }
     : /commentCreate\(/.test(query) ? { commentCreate: { success: true } }
     : { issueCreate: { issue: linearIssue({ number: 12, title: "Fix the timer" }) } },
@@ -472,6 +482,35 @@ for (const [what, label, has, gets, place = "LAB"] of PICKED) {
     assert.deepEqual(changesOf(asked), [mutation]);
     const { query, variables } = asked.at(-1)!;
     assert.deepEqual(inputOf(query, variables), make("Fix the timer", "It failed in 3 of 10 runs.\n\nMade by a routine.", gets));
+  });
+}
+
+/** Each row is an issue that hive makes in Linear, made in a team with no status of the type unstarted. It gives back what Linear was asked to make. */
+const UNSTARTED_NONE: [what: string, make: (t: TestContext) => Promise<object[]>, made: object][] = [
+  [
+    "a breakdown's sub-issue",
+    async (t) => {
+      const asked = MAKERS.Linear!.tell(t, [{ number: 10, title: "Export orders" }, { number: 11, title: "Download a CSV" }], false);
+      await breakDown(MAKERS.Linear!.link(10), [{ title: "Download a CSV", text: "A button.", needs: [] }], [], () => {});
+      return asked();
+    },
+    { teamId: "home", parentId: "id-10", title: "Download a CSV", description: "A button." },
+  ],
+  [
+    "a routine's issue",
+    async (t) => {
+      const requests = fakeLinear(t, forRoutine([], [labelled("own", "Flow", "home")], false));
+      await putInIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: "Made by a routine." });
+      const asked = requests.map(({ init }) => JSON.parse(init.body as string)).filter(({ query }) => query.startsWith("mutation"));
+      return asked.map(({ query, variables }) => inputOf(query, variables));
+    },
+    { teamId: "home", title: "Fix the timer", description: "It failed in 3 of 10 runs.\n\nMade by a routine.", labelIds: ["own"] },
+  ],
+];
+
+for (const [what, make, made] of UNSTARTED_NONE) {
+  test(`${what} in a Linear team with no status of the type unstarted is made with no status, so it goes in the team's default`, async (t) => {
+    assert.deepEqual(await make(t), [made]);
   });
 }
 

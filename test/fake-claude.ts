@@ -206,7 +206,8 @@ globalThis.fetch = async (_, { body }) => {
 }
 
 /** The states that a team has of each type, each type with two, given out of order. */
-const STATES: Record<string, { id: string; name: string; position: number }[]> = {
+export const STATES: Record<string, { id: string; name: string; position: number }[]> = {
+  unstarted: [{ id: "later", name: "Later", position: 2 }, { id: "todo", name: "Todo", position: 1 }],
   completed: [{ id: "released", name: "Released", position: 5 }, { id: "done", name: "Done", position: 3.5 }],
   started: [{ id: "review", name: "In Review", position: 2.5 }, { id: "progress", name: "In Progress", position: 1.5 }],
 };

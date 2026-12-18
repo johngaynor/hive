@@ -16,7 +16,7 @@ import { runRoutine } from "../src/routine.ts";
 import { git, isLocked, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName } from "../src/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
-import { API_KEY, KEY, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
+import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
 import { STOP } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -292,6 +292,8 @@ const ANSWERS: Record<Place, Record<string, object>> = {
     "issueLabels(": { data: { issueLabels: { nodes: [LABEL] } } },
     "issueCreate(": { data: { issueCreate: { issue: issueWith() } } },
     "issue(": { data: { issue: issueWith({ name: "research", group: "Flow" }) } },
+    // The team's statuses to do, as Linear may give them, out of order. Its others are only In Progress.
+    '"type":"unstarted"': { data: { team: { states: { nodes: STATES.unstarted } } } },
     "team(": { data: { team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } } } },
     "issueUpdate(": { data: { issueUpdate: { success: true } } },
   },
@@ -398,8 +400,9 @@ function afterReport(stdout: string): { after: string; kept: string } {
   return { after: stdout.split("\nThe output of each run is beside it.\n")[1]!, kept: `\`hive-reports/${path.basename(path.dirname(file))}\`` };
 }
 
-const IN_LINEAR = { made: MADE, makes: "issueCreate(", moved: "LAB-12 is now In Progress.\n", moves: [{ issue: "id-12", state: "progress" }] };
-const IN_GITHUB = { made: `\nhive made the card an issue: #12 ${FIX.title}, ${ON_GITHUB}\n`, makes: "createIssue(", moved: "", moves: [] };
+/** `state` is the status that the issue is made in: in Linear, the team's first to do, and on GitHub none. */
+const IN_LINEAR = { made: MADE, makes: "issueCreate(", state: "todo" as string | undefined, moved: "LAB-12 is now In Progress.\n", moves: [{ issue: "id-12", state: "progress" }] };
+const IN_GITHUB = { made: `\nhive made the card an issue: #12 ${FIX.title}, ${ON_GITHUB}\n`, makes: "createIssue(", state: undefined, moved: "", moves: [] };
 /** Each row is the place in hive.yaml, the answers of its own that it gives, what hive says of the label, and how it goes there. */
 const STARTED: [what: string, place: Place, has: Record<string, object>, says: string, how: typeof IN_LINEAR | typeof IN_GITHUB][] = [
   ["a team in hive.yaml that has the label", "LAB", {}, "", IN_LINEAR],
@@ -407,7 +410,7 @@ const STARTED: [what: string, place: Place, has: Record<string, object>, says: s
   ["github in hive.yaml, whose issues hive reads no labels of", "github", {}, "", IN_GITHUB],
 ];
 
-for (const [what, place, has, says, { made: printedOf, makes, moved, moves }] of STARTED) {
+for (const [what, place, has, says, { made: printedOf, makes, state, moved, moves }] of STARTED) {
   test(`with ${what}, hive do makes the card an issue there and starts it at research, also when the chat that it was run in is killed before the routine's agent is done`, async (t) => {
     const { checkout, folder, hold, finish, asked } = withPlace(t, has, KEY, FIX, place);
     const letGo = hold();
@@ -432,6 +435,7 @@ for (const [what, place, has, says, { made: printedOf, makes, moved, moves }] of
     const text = String(made.variables.text);
     assert.ok(text.startsWith(`${FIX.text}\n\n`) && text.includes(kept), text);
     assert.ok(text.endsWith(`\n\n${FROM}`), text);
+    assert.equal(made.variables.state, state);
     assert.deepEqual(asked().filter(({ query }) => query.includes("issueUpdate(")).map(({ variables }) => variables), moves);
     const { start, factory, handoffs } = readRun(folder)!;
     assert.deepEqual([start, factory, handoffs], ["research", DEFAULT, []]);
