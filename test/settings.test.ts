@@ -178,7 +178,7 @@ type Lines = (string | string[])[];
 const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, anthropic: Lines, admin: Lines][] = [
   ["only Linear's is set", true, KEYS({ linear: { set: true } }), [SET("Linear"), "Remove"], [UNSET("Anthropic")], [UNSET("Admin")]],
   ["only Anthropic's is set, with no space open", false, KEYS({ anthropic: { set: true } }), [UNSET("Linear")], [SET("Anthropic"), "Remove"], [UNSET("Admin")]],
-  ["only the Admin key is set", true, KEYS({ admin: { set: true } }), [UNSET("Linear")], [UNSET("Anthropic")], [SET("Admin"), "Remove"]],
+  ["only the Admin key is set", true, KEYS({ admin: { set: true } }), [UNSET("Linear")], [UNSET("Anthropic")], [SET("Admin"), "Remove", "Set", "Set"]], // Those of the monthly credit and its day.
   ["LINEAR_API_KEY is set too, with no space open", false, KEYS({ linear: { set: true }, environment: true }), [SET("Linear"), "Remove", FIRST], [UNSET("Anthropic")], [UNSET("Admin")]],
   ["only Linear's can't be read, and LINEAR_API_KEY is set", true, KEYS({ linear: { problem: "It is locked." }, environment: true }), [UNKNOWN("Linear", "It is locked."), FIRST], [UNSET("Anthropic")], [UNSET("Admin")]],
   ["keys.ts fails", true, FAILED("no"), [UNKNOWN("Linear", "no")], [UNKNOWN("Anthropic", "no")], [UNKNOWN("Admin", "no")]],
@@ -270,8 +270,8 @@ async function openWithKey(key: Key) {
   const shows = (of = key) => {
     const { texts, ids } = read(settings.draw(THEME));
     const at = (heading: string) => texts.findIndex(({ text }) => text === heading);
-    // Each key's part ends where the next begins. Layout is the section after Claude's.
-    const section = texts.slice(...({ linear: [0, at("Claude")], anthropic: [at("Anthropic key"), at("Admin key")], admin: [at("Admin key"), at("Layout")] } as const)[of]);
+    // Each key's part ends where the next begins. The Admin key's ends at the monthly credit, when that is there, and else at Layout, the section after Claude's.
+    const section = texts.slice(...({ linear: [0, at("Claude")], anthropic: [at("Anthropic key"), at("Admin key")], admin: [at("Admin key"), at("Monthly credit") === -1 ? at("Layout") : at("Monthly credit")] } as const)[of]);
     const said = section.slice(section.findIndex(({ text }) => text === "Save") + 1);
     return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get(SAVED[of].button).alpha === 0.5 };
   };
@@ -426,11 +426,17 @@ const CANT = (why: string) => [`hive can't show the API spend this month: ${why}
 
 const [FOUR_HOURS, MINUTES] = [AGO(4.5), AGO(0.34)];
 const UNREAD_SPEND = "spend.ts gave an answer that can't be read.";
+/** What spend.ts answers when the organization has spent `cents` since the credit day, 4 hours ago, of which `used` is of the credit, which is `dollars` on `day`. */
+const CREDITED = (cents: number, used: number, dollars: number | null, day: number | null) => ({ code: 0, stdout: `${JSON.stringify({ spend: { cents, refreshedAt: FOUR_HOURS, used }, credit: { dollars, day } })}\n`, stderr: "" });
 
 /** Each row is what spend.ts answers, what is then said of the spend under the Admin key, and what the dialog shares of it. */
 const SPENDS: [what: string, answer: object, said: string[][], shared: object | null][] = [
   ["a total from 4 hours ago", SPENT(123456, FOUR_HOURS), [["API spend this month: about $1,234.56, as of 4h ago", "muted"]], { spend: { cents: 123456, refreshedAt: FOUR_HOURS } }],
   ["a total from 20 minutes ago", SPENT(1250, MINUTES), [["API spend this month: about $12.50, as of under 1h ago", "muted"]], { spend: { cents: 1250, refreshedAt: MINUTES } }],
+  ["a total under the monthly credit", CREDITED(1234, 1234, 200, 15), [["API credit: about $12.34 of $200 used, as of 4h ago", "muted"]], { spend: { cents: 1234, refreshedAt: FOUR_HOURS, used: 1234 }, credit: { dollars: 200, day: 15 } }],
+  ["a total over the monthly credit", CREDITED(41280, 20000, 200, 15), [["API credit: $200 of $200 used, as of 4h ago. The rest is from purchased credits.", "muted"]], { spend: { cents: 41280, refreshedAt: FOUR_HOURS, used: 20000 }, credit: { dollars: 200, day: 15 } }],
+  ["a total over a credit of dollars and cents, with no figures' age", { code: 0, stdout: JSON.stringify({ spend: { cents: 41280, refreshedAt: null, used: 19950 }, credit: { dollars: 199.5, day: 31 } }), stderr: "" }, [["API credit: $199.50 of $199.50 used. The rest is from purchased credits.", "muted"]], { spend: { cents: 41280, refreshedAt: null, used: 19950 }, credit: { dollars: 199.5, day: 31 } }],
+  ["only a monthly credit, and no day", { code: 0, stdout: JSON.stringify({ spend: { cents: 1234, refreshedAt: FOUR_HOURS }, credit: { dollars: 200, day: null } }), stderr: "" }, [["API spend this month: about $12.34, as of 4h ago", "muted"]], { spend: { cents: 1234, refreshedAt: FOUR_HOURS }, credit: { dollars: 200, day: null } }],
   ["no figures for the month yet", SPENT(0, null), [LINE], { spend: { cents: 0, refreshedAt: null } }],
   ["Anthropic refuses the key", { code: 0, stdout: `${JSON.stringify({ problem: ADMIN_REFUSED })}\n`, stderr: "" }, [CANT(ADMIN_REFUSED)], { problem: ADMIN_REFUSED }],
   ["spend.ts fails", FAILED("Error: boom"), [CANT("boom")], { problem: "boom" }],
@@ -443,10 +449,10 @@ for (const [what, answer, said, shared] of SPENDS) {
     const { settings, opened } = await open({}, KEYS({ admin: { set: true } }));
     world.reads.shift()(BILLED("api"));
     await Promise.all(opened.spawned);
-    /** What is said of the spend, between the Admin key's part and the Layout section. */
+    /** What is said of the spend, between the Admin key's part and the monthly credit. */
     const spent = () => {
       const { texts } = read(settings.draw(THEME));
-      const part = texts.slice(texts.findIndex(({ text }) => text === "Admin key"), texts.findIndex(({ text }) => text === "Layout"));
+      const part = texts.slice(texts.findIndex(({ text }) => text === "Admin key"), texts.findIndex(({ text }) => text === "Monthly credit"));
       return part.slice(part.findIndex(({ text }) => text === "Remove") + 1).map(({ text, color }) => [text, color]);
     };
     assert.deepEqual(world.asked.at(-1), ["node", [SPEND_SCRIPT], { timeout: 70_000 }]);
@@ -467,9 +473,65 @@ test("with no Admin key, the dialog runs no spend.ts and shows no spend, and sha
   await Promise.all(opened.spawned);
   assert.deepEqual(world.asked.map((asked: unknown[]) => asked[1]), [[SCRIPT]], "only billing.ts, after keys.ts");
   assert.deepEqual(world.reads, []);
-  assert.ok(!read(settings.draw(THEME)).texts.some(({ text }) => /API spend/.test(text)));
+  assert.ok(!read(settings.draw(THEME)).texts.some(({ text }) => /API spend|Monthly credit|Credit day/.test(text)), "nor the boxes of the monthly credit");
   assert.equal(world.kept["hive-spend"] ?? null, null);
 });
+
+/** Each row is a way to set the monthly credit or its day: with Enter in its box, or a click on its Set. */
+const SETS: [how: string, set: (settings: any, name: string, cx: object) => void][] = [
+  ["Enter", (settings, name, cx) => settings.creditBoxes[name].handlers.submit({}, cx)],
+  ["a click on Set", (settings, name, cx) => read(settings.draw(THEME)).ids.get(name === "credit" ? "settings-credit-set" : "settings-credit-day-set").click({}, cx)],
+];
+for (const [how, set] of SETS) {
+  test(`${how} has spend.ts keep the monthly credit and its day, which then change the spend line, and one that it refuses is said in red`, async () => {
+    const { settings, opened } = await open({}, KEYS({ admin: { set: true } }));
+    world.reads.shift()(BILLED("api"));
+    await Promise.all(opened.spawned);
+    world.reads.shift()({ code: 0, stdout: JSON.stringify({ spend: { cents: 1234, refreshedAt: FOUR_HOURS }, credit: { dollars: 150, day: null } }), stderr: "" });
+    await Promise.all(opened.spawned);
+    /** The spend line, what the boxes hold, whether their Set is dimmed, and what is said of each, in the Admin key's part. */
+    const shows = () => {
+      const { texts, ids } = read(settings.draw(THEME));
+      const at = (text: string) => texts.findIndex((one) => one.text === text);
+      const saidOf = (from: number, to: number) => texts.slice(from, to).filter(({ color }) => color === "ansi1").map(({ text }) => text);
+      return {
+        line: texts.filter(({ text }) => /^API (spend|credit)/.test(text)).map(({ text }) => text),
+        boxes: [settings.creditBoxes.credit.value(), settings.creditBoxes.day.value()],
+        dimmed: [ids.get("settings-credit-set").alpha, ids.get("settings-credit-day-set").alpha].map((alpha) => alpha === 0.5),
+        red: [saidOf(at("Monthly credit"), at("Credit day")), saidOf(at("Credit day"), at("Layout"))],
+      };
+    };
+    const SLICE_1 = "API spend this month: about $12.34, as of 4h ago";
+    assert.deepEqual(shows(), { line: [SLICE_1], boxes: ["150", ""], dimmed: [false, false], red: [[], []] }, "each box has what is kept");
+
+    /** Sets `typed` in the box of `name`, and has spend.ts answer `answer`. */
+    const setTo = async (name: string, typed: string, flag: string, answer: object) => {
+      settings.creditBoxes[name].set_value(typed);
+      world.asked = [];
+      const cx = context();
+      set(settings, name, cx);
+      cx.open = false;
+      set(settings, "day", context()); // It can come before the buttons are drawn as dimmed.
+      assert.deepEqual(world.asked, [["node", [SPEND_SCRIPT, flag, typed.trim()], { timeout: 70_000 }]], "only one is set at a time");
+      assert.deepEqual(shows().dimmed, [true, true]);
+      world.reads.shift()(answer);
+      await Promise.all(cx.spawned);
+    };
+
+    await setTo("credit", "200 ", "--credit", { code: 0, stdout: JSON.stringify({ spend: { cents: 1234, refreshedAt: FOUR_HOURS }, credit: { dollars: 200, day: null } }), stderr: "" });
+    assert.deepEqual(shows(), { line: [SLICE_1], boxes: ["200", ""], dimmed: [false, false], red: [[], []] }, "with no day, the line is as before");
+
+    await setTo("day", "15", "--day", CREDITED(1234, 1234, 200, 15));
+    assert.deepEqual(shows(), { line: ["API credit: about $12.34 of $200 used, as of 4h ago"], boxes: ["200", "15"], dimmed: [false, false], red: [[], []] });
+    assert.deepEqual(world.kept["hive-spend"], { spend: { cents: 1234, refreshedAt: FOUR_HOURS, used: 1234 }, credit: { dollars: 200, day: 15 } });
+
+    const REFUSED_CREDIT = "The monthly credit has to be a positive number of dollars, such as 200.";
+    await setTo("credit", "0", "--credit", FAILED(`Error: ${REFUSED_CREDIT}`));
+    assert.deepEqual(shows(), { line: ["API credit: about $12.34 of $200 used, as of 4h ago"], boxes: ["0", "15"], dimmed: [false, false], red: [[REFUSED_CREDIT], []] }, "the line and the day stay as they were");
+    settings.creditBoxes.credit.set_value("20");
+    assert.deepEqual(shows().red, [[], []], "what was said goes once the box has another text");
+  });
+}
 
 const REFUSAL = ["hive can't remove the Linear key from the macOS keychain: It is locked.", "ansi1"];
 
