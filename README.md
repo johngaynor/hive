@@ -520,7 +520,7 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **One that can't start doesn't stop the rest.** Its own row says why. Start all then tries it again, as its own Start does.
 - **It is dimmed** while every issue in the section is starting, and when Start is dimmed on the rows, for the reason that it gives when you point at it.
 
-The gear at the end of the row of tabs opens the settings, which have two sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set.
+The gear at the end of the row of tabs opens the settings, which have three sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, and whether your Anthropic API key is set. **Layout** has how the sidebar looks.
 
 - **Each section says whether its key is in the macOS keychain,** in the item `hive-linear` or `hive-anthropic`, also with no space open. It never shows any of the key, and when it can't tell, it says why in red. It looks each time you open the settings.
 - **`LINEAR_API_KEY` goes before the keychain's key,** and the Linear section says so when that is set in the environment that Herdr runs programs with.
@@ -534,6 +534,10 @@ Each space has a team of its own. In the Linear section, type the team's key, su
 Both tabs have all of the team's open issues, however many there are, from one read. The list is read whichever tab shows, so that the count is always there: when the panel starts, every minute after that, and when you go to a space with another team or set another one. A click on either tab reads it too. It isn't read while Herdr's window can't be seen. It uses the Linear key that hive uses, as it says above about Linear. With no key, or when Linear refuses it or can't be reached, the tab says so, as hive does for a card. What the last read found stays below that, until a read works again.
 
 **Billing**, in the Claude section of the same settings, is a choice of **Subscription** or **API** for what hive's agents are billed to. The one that is on is marked, and a click on the other sets it. It is one choice for this computer, whichever space you are in. It covers the agents of cards and routines from their next step on, with no restart of the watch, and not chats. When the choice can't be read or saved, the dialog says why. API needs an Anthropic API key in the macOS keychain. You can set it right below the choice, under **Anthropic key**, where the dialog also says whether there is one.
+
+**Layout**, the last section of the settings, is a choice of **Vibe** or **Work** for the sidebar. Vibe is the layout this section tells of, and is on until you choose another. The one that is on is marked, and a click on the other applies it at once, with no restart. It is one choice for this computer, the same in every space, and Herdr keeps it when it restarts.
+
+The Work sidebar is for work other than hive's cards. It has the word hive and your spaces, as Vibe does, and no Tests, Services, Usage or Machines. At the bottom left is one cell for this Mac, the same one that [Machines](#your-cards-in-herdr) has for it, with its light, name, CPU figure and chart, and memory meter, and nothing beside it. The middle and the right side are as they are in Vibe. While Work is on, the panel no longer reads the usage of your Claude accounts or how busy the other machines are. It still reads how the machines stand, for the cell's light, the pixel hive and the Machines tab.
 
 **Chat**, below Agents, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 

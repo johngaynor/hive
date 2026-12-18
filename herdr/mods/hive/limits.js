@@ -7,6 +7,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
+import { isWork } from "./layout.js";
 import { billing, tellBilling } from "./settings.js";
 
 const MINUTE = 60_000;
@@ -46,6 +47,8 @@ export class LimitsSection {
   accounts = [undefined]; // One that isn't known yet.
   height = null;
   busy = false;
+  /** Whether a read was left out while the sidebar was in Work. */
+  missed = false;
 
   constructor(cx) {
     if (checking()) return;
@@ -55,6 +58,10 @@ export class LimitsSection {
 
   read(cx) {
     const first = this.height === null; // The first look is never put off.
+    if (isWork()) {
+      this.missed = true; // Work hides the section. Once it shows again, it reads at once, and not two minutes on.
+      return;
+    }
     if (this.busy || (!first && window()?.visible === false)) return;
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -75,7 +82,11 @@ export class LimitsSection {
     });
   }
 
-  draw(t, narrow) {
+  draw(t, narrow, _width, _height, cx) {
+    if (this.missed && !isWork() && cx !== undefined) {
+      this.missed = false;
+      this.read(cx);
+    }
     // Before the first read, no billing means only that it hasn't been read.
     const mode = billing() ?? (this.accounts[0] === undefined ? undefined : null);
     return v_flex().size_full().overflow_hidden().children(this.accounts.map((account, i) => section(t, narrow, account, i, i === 0 ? mode : undefined)));

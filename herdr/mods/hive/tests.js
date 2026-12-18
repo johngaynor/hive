@@ -6,11 +6,13 @@
 // queue. Without one, it has this computer alone, and the section says how to
 // have others run tests. It asks no other machine, so a bar keeps moving while
 // one gives no answer. macs.ts reads how busy the others are, which can take a
-// while. This only draws what they print.
+// while. This only draws what they print. While the sidebar is in Work, which
+// hides the section, it reads neither: the Work block reads tests.ts then.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
 import { keepReadings } from "./cells.js";
+import { isWork } from "./layout.js";
 import { age, short } from "./readings.js";
 
 const STANDS = "hive-machines";
@@ -111,7 +113,7 @@ export class TestsSection {
 
   ask(cx) {
     const hidden = this.asked && window()?.visible === false; // The first look is never put off.
-    if (this.asking || hidden) return;
+    if (this.asking || hidden || isWork()) return; // Nothing in Work shows the other machines' readings.
     this.asking = true;
     cx.spawn(async () => {
       const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
@@ -123,18 +125,11 @@ export class TestsSection {
 
   read(cx) {
     const hidden = this.drawn !== "" && window()?.visible === false;
-    if (this.busy || hidden) return;
+    if (this.busy || hidden || isWork()) return; // The Work block reads tests.ts then.
     this.busy = true;
     cx.spawn(async (cx) => {
-      try {
-        this.at = await look(); // With `problem` when the dispatcher couldn't say.
-        tellName(this.at.name);
-        if (this.at.rows !== undefined) tellHere(this.at.rows[0]);
-      } catch (error) {
-        this.at = { problem: error.message };
-      }
+      this.at = await readTests();
       this.busy = false;
-      tell(this.at?.rows);
       const now = JSON.stringify([this.at, this.at?.rows?.map(({ since }) => age(since))]);
       if (now === this.drawn) return;
       this.drawn = now;
@@ -151,6 +146,25 @@ export class TestsSection {
 export function samples(t) {
   const sample = (at, narrow, name) => div().id(`tests-sample-${name}`).h(190).flex_none().child(section(t, narrow, at));
   return [...SAMPLES.map((at, i) => sample(at, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
+}
+
+/**
+ * Reads tests.ts, and shares how the machines stand, this computer and its
+ * name, for the pixel hive, the grid, the Work block and the Machines tab. It
+ * gives what tests.ts said, with `problem` when the dispatcher couldn't say or
+ * the read failed. The Tests section reads it, and the Work block while that is on.
+ */
+export async function readTests() {
+  let at;
+  try {
+    at = await look(); // With `problem` when the dispatcher couldn't say.
+    tellName(at.name);
+    if (at.rows !== undefined) tellHere(at.rows[0]);
+  } catch (error) {
+    at = { problem: error.message };
+  }
+  tell(at?.rows);
+  return at;
 }
 
 /** What tests.ts says, which is what the section shows. */
