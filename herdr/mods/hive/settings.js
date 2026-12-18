@@ -419,15 +419,15 @@ async function runKeys(...args) {
   return stdout;
 }
 
-/** What spend.ts prints. It throws an Error that says why when it couldn't run. */
-async function runSpend() {
+/** What spend.ts prints. It throws an Error that says why when it couldn't run. The Usage section runs it too. */
+export async function runSpend() {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/spend.ts`], { timeout: SPEND_MS });
   if (code !== 0) throw new Error(reason(code, stderr));
   return stdout;
 }
 
-/** What spend.ts said in `text`, as `{ spend }` or `{ problem }`, each with `credit` when it said one, or a problem when that can't be read. */
-function readable(text) {
+/** What spend.ts said in `text`, as `{ spend }` or `{ problem }`, each with `credit` when it said one, or a problem when that can't be read. The Usage section reads it too. */
+export function readable(text) {
   let answer = null;
   try {
     answer = JSON.parse(text);
@@ -488,7 +488,7 @@ function unknown(problem) {
 }
 
 /** What is said of the organization's API spend this month, as `spend` is in Settings, or null for no line. `now` is when it is drawn. */
-function spendLine(spend, now = Date.now()) {
+export function spendLine(spend, now = Date.now()) {
   if (spend === null) return null;
   if (spend.reading) return { text: "Reading the API spend this month…", bad: false };
   if (spend.problem !== undefined) return { text: `hive can't show the API spend this month: ${spend.problem}`, bad: true };
@@ -504,8 +504,8 @@ function spendLine(spend, now = Date.now()) {
   return { text: `API credit: about ${money(used)} of ${whole} used${age}`, bad: false };
 }
 
-/** `cents` as dollars, such as $1,234.56, and with `short`, as $200 when it is whole dollars. */
-function money(cents, short = false) {
+/** `cents` as dollars, such as $1,234.56, and with `short`, as $200 when it is whole dollars. The Usage section uses it for its figure. */
+export function money(cents, short = false) {
   const [whole, part] = (cents / 100).toFixed(2).split(".");
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
