@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, utimesSync } from "node:fs";
+import { existsSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import type { Handoff } from "../src/step.ts";
-import { holdOf, saveRun } from "../src/store.ts";
+import { git, holdOf, readRun, saveRun } from "../src/store.ts";
 import { pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CHECK_RULE, FREE_PLAN, didOf, ghPull, newRun } from "./fake-claude.ts";
-import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, handoff, idle, opened, runFile, turnOn, watched } from "./fake-watch.ts";
+import { CHECK_RULE, FREE_PLAN, copyOfDefault, didOf, ghPull, newRun, swap } from "./fake-claude.ts";
+import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, handoff, idle, mergeIn, opened, reviewAt, runFile, turnOn, watched } from "./fake-watch.ts";
 
 /** Each row is a repo's hive.yaml, what GitHub says of a card's pull request, whether the watch turns auto-merge on, and how the card stands then. */
 const AUTOMERGE: [what: string, hiveFile: string, pull: object, turnsOn: boolean, text: string | RegExp, needsYou: boolean][] = [
@@ -28,6 +30,7 @@ for (const [what, hiveFile, pull, turnsOn, text, needsYou] of AUTOMERGE) {
     const { folder, gh, calls, watch, commitToOrigin } = watched(t, [opened]);
     commitToOrigin("hive.yaml", hiveFile); // After the card began, so the card's branch doesn't have it. That isn't a change of the card's.
     const commit = commitFiles(folder, "a.txt");
+    reviewAt(folder);
     gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...pull }) });
     const [status] = await pass(watch);
     if (typeof text === "string") assert.equal(status!.text, text);
@@ -44,6 +47,7 @@ test("auto-merge isn't left on for a card whose last step failed, which may run 
   const { folder, gh, watch, commitToOrigin } = watched(t, [handoff("pr", null)]);
   commitToOrigin("hive.yaml", "automerge: true");
   gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...ON }) });
+  reviewAt(folder);
   assert.equal((await pass(watch))[0]!.text, `ready to merge, ${URL}, but pr failed: What pr said.`);
   assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
 });
@@ -70,6 +74,7 @@ for (const [what, pull, merges, text, needsYou, updated = false] of NOT_REQUIRED
     commitToOrigin("hive.yaml", "automerge: true");
     gh.rule(FREE_PLAN);
     gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...pull }) });
+    reviewAt(folder);
     const [status] = await pass(watch);
     if (typeof text === "string") assert.equal(status!.text, text);
     else assert.match(status!.text, text);
@@ -106,6 +111,7 @@ for (const [what, hiveFile, pull, aged, asked, text, needsYou] of MERGES) {
     commitToOrigin("hive.yaml", hiveFile);
     gh.rule(FREE_PLAN);
     const commit = commitFiles(folder, "a.txt");
+    reviewAt(folder);
     gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...pull }) });
     if (aged) age(folder);
     const [status] = await pass(watch);
@@ -116,6 +122,76 @@ for (const [what, hiveFile, pull, aged, asked, text, needsYou] of MERGES) {
     assert.deepEqual(noted, text === MERGED_IT ? ["a-card: Merged #1 as a squash, since every check on it passed and the default branch requires none"] : []);
     assert.equal(calls().length, 0);
   });
+}
+
+const UNREVIEWED = `ready to merge, ${URL}, but its newest commit wasn't reviewed, so it waits for you to merge it`;
+const NO_RECORD = `ready to merge, ${URL}, but hive has no record of which commit was reviewed, so it waits for you to merge it`;
+
+/** What a row of SINCE can do to a card that has committed a.txt, which its reviewer may have passed. */
+interface Since {
+  t: TestContext;
+  folder: string;
+  commitToOrigin: (file?: string, text?: string) => string;
+}
+
+/** Each row is what comes of a card once its a.txt is committed, why its pull request then waits for the human, which is null when it merges by itself, and whether auto-merge is on. */
+const SINCE: [what: string, change: (card: Since) => void, waits: string | null, on?: boolean][] = [
+  ["nothing since the review", ({ folder }) => reviewAt(folder), null],
+  ["a merge of main since the review", ({ folder }) => (reviewAt(folder), mergeIn(folder)), null],
+  ["two merges of main since the review", ({ folder, commitToOrigin }) => (reviewAt(folder), mergeIn(folder), commitToOrigin("b.txt"), mergeIn(folder)), null],
+  ["a commit since the review", ({ folder }) => (reviewAt(folder), commitFiles(folder, "b.txt")), UNREVIEWED],
+  ["a commit since the review, and auto-merge on", ({ folder }) => (reviewAt(folder), commitFiles(folder, "b.txt")), UNREVIEWED, true],
+  ["a commit since the review, and a merge of main on it", ({ folder }) => (reviewAt(folder), commitFiles(folder, "b.txt"), mergeIn(folder)), UNREVIEWED],
+  ["a merge of main with an edit in it since the review", ({ folder }) => (reviewAt(folder), mergeIn(folder, { edit: () => writeFileSync(path.join(folder, "b.txt"), "Mine") })), UNREVIEWED],
+  [
+    "a merge of main with a conflict settled since the review",
+    ({ folder, commitToOrigin }) => {
+      reviewAt(folder);
+      commitToOrigin("a.txt");
+      mergeIn(folder, { edit: () => writeFileSync(path.join(folder, "a.txt"), "Both") });
+    },
+    UNREVIEWED,
+  ],
+  [
+    "a merge of another branch since the review",
+    ({ folder }) => {
+      reviewAt(folder);
+      git(folder, "checkout", "--quiet", "-b", "other");
+      commitFiles(folder, "b.txt");
+      git(folder, "checkout", "--quiet", BRANCH);
+      mergeIn(folder, { from: "other" });
+    },
+    UNREVIEWED,
+  ],
+  ["a review with no commit kept", ({ folder }) => reviewAt(folder, null), NO_RECORD],
+  ["no review", () => {}, NO_RECORD],
+  [
+    "no review in a factory with no other agent than its main one",
+    ({ t, folder }) => {
+      const factory = copyOfDefault(t);
+      swap(factory, "factory.yaml", "worker: reviewer ", "worker: foreman ");
+      saveRun({ ...readRun(folder)!, factory });
+    },
+    null,
+  ],
+];
+
+for (const required of [true, false]) {
+  for (const [what, change, waits, on = false] of SINCE) {
+    test(`where ${required ? "a" : "no"} check is required, a pull request with ${what} ${waits === null ? "merges by itself" : "is the human's to merge"}`, async (t) => {
+      const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+      commitToOrigin("hive.yaml", "automerge: true");
+      if (!required) gh.rule(FREE_PLAN);
+      commitFiles(folder, "a.txt");
+      change({ t, folder, commitToOrigin });
+      const commit = git(folder, "rev-parse", "HEAD");
+      gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...(on ? ON : {}) }) });
+      age(folder);
+      const [status] = await pass(watch);
+      assert.deepEqual([status!.text, status!.needsYou], waits === null ? [required ? MERGES_ITSELF : MERGED_IT, false] : [waits, true]);
+      assert.deepEqual(gh.merges().map(({ asked }) => asked), waits === null ? [required ? turnOn(commit) : squash(commit)] : on ? [TURN_OFF] : []);
+    });
+  }
 }
 
 /** Each row is a card whose pull request the watch sees to before it comes to a merge: how far the card got, what GitHub says of its pull request, and whether the human stopped it. */
@@ -132,6 +208,7 @@ for (const [what, handoffs, pull, stopped] of NOT_MERGED) {
     commitToOrigin("hive.yaml", "automerge: true");
     gh.rule(FREE_PLAN);
     gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...pull }) });
+    reviewAt(folder);
     if (stopped) holdOf(folder).put();
     age(folder);
     await pass(watch);
@@ -145,6 +222,7 @@ test("a pull request that the watch merged is cleared away on the next pass", as
   commitToOrigin("hive.yaml", "automerge: true");
   gh.rule(FREE_PLAN);
   gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt") }) });
+  reviewAt(folder);
   age(folder);
   const merged: string[] = [];
   watch.on.merged = (card) => merged.push(card);
@@ -160,6 +238,7 @@ test("where no check is required, a pull request with no check isn't merged, and
   commitToOrigin("hive.yaml", "automerge: true");
   gh.rule(FREE_PLAN);
   const commit = commitFiles(folder, "a.txt");
+  reviewAt(folder);
   const said: string[] = [];
   watch.on.chained = (text) => said.push(text);
   const noted = () => didFor(checkout, "a-card").filter((line) => line.includes("no check has run"));
@@ -186,6 +265,7 @@ test("while GitHub can't say whether a check is required, auto-merge is off, and
   const other = makeWorktree(checkout, "Other card");
   saveRun({ ...newRun("Other card", other.folder), handoffs: [opened] });
   const [first, second] = [commitFiles(folder, "a.txt"), commitFiles(other.folder, "b.txt")];
+  for (const card of [folder, other.folder]) reviewAt(card);
   const OTHER = "https://gh.test/2";
   gh.set({ [BRANCH]: ghPull({ headRefOid: first, ...ON }), [other.branch]: ghPull({ headRefOid: second, url: OTHER }) });
   const said: string[] = [];
@@ -221,6 +301,7 @@ test("auto-merge stays as it is when the watch is stopped while it asks whether 
   const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened]);
   commitToOrigin("hive.yaml", "automerge: true");
   const commit = commitFiles(folder, "a.txt");
+  reviewAt(folder);
   const said: string[] = [];
   watch.on.chained = (text) => said.push(text);
   gh.rule("interrupted");

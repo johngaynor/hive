@@ -13,10 +13,10 @@
 // to Todo, and says how each card stands. It also keeps
 // the default branch in the repo's main folder up to date, and says when another
 // machine can't run the tests. When the repo's hive.yaml asks for auto-merge,
-// and the pull request leaves alone what only a human may change, it has GitHub
-// merge it once the required checks pass where the default branch requires a
-// check, and merges it itself, as a squash, once every check on it has passed
-// where the default branch requires none. It runs no card that was stopped, and
+// and the pull request leaves alone what only a human may change and has nothing
+// that no reviewer saw, it has GitHub merge it once the required checks pass
+// where the default branch requires a check, and merges it itself, as a squash,
+// once every check on it has passed where the default branch requires none. It runs no card that was stopped, and
 // neither merges it nor lets GitHub do so, until the human goes on with it, here
 // or in Linear.
 //
@@ -46,7 +46,7 @@ import { isBehind, mergePull, readPull, requiresCheck, turnOffAutoMerge, turnOnA
 import type { Pull } from "./github.ts";
 import { keepUnmerged, stopFromLinear } from "./hold.ts";
 import { linesOf, noteDid, stepsLogged } from "./log.ts";
-import { filesChanged, hasOrigin, latestOf, readAt } from "./origin.ts";
+import { filesChanged, hasOrigin, latestOf, onlyMergedSince, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, resumeRun, sentFor } from "./run.ts";
@@ -515,7 +515,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   const updated = sayUpdated(run, pull);
   const note = problemOf(pull);
   if (pull.conflicts === null || note !== null) {
-    const stays = await turnOffUnchecked(card, pull, asks, required);
+    const stays = await turnOffUnchecked(watch, card, run, pull, asks, required);
     if (stays !== null) return needsYou(`${stays}, ${pull.url}`);
   }
   if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}${updated}`);
@@ -540,7 +540,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     return inHand(sendBack(watch, card, run, stop, { note, pull, also }));
   }
 
-  const auto = await seeToAutoMerge(watch, card, pull, failed, asks(), required);
+  const auto = await seeToAutoMerge(watch, card, run, pull, failed, asks(), required);
   if (auto.stays) return needsYou(`${auto.why}, ${pull.url}`);
   const soon = Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
   const starting = pull.checks === "none" && soon;
@@ -636,16 +636,22 @@ function whyUnchecked(required: CheckRule): string {
 
 /**
  * Turns auto-merge off on a pull request that something is wrong with, or may
- * be, when the repo asks for auto-merge and GitHub may merge it with no check
- * passed, which is where none is required, so that only the watch merges it, or
- * where GitHub can't say. Where a check is required, it stays as it is. Gives back why it is
- * still on when it can't be turned off, or null.
+ * be, when the repo asks for auto-merge and this one is the human's to merge, or
+ * GitHub may merge it with no check passed, which is where none is required, so
+ * that only the watch merges it, or where GitHub can't say. Otherwise it stays
+ * as it is. Gives back why it is still on when it can't be turned off, or null.
  */
-async function turnOffUnchecked(card: Worktree, pull: Pull, asks: () => Asks, required: AsksRequired): Promise<string | null> {
+async function turnOffUnchecked({ repo }: Watch, card: Worktree, run: Run, pull: Pull, asks: () => Asks, required: AsksRequired): Promise<string | null> {
   if (!pull.autoMerge) return null;
   const asked = asks();
   if (asked.why !== null || !asked.automerge) return null;
-  const why = whyUnchecked(await required(asked.latest.branch));
+  let why: string;
+  try {
+    why = whyYours(repo, run, pull, asked.latest, asked.except);
+  } catch (error) {
+    why = wrongWith(error);
+  }
+  if (why === "") why = whyUnchecked(await required(asked.latest.branch));
   if (why === "") return null;
   try {
     await turnOffAutoMerge(card, pull);
@@ -668,13 +674,13 @@ async function turnOffUnchecked(card: Worktree, pull: Pull, asks: () => Asks, re
  * keeps it off, and when the watch is stopped meanwhile, auto-merge stays as it
  * is.
  */
-async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, failed: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true; merges?: true }> {
+async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: Pull, failed: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true; merges?: true }> {
   if (asks.why !== null) return { on: false, why: asks.why };
   if (!asks.automerge) return { on: false, why: "" };
   let why = "";
   let merges = false;
   try {
-    why = whyYours(repo, pull, asks.latest, asks.except);
+    why = whyYours(repo, run, pull, asks.latest, asks.except);
     const isHeld = () => holdOf(card.folder).isOn();
     if (isHeld()) why = JUST_STOPPED;
     if (why === "" && failed === null) {
@@ -706,13 +712,31 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, faile
  * auto-merge, or an empty text when it isn't. `except` is what the repo
  * protects. hive itself protects only the file that holds that list, whatever
  * the list names, since a change to it could take everything else off. A listed
- * folder can also be a link, with no path under it.
+ * folder can also be a link, with no path under it. One with something that no
+ * reviewer saw is the human's too.
  */
-function whyYours(repo: string, { base, commit }: Pull, latest: Latest, except: string[]): string {
+function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest, except: string[]): string {
   if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
   const isProtected = (name: string) => [COMMANDS_FILE, ...except].some((path) => name === path || name.startsWith(`${path}/`));
   const file = filesChanged(repo, latest, commit).find(isProtected);
-  return file === undefined ? "" : `it changes ${file}, so it waits for you to merge it`;
+  return file === undefined ? whyUnreviewed(repo, run, commit, latest) : `it changes ${file}, so it waits for you to merge it`;
+}
+
+/**
+ * Why a pull request whose newest commit is `commit` has something that no
+ * reviewer saw, or an empty text when it hasn't. A reviewer is any agent but the
+ * factory's main one, and what the last of them to be done had before it is what
+ * was seen. Clean merges of the default branch since then change nothing of the
+ * card's. In a factory with no such agent, nothing is ever reviewed, so there
+ * this keeps nothing from merging.
+ */
+function whyUnreviewed(repo: string, { factory, handoffs }: Run, commit: string, latest: Latest): string {
+  const { steps, mainAgent } = readFactory(factory);
+  const isReview = (step: string) => steps[step]!.agent !== mainAgent;
+  if (!Object.keys(steps).some(isReview)) return "";
+  const seen = handoffs.findLast(({ step, next }) => next !== null && isReview(step))?.commit;
+  if (seen === undefined) return "hive has no record of which commit was reviewed, so it waits for you to merge it";
+  return onlyMergedSince(repo, latest, seen, commit) ? "" : "its newest commit wasn't reviewed, so it waits for you to merge it";
 }
 
 const FAILED_CHECK = "has a failed check";
@@ -757,9 +781,9 @@ function changeRun(card: Worktree, run: Run, change: () => void): void {
  * the card stands while that is under way. With no `stands`, the card is to go
  * back, and `why` is what kept the branch from being updated, if anything did.
  * Auto-merge stays as it is, which is off unless the default branch requires a
- * check: the files that the pull request changes are the same after it. Where
- * none is required, the update saves the run, so the watch merges the pull
- * request no sooner than 3 minutes after it.
+ * check and the pull request isn't the human's to merge: the card's own changes
+ * are the same after it. Where none is required, the update saves the run, so
+ * the watch merges the pull request no sooner than 3 minutes after it.
  */
 async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal): Promise<{ stands?: string; why?: string }> {
   const { url, base, commit, failed } = pull;

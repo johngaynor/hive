@@ -78,6 +78,18 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools") || arg.startsWith("--settings")));
 });
 
+test("the hand-off of any other agent than the main one has the commit that the worktree was at as it began", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const before = git(checkout, "rev-parse", "HEAD");
+  const bin = fakeClaude(t, []).folder;
+  // Someone commits while it works.
+  const commit = "git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit --quiet --allow-empty --message=Later";
+  writeFileSync(path.join(bin, "claude"), `#!/bin/sh\n${commit}\necho '${answered("s1", { status: "done", handoff: "Done.", next: "pr" })}'\n`);
+  assert.equal((await runStep(factory, factory.steps.review!, newRun("A card", checkout))).commit, before);
+  assert.notEqual(git(checkout, "rev-parse", "HEAD"), before);
+  assert.ok(!("commit" in (await runStep(factory, factory.steps.pr!, newRun("A card", checkout)))));
+});
+
 /** What an agent that runs the tests is told of how long they can take. */
 const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour\. Its wait in the queue doesn't count, and has no limit\./;
 
