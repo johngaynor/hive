@@ -1,0 +1,17 @@
+schemaVersion: "0.1"
+name: Security
+description: Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is
+repositories: []                # none, since it works in any repo
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: auditor
+  start: { to: audit }
+  stages:
+    audit:
+      worker: auditor
+      x-model: opus
+      x-card: Flow/research      # its research step checks the findings and asks which to fix, so the routine doesn't
+      prompt: { file: stages/audit.md }
+      outputs: Each vulnerability, with its file and line, how it could be used and by whom, and how bad it is, then what was looked at and found sound, and what wasn't checked.
+      to: end

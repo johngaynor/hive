@@ -51,6 +51,16 @@ export interface Tracker {
   /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
   todo?(place: string): Promise<Todo[]>;
   /**
+   * Lists the issues in such a place that were completed or cancelled more than
+   * a day ago, for the watch to archive. One that still has an open sub-issue is
+   * left out, since hive reads the parent of that, and so is one that is archived
+   * already. It lists no more than one page, so there can be others. Throws as
+   * read does. A tracker that archives nothing leaves this out.
+   */
+  closedLongAgo?(place: string): Promise<IssueName[]>;
+  /** Archives `issue`, which deletes nothing. Throws as read does when it can't. A tracker that leaves out closedLongAgo leaves this out too. */
+  archive?(issue: IssueName): Promise<void>;
+  /**
    * Reads the type of the status of each issue that one of `links` leads to, such
    * as `canceled`, all with one query, and gives it back by that link. A link that
    * isn't to one of this tracker's is left out, and so is an issue that the
