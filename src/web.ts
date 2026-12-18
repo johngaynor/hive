@@ -87,7 +87,7 @@ export type Reading =
   /** How many runs of the tests wait, and each machine that runs them. With no dispatcher, that is this computer alone. */
   | ({ kind: "tests" } & ((Omit<Line, "rows"> & { rows: Omit<Row, "id">[] }) | Problem))
   /** A repo by its main folder, since when its watch runs, or null when none does, how many of its cards run, and its cards, those that need the human first. */
-  | ({ kind: "repo"; name: string; folder: string } & ({ watch: number | null; working: number; cards: Pick<Card, "id" | "title" | "status" | "text" | "since">[] } | Problem));
+  | ({ kind: "repo"; name: string; folder: string } & ({ watch: number | null; working: number; cards: Pick<Card, "id" | "title" | "status" | "text" | "since" | "link" | "issue">[] } | Problem));
 
 /** What each script prints, as far as it is used here. */
 interface Printed {
@@ -265,7 +265,7 @@ async function readRepo(folder: string, stop: AbortSignal): Promise<Reading> {
       ...own,
       watch: watch?.running?.since ?? null,
       working: cards.filter(({ status }) => status === "Working").length,
-      cards: cards.map(({ id, title, status, text, since }) => ({ id, title, status, text, since })),
+      cards: cards.map(({ id, title, status, text, since, link, issue }) => ({ id, title, status, text, since, link, issue })),
     };
   } catch (error) {
     return { ...own, problem: (error as Error).message };

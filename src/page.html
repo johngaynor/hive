@@ -33,6 +33,11 @@
   section { margin-top: 24px; }
   ul { list-style: none; }
   li { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; margin-top: 10px; padding: 12px; }
+  /* A row that opens something is all one link, with a chevron at its right as the sign that it can be tapped. */
+  li.linked { padding: 0; }
+  .row { display: block; position: relative; padding: 12px 32px 12px 12px; border-radius: inherit; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+  .row::after { content: "›"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--quiet); font-size: 1.5rem; line-height: 1; }
+  .row:hover, .row:active { background: var(--line); }
   .note { color: var(--quiet); font-size: 0.875rem; }
   .old { color: var(--stuck); font-weight: 600; }
   .faded section { opacity: 0.6; }

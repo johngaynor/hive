@@ -171,7 +171,7 @@ test("hive web gives how the watch, the dispatcher and each card stand, and noth
 
   const cards: Row[] = [
     { box: true, lines: [[{ text: "Asking", stands: "needs", title: true }, { text: "4m", stands: "quiet" }], [{ text: "Asks", title: true }], [{ text: "plan asks: Which one?", stands: "quiet" }]] },
-    { box: true, lines: [[{ text: "Working", stands: "on", title: true }, { text: "LAB-12 · 4m", stands: "quiet" }], [{ text: "Runs", title: true }], [{ text: "plan", stands: "quiet" }]] },
+    { box: true, lines: [[{ text: "Working", stands: "on", title: true }, { text: "LAB-12 · 4m", stands: "quiet" }], [{ text: "Runs", title: true }], [{ text: "plan", stands: "quiet" }]], link: "https://linear.app/acme/issue/LAB-12" },
   ];
   const sectionsWhen = (dispatcher: Row, watch: Row): Section[] => [{ heading: "Dispatcher", rows: [dispatcher] }, NO_TESTS, { heading: "repo", folder: checkout, rows: [watch, line("1 card runs"), ...cards] }];
   const up = await sectionsOf(port);
@@ -601,6 +601,47 @@ for (const [what, says] of DESCRIBED) {
   });
 }
 
+const PULL = "https://github.com/acme/api/pull/7";
+const ISSUE = "https://linear.app/acme/issue/LAB-7";
+/** Each row is a card by what it has: the link of its pull request, and of the issue that it came from. Its row links to what it ends with, or to nothing. */
+const LINKED: [what: string, link: string | null, issue: string | null, opens: string | null][] = [
+  ["a pull request and an issue", PULL, ISSUE, PULL],
+  ["only an issue", null, ISSUE, ISSUE],
+  ["neither", null, null, null],
+  ["a pull request that isn't http, and no issue", "javascript:alert(1)", null, null],
+  ["an issue that isn't http, and no pull request", null, "file:///x/LAB-7", null],
+  ["a pull request that isn't http, and an issue", "javascript:alert(1)//", ISSUE, ISSUE],
+  ["a pull request that is no address, and an issue that is http in another case", "see LAB-7", "HTTPS://linear.app/acme/issue/LAB-7", "https://linear.app/acme/issue/LAB-7"],
+];
+for (const [what, link, issue, opens] of LINKED) {
+  test(`a card's row with ${what} opens ${opens ?? "nothing"}, on the page and in the Web tab`, async (t) => {
+    const card = { id: "LAB-7", title: "Export orders", status: "See PR", text: "ready to merge", since: 0, link, issue } as const;
+    const page = showsOf([{ kind: "repo", name: "api", folder: "/code/api", watch: null, working: 0, cards: [card] }], Date.now());
+    const row = page.sections[0]!.rows.at(-1)!;
+    assert.deepEqual(row.link, opens ?? undefined);
+    assert.equal("link" in row, opens !== null);
+
+    const { pass, root } = browser(t, async () => ({ ok: true, json: async () => page }));
+    await pass(0);
+    const all = (one: Element | string): Element[] => (typeof one === "string" ? [] : [one, ...one.children.flatMap(all)]);
+    const links = all(root).filter(({ tag }) => tag === "a");
+    assert.deepEqual(links.map(({ attributes }) => attributes), opens === null ? [] : [{ href: opens, target: "_blank", rel: "noreferrer" }]);
+    if (opens !== null) assert.match(wordsOf(links[0] as Piece), /^See PR\nLAB-7 · \d+\w\nExport orders\nready to merge$/); // All of the row's words are in the link.
+
+    fakeHerdr();
+    newWorld({ layout: { id: "right-body", active: "web", children: [] } });
+    const { WebView }: any = await import("../herdr/mods/hive/web.js"); // TypeScript takes it for web.ts, which is beside it.
+    const view = new WebView(context());
+    view.draw(THEME, false, 800, 600, context());
+    world.reads.shift()({ code: 0, stdout: JSON.stringify({ state: "on", port: 4484, at: Date.now(), page }), stderr: "" });
+    await setImmediate();
+    const clickable = (one: any): any[] => (one === null || typeof one !== "object" ? [] : [...(one.click === undefined ? [] : [one]), ...one.kids.flatMap(clickable)]);
+    const opened: string[] = [];
+    for (const one of clickable(view.draw(THEME, false, 800, 600, context()))) one.click({}, { ...context(), open_url: (url: string) => opened.push(url) });
+    assert.deepEqual(opened, ["http://127.0.0.1:4484", ...(opens === null ? [] : [opens])]); // The first is Open in browser.
+  });
+}
+
 test("the Web tab's colours are the page's dark ones", () => {
   const { colors } = JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8"));
   const names = { ...COLOURS, back: "background", raised: "chrome" };
@@ -633,8 +674,12 @@ class Element {
   tag: string;
   className = "";
   children: (Element | string)[] = [];
+  attributes: Record<string, string> = {};
   constructor(tag: string) {
     this.tag = tag;
+  }
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = String(value);
   }
   append(...more: (Element | string)[]): void {
     this.children.push(...more);
@@ -676,7 +721,7 @@ function browser(t: TestContext, answer: (signal: AbortSignal) => Promise<unknow
 
 const good = (title = "A card") => async () => ({ ok: true, json: async () => showsOf([
   { kind: "dispatcher", running: null },
-  { kind: "repo", name: "api", folder: "/code/api", watch: null, working: 0, cards: [{ id: null, title, status: "Stuck", text: "build failed", since: 0 }] },
+  { kind: "repo", name: "api", folder: "/code/api", watch: null, working: 0, cards: [{ id: null, title, status: "Stuck", text: "build failed", since: 0, link: null, issue: null }] },
 ], Date.now()) });
 
 /** Each row is how a read fails, and how long that takes. */
