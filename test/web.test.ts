@@ -63,11 +63,14 @@ interface Piece {
   tag: string;
   className: string;
   children: (Piece | string)[];
+  attributes?: Record<string, string>;
 }
+/** This piece and all that are in it. */
+const piecesOf = (one: Piece | string): Piece[] => (typeof one === "string" ? [] : [one, ...one.children.flatMap(piecesOf)]);
 const PAGE = readFileSync(path.join(import.meta.dirname, "../src/page.html"), "utf8");
 
 /** The words of the page, with a line for each piece that has some. */
-const wordsOf = (piece: Piece | string): string => (typeof piece === "string" ? piece : piece.children.map(wordsOf).join("\n"));
+const wordsOf = (piece: Piece | string): string => (typeof piece === "string" ? piece : piece.children.map(wordsOf).filter((words) => words !== "").join("\n"));
 /** The words of the page when it has these sections. */
 const pageOf = (sections: Section[], now = Date.now()) => wordsOf(shown({ page: { note: "Last read just now", sections }, at: now }, false, now) as Piece);
 /** The sections that hive web gives for these machines at `now`. */
@@ -354,18 +357,18 @@ async function startWithWorkers(t: TestContext, names: string[], ssh: string) {
   return { checkout, folder, port: (await startWeb(checkout)).port };
 }
 
-/** What the page says of the machines, once the workers have been read. */
+/** What the page says of the machines, once the workers have been read, without the line that says why this computer can't be, which it has where this isn't a Mac. */
 async function readMachines(port: number): Promise<string> {
   let page = "";
   await until("the workers are read", async () => !(page = pageOf(await machinesOf(port))).includes("still being read"));
-  return page;
+  return page.replace(/\nThis computer can't be read: [^\n]*$/, "");
 }
 
 test("hive web gives how busy each worker's machine is, and one that SSH can't read is unreachable beside the others", async (t) => {
   const { port } = await startWithWorkers(t, ["deaf", "mini"], `[ "$2" != deaf ] || exit 255; ${SAYS}`);
   const page = await readMachines(port);
   assert.ok(page.includes("Machines\nthis Mac\n"), page);
-  assert.ok(page.endsWith("\ndeaf\nUnreachable\nmini\nProcessors 40%\nMemory 75%"), page);
+  assert.ok(page.endsWith("\ndeaf\n–\nUnreachable\nmini\n40%\n75%"), page);
 });
 
 test("while workers are slow to answer, hive web says so and gives the rest as it is now, and asks each only once however many pages ask", async (t) => {
@@ -380,17 +383,17 @@ test("while workers are slow to answer, hive web says so and gives the rest as i
   assert.deepEqual(calls(), ["mini", "slow"]);
   writeFileSync(path.join(folder, "go"), "");
   const page = await readMachines(port);
-  assert.ok(page.endsWith("\nmini\nProcessors 40%\nMemory 75%\nslow\nProcessors 40%\nMemory 75%"), page);
+  assert.ok(page.endsWith("\nmini\n40%\n75%\nslow\n40%\n75%"), page);
 });
 
 test("with no dispatcher, hive web gives how busy this Mac is, and no other machine", async (t) => {
   const { port } = await startWeb(clonedRepo(t).checkout);
   const page = pageOf(await machinesOf(port));
-  const [, cpu, memory] = /^[^\n]+\nMachines\nthis Mac\nProcessors (\d+)%\nMemory (\d+)%(?:, pressure (?:warning|critical))?$/.exec(page) ?? [];
+  const [, cpu, memory] = /^[^\n]+\nMachines\nthis Mac\n(\d+)%\n(\d+)%$/.exec(page) ?? [];
   assert.ok(Number(cpu) <= 100 && Number(memory) > 0 && Number(memory) <= 100, page);
 }, process.platform !== "darwin" && "it reads macOS's own tools");
 
-test("this Mac, when it can't be read, says why in its place and leaves the rest, and with no dispatcher no worker is waited for", async (t) => {
+test("this Mac, when it can't be read, has dashes, with why under the grid, and leaves the rest, and with no dispatcher no worker is waited for", async (t) => {
   const { checkout } = clonedHive(t);
   const script = path.join(checkout, "herdr/mods/hive/reading.ts");
   mkdirSync(path.dirname(script), { recursive: true });
@@ -398,25 +401,25 @@ test("this Mac, when it can't be read, says why in its place and leaves the rest
   cpSync(path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), path.join(path.dirname(script), "cards.ts")); // It says that no dispatcher runs.
   const { port } = await startWeb(checkout, [], "src/cli.ts");
   const alone = pageOf(await machinesOf(port));
-  assert.ok(alone.endsWith("Machines\nthis Mac\nCan't be read: macOS didn't say its memory pressure"), alone);
-  const page = pageOf(ofMachines({ problem: "macOS didn't say its memory pressure" }, { at: 0, machines: [{ name: "mini", reading: SAID }] }, 0));
-  assert.ok(page.endsWith("Machines\nthis Mac\nCan't be read: macOS didn't say its memory pressure\nmini\nProcessors 40%\nMemory 75%"), page);
+  assert.ok(alone.endsWith("Machines\nthis Mac\n–\n–\nThis computer can't be read: macOS didn't say its memory pressure"), alone);
+  const page = pageOf(ofMachines({ problem: "macOS didn't say its memory pressure" }, { at: 0, machines: [{ name: "you@mini", reading: SAID }] }, 40_000));
+  assert.ok(page.endsWith("Machines\nthis Mac\n–\n–\nmini\n40%\n75%\nThis computer can't be read: macOS didn't say its memory pressure\nThe workers were read 40s ago."), page);
 });
 
 /** Each row is how the workers were read, and what the page says below the machines. */
 const WORKERS: [what: string, workers: (now: number) => unknown, says: string][] = [
-  ["a while ago", (now) => ({ at: now - 40_000, machines: [{ name: "mini", reading: null }] }), "mini\nUnreachable\nThe workers were read 40s ago."],
+  ["a while ago", (now) => ({ at: now - 40_000, machines: [{ name: "mini", reading: null }] }), "mini\n–\nUnreachable\nThe workers were read 40s ago."],
   ["not at all", () => ({ problem: "The dispatcher gave no answer in 5 seconds." }), "The workers can't be read: The dispatcher gave no answer in 5 seconds."],
 ];
 for (const [what, workers, says] of WORKERS) {
   test(`the page says so when the workers were read ${what}`, () => {
     const now = Date.now();
     const page = pageOf(ofMachines({ reading: SAID }, workers(now), now), now);
-    assert.ok(page.endsWith(`\nProcessors 40%\nMemory 75%\n${says}`), page);
+    assert.ok(page.endsWith(`\n40%\n75%\n${says}`), page);
   });
 }
 
-/** Each row is a reading, and what the page says of its memory. */
+/** Each row is a reading, and what a screen reader says of its memory. */
 const BUSY: [reading: Load, memory: string][] = [
   [{ cpu: 74, memory: 74, pressure: null }, "Memory 74%"],
   [{ cpu: 75, memory: 75, pressure: null }, "Memory 75%"],
@@ -428,13 +431,33 @@ const BUSY: [reading: Load, memory: string][] = [
 ];
 for (const [reading, memory] of BUSY) {
   test(`the page has the colours that the panel has for ${JSON.stringify(reading)}`, () => {
-    const all = (one: Piece | string): Piece[] => (typeof one === "string" ? [] : [one, ...one.children.flatMap(all)]);
-    const page = all(shown({ page: { note: "", sections: ofMachines({ reading }, { at: 0, machines: [] }, 0) }, at: 0 }, false, 0) as Piece);
-    const colourOf = (words: string) => page.find(({ children }) => children.length === 1 && children[0] === words)?.className;
-    const colours = { normal: "", warning: "needs", critical: "stuck" };
-    assert.deepEqual([colourOf(`Processors ${Math.round(reading.cpu)}%`), colourOf(memory)], [colours[levelOf(reading.cpu)], colours[memoryLevel(reading) as keyof typeof colours]]);
+    const page = piecesOf(shown({ page: { note: "", sections: ofMachines({ reading }, { at: 0, machines: [] }, 0) }, at: 0 }, false, 0) as Piece);
+    const labelled = (label: string) => page.find(({ attributes }) => attributes?.role === "img" && attributes["aria-label"] === label);
+    const colours = { normal: [], warning: ["needs"], critical: ["stuck"] };
+    const [cpu, meter] = [labelled(`Processors ${Math.round(reading.cpu)}%`), labelled(memory)];
+    assert.ok(cpu !== undefined && meter !== undefined, JSON.stringify(page[0]));
+    const coloursOf = ({ className }: Piece) => className.split(" ").filter((name) => ["on", "quiet", "needs", "stuck"].includes(name));
+    assert.deepEqual([wordsOf(cpu), coloursOf(cpu)], [`${Math.round(reading.cpu)}%`, colours[levelOf(reading.cpu)]]);
+    const [, , fill, figure] = piecesOf(meter) as [Piece, Piece, Piece, Piece];
+    const high = colours[memoryLevel(reading) as keyof typeof colours];
+    assert.deepEqual([fill.attributes, coloursOf(fill)], [{ style: `width: ${reading.memory}%` }, high]);
+    assert.deepEqual([wordsOf(figure), coloursOf(figure)], [`${Math.round(reading.memory)}%`, high]);
   });
 }
+
+test("the page's rules have two cells to a row at any width, cut a long name short, and take every colour from those at the top", () => {
+  const [, style] = /<style>([^]+)<\/style>/.exec(PAGE)!;
+  const rules = style!.replace(/:root \{[^}]+\}/, "").replace(/\/\*[^]*?\*\//g, "");
+  const ruleOf = (selector: string) => rules.split("\n").find((rule) => rule.trim().startsWith(`${selector} {`)) ?? "";
+  assert.match(ruleOf(".cells"), /display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+  assert.equal(rules.split("grid-template-columns").length, 2, "no other rule changes the columns");
+  assert.doesNotMatch(rules, /@media|@container/);
+  for (const part of ["min-width: 0;", "overflow: hidden;", "text-overflow: ellipsis;", "white-space: nowrap;"]) assert.ok(ruleOf(".cells .head > :first-child").includes(part), part);
+  const colours = [...rules.matchAll(/(?:color|background|border): ([^;]+);/g)].map(([, value]) => value!);
+  assert.ok(colours.length > 10);
+  for (const colour of colours) assert.match(colour, /^(?:(?:1px solid )?var\(--\w+\)|inherit|transparent)$/);
+  for (const [, name] of rules.matchAll(/var\(--(\w+)\)/g)) assert.match(PAGE, new RegExp(`--${name}: light-dark\\(`));
+});
 
 /** Each row is a request, as its method and Host, and the status it gets. With no Host it is the one that hive web says. */
 const REQUESTS: [method: string, host: string | undefined, status: number][] = [
@@ -576,9 +599,21 @@ const MADE = {
 /** The name that the tab has for each colour of the page, by the page's own. */
 const COLOURS = { text: "foreground", on: "accent", needs: "blocked", stuck: "ansi1", quiet: "muted" };
 
+/** Machines in every state, and an odd number of them. */
+const GRID: Section[] = ofMachines({ problem: "macOS didn't say its memory pressure" }, { at: 0, machines: [
+  { name: "you@mini-1", reading: { cpu: 12, memory: 40.5, pressure: null } },
+  { name: "mini-2", reading: { cpu: 80, memory: 50, pressure: "warning" } },
+  { name: "mini-3", reading: { cpu: 95, memory: 93, pressure: null } },
+  { name: "mini-4", reading: null },
+] }, 40_000);
+
+/** What the Web tab's script prints of a hive web that gives this. */
+const printed = (page: unknown): Web => ({ state: "on", port: 4484, pid: 7, since: Date.now(), at: Date.now(), page: page as Shows, start: START_WEB });
+
 /** Each row is a description, and how the Web tab's script comes to print it. */
 const DESCRIBED: [what: string, says: (t: TestContext) => Promise<Web>][] = [
-  ["that no hive gives", async () => ({ state: "on", port: 4484, pid: 7, since: Date.now(), at: Date.now(), page: MADE as unknown as Shows, start: START_WEB })],
+  ["that no hive gives", async () => printed(MADE)],
+  ["with machines in every state", async () => printed({ note: "Last read at 01:02:03", sections: GRID })],
   ["that hive web serves", async (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "Asks", "Which one?");
@@ -609,9 +644,22 @@ for (const [what, says] of DESCRIBED) {
       return one.children.flatMap((child) => coloured(child, own === undefined ? color : COLOURS[own as keyof typeof COLOURS]));
     };
     const [, title] = /<h1>(.+)<\/h1>/.exec(PAGE)!;
-    const page = coloured(shown({ page: said.page, at: said.at }, false, said.at) as Piece, "foreground");
+    const whole = shown({ page: said.page, at: said.at }, false, said.at) as Piece;
+    const page = coloured(whole, "foreground");
     assert.ok(page.length >= 12, "it has rows");
     assert.deepEqual(phone, [{ text: title, color: "foreground" }, ...page]);
+
+    const elements = (one: any): any[] => (one === null || typeof one !== "object" ? [] : [one, ...one.kids.flatMap(elements)]);
+    const drawn = elements(view.draw(THEME, false, 800, 600, context()));
+    const cells = said.page.sections.flatMap((section) => section.cells ?? []);
+    const meters = piecesOf(whole).filter(({ className }) => className.split(" ")[0] === "fill").map(({ className, attributes }) => {
+      const own = className.split(" ").find((name) => Object.hasOwn(COLOURS, name)) ?? "on"; // As page.html has it for a fill.
+      return { width: attributes!.style, color: COLOURS[own as keyof typeof COLOURS] };
+    });
+    assert.equal(meters.length, cells.filter(({ memory }) => "share" in memory).length);
+    assert.deepEqual(drawn.filter(({ kids, wide }) => kids.length === 0 && /^[\d.]+%$/.test(String(wide))).map(({ wide, fill }) => ({ width: `width: ${wide}`, color: fill })), meters);
+    const inRows = drawn.map(({ kids }) => kids.filter((kid: any) => kid?.wide === 174).length).filter((count) => count > 0); // Half of the phone's screen, without its sides and the gap.
+    assert.deepEqual(inRows, Array.from({ length: Math.ceil(cells.length / 2) }, (_, i) => Math.min(2, cells.length - 2 * i)));
   });
 }
 

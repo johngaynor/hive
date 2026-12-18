@@ -720,7 +720,7 @@ At its top, as in the Watch and Dispatcher tabs, a row says whether `hive web` r
 
 Under the row:
 
-- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
+- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, cells, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
 - **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
 - **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the tab, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
 - **When it is of an older hive,** which can't say what its page shows, the tab says so in place of the phone.
@@ -781,15 +781,17 @@ hive web
 hive web ~/code/api ~/code/shop
 ```
 
-The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and for each repo whether [its watch](#watching-the-cards) runs, how many cards run, and how each card stands, in the words that [Agents in Herdr](#your-cards-in-herdr) has. It also shows each machine, which is this computer and each worker of the dispatcher, with the share of its processors and of its memory in use.
+The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and for each repo whether [its watch](#watching-the-cards) runs, how many cards run, and how each card stands, in the words that [Agents in Herdr](#your-cards-in-herdr) has.
+
+Machines is a grid with a cell for each machine, two to a row: this computer first, and then each worker of the dispatcher. A cell has the machine's name, without the account of one such as `you@mini-1`, the share of its processors in use now, and under that a meter for its memory, with the share in use. The processors' figure is orange from 75% and red from 90%. A Mac's memory goes by its own memory pressure, orange at a warning and red when critical, and another machine's by the same shares as the processors.
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
 The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
-- **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. This computer needs a Mac for its own figures.
-- **A worker that SSH can't read shows as unreachable,** and the other machines keep their figures. The workers are read together, every few seconds while a page is open. The page never waits for a slow one: it says that they are still being read, or shows the last figures, with how old they are once that is over 15 seconds.
+- **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. Only this computer's own figures differ: its cell has dashes, and why is under the grid. It needs to be a Mac for them.
+- **A worker that SSH can't read shows as unreachable,** in a greyed cell, and the other machines keep their figures. The workers are read together, every few seconds while a page is open. The page never waits for a slow one: under the grid, it says that they are still being read, or shows the last figures, with how old they are once that is over 15 seconds.
 - **It starts itself again after a change to hive's own code,** as the dispatcher does. Ctrl-C stops it.
 
 It listens on `127.0.0.1`, port 4484, and on no other address, so hive itself opens no port to the network. Set `HIVE_WEB_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-page-that-starts-at-login). To reach it from your phone, have [Tailscale](https://tailscale.com) on both, and put the page on your tailnet over HTTPS:
