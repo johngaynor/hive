@@ -27,6 +27,11 @@ export function spaceOf(checkout: string): string {
   return space;
 }
 
+/** The label in Linear that an issue in Todo needs for the watch to start it in the repo that `checkout` is of, as `Space/<name>` after the folder of the repo's space. It throws as spaceOf does. */
+export function spaceLabel(checkout: string): string {
+  return `Space/${path.basename(spaceOf(checkout))}`;
+}
+
 /** The folder of the factory that the space of the repo that `checkout` is of names. It throws a HiveError that says what to do when spaceOf does, or when that space names no factory that hive has. */
 export function factoryOf(checkout: string): string {
   return path.join(FACTORIES, factoryIn(path.join(spaceOf(checkout), "hive.yaml")));
