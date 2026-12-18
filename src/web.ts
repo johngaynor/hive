@@ -13,7 +13,7 @@
 
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -28,7 +28,7 @@ import { AlreadyRuns } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { HOST, ownNameOrOwn } from "./reach.ts";
 import { showsOf } from "./shows.ts";
-import { heldSince, lock } from "./store.ts";
+import { heldSince, hiveFolder, lock } from "./store.ts";
 
 /** The port when HIVE_WEB_PORT names none, which is the one after the dispatcher's. */
 export const WEB_PORT = 4484;
@@ -137,7 +137,7 @@ export async function serveWeb(port: number, repos: string[], listening: (port: 
   const own = (server.address() as AddressInfo).port;
   let free: (() => void) | null = null;
   try {
-    mkdirSync(path.dirname(lockOf(own)), { recursive: true, mode: 0o700 });
+    hiveFolder();
     free = lock(lockOf(own), SERVING); // It only says whose the port is, since no two can listen on it.
     listening(own);
     if (!stop.aborted) await once(stop, "abort");

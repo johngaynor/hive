@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { git } from "../src/store.ts";
@@ -9,7 +9,28 @@ import { BRANCH, LISTED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, op
 
 const NO_LIST = "automerge: true\n";
 
-/** Each row is what a card's pull request does to the repo's files, which are a hive.yaml and a script to start with, and the protected file among them, or null with none. The hive.yaml is LISTED unless the row gives another. */
+/** Commits a HIVE.yaml beside hive.yaml. On a disk that ignores case both are one file, so it has the same text, and `git add` would take it for hive.yaml. */
+function addInCapitals(folder: string): void {
+  writeFileSync(path.join(folder, "HIVE.yaml"), LISTED);
+  git(folder, "update-index", "--add", "HIVE.yaml");
+  commitAll(folder);
+}
+
+const REPO = path.join(import.meta.dirname, "..");
+/** The hive.yaml of hive's own repo. */
+const REAL = readFileSync(path.join(REPO, "hive.yaml"), "utf8");
+/** The files that guard hive, which its own hive.yaml has to list, with one file for each folder there. They are written out here, so that one taken off the list fails. */
+const GUARDS = [
+  ...["justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/report.ts"],
+  ...["package.json", "package-lock.json"],
+  ...["CLAUDE.md", "factories/default/factory.yaml", "routines/flaky-tests/factory.yaml"],
+  ...["herdr/bees.ts", "bin/hive"],
+  ...["claude.ts", "step.ts", "routine.ts", "commands.ts", "origin.ts", "watch.ts", "github.ts", "tests.ts", "worker.ts", "worker.sh", "dispatcher.ts", "reach.ts", "no-limit.ts"].map((name) => `src/${name}`),
+];
+/** Those that hive's own repo doesn't have, and lists in case one is added. */
+const IN_CASE = [".npmrc", ".mcp.json"];
+
+/** Each row is what a card's pull request does to the repo's files, which are a hive.yaml and a script to start with, and the protected file among them, or null with none. The hive.yaml is LISTED unless the row gives another, such as REAL. */
 const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean, hiveFile?: string][] = [
   ["changes hive.yaml", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml"],
   ["changes hive.yaml, with auto-merge on", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", true],
@@ -20,10 +41,22 @@ const TOUCHES: [what: string, change: (folder: string) => void, file: string | n
   ["adds a workflow after 200 other files", (folder) => commitFiles(folder, ...Array.from({ length: 200 }, (_, i) => `.a/${i}.txt`), ".github/workflows/a b.yml"), ".github/workflows/a b.yml"],
   ["adds to a folder that the list names, with auto-merge on", (folder) => commitFiles(folder, "infra.d/a.md"), "infra.d/a.md", true],
   ["makes a folder that the list names a link", (folder) => (symlinkSync("scripts", path.join(folder, "infra.d")), commitAll(folder)), "infra.d"],
-  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md", "infra.d-old/a.md", "infraxd/a.md", "a/infra.d/b.md"), null],
+  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md", "infra.d-old/a.md", "infraxd/a.md", "a/infra.d/b.md", ".claudette/x"), null],
+  ["adds to .claude in other capitals", (folder) => commitFiles(folder, ".Claude/settings.json"), ".Claude/settings.json"],
+  ["adds hive.yaml in other capitals", addInCapitals, "HIVE.yaml"],
+  ["adds a workflow in other capitals", (folder) => commitFiles(folder, ".GitHub/Workflows/x.yml"), ".GitHub/Workflows/x.yml"],
+  ["adds a workflow with a long s", (folder) => commitFiles(folder, ".github/workflow\u017f/x.yml"), ".github/workflow\u017f/x.yml"],
+  ["adds to a listed folder with a capital sharp s for its ss", (folder) => commitFiles(folder, "cla\u1e9e/a.md"), "cla\u1e9e/a.md", false, "automerge: true\nautomerge-except: [class/]\n"],
+  ["adds to a listed folder whose accent is a character of its own in the list", (folder) => commitFiles(folder, "caf\u00e9/a.md"), "caf\u00e9/a.md", false, "automerge: true\nautomerge-except: [cafe\u0301/]\n"],
   ["changes hive.yaml, with no list", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", false, NO_LIST],
   ["adds to .claude and a workflow, with no list", (folder) => commitFiles(folder, ".claude/hooks/a.sh", ".github/workflows/a.yml"), null, false, NO_LIST],
+  ...[...GUARDS, ...IN_CASE].map((file): (typeof TOUCHES)[number] => [`changes ${file}, with hive's own list,`, (folder) => commitFiles(folder, file), file, false, REAL]),
+  ["changes only README.md, with hive's own list,", (folder) => commitFiles(folder, "README.md"), null, false, REAL],
 ];
+
+test("each file that guards hive is in its repo, so that one that moves is listed again", () => {
+  assert.deepEqual(GUARDS.filter((file) => !existsSync(path.join(REPO, file))), []);
+});
 
 for (const [what, change, file, on = false, hiveFile = LISTED] of TOUCHES) {
   test(`a pull request that ${what} ${file === null ? "merges by itself" : "is the human's to merge"}`, async (t) => {

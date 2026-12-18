@@ -1,5 +1,10 @@
 // The Issues tab of the Agents section: the open issues of the Linear team that
 // the space you are in has, by status, with the sub-issues under their parents.
+// Both tabs list only the space's own issues: those with the label of the repo's
+// space, Space/<name>, and those with no Space label. One with another space's
+// label is left out, unless the label can't be told, as with no repo, and the
+// count is of those listed. Its blockers still come from the team's whole list,
+// so an issue that another space's issue blocks stays blocked.
 // One that has a card in the repo is marked. A click on one opens it in Linear.
 // The Block Chains tab has the same issues in four sections: at the top those that
 // are ready to start, then the blocked ones, each under what blocks it, then the
@@ -23,7 +28,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
 import { foundIssues } from "./find.js";
-import { chainsOf, groupsOf } from "./groups.js";
+import { chainsOf, groupsOf, ownIssues } from "./groups.js";
 import { startOf } from "./starting.js";
 import { small } from "./switch.js";
 import { issuesNote, noMatch, teamOf, withTeam } from "./teams.js";
@@ -57,18 +62,18 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** The issues that `herdr-app check` draws. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. */
+/** The issues that `herdr-app check` draws. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. All are the space's own: i6 and i7 have no label of a space. */
 const ISSUES = [
-  { id: "i7", identifier: "LAB-1238", title: "Round the prices", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
-  { id: "i6", identifier: "LAB-1237", title: "Count the orders", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
-  { id: "i5", identifier: "LAB-1236", title: "Show the orders of a customer", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, blockers: [] },
-  { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null, blockers: [{ id: "closed" }] },
-  { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i2" }, blockers: [{ id: "i4" }, { id: "i1" }] },
-  { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, blockers: [{ id: "i2" }] },
-  { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] },
+  { id: "i7", identifier: "LAB-1238", title: "Round the prices", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, labels: [], blockers: [] },
+  { id: "i6", identifier: "LAB-1237", title: "Count the orders", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, labels: ["Area/orders"], blockers: [] },
+  { id: "i5", identifier: "LAB-1236", title: "Show the orders of a customer", state: { name: "Backlog", type: "backlog", position: 0 }, parent: null, labels: ["Space/api"], blockers: [] },
+  { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null, labels: ["Space/api", "Bug"], blockers: [{ id: "closed" }] },
+  { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i2" }, labels: ["Space/api"], blockers: [{ id: "i4" }, { id: "i1" }] },
+  { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, labels: ["Space/api"], blockers: [{ id: "i2" }] },
+  { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, ...issue }));
 /** A team's issues as they were read, and the same when a later read failed. */
-export const READ = { team: "LAB", list: ISSUES, problem: null };
+export const READ = { team: "LAB", list: ISSUES, all: ISSUES, problem: null };
 const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
 const SAMPLE_PRESSES = { "LAB-1237": {}, "LAB-1238": { ended: 1, why: "LAB-1238 Round the prices is blocked, so hive doesn't start it yet. It waits for:\n- OPS-7 Agree on the rounding, https://linear.app/acme/issue/OPS-7" } };
 /** How the starts of those issues stand, as `chainsBody` takes them. */
@@ -99,11 +104,16 @@ export class Issues {
   problem = null;
   busy = false;
 
-  /** What the tabs show now. Nothing of another team shows, and what was read of this one stays up while it is read again. */
-  state() {
+  /**
+   * What the tabs show now: the issues that are the space's own, by its label, `label`, as `list`, and all that were
+   * read, as `all`. With `label` null, `list` has all of them. Nothing of another team shows, and what was read of this
+   * one stays up while it is read again.
+   */
+  state(label) {
     const now = team();
     const mine = now !== null && now === this.of;
-    return { team: now, list: mine ? this.list : null, problem: mine ? this.problem : null };
+    const all = mine ? this.list : null;
+    return { team: now, list: all && ownIssues(all, label), all, problem: mine ? this.problem : null };
   }
 
   /** Reads the issues again, as either tab is clicked, and every minute whichever tab shows. */
@@ -154,8 +164,8 @@ export function chainsBody(t, state, search, cards, starts) {
   return found(t, state, search, "chains", (shown, all) => chainsOf(shown, all, cards), starts);
 }
 
-/** What the search finds of the list, in the element `id`, or why there is nothing to show. `grouped` gives the named groups of what it finds, from that and the whole list. Only Block Chains has `starts`. */
-function found(t, { team, list, problem }, search, id, grouped, starts) {
+/** What the search finds of the space's own issues, in the element `id`, or why there is nothing to show. `grouped` gives the named groups of what it finds, from that and the team's whole list, from which blockers come. Only Block Chains has `starts`. */
+function found(t, { team, list, all, problem }, search, id, grouped, starts) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search);
   const note = issuesNote({ team, count, problem });
@@ -163,7 +173,7 @@ function found(t, { team, list, problem }, search, id, grouped, starts) {
   return v_flex().flex_1().min_h(0).w_full()
     .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
     .when(none !== null, (el) => el.child(line(none, t.muted)))
-    .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(grouped(shown, list ?? []).flatMap((one) => group(t, one, starts))));
+    .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(grouped(shown, all ?? []).flatMap((one) => group(t, one, starts))));
 }
 
 /** A group's name as a heading, and its rows. Only a section of Block Chains can be `dulled`. The heading of Ready to start, whose rows are all `ready`, has Start all at its end. */

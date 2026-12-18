@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chainsOf, groupsOf } from "../herdr/mods/hive/groups.js";
+import { chainsOf, groupsOf, ownIssues } from "../herdr/mods/hive/groups.js";
 
 const STATES = {
   Triage: { name: "Triage", type: "triage", position: 0 },
@@ -175,6 +175,30 @@ for (const [what, issues, finds, groups] of SEARCHED) {
     assert.deepEqual(sections(issues.filter(({ id }) => finds.includes(id)), issues), groups);
   });
 }
+
+/** The same, with the labels `labels`. */
+const labelled = (id: string, state: keyof typeof STATES, labels: string[], ...blockers: string[]) => ({ ...blocked(id, state, ...blockers), labels });
+
+/** Each row is the labels of an issue, the space's label, and whether the issue is the space's own. */
+const OWN: [what: string, labels: string[], label: string | null, own: boolean][] = [
+  ["the space's label", ["Space/api"], "Space/api", true],
+  ["no labels", [], "Space/api", true],
+  ["another space's label", ["Space/web"], "Space/api", false],
+  ["both the space's label and another's", ["Space/web", "Space/api"], "Space/api", true],
+  ["only a label of another group", ["Area/ui", "Bug"], "Space/api", true],
+  ["another space's label, when the space's label isn't known", ["Space/web"], null, true],
+];
+for (const [what, labels, label, own] of OWN) {
+  test(`an issue with ${what} is ${own ? "" : "not "}the space's own`, () => {
+    const all = [labelled("2", "Todo", labels), labelled("1", "Todo", [])];
+    assert.deepEqual(ownIssues(all, label).map(({ id }: { id: string }) => id), own ? ["2", "1"] : ["1"]);
+  });
+}
+
+test("in the Block Chains tab, an issue in the backlog that another space's issue blocks stays blocked, names it, and isn't ready to start", () => {
+  const all = [labelled("3", "Backlog", ["Space/api"], "1"), labelled("1", "Todo", ["Space/web"])];
+  assert.deepEqual(sections(ownIssues(all, "Space/api"), all), [["Blocked", ["3 <1"]]]);
+});
 
 test("an issue is marked when one of the repo's cards has its identifier, as a sub-issue too", () => {
   const cards = [{ id: "LAB-131" }, { id: "LAB-13" }, { id: "#12" }, { id: null }];

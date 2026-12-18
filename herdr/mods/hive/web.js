@@ -38,6 +38,10 @@ const COLORS = new Map([["on", "accent"], ["quiet", "muted"], ["needs", "blocked
 const SCREEN = 390;
 const TALLEST = 844;
 const FRAME = 10;
+/** What is free at each side of its screen, the gap between two cells of a grid, and how wide a cell is, two to a row. */
+const SIDE = 16;
+const GAP = 10;
+const CELL = (SCREEN - 2 * SIDE - GAP) / 2;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: each is what web.ts said, what was pressed and whether Start can't be pressed here. */
 const NOW = new Date(2026, 0, 5, 14, 31).getTime();
@@ -47,6 +51,13 @@ const NONE = { starts: {}, stops: {} };
 const SAMPLES = [
   [{ state: "on", ...RUNS, at: NOW, page: { note: "Last read at 14:05:10", sections: [
     { heading: "Dispatcher", rows: [{ box: false, lines: [[{ text: "On for 4m", stands: "on" }]] }] },
+    { heading: "Machines", cells: [
+      { name: { text: "this Mac", title: true }, processors: { text: "–", title: true, stands: "quiet", label: "Processors unknown" }, memory: { text: "–", stands: "quiet", label: "Memory unknown", share: 0 } },
+      { name: { text: "mini-1", title: true }, processors: { text: "12%", title: true, label: "Processors 12%" }, memory: { text: "40%", label: "Memory 40%", share: 40.2 } },
+      { name: { text: "a-mini-with-a-very-long-name", title: true }, processors: { text: "100%", title: true, stands: "stuck", label: "Processors 100%" }, memory: { text: "80%", stands: "needs", label: "Memory 80%, pressure warning", share: 80 } },
+      { name: { text: "mini-3", title: true, stands: "quiet" }, processors: { text: "–", title: true, stands: "quiet", label: "Processors unknown" }, memory: { text: "Unreachable", stands: "stuck" } },
+      { name: { text: "mini-4", title: true }, processors: { text: "0%", title: true, label: "Processors 0%" }, memory: { text: "100%", stands: "stuck", label: "Memory 100%", share: 100 } },
+    ], rows: [{ box: false, lines: [[{ text: "This computer can't be read: macOS didn't say its memory pressure", stands: "stuck" }]] }] },
     { heading: "api", folder: "/code/api", rows: [
       { box: false, lines: [[{ text: "Watch off", stands: "stuck" }]] },
       { box: true, lines: [[{ text: "Asking", title: true, stands: "needs" }, { text: "LAB-12 · 4m", stands: "quiet" }], [{ text: "Add a JSON flag", title: true }], [{ text: "plan asks: Which one?", stands: "quiet" }]], link: "https://linear.app/acme/issue/LAB-12" },
@@ -182,16 +193,18 @@ function phone(t, id, { note, sections }) {
     .child(h_flex().w_full().min_w(width).h_full().items_start().justify_center()
       .child(div().flex_none().w(width).h_full().max_h(TALLEST).p(FRAME).rounded(44).border_1().border_color(t.input).bg(t.raised)
         .child(div().size_full().overflow_hidden().rounded(34).bg(t.background)
-          .child(v_flex().id(`${id}-screen`).size_full().overflow_y_scrollbar().px(16).py(24).text_size(16).line_height(1.4).text_color(t.foreground)
+          .child(v_flex().id(`${id}-screen`).size_full().overflow_y_scrollbar().px(SIDE).py(24).text_size(16).line_height(1.4).text_color(t.foreground)
             .child(div().flex_none().w_full().text_size(24).font_semibold().child("hive")) // The page has this one in page.html.
             .child(div().flex_none().w_full().text_size(14).text_color(t.muted).child(note))
             .children(sections.map((section, i) => sectionOf(t, `${id}-section-${i}`, section)))))));
 }
 
-function sectionOf(t, id, { heading, folder, rows }) {
+function sectionOf(t, id, { heading, folder, cells = [], rows }) {
+  const pairs = Array.from({ length: Math.ceil(cells.length / 2) }, (_, row) => cells.slice(2 * row, 2 * row + 2));
   return v_flex().flex_none().w_full().mt(24)
     .child(div().w_full().text_size(18).font_semibold().child(heading))
     .when(folder !== undefined, (el) => el.child(div().w_full().text_size(12).text_color(t.muted).child(folder)))
+    .when(pairs.length > 0, (el) => el.child(v_flex().flex_none().mt(GAP).mb(rows.length > 0 ? GAP : 0).gap(GAP).children(pairs.map((pair) => h_flex().flex_none().gap(GAP).items_stretch().children(pair.map((cell) => cellOf(t, cell)))))))
     .children(rows.map(({ box, lines, link }, i) => v_flex().flex_none().w_full()
       .when(box, (el) => el.mt(10).p(12).rounded(10).border_1().border_color(t.border).bg(t.chrome))
       // As a tap on the page opens it, in a tab of the browser's own.
@@ -199,12 +212,27 @@ function sectionOf(t, id, { heading, folder, rows }) {
       .children(lines.map((parts) => lineOf(t, parts)))));
 }
 
-/** A line of the phone. A second part is at its right end. */
-function lineOf(t, parts) {
-  const [first, ...others] = parts.map(({ text, title, stands }) => div().min_w(0)
+/** A machine of the grid: its name and how busy its processors are, and under that a meter for its memory, or the words in its place. */
+function cellOf(t, { name, processors, memory }) {
+  return v_flex().flex_none().w(CELL).p(12).gap(6).overflow_hidden().rounded(10).border_1().border_color(t.border).bg(t.chrome)
+    .child(h_flex().w_full().gap(12).items_center().child(partOf(t, name).flex_1().truncate()).child(partOf(t, processors).flex_none()))
+    .child(h_flex().w_full().gap(8).items_center().text_size(14)
+      .when(memory.share !== undefined, (el) => el.child(div().flex_1().h(6).rounded(3).overflow_hidden().bg(t.border)
+        .child(div().h_full().w(`${memory.share}%`).rounded(3).bg(t[COLORS.get(memory.stands) ?? "accent"]))))
+      .child(partOf(t, memory).flex_none()));
+}
+
+/** Words of the phone, which can be as narrow as there is room for. */
+function partOf(t, { text, title, stands }) {
+  return div().min_w(0)
     .when(title === true, (el) => el.font_semibold())
     .when(COLORS.has(stands), (el) => el.text_color(t[COLORS.get(stands)]))
-    .child(text));
+    .child(text);
+}
+
+/** A line of the phone. A second part is at its right end. */
+function lineOf(t, parts) {
+  const [first, ...others] = parts.map((part) => partOf(t, part));
   return others.length === 0 ? first.w_full() : h_flex().w_full().gap(12).items_start().justify_between().child(first).children(others);
 }
 

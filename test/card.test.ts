@@ -879,14 +879,19 @@ for (const [what, link, spoil, reason] of UNREADABLE) {
   });
 }
 
-const LISTED = (id: string, createdAt: string): OpenIssue => ({ id, identifier: `LAB-${id}`, title: `Issue ${id}`, url: `https://linear.app/acme/issue/LAB-${id}`, createdAt, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] });
+const LISTED = (id: string, createdAt: string): OpenIssue => ({ id, identifier: `LAB-${id}`, title: `Issue ${id}`, url: `https://linear.app/acme/issue/LAB-${id}`, createdAt, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: [], blockers: [] });
+/** A label as Linear gives it, from its name as hive gives it, which has its group in front when it has one. */
+const labelIn = (full: string) => {
+  const [group, name] = full.includes("/") ? full.split("/") as [string, string] : [null, full];
+  return { name, parent: group === null ? null : { name: group } };
+};
 /** An open issue as Linear gives it, with relations of the types and from the issues in `relations`. `more` says that it has others too. */
-const inLinear = ({ blockers: _ours, ...issue }: OpenIssue, relations: [type: string, id: string][] = [], more = false) =>
-  ({ ...issue, inverseRelations: { nodes: relations.map(([type, id]) => ({ type, issue: { id } })), pageInfo: { hasNextPage: more } } });
+const inLinear = ({ blockers: _ours, labels, ...issue }: OpenIssue, relations: [type: string, id: string][] = [], more = false) =>
+  ({ ...issue, labels: { nodes: labels.map(labelIn) }, inverseRelations: { nodes: relations.map(([type, id]) => ({ type, issue: { id } })), pageInfo: { hasNextPage: more } } });
 
-test("the open issues of a team are asked for by its key and the types of state in hand, and come newest first with their blockers", async (t) => {
+test("the open issues of a team are asked for by its key and the types of state in hand, and come newest first with their blockers and labels", async (t) => {
   const older = LISTED("1", "2026-01-01T10:00:00.000Z");
-  const newest = { ...LISTED("3", "2026-03-01T10:00:00.000Z"), parent: { id: "id-1" }, blockers: [{ id: "2" }, { id: "1" }] };
+  const newest = { ...LISTED("3", "2026-03-01T10:00:00.000Z"), parent: { id: "id-1" }, labels: ["Space/api", "Bug"], blockers: [{ id: "2" }, { id: "1" }] };
   const middle = { ...LISTED("2", "2026-02-01T10:00:00.000Z"), blockers: [{ id: "1" }] };
   const answered = [
     inLinear(older),
@@ -903,6 +908,7 @@ test("the open issues of a team are asked for by its key and the types of state 
   assert.doesNotMatch(query, /includeArchived/, "what is archived is left out");
   assert.match(query, /id identifier title url createdAt state \{ name type position \} parent \{ id \}/);
   assert.match(query, /inverseRelations\(first: 20\) \{ nodes \{ type issue \{ id \} \} \}/);
+  assert.match(query, /labels\(first: 20\) \{ nodes \{ name parent \{ name \} \} \}/, "each label with its group");
 });
 
 /** A page of the open issues in Linear's answer that has another after it, which the cursor `endCursor` asks for. */

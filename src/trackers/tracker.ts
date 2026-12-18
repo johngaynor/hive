@@ -4,7 +4,7 @@
 export interface Tracker {
   /** What a link to one of its issues looks like, to show someone whose link doesn't work. */
   example: string;
-  /** The environment variables that hold its keys. No agent's session is given them. */
+  /** The environment variables that hold its keys. No agent's session is given them, nor are the tests. */
   keys: string[];
   /** What it calls the place that an issue is in, whose id is the issue's `home`. */
   place: "repo" | "team";
