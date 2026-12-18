@@ -11,7 +11,7 @@ It has two parts:
 
 It also does [routines](#routines), which end in a report and not in a pull request. Each one is a folder in `routines/`.
 
-It needs `npm install` once, and then it runs as `node src/cli.ts`, written `hive` here.
+It needs `npm install --ignore-scripts` once, and then it runs as `node src/cli.ts`, written `hive` here.
 
 Check a factory and print its steps:
 
@@ -994,7 +994,7 @@ Add the port when it isn't 4483, as in `mac.local:5000`. On a network that you t
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once. One that [starts by itself](#a-worker-that-starts-by-itself) is stopped with `hive uninstall worker`.
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
-- **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
+- **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install --ignore-scripts` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
   - When it can't update, it says why, also in the dispatcher's terminal, and tries again about once a minute until it works. That is so when a change of your own in the checkout is in the way, the checkout is on another branch, origin can't be reached or `npm install` fails. Your own work in the checkout stays as it is.
   - When the latest hive doesn't match either, it says that too, and doesn't start again. The dispatcher's hive may be the older one then. Update hive on its computer, and it starts itself again.
   - When the new code can't start, the worker ends with the reason, and is yours to start again.
@@ -1002,7 +1002,7 @@ Add the port when it isn't 4483, as in `mac.local:5000`. On a network that you t
 
 Each machine needs:
 
-- **Node 24 or newer, and hive,** with `npm install` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
+- **Node 24 or newer, and hive,** with `npm install --ignore-scripts` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
 

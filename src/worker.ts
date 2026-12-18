@@ -224,8 +224,8 @@ async function whyNotUpdated(hive: Code | null, stop: AbortSignal): Promise<stri
     return cannot(wrongWith(error));
   }
   try {
-    // Without --no-save, npm may rewrite package-lock.json, which would be in the way of the next pull.
-    await promisify(execFile)("npm", ["install", "--no-save"], { cwd: folder, env: environment(), timeout: INSTALL_LIMIT, killSignal: "SIGKILL", signal: stop });
+    // Without --no-save, npm may rewrite package-lock.json, which would be in the way of the next pull. With --ignore-scripts, a bad update of a package runs no code just by being installed.
+    await promisify(execFile)("npm", ["install", "--no-save", "--ignore-scripts"],{ cwd: folder, env: environment(), timeout: INSTALL_LIMIT, killSignal: "SIGKILL", signal: stop });
     return null;
   } catch (error) {
     if ((error as { killed?: boolean }).killed) return cannot(`npm install didn't end in ${INSTALL_LIMIT / 60_000} minutes.`);
