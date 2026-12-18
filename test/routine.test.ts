@@ -13,8 +13,8 @@ import { readEnded } from "../src/ended.ts";
 import { readLines, readLog } from "../src/log.ts";
 import { plain } from "../src/plain.ts";
 import { runRoutine } from "../src/routine.ts";
-import { git, isLocked, outputOf, readRun, runnerOf } from "../src/store.ts";
-import { cardName } from "../src/worktree.ts";
+import { git, isLocked, lockStart, outputOf, readRun, runnerOf } from "../src/store.ts";
+import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
 import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
 import { STOP } from "./fake-cli.ts";
@@ -489,6 +489,26 @@ for (const [what, has, spoil, why, how, left, place] of NOT_STARTED) {
     assert.equal(existsSync(folder), left);
     if (left) assert.deepEqual([readRun(folder)!.start, readRun(folder)!.handoffs, isLocked(folder)], ["research", [], false]);
     assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => name.startsWith("hive-output")), []);
+  });
+}
+
+/** Each row is how far another start of the routine's card has got, such as by a watch, and what does that. */
+const OVERTAKEN: [what: string, other: (checkout: string, name: string) => void][] = [
+  ["is still going", (checkout, name) => void lockStart(checkout, name)],
+  ["has made its worktree", (checkout, name) => void makeWorktree(checkout, name)],
+];
+
+for (const [what, other] of OVERTAKEN) {
+  test(`when another start of the routine's card ${what}, hive do says so in one line, starts no second one and doesn't fail`, (t) => {
+    const { checkout, folder, asked } = withPlace(t);
+    other(checkout, path.basename(folder));
+    const before = worktreesOf(checkout).worktrees;
+    const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.equal(afterReport(stdout).after, `${MADE}Something else, such as hive watch, has started the card already, so hive do leaves it to that.\n`);
+    assert.deepEqual(endedIn(checkout).card, { what: "made", issue: ISSUES.LAB });
+    assert.deepEqual(worktreesOf(checkout).worktrees, before);
+    assert.ok(!asked().some(({ query }) => query.includes("issueUpdate(")), "it doesn't move the issue");
   });
 }
 

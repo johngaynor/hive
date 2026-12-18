@@ -4,10 +4,10 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { HIVE } from "../src/code.ts";
-import { readRun } from "../src/store.ts";
+import { lockStart, readRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { all, clonedRepo, closing, fakeClaude, fakeGh, fakeLinear } from "./fake-claude.ts";
+import { all, clonedRepo, closing, commands, fakeClaude,fakeGh, fakeLinear } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, idle } from "./fake-watch.ts";
 
@@ -76,7 +76,7 @@ const ROWS: [what: string, todo: InTodo, cards: string[], starts: boolean][] = [
   ["one with sub-issues", { told: { ...FREE, subIssues: [{ number: 6, title: "Part" }] } }, [], false],
   ["one with a card", { told: FREE }, ["LAB-5 Free card"], false],
   ["one whose parent has a card", { told: { ...FREE, parent: PARENT } }, ["LAB-4 Parent"], false],
-  ["one made a minute ago", { told: FREE, minutes: 1 }, [], false],
+  ["one made just now", { told: FREE, minutes: 0 }, [], true],
 ];
 
 for (const [what, todo, cards, starts] of ROWS) {
@@ -102,7 +102,55 @@ for (const [what, todo, cards, starts] of ROWS) {
   });
 }
 
-test("an issue in Todo is started once over two passes", async (t) => {
+/** Each row is how far another start of the same card has got when the watch comes to it, what does that once the pass has begun, and what that start does after the pass, if anything. */
+const RACES: [what: string, other: (t: TestContext, checkout: string) => (() => void) | void][] = [
+  [
+    "is still going",
+    (_, checkout) => {
+      const free = lockStart(checkout, cardName("LAB-5 Free card"))!;
+      return () => {
+        makeWorktree(checkout, "LAB-5 Free card");
+        free();
+      };
+    },
+  ],
+  [
+    "made the worktree while the issue was read in full",
+    (t, checkout) => {
+      const inner = globalThis.fetch;
+      t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        const { variables } = JSON.parse(init.body as string) as { variables: Record<string, string> };
+        if (variables.id === "LAB-5") makeWorktree(checkout, "LAB-5 Free card");
+        return inner(url, init);
+      });
+    },
+  ],
+  [
+    "made the worktree just before the watch would have",
+    (t, checkout) => {
+      const name = cardName("LAB-5 Free card");
+      const real = `PATH="${process.env.PATH}"`;
+      commands(t, { git: `case "$*" in *"branch --no-track"*) ${real} git "$@"; ${real} git worktree add --quiet "${folderOf(checkout, name)}" "card/${name}" ;; esac\n${real} exec git "$@"` });
+    },
+  ],
+];
+
+for (const [what, other] of RACES) {
+  test(`an issue in Todo is started once, and the watch says nothing of it, when another start of it ${what}`, async (t) => {
+    const { checkout, watch, said } = todoRepo(t);
+    const { asked, changes } = fakeTodo(t, [{ told: FREE }]);
+    const then = other(t, checkout);
+    await pass(watch);
+    assert.ok(asked().some(({ variables }) => variables.id === "LAB-5"), "the watch came to it");
+    then?.();
+    await pass(watch);
+    await idle(watch);
+    assert.deepEqual([said, didFor(checkout, "LAB-5"), changes()], [[], [], []]);
+    assert.deepEqual(worktreesOf(checkout).worktrees.map(({ folder }) => folder), [folderOf(checkout, cardName("LAB-5 Free card"))]);
+  });
+}
+
+test("an issue in Todo is started once over two passes",async (t) => {
   const { checkout, watch, said } = todoRepo(t);
   const { changes } = fakeTodo(t, [{ told: FREE }]);
   await pass(watch);
