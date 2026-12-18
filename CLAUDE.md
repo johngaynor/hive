@@ -39,7 +39,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | In `herdr/mods/hive/`: `layout.js`, `work.js` | `work` `settings` `cells` `limits` `switches` `herdr` `tests-section` |
 | In `herdr/mods/hive/`: `stop.ts` | `cli-stop` `cli-stop-holds` `routine` |
 | In `herdr/mods/hive/`: `runs.ts` | `compute` |
-| In `herdr/mods/hive/`: `billing.ts`, `keys.ts` | `settings` |
+| In `herdr/mods/hive/`: `account.ts`, `billing.ts`, `keys.ts` | `settings` |
 | In `herdr/mods/hive/`: `starting.js` | `starting` `issues` `agents` `cli-chat` |
 | All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `ended` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `web-tab` `wordmark`, and for `cells.js`, `web.js` and `herdr/layouts/hive.json` also `web` |
 | `hive.yaml` | `commands` |

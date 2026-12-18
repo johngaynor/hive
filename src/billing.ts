@@ -4,10 +4,10 @@
 // and no message holds it.
 //
 // The subscription is that of the account that Claude Code is signed in to, unless
-// a second file, which the user writes by hand, names another one.
+// a second file, which the panel can set too, names another one.
 
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -86,24 +86,72 @@ export function isBilling(mode: string): mode is Billing {
   return mode === "api" || mode === "subscription";
 }
 
+/** The account that hive's agents work on when a subscription pays. */
+export interface AgentsAccount {
+  /** The name of its folder in `~/.hive/accounts`, or null for the account that Claude Code is signed in to. */
+  folder: string | null;
+  /** The command that signs in to it when that folder is missing, and else null. */
+  signIn: string | null;
+}
+
+/** The file in which the user can name that account, by hand or in the settings of the Herdr panel. */
+function accountFile(): string {
+  return path.join(homedir(), ".hive", "account");
+}
+
+/** The folder of the account called `name`. It stays as it is, with no link in it followed, since Claude Code can keep a sign-in by the path that it was given. */
+function folderOf(name: string): string {
+  return path.join(homedir(), ".hive", "accounts", name);
+}
+
+/** Whether `name` can only be that of a folder right in `~/.hive/accounts`. */
+function isFolderName(name: string): boolean {
+  return name !== "" && name !== "." && name !== ".." && !/[/\x00-\x1f\x7f]/.test(name);
+}
+
 /** The folder of the account that `~/.hive/account` names, or null when there is no such file, or nothing in it. It throws a HiveError when it can't tell, or there is no such folder. */
 function accountFolder(): string | null {
-  const file = path.join(homedir(), ".hive", "account");
+  const { folder: name, signIn } = readAccount();
+  if (name === null) return null;
+  const folder = folderOf(name);
+  if (signIn !== null) throw new HiveError(`${accountFile()} names an account that has no folder here, ${shownAccount(folder)}. Name another one there, or sign in to it with:\n  ${signIn}`);
+  return folder;
+}
+
+/** The account that `~/.hive/account` names, also when its folder is missing. With no such file, or nothing in it, it is the one that Claude Code is signed in to. It throws a HiveError when it can't tell. */
+export function readAccount(): AgentsAccount {
+  const file = accountFile();
   const choices = "Put the name of a folder in ~/.hive/accounts there to run hive's agents on the account that it is signed in to, or remove the file to run them on the one that claude is signed in to.";
   let name: string;
   try {
     name = readFileSync(file, "utf8").trim();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { folder: null, signIn: null };
     throw new HiveError(`Which account hive's agents run on can't be read from ${file}: ${(error as Error).message}. ${choices}`);
   }
-  if (name === "") return null;
+  if (name === "") return { folder: null, signIn: null };
   // What it says isn't passed on, as with the billing.
-  if (name === "." || name === ".." || /[/\x00-\x1f\x7f]/.test(name)) throw new HiveError(`${file} has something other than the name of a folder in it, so hive can't tell which account its agents run on. ${choices}`);
-  // It stays as it is, with no link in it followed, since Claude Code can keep a sign-in by the path that it was given.
-  const folder = path.join(homedir(), ".hive", "accounts", name);
-  if (!isFolder(folder)) throw new HiveError(`${file} names an account that has no folder here, ${shownAccount(folder)}. Name another one there, or sign in to it with:\n  ${signIn(folder)}`);
-  return folder;
+  if (!isFolderName(name)) throw new HiveError(`${file} has something other than the name of a folder in it, so hive can't tell which account its agents run on. ${choices}`);
+  const folder = folderOf(name);
+  return { folder: name, signIn: isFolder(folder) ? null : signIn(folder) };
+}
+
+/** Has that file name the account of the folder called `name`, or takes the file away when that is null, from the next agent that starts. It throws a HiveError when it can't be saved or there is no such folder, and the file is then as it was. */
+export function saveAccount(name: string | null): void {
+  const file = accountFile();
+  if (name !== null) {
+    // The file is read with the space around the name taken off.
+    if (!isFolderName(name) || name !== name.trim()) throw new HiveError(`${JSON.stringify(name)} can't be the agents' account, since hive can't read it back as the name of a folder in ~/.hive/accounts.`);
+    const folder = folderOf(name);
+    if (!isFolder(folder)) throw new HiveError(`The agents' account isn't changed, since ${shownAccount(folder)} isn't there. Sign in to it with:\n  ${signIn(folder)}`);
+  }
+  try {
+    if (name === null) return rmSync(file, { force: true });
+    mkdirSync(path.dirname(file), { recursive: true });
+    save(file, `${name}\n`);
+  } catch (error) {
+    throw new HiveError(`Which account hive's agents run on can't be saved in ${file}: ${(error as Error).message}`);
+  }
 }
 
 function isFolder(folder: string): boolean {
