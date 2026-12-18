@@ -182,6 +182,15 @@ export const linear: Tracker = {
     }
     return settled;
   },
+  /** The owner of the key is Linear's viewer. A reply whose user is gone, such as one of an integration, has none. */
+  async replyTo(comment) {
+    type Reply = { body: string; createdAt: string; user: { id: string } | null };
+    const { viewer, comment: question } = await ask<{ viewer: { id: string }; comment: { children: { nodes: Reply[] } } | null }>("read the replies to the card's question", canSeeThread, REPLIES, { id: comment });
+    if (question === null) throw new HiveError(`Linear couldn't read the replies to the card's question: it has no such comment any more.`);
+    const own = question.children.nodes.filter(({ user }) => user?.id === viewer.id);
+    const [first] = own.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    return first?.body ?? null;
+  },
   async dependents({ id, name }) {
     const found: Dependents["nodes"] = [];
     let after: string | undefined; // The first page has no cursor.
@@ -256,6 +265,12 @@ const COMMENT = `mutation ($issue: String!, $text: String!) {
 const RESOLVE = `mutation ($id: String!) {
   commentResolve(id: $id) { success }
 }`;
+/** Who hive's key belongs to, and the replies in the thread of the comment `id`. One page is enough, since a question gets few. */
+const REPLIES = `query ($id: String!) {
+  viewer { id }
+  comment(id: $id) { children(first: 250) { nodes { body createdAt user { id } } } }
+}`;
+const canSeeThread = (place: string) => `Check that the account the key in ${place} belongs to can see the card's issue.`;
 /** One page of a team's open issues, the newest first: the first page, or the one after the cursor `after`. */
 const OPEN = `query ($team: String!, $after: String) {
   issues(first: 50, after: $after, orderBy: createdAt, filter: { ${IN_HAND} }) {

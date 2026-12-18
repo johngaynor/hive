@@ -40,6 +40,14 @@ export interface Tracker {
   ask?(issue: Issue, text: string): Promise<{ comment: string; missing: boolean; unmoved?: unknown }>;
   /** Resolves the thread of the question that `ask` posted as `comment`, and moves `issue` back to the status for work in hand, as start does. Gives back why each failed, if it did, and never throws. */
   settle?(issue: Issue, comment: string): Promise<{ unresolved?: unknown; unmoved?: unknown }>;
+  /**
+   * Reads the thread of the question that `ask` posted as `comment`, and gives
+   * back the text of its first reply that the owner of hive's key wrote, or null
+   * when there is none. A reply by anyone else never counts, since it becomes an
+   * instruction to the agent. Throws a HiveError that says why when the thread
+   * can't be read. A tracker that leaves out ask leaves this out too.
+   */
+  replyTo?(comment: string): Promise<string | null>;
   /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
   todo?(place: string): Promise<Todo[]>;
   /**
