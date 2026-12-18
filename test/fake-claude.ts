@@ -113,7 +113,15 @@ export interface Told {
   subIssues?: Told[];
   /** Its labels in Linear, each with the group that it is in, if any. */
   labels?: { name: string; group?: string }[];
+  /** The moves of it in Linear's history, the oldest first, each to a status of that type and by that user, or by no one that Linear names when that is null. By default the owner of hive's key moved it to the status it has. */
+  moves?: [to: string, by: string | null][];
+  /** Who made it in Linear, or no one that Linear names, as an integration, when that is null. By default the owner of hive's key. */
+  creator?: string | null;
 }
+
+/** The user that hive's Linear key belongs to, and another one. */
+export const ME = "me";
+export const SOMEONE = "someone";
 
 /** The link of an issue in the repo acme/api, or in the one that is called `repo` when that isn't the one that most are in. */
 export function ghLink(number: number, repo = "home"): string {
@@ -153,9 +161,13 @@ function stateOf(type: string): { name: string; type: string } {
 }
 
 /** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. It blocks nothing. */
-export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [] }: Told): object {
+export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [], moves, creator = ME }: Told): object {
   const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
+  const type = typeOfTold({ number, title, closed, ...(state === undefined ? {} : { state }) });
+  const history = (moves ?? [[type, ME]]).map(([to, by], i) => ({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), actor: by && { id: by }, toState: { type: to } }));
   return {
+    creator: creator && { id: creator },
+    history: all(history),
     id: `id-${number}`,
     team: { id: team },
     identifier: `LAB-${number}`,
@@ -237,10 +249,10 @@ export function statusAnswer(query: string, variables: unknown, typeOf: (name: s
 /** The type of the status that an issue has in Linear. */
 const typeOfTold = ({ closed, state }: Told) => state ?? (closed ? "completed" : "started");
 
-/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. */
+/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. The owner of hive's key is ME. */
 export function closing(told: Told, states = STATES): (query: string, variables?: Record<string, string>) => object {
   return (query, variables) => statusAnswer(query, variables, (name) => (name === `LAB-${told.number}` ? typeOfTold(told) : undefined)) ?? ({
-    data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
+    data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { viewer: { id: ME }, issue: linearIssue(told) },
   });
 }
 
@@ -303,7 +315,7 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
     if (told === undefined || variables.issue !== undefined) return closing(issues[0]!)(query, variables);
     const blocked = known.filter(({ blockers = [] }) => blockers.some((blocker) => blocker.number === number));
     const relations = [{ type: "related", relatedIssue: { ...OTHER, team: { id: "home" } } }, ...blocked.map((issue) => ({ type: "blocks", relatedIssue: linearIssue(now(issue)) }))];
-    return { data: { issue: { ...linearIssue(now(withMade(told))), relations: all(relations) } } };
+    return { data: { viewer: { id: ME }, issue: { ...linearIssue(now(withMade(told))), relations: all(relations) } } };
   });
   return { requests, changes: () => changesIn(requests) };
 }

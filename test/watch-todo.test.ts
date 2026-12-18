@@ -8,15 +8,17 @@ import { holdOf, lockStart, readRun, saveRun } from "../src/store.ts";
 import type { StoppedBy } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, newRun, statusAnswer } from "./fake-claude.ts";
+import { ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, newRun, statusAnswer } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "./fake-watch.ts";
 
-/** An issue in Todo: what reading it in full tells, how many minutes ago it was made, and what the list of the team's issues in Todo tells of it, when that differs. */
+/** An issue in Todo: what reading it in full tells, how many minutes ago it was made, what the list of the team's issues in Todo tells of it, when that differs, when that says it was last changed, and how many reads of its history fail first. */
 interface InTodo {
   told: Told;
   minutes?: number;
   light?: Told;
+  updatedAt?: string;
+  unread?: number;
 }
 
 const FREE: Told = { number: 5, title: "Free card", state: "unstarted" };
@@ -26,7 +28,7 @@ const LINK = "https://linear.app/acme/issue/LAB-5";
 const STARTED = (checkout: string) => `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in ${folderOf(checkout, cardName("LAB-5 Free card"))}, on the branch card/${cardName("LAB-5 Free card")}.`;
 
 /** An issue in Todo as the list of a team's issues there gives it. */
-function todoNode({ told, minutes = 10, light = told }: InTodo): object {
+function todoNode({ told, minutes = 10, light = told, updatedAt = "2026-01-01T00:00:00.000Z" }: InTodo): object {
   const relations = ({ blockers = [] }: Told) =>
     all(blockers.map(({ number, closed, state }) => ({ type: "blocks", issue: { identifier: `LAB-${number}`, trashed: null, state: { type: state ?? (closed ? "completed" : "started") } } })));
   return {
@@ -35,6 +37,7 @@ function todoNode({ told, minutes = 10, light = told }: InTodo): object {
     title: told.title,
     url: `https://linear.app/acme/issue/LAB-${told.number}`,
     createdAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+    updatedAt,
     children: { nodes: (light.subIssues ?? []).map(() => ({ trashed: null })) },
     inverseRelations: relations(light),
     parent: light.parent === undefined ? null : { identifier: `LAB-${light.parent.number}`, inverseRelations: relations(light.parent) },
@@ -47,15 +50,21 @@ function todoAnswer(query: string, todo: InTodo[], fails: boolean): object | nul
   return fails ? { errors: [{ message: "It is down." }] } : { data: { issues: { nodes: todo.map(todoNode), pageInfo: { hasNextPage: false, endCursor: "end" } } } };
 }
 
-/** Stands in for Linear with the issues in `todo`, each read in full by its name, and moved as `closing` has it. With `fails`, the list of them can't be read. */
+/** Stands in for Linear with the issues in `todo`, each read in full by its name, with its history as `closing` has it, and moved as that has it. With `fails`, the list of them can't be read. */
 function fakeTodo(t: TestContext, todo: InTodo[], fails = false) {
+  const histories = new Map<string, number>();
   const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
     const listed = todoAnswer(query, todo, fails);
     if (listed !== null) return listed;
     const statuses = statusAnswer(query, variables, () => "started");
     if (statuses !== null) return statuses;
-    const told = todo.find(({ told }) => `LAB-${told.number}` === variables.id)?.told ?? todo[0]!.told;
-    return closing(told)(query, variables);
+    const issue = todo.find(({ told }) => `LAB-${told.number}` === variables.id) ?? todo[0]!;
+    if (query.includes("history(")) {
+      const read = (histories.get(variables.id!) ?? 0) + 1;
+      histories.set(variables.id!, read);
+      if (read <= (issue.unread ?? 0)) return { errors: [{ message: "It is down." }] };
+    }
+    return closing(issue.told)(query, variables);
   });
   const asked = () => requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> });
   return { asked, changes: () => asked().filter(({ query }) => query.startsWith("mutation")).map(({ variables }) => variables) };
@@ -143,7 +152,7 @@ const RACES: [what: string, other: (t: TestContext, checkout: string) => (() => 
       const inner = globalThis.fetch;
       t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
         const { variables } = JSON.parse(init.body as string) as { variables: Record<string, string> };
-        if (variables.id === "LAB-5") makeWorktree(checkout, "LAB-5 Free card");
+        if (variables.id === "LAB-5" && !existsSync(folderOf(checkout, cardName("LAB-5 Free card")))) makeWorktree(checkout, "LAB-5 Free card"); // Once, though it is asked for again, for who put it in Todo.
         return inner(url, init);
       });
     },
@@ -298,3 +307,75 @@ for (const [what, todo, fails, name, line] of ONCE) {
     assert.equal(didFor(checkout, name).length, 1, didFor(checkout, name).join("\n"));
   });
 }
+
+const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
+const UNNAMED = "Linear doesn't say who moved it to Todo or made it there";
+/** What the watch says of LAB-5 when it doesn't start it, since `why`. */
+const NOT_OWNERS = (why: string) => `hive didn't start LAB-5, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: ${LINK}`;
+type Asked = ReturnType<ReturnType<typeof fakeTodo>["asked"]>;
+/** The requests that are about LAB-5: those that read it in full, and those for its history. */
+const aboutIt = (asked: Asked) => asked.filter(({ variables }) => variables.id === "LAB-5");
+const histories = (asked: Asked) => aboutIt(asked).filter(({ query }) => query.includes("history("));
+
+/** Each row is who put a free issue in Todo, by its moves in Linear's history and who made it, and why the watch doesn't start it, or null when it does. */
+const PUT: [what: string, told: Told, why: string | null][] = [
+  ["the owner of hive's key moved there", { ...FREE, moves: [["backlog", SOMEONE], ["unstarted", ME]], creator: SOMEONE }, null],
+  ["the owner of hive's key made there", { ...FREE, moves: [], creator: ME }, null],
+  ["someone else moved there", { ...FREE, moves: [["backlog", ME], ["unstarted", SOMEONE]] }, OTHERS],
+  ["the owner of hive's key moved there first, and someone else since", { ...FREE, moves: [["unstarted", ME], ["backlog", ME], ["unstarted", SOMEONE]] }, OTHERS],
+  ["someone else made there", { ...FREE, moves: [], creator: SOMEONE }, OTHERS],
+  ["an integration made there", { ...FREE, moves: [], creator: null }, UNNAMED],
+  ["someone that Linear doesn't name moved there", { ...FREE, moves: [["backlog", ME], ["unstarted", null]] }, UNNAMED],
+];
+
+for (const [what, told, why] of PUT) {
+  test(`an issue in Todo that ${what} ${why === null ? "starts" : "isn't started, and the watch says why once over two passes"}`, async (t) => {
+    const { checkout, watch, said } = todoRepo(t);
+    const { asked, changes } = fakeTodo(t, [{ told }]);
+    await pass(watch);
+    await idle(watch);
+    const first = asked().length;
+    await pass(watch);
+    await idle(watch);
+    if (why === null) {
+      assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
+      assert.equal(histories(asked()).length, 1);
+      return;
+    }
+    assert.deepEqual(said, [NOT_OWNERS(why)]);
+    assert.deepEqual(didFor(checkout, "LAB-5"), [`LAB-5: Not started, since ${why}`]);
+    assert.deepEqual([changes(), worktreesOf(checkout).worktrees], [[], []]);
+    // One that someone else put there isn't read again until it changes. One that Linear names no one for is asked about again.
+    assert.equal(aboutIt(asked().slice(first)).length, why === OTHERS ? 0 : 2);
+  });
+}
+
+test("an issue in Todo that someone else moved there starts on the first pass after the owner of hive's key moves it there", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const told: Told = { ...FREE, moves: [["backlog", ME], ["unstarted", SOMEONE]] };
+  const issue: InTodo = { told };
+  fakeTodo(t, [issue]);
+  await pass(watch);
+  await pass(watch);
+  assert.deepEqual(said, [NOT_OWNERS(OTHERS)]);
+  told.moves!.push(["backlog", ME], ["unstarted", ME]);
+  issue.updatedAt = "2026-01-02T00:00:00.000Z";
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(said.slice(1), [STARTED(checkout), "LAB-5 is now In Progress."]);
+});
+
+test("when who put an issue in Todo can't be read, the watch doesn't start it, says why once, and starts it on the first pass that can read it", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const { asked } = fakeTodo(t, [{ told: FREE, unread: 2 }]);
+  await pass(watch);
+  await pass(watch);
+  assert.equal(said.length, 1, said.join("\n"));
+  assert.match(said[0]!, /^hive couldn't read who moved LAB-5 to its status or made it there, so it didn't start it, and tries again on the next pass:\nLinear couldn't say who moved LAB-5 to its status: It is down\./);
+  assert.deepEqual(didFor(checkout, "LAB-5"), ["LAB-5: Who moved it to its status or made it there couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-5 to its status: It is down."]);
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(said.slice(1), [STARTED(checkout), "LAB-5 is now In Progress."]);
+  assert.equal(histories(asked()).length, 3);
+});

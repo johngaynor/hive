@@ -33,7 +33,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { cardsFrom, hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
-import { NotACard, beginAgain, closeIssue, closedBefore, headOf, readCard, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo } from "./card.ts";
+import { NotACard, beginAgain, closeIssue, closedBefore, headOf, readCard, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo, whoPutThere } from "./card.ts";
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { HIVE, codeIn, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
@@ -57,7 +57,7 @@ import type { Handoff, Note } from "./step.ts";
 import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, readSeen, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, StoppedBy, Updated } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import type { IssueName, Todo } from "./trackers/tracker.ts";
+import type { IssueName, PutThere, Todo } from "./trackers/tracker.ts";
 import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
 
@@ -108,6 +108,8 @@ export interface Watch {
   stopsSaid: Map<string, string>;
   /** Why each card that Linear stopped stays so though its issue is in Todo, by its folder, so that it isn't said again on every pass. */
   movesSaid: Map<string, string>;
+  /** Each issue in Todo that someone other than the owner of hive's key put there, by its name, with when it was last changed as the list of them says, so that it isn't read again until it changes. */
+  othersPut: Map<string, string>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
@@ -129,7 +131,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), repliesSaid: new Map(), statusesSaid: null, requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), repliesSaid: new Map(), statusesSaid: null, requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
@@ -1290,7 +1292,9 @@ export function leftOpen({ name, link, why }: Closing): string {
  * ones above it that are closed too, and that nothing blocks any more, in the
  * same factory. Says what became of every one, once also when several blocked
  * it. One that its status parks, such as in the backlog, is left there: a move
- * to Todo starts it. One that can't be started doesn't keep the others from it. Gives back
+ * to Todo starts it. One that someone other than the owner of hive's key put in
+ * its status is left too, as startIssue says. One that can't be
+ * started doesn't keep the others from it. Gives back
  * false when the watch was stopped meanwhile, so that the next watch does the
  * rest: it goes on from what has a card by then.
  */
@@ -1364,12 +1368,28 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * "halted" when `halted` said that the watch is to start none now, which may
  * also be why something went wrong. Nothing is said or done then. One whose
  * status `parked` names is left alone once it is read in full, so that one that
- * is still blocked, say, gives that reason.
+ * is still blocked, say, gives that reason. Any other starts only when the owner
+ * of hive's key put it in its status, by a move or by making it there. Why one
+ * isn't started for that is said once, whatever led to it, and one that someone
+ * else put there is noted, by when it was last changed, `updatedAt`, so that
+ * startTodo doesn't read it again until it changes.
  */
-async function startIssue(watch: Watch, factory: string, issue: IssueName & { parked?: string | null }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
+async function startIssue(watch: Watch, factory: string, issue: IssueName & { parked?: string | null; updatedAt?: string }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
   const { since, after, free, once } = cause;
   try {
     const card = await readCard(issue.link, ({ name }) => stillBlocks(watch, name));
+    let put: Awaited<ReturnType<typeof whoPutThere>> = "unchecked";
+    if ((issue.parked ?? null) === null) {
+      try {
+        put = await whoPutThere(issue.link);
+      } catch (error) {
+        if (await halted()) return "halted";
+        const why = wrongWith(error);
+        const text = `Who moved it to its status or made it there couldn't be read, so it wasn't started: ${firstLine(why)}`;
+        tell(watch, issue.name, text, `hive couldn't read who moved ${issue.name} to its status or made it there, so it didn't start it, and tries again on the next pass:\n${why}`, true);
+        return "left";
+      }
+    }
     if (await halted()) return "halted";
     // Nothing may be waited for from here until the card has its run. Another card that merged may have blocked the issue too, and start it meanwhile.
     if (hasCard(watch.repo, issue.name)) {
@@ -1380,9 +1400,15 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName & { pa
       leaveIssue(watch, issue, cause, `it is in ${issue.parked}: ${free}, and a move to Todo starts it`);
       return "left";
     }
+    if (put === null) return "left"; // It has left its status meanwhile, and what it went to says what becomes of it.
+    if (put !== "unchecked" && put.by !== "owner") {
+      notOwners(watch, issue, put);
+      return "left";
+    }
     const started = startCard(watch.repo, factory, card, true);
     const { folder } = started.run;
     watch.todoSaid.delete(issue.name);
+    watch.othersPut.delete(issue.name);
     tell(watch, issue.name, `Started, since ${since}`, `${issue.name} has started, since ${since} and ${free}. It runs in ${folder}, on the branch ${started.branch}.`);
     carryOn(watch, started.run, started.free, stop, async () => {
       if (card.begin !== undefined) watch.on.chained?.(await card.begin());
@@ -1400,6 +1426,20 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName & { pa
     tell(watch, issue.name, `Couldn't be started ${after}: ${firstLine(why)}`, `hive couldn't start ${issue.name} ${after}: ${issue.link}\n${why}`, once);
     return "left";
   }
+}
+
+/**
+ * Says once that an issue isn't started, since someone other than the owner of
+ * hive's key put it in its status, or Linear doesn't say who did, and how to
+ * start it. The line is the same whatever led to the issue, so that a merge and
+ * Todo don't both say it. One that someone else put there is noted, as
+ * startIssue says.
+ */
+function notOwners(watch: Watch, { name, link, updatedAt }: IssueName & { updatedAt?: string }, { by, status }: PutThere): void {
+  const who = by === "other" ? "someone other than the owner of hive's Linear key moved it" : "Linear doesn't say who moved it";
+  const why = `${who} to ${status} or made it there`;
+  tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: ${link}`, true);
+  if (by === "other" && updatedAt !== undefined) watch.othersPut.set(name, updatedAt);
 }
 
 /** Says why the watch doesn't start an issue. */
@@ -1423,7 +1463,9 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
 /**
  * Starts each issue that is in Todo in the place that the repo's hive.yaml names
  * in `issues`, when its tracker has a Todo, and nothing blocks it, its parent,
- * or a card in the repo. A cancelled blocker blocks as stillBlocks says. Each is
+ * or a card in the repo, and the owner of hive's key put it there, as
+ * startIssue says. One that someone else put there isn't read again until it
+ * changes. A cancelled blocker blocks as stillBlocks says. Each is
  * started in the factory that the repo's space names by then, and none is when
  * that can't be told. It goes by what a list of them says first, and says
  * nothing of one that it leaves alone by that, since every pass finds it again.
@@ -1464,10 +1506,15 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
   }
   // Only now, so that what was said of each issue in Todo holds until its team can be read again.
   for (const name of watch.todoSaid.keys()) if (!todo.some((issue) => issue.name === name)) watch.todoSaid.delete(name);
+  for (const [name, updatedAt] of watch.othersPut) if (!todo.some((issue) => issue.name === name && issue.updatedAt === updatedAt)) watch.othersPut.delete(name);
   const isBlocked = ({ blocked, canceled }: Pick<Todo, "blocked" | "canceled">) => blocked || canceled.some((name) => stillBlocks(watch, name));
   const free = todo.filter(
     (issue) =>
-      !issue.subIssues && !isBlocked(issue) && !hasCard(watch.repo, issue.name) && (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))),
+      !issue.subIssues &&
+      !isBlocked(issue) &&
+      !hasCard(watch.repo, issue.name) &&
+      (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))) &&
+      !watch.othersPut.has(issue.name), // Someone else put it there, and it hasn't changed since.
   );
   for (const issue of free) {
     if ((await startIssue(watch, factory, issue, FROM_TODO, halted, stop)) === "halted") return;
