@@ -560,12 +560,14 @@ const ROUTES: [method: string, route: string, heard: Heard, harmless: string, st
 ];
 
 test("each route hears only the token that is for it, and those of hive test and the panel only this computer, and a request that isn't heard does nothing", async (t) => {
-  const { home } = await startDispatcher(t, NAMED);
+  const other = (await ownAddresses()).find((host) => host !== "::1" && !host.startsWith("127."));
+  assert.ok(other !== undefined, "this computer is on a network, so that a request can come from an address that isn't its own loopback");
+  const home = ownHome(t, NAMED);
+  setIn(home, "address", `${other}\n`); // So that it listens there too, where a request comes as from another computer.
+  await dispatcherIn(home);
   const runs = await startAll(t, home, ["a", "b"]);
   const before = rowsIn(home);
   const [port, token, own] = [portOf(home), tokenOf(home), ownTokenOf(home)];
-  const other = (await ownAddresses()).find((host) => host !== "::1" && !host.startsWith("127."));
-  assert.ok(other !== undefined, "this computer is on a network, so that a request can come from an address that isn't its own loopback");
   const sends: [what: string, authorization: string | undefined][] = [
     ["no token", undefined],
     ["an empty token", "Bearer "],
