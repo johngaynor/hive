@@ -647,9 +647,12 @@ The cards of the other machines have the same parts as this Mac's, with the same
 
 hive takes all the readings of a machine over one SSH connection, by the machine's name, with only what macOS ships, so nothing of hive is needed there for that. A machine that gives no answer in 12 seconds counts as one that can't be read until it does.
 
-The **Web** tab, right after the Machines tab, says whether [`hive web`](#seeing-hive-on-your-phone) runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
+The **Web** tab, right after the Machines tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
 
-- **While it answers,** the tab has the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
+- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a row does nothing yet.
+- **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
+- **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the tab, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
+- **When it is of an older hive,** which can't say what its page shows, the tab says so in place of the phone.
 - **When it doesn't run,** the tab says so, with the command that starts it.
 - **When it runs but doesn't answer,** such as when it gave no answer in 15 seconds, the tab says why, with the commands that end it and start it again. One that [starts at login](#a-page-that-starts-at-login) comes back by itself once it is ended.
 - **With more than one,** the tab has the one on the port in `HIVE_WEB_PORT`, when Herdr runs programs with that set, or else the one on 4484, or else the one that started last.
@@ -709,7 +712,7 @@ The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and 
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
-The page only shows things: it has no buttons, and no request to it changes anything. The Web tab [in Herdr](#your-cards-in-herdr) says whether it is up, and opens it in your browser.
+The page only shows things: it has no buttons, and no request to it changes anything. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
 - **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. This computer needs a Mac for its own figures.
