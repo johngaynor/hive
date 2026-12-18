@@ -679,6 +679,9 @@ export function clonedRepo(t: TestContext, { space = true }: { space?: boolean }
 /** The name of the space that only the clonedRepo in `checkout` is in. */
 const ownSpace = (checkout: string) => path.basename(path.dirname(checkout));
 
+/** The folder of the space that only the clonedRepo in `checkout` is in, from which hive acts on that repo. */
+export const ownSpaceFolder = (checkout: string) => path.join(home, ".hive/spaces", ownSpace(checkout));
+
 /** Takes a clonedRepo out of its space. */
 export function leaveSpace(checkout: string): void {
   rmSync(path.join(home, ".hive/spaces", ownSpace(checkout)), { recursive: true });
