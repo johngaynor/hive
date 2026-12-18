@@ -19,6 +19,17 @@ export function tellUsage(accounts) {
   if (JSON.stringify(accounts) !== JSON.stringify(usage())) setShared(USAGE, accounts); // It has every part of Herdr drawn again.
 }
 
+const SPEND = "hive-spend";
+
+/** What spend.ts last said of the organization's API spend this month, as `{ spend }` or `{ problem }`, or null when there is no Admin key, or before the settings first read it. */
+export function spend() {
+  return shared(SPEND) ?? null;
+}
+
+export function tellSpend(answer) {
+  if (JSON.stringify(answer) !== JSON.stringify(spend())) setShared(SPEND, answer); // It has every part of Herdr drawn again.
+}
+
 /** What to draw of a limit. One that has started again since has no figure, as one that isn't known. */
 export function row(t, name, limit) {
   if (!limit || limit.resetsAt <= Date.now()) return { name, figure: "–", ink: t.dim, used: 0, color: t.accent, resets: "" };

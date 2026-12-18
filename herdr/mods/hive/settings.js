@@ -18,7 +18,13 @@
 // keys.ts take it out of there. No key that is there ever gets here. Each can be
 // set too: keys.ts gets the one in the box through a file, since all that a
 // program is given shows in the process list. It keeps Linear's only when Linear
-// takes it, and doesn't ask Anthropic about Anthropic's.
+// takes it, and doesn't ask Anthropic about Anthropic's or the Admin key.
+//
+// Claude's has a third key, an Anthropic Admin key, which is only ever used to
+// read the organization's API spend this month. Once keys.ts says that it is set,
+// as the dialog opens and after it is saved, the dialog runs spend.ts, which reads
+// it, and shows the total, and how old Anthropic's figures are, or why it has none.
+// It shares what spend.ts said through usage.js. With no Admin key, nothing runs.
 //
 // Layout's is a choice of Vibe or Work for the sidebar, one for this computer,
 // whatever space you are in. layout.js keeps it, and applies it at once.
@@ -31,13 +37,15 @@ import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, s
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { LAYOUTS, layoutChoice, setLayout } from "./layout.js";
 import { keyOf } from "./teams.js";
-import { noteOf, row, usage } from "./usage.js";
+import { noteOf, row, tellSpend, usage } from "./usage.js";
 
 const SIZE = { width: 520, height: 720 };
 /** How long keys.ts gets, in milliseconds. It gives the keychain 30 seconds, and then has to say so. */
 const KEYS_MS = 40_000;
 /** How long it gets to save a key. It gives Linear 30 seconds and the keychain 60, and then has to say so. */
 const SAVE_MS = 100_000;
+/** How long spend.ts gets. It gives the keychain 30 seconds and Anthropic 30, and then has to say so. */
+const SPEND_MS = 70_000;
 /** The keys, by the names that keys.ts has for them: what the dialog calls each, its item in the keychain, the id of its box, what is said above that, and what is said while it is saved. */
 const KEYS = {
   linear: {
@@ -47,6 +55,10 @@ const KEYS = {
   anthropic: {
     name: "Anthropic", item: "hive-anthropic", box: "settings-anthropic-key", saving: "Saving the key…",
     about: "An API key from the Claude Console, for when Billing is API. hive keeps it in place of the one before, and doesn't check it with Anthropic.",
+  },
+  admin: {
+    name: "Admin", item: "hive-anthropic-admin", box: "settings-admin-key", saving: "Saving the key…",
+    about: "An Admin API key from the Claude Console, under Admin keys, to show what your organization has spent on the API this month, also outside hive. hive uses it for nothing else, and no agent gets it.",
   },
 };
 const BILLING = "hive-billing";
@@ -81,13 +93,15 @@ const SEVERAL = [
   account(null, null, "claude isn't installed, or isn't on your PATH"),
 ];
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, and `usage` is as usage.js has it, or null while it is being read. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, and `spend` is as in Settings. */
 const STATES = [
   { space: null, say: null, billing: UNREAD, keys: null, layout: "work", usage: null },
-  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, environment: false }, usage: SEVERAL },
-  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, environment: true }, usage: ONE },
-  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, anthropic: { set: true }, environment: true }, removals: { linear: removing("linear"), anthropic: refused("anthropic", "security: SecKeychainItemDelete: User interaction is not allowed.") } },
-  { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, anthropic: { problem: "it gave no answer in 30 seconds" }, environment: false }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
+  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, admin: { set: false }, environment: false }, usage: SEVERAL },
+  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, admin: { set: true }, environment: true }, usage: ONE, spend: { reading: true } },
+  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: true }, removals: { linear: removing("linear"), anthropic: refused("anthropic", "security: SecKeychainItemDelete: User interaction is not allowed."), admin: removing("admin") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } } },
+  { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
+  { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
+  { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, anthropic: { problem: "it gave no answer in 30 seconds" }, admin: { set: false }, environment: false }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
   {
     space: "api", say: { text: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear.", bad: true },
     keys: { ...unknown("security: SecKeychainSearchCopyNext: User interaction is not allowed."), environment: true },
@@ -108,10 +122,12 @@ export class Settings {
   keyBusy = false;
   /** The last removal of each key that failed or still goes on, by the key's name in KEYS: whether it goes on, and what is said of it. */
   removals = {};
+  /** The organization's API spend this month: null while there is no line for it, `{ reading: true }` while spend.ts runs, and else what spend.ts said, as `{ spend }` or `{ problem }`. */
+  spend = null;
 
   constructor(cx) {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
-    this.keyBoxes = { linear: keyBox(), anthropic: keyBox() };
+    this.keyBoxes = { linear: keyBox(), anthropic: keyBox(), admin: keyBox() };
     if (checking()) return;
     // The dialog is of the space that was active when it opened, whichever is active later.
     this.space = space();
@@ -128,9 +144,8 @@ export class Settings {
 
   draw(t) {
     const of = (say, box) => (say?.of === box.value() ? say : null);
-    const { linear, anthropic } = this.keyBoxes;
-    const saves = { busy: this.keyBusy, linear: of(this.keySays.linear, linear), anthropic: of(this.keySays.anthropic, anthropic) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage() };
+    const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.entries(this.keyBoxes).map(([key, box]) => [key, of(this.keySays[key], box)])) };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), spend: this.spend };
     const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), remove: (key, cx) => this.remove(key, cx), lay: (choice, cx) => this.lay(choice, cx) };
     return page(t, this.box, this.keyBoxes, state, does);
   }
@@ -176,6 +191,30 @@ export class Settings {
   askKeys(cx) {
     cx.spawn(async (cx) => {
       await this.readKeys();
+      this.askSpend(cx);
+      cx.notify();
+    });
+  }
+
+  /** Has spend.ts read the organization's API spend when keys.ts says that there is an Admin key. With none, there is no line for it, and nothing runs. Whoever calls it notifies, and it notifies itself once spend.ts has answered. */
+  askSpend(cx) {
+    const admin = this.keys?.admin;
+    if (admin?.set !== true) {
+      this.spend = null;
+      if (admin?.set === false) tellSpend(null);
+      return;
+    }
+    this.spend = { reading: true };
+    cx.spawn(async (cx) => {
+      let answer;
+      try {
+        answer = readable(await runSpend());
+      } catch (error) {
+        answer = { problem: error.message };
+      }
+      const said = answer.spend === null ? null : answer;
+      this.spend = said;
+      tellSpend(said);
       cx.notify();
     });
   }
@@ -216,6 +255,7 @@ export class Settings {
       cx.notify();
       await this.readKeys();
       this.keyBusy = false; // Only now, since keys.ts deletes the folder that the next key would go through.
+      if (key === "admin") this.askSpend(cx); // The spend of the organization of the new key.
       cx.notify();
     });
   }
@@ -237,6 +277,7 @@ export class Settings {
       }
       this.keys = { ...this.keys, [key]: stands };
       this.removals[key] = removal;
+      if (key === "admin" && stands?.set !== true) this.askSpend(cx); // Which then runs nothing, and the line goes.
       cx.notify();
     });
   }
@@ -302,6 +343,27 @@ async function runKeys(...args) {
   return stdout;
 }
 
+/** What spend.ts prints. It throws an Error that says why when it couldn't run. */
+async function runSpend() {
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/spend.ts`], { timeout: SPEND_MS });
+  if (code !== 0) throw new Error(reason(code, stderr));
+  return stdout;
+}
+
+/** What spend.ts said in `text`, as `{ spend }` or `{ problem }`, or a problem when that can't be read. */
+function readable(text) {
+  let answer = null;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    // As below.
+  }
+  const { spend, problem } = answer ?? {};
+  if (typeof problem === "string") return { problem };
+  if (spend === null || (typeof spend?.cents === "number" && (spend.refreshedAt === null || typeof spend.refreshedAt === "string"))) return { spend };
+  return { problem: "spend.ts gave an answer that can't be read." };
+}
+
 /** A removal that goes on, and one that failed. Functions, so that STATES can use them. */
 function removing(key) {
   return { busy: true, say: { text: `Removing the ${KEYS[key].name} key…`, bad: false } };
@@ -340,12 +402,27 @@ async function handOver(key, text) {
   }
 }
 
-/** How both keys stand when the same is wrong with each. A function, so that STATES can use it. */
+/** How every key stands when the same is wrong with each. A function, so that STATES can use it. */
 function unknown(problem) {
-  return { linear: { problem }, anthropic: { problem } };
+  return { linear: { problem }, anthropic: { problem }, admin: { problem } };
 }
 
-function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals, layout = "vibe", usage = null }, { close, save, saveKey, bill, remove, lay }) {
+/** What is said of the organization's API spend this month, as `spend` is in Settings, or null for no line. `now` is when it is drawn. */
+function spendLine(spend, now = Date.now()) {
+  if (spend === null) return null;
+  if (spend.reading) return { text: "Reading the API spend this month…", bad: false };
+  if (spend.problem !== undefined) return { text: `hive can't show the API spend this month: ${spend.problem}`, bad: true };
+  const { cents, refreshedAt } = spend.spend;
+  const [whole, part] = (cents / 100).toFixed(2).split(".");
+  const dollars = `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${part}`;
+  const at = refreshedAt === null ? NaN : Date.parse(refreshedAt);
+  if (Number.isNaN(at)) return { text: `API spend this month: about ${dollars}`, bad: false };
+  const hours = Math.floor((now - at) / 3_600_000);
+  return { text: `API spend this month: about ${dollars}, as of ${hours < 1 ? "under 1h" : `${hours}h`} ago`, bad: false };
+}
+
+function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals, layout = "vibe", usage = null, spend = null }, { close, save, saveKey, bill, remove, lay }) {
+  const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   /** All there is of a key: its box, what is said of its last save, and how it stands. */
   const keyPart = (key) => [
     div().pt(4).text_color(t.foreground).child(`${KEYS[key].name} key`),
@@ -379,6 +456,8 @@ function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, bil
         ? [said(t, { text: "Reading the usage of your Claude accounts…", bad: false })]
         : usage.map((account, i) => usageRow(t, account, i)))
       .children(keyPart("anthropic"))
+      .children(keyPart("admin"))
+      .when(spent !== null, (el) => el.child(said(t, spent)))
       .child(heading(t, "Layout").pt(12))
       .child(div().text_color(t.muted).child("How the sidebar looks on this computer, in every space. Vibe has hive's Tests, Services, Usage and Machines. Work has none of those, and only a cell for this Mac at the bottom. It changes at once."))
       .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(LAYOUTS).map(([name, label]) => choice(t, `settings-layout-${name}`, label, name === layout, false, (cx) => lay(name, cx))))));

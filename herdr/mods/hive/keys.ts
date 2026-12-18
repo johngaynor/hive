@@ -1,17 +1,17 @@
 // What the settings dialog runs for the keys in the macOS keychain.
 //
 // With nothing given, it prints, as JSON, whether the keychain has the key for
-// Linear and the one for Anthropic, each as `{ set }`, or as `{ problem }` when it
-// can't tell, and as `environment` whether LINEAR_API_KEY is set. For that it reads
-// no key: it asks only for the item that would hold one.
+// Linear, the one for Anthropic and the Anthropic Admin key, each as `{ set }`, or
+// as `{ problem }` when it can't tell, and as `environment` whether LINEAR_API_KEY
+// is set. For that it reads no key: it asks only for the item that would hold one.
 //
-// Given `remove` and the name of one of the two items, it takes that item out of
+// Given `remove` and the name of one of the three items, it takes that item out of
 // the keychain instead, under every account name, and prints nothing. When it
 // can't, it says why in a line.
 //
 // `--save linear` keeps a new key, once Linear has taken it, and `--save anthropic`
-// one that has only characters that a key can have, which is all that is checked of
-// it. Herdr can give a program nothing but arguments, which every process list
+// and `--save admin` one that has only characters that a key can have, which is all
+// that is checked of it. Herdr can give a program nothing but arguments, which every process list
 // shows, so the key comes through a file. `--ready`, with the same name, makes a
 // folder that only the user can open, and prints the file in it that the dialog is
 // to write the key to. Each of these runs, and each with nothing given, deletes that
@@ -30,6 +30,7 @@ import { ANTHROPIC_ITEM, isKey } from "../../../src/billing.ts";
 import { HiveError } from "../../../src/error.ts";
 import { LINEAR_ITEM, checkKey, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
 import { reasonOf } from "./issues.ts";
+import { ADMIN_ITEM } from "./spend.ts";
 
 /** How long the keychain gets to answer, in milliseconds, for a look at it, and for all of a save. settings.js waits for longer than this. */
 const PATIENCE = 30_000;
@@ -46,15 +47,17 @@ interface Saved {
   untaken: (why: string) => string;
 }
 /** Those keys, by the names that `--ready` and `--save` are given. */
-const SAVED: Record<"linear" | "anthropic", Saved> = {
+const SAVED: Record<"linear" | "anthropic" | "admin", Saved> = {
   linear: { item: LINEAR_ITEM, check: (key) => checkKey(key, "the box"), untaken: (why) => `The key is good, but the macOS keychain ${why}, so it isn't kept.` },
-  anthropic: { item: ANTHROPIC_ITEM, check: checkAnthropic, untaken: (why) => `The key isn't kept, since the macOS keychain ${why}.` },
+  anthropic: { item: ANTHROPIC_ITEM, check: (key) => checkAnthropic(key, "the Claude Console"), untaken: (why) => `The key isn't kept, since the macOS keychain ${why}.` },
+  admin: { item: ADMIN_ITEM, check: (key) => checkAnthropic(key, "the Claude Console, under Admin keys"), untaken: (why) => `The key isn't kept, since the macOS keychain ${why}.` },
 };
+const ITEMS = [LINEAR_ITEM, ANTHROPIC_ITEM, ADMIN_ITEM];
 
-/** Throws a HiveError that says why when `key` can't be one for Anthropic, which isn't asked. */
-function checkAnthropic(key: string): void {
-  if (key === "") throw new HiveError("There is no key in the box. Create one in the Claude Console, and put it in the box.");
-  if (!isKey(key)) throw new HiveError("What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, and put it in the box.");
+/** Throws a HiveError that says why when `key` can't be one for Anthropic, which isn't asked. `where` is where to create one. */
+function checkAnthropic(key: string, where: string): void {
+  if (key === "") throw new HiveError(`There is no key in the box. Create one in ${where}, and put it in the box.`);
+  if (!isKey(key)) throw new HiveError(`What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in ${where}, and put it in the box.`);
 }
 
 type Standing = { set: boolean } | { problem: string };
@@ -92,8 +95,8 @@ async function standings(): Promise<object> {
   } catch {
     // How the keys stand can be told all the same. The next save says what is wrong with the folder.
   }
-  const [linear, anthropic] = await Promise.all([standingOf(LINEAR_ITEM), standingOf(ANTHROPIC_ITEM)]);
-  return { linear, anthropic, environment: hasKeyInEnvironment() };
+  const [linear, anthropic, admin] = await Promise.all(ITEMS.map(standingOf));
+  return { linear, anthropic, admin, environment: hasKeyInEnvironment() };
 }
 
 function clear(): void {
@@ -145,7 +148,7 @@ if (what === undefined) {
   console.log(JSON.stringify(await standings()));
 } else if (what === "--ready" || what === "--save") {
   try {
-    if (item !== "linear" && item !== "anthropic") throw new HiveError(`After ${what}, it is given linear or anthropic.`); // What it was given isn't passed on, since it may be a key.
+    if (item !== "linear" && item !== "anthropic" && item !== "admin") throw new HiveError(`After ${what}, it is given linear, anthropic or admin.`); // What it was given isn't passed on, since it may be a key.
     const file = path.join(HANDOVER, item);
     if (what === "--ready") {
       clear();
@@ -162,9 +165,9 @@ if (what === undefined) {
   }
 } else {
   // What it was given isn't passed on, since it may be a key.
-  const problem = what === "remove" && (item === LINEAR_ITEM || item === ANTHROPIC_ITEM)
+  const problem = what === "remove" && item !== undefined && ITEMS.includes(item)
     ? await remove(item)
-    : `keys.ts can only be given remove and then ${LINEAR_ITEM} or ${ANTHROPIC_ITEM}.`;
+    : `keys.ts can only be given remove and then ${LINEAR_ITEM}, ${ANTHROPIC_ITEM} or ${ADMIN_ITEM}.`;
   if (problem !== null) {
     console.error(problem);
     process.exitCode = 1;
