@@ -11,7 +11,7 @@ import type { Gate } from "./factory.ts";
 import type { ReportCard } from "./routine.ts";
 import type { Run } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import type { Issue, IssueName, Tracker } from "./trackers/tracker.ts";
+import type { Issue, IssueName, Mover, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";
 
 export interface Card {
@@ -95,7 +95,23 @@ async function begin(tracker: Tracker, issue: Issue): Promise<string> {
   try {
     return `${issue.name} is now ${await tracker.start!(issue)}.`;
   } catch (error) {
-    return `hive couldn't move ${issue.name} to In Progress, so move it yourself: ${issue.link}. ${wrongWith(error).replace(/\s+/g, " ")}`;
+    return notBegun(issue, error);
+  }
+}
+
+function notBegun({ name, link }: { name: string; link: string }, error: unknown): string {
+  return `hive couldn't move ${name} to In Progress, so move it yourself: ${link}. ${oneLine(error)}`;
+}
+
+/** Moves the issue that a card came from to the status for work in hand, as the card goes on. It never throws, and gives the line to say, or null when its tracker has no such status. */
+export async function beginAgain(card: string): Promise<string | null> {
+  const asked = withTracker(card, "start");
+  if (asked === null) return null;
+  try {
+    const { tracker, issue } = await asked.found();
+    return await begin(tracker, issue);
+  } catch (error) {
+    return notBegun(asked.source, error);
   }
 }
 
@@ -175,7 +191,7 @@ export async function replyToQuestion(run: Run): Promise<string | null> {
  * and how to read it. Which tracker that is goes by the link alone, so that no
  * other card sends a request, and nothing is read until `found` is called.
  */
-function withTracker(card: string, can: "ask" | "settle"): { source: { name: string; link: string }; found: () => Promise<{ tracker: Tracker; issue: Issue }> } | null {
+function withTracker(card: string, can: "ask" | "settle" | "start"): { source: { name: string; link: string }; found: () => Promise<{ tracker: Tracker; issue: Issue }> } | null {
   const source = sourceOf(card);
   if (source === null || !URL.canParse(source.link)) return null;
   for (const tracker of TRACKERS.filter((one) => one[can] !== undefined)) {
@@ -300,6 +316,15 @@ export async function statusTypesOf(cards: string[]): Promise<Map<string, string
   const links = [...new Set(cards.flatMap((card) => sourceOf(card)?.link ?? []))].filter((link) => URL.canParse(link));
   const types = await Promise.all(TRACKERS.map((tracker) => tracker.statusTypes?.(links)));
   return new Map(types.flatMap((some) => [...(some ?? [])]));
+}
+
+/** Who moved the issue at `link` to Todo, or null when it isn't there any more, or is in a tracker that has no Todo. Throws a HiveError that says why when that can't be read. */
+export async function whoMovedToTodo(link: string): Promise<Mover> {
+  for (const tracker of TRACKERS) {
+    const asked = tracker.whoMovedToTodo?.(new URL(link)) ?? null;
+    if (asked !== null) return asked;
+  }
+  return null;
 }
 
 /** An issue that another one blocked. */
