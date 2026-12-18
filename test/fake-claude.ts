@@ -334,11 +334,16 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
   return { requests, changes: () => changesIn(requests) };
 }
 
-/** Puts a macOS keychain first on the PATH that holds `key`. Gives back what it was asked, a line for each time. */
-export function fakeKeychain(t: TestContext, key: string): () => string[] {
+/** Puts a macOS keychain first on the PATH that holds `key` in every item, or when `key` is a map, the key of each item that it has, and no other item. Gives back what it was asked, a line for each time. */
+export function fakeKeychain(t: TestContext, key: string | Record<string, string>): () => string[] {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "asked");
-  writeFileSync(path.join(folder, "security"), `#!/bin/sh\necho "$*" >> "${log}"\necho '${key}'\n`, { mode: 0o755 });
+  // As security does, it ends with 44 when it has no such item.
+  const answer =
+    typeof key === "string"
+      ? `echo '${key}'\n`
+      : `case "$3" in\n${Object.entries(key).map(([item, value]) => `  '${item}') echo '${value}';;\n`).join("")}  *) echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2; exit 44;;\nesac\n`;
+  writeFileSync(path.join(folder, "security"), `#!/bin/sh\necho "$*" >> "${log}"\n${answer}`, { mode: 0o755 });
   setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
   t.after(() => rmSync(folder, { recursive: true }));
   return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
@@ -353,6 +358,15 @@ export function setBilling(t: TestContext, text: string | null): void {
   mkdirSync(path.dirname(file), { recursive: true });
   if (text === null) rmSync(file, { force: true });
   else writeFileSync(file, text);
+  t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
+}
+
+/** Has `~/.hive/api-key` say `text` until the test ends, or not be there when that is null. */
+export function setApiKey(t: TestContext, text: string | null): void {
+  const file = path.join(home, ".hive/api-key");
+  mkdirSync(path.dirname(file), { recursive: true });
+  rmSync(file, { recursive: true, force: true });
+  if (text !== null) writeFileSync(file, text);
   t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
 }
 
@@ -450,7 +464,9 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * As in linearWith, an issue blocks those that name it in their `blockers`, and
  * once it is closed, it is closed wherever it is named. `closes` is the id of
  * each that it was asked to close. It makes sub-issues as linearWith does, and
- * `makes` is what each of those, and each blocking link, was asked for with.
+ * an issue that is part of none, from 21 on, in acme/api, which has no labels
+ * and no open issue that hive made. `makes` is what each issue that it made,
+ * and each blocking link, was asked for with.
  * Every branch requires a check by a ruleset, until `rule` says what GitHub
  * gives of a branch's rulesets and of its protection, where a string is an error
  * to fail with. `ruleAsks` is the path of each time that it was asked for either.
@@ -536,6 +552,27 @@ if (pr === "api" && ofBranch !== null) {
 }
 if (pr === "api") {
   const given = Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+  const home = { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE" };
+  // The repo has no open issue that hive made, and no label at all.
+  if (given.query.includes("issues(states: OPEN")) {
+    console.log(JSON.stringify({ data: { repository: { ...home, issues: { nodes: [], pageInfo: { hasNextPage: false } } } } }));
+    process.exit();
+  }
+  if (given.query.includes("label(name:")) {
+    console.log(JSON.stringify({ data: { repository: { ...home, label: null } } }));
+    process.exit();
+  }
+  if (given.query.includes("createIssue(") && given.parent === undefined) {
+    const { query, ...asked } = given;
+    fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");
+    const known = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
+    const number = Math.max(20, ...Object.keys(known.answers).map((id) => Number(id.slice(3)))) + 1;
+    const issue = { __typename: "Issue", id: "id-" + number, number, title: asked.title, url: "https://github.com/acme/api/issues/" + number, state: "OPEN", body: asked.text, blockedBy: { nodes: [] }, repository: { id: "home", viewerPermission: "WRITE" }, parent: null, subIssues: { nodes: [] } };
+    known.answers[issue.id] = JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", issueOrPullRequest: issue }, node: { blocking: { nodes: [], pageInfo: { hasNextPage: false } } } } });
+    fs.writeFileSync(${JSON.stringify(issues)}, JSON.stringify(known));
+    console.log(JSON.stringify({ data: { createIssue: { issue } } }));
+    process.exit();
+  }
   if (/(createIssue|addBlockedBy)\\(/.test(given.query)) {
     const { query, ...asked } = given;
     fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");

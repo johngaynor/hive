@@ -82,6 +82,24 @@ To go back, put `subscription` there in the same way, or remove the file.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
 
+**In API mode, hive's agents can be billed to another Anthropic API key.** The key in `hive-anthropic` is the default one. Keep each other key in an item of its own, called `hive-anthropic/` and a name that is up to you, of up to 64 letters, digits, `.`, `_` or `-`. This asks for a key called `work`, and puts it there in place of any before it:
+
+```sh
+security add-generic-password -U -s hive-anthropic/work -a "$USER" -w
+```
+
+Then put the key's name in the file that keeps the choice, `~/.hive/api-key`:
+
+```sh
+echo work > ~/.hive/api-key
+```
+
+To go back to the default key, put `default` there, or remove `~/.hive/api-key`, or leave it empty. With no such file, which is how hive starts, the key in `hive-anthropic` pays, with nothing to do.
+
+- **It holds for every card and routine on this computer,** from the next agent that starts. An agent that is running finishes on the key it started with. In Subscription mode the file isn't read.
+- **The file holds a name, never a key.** hive shows only the name, such as in the Usage section of [Herdr's sidebar](#your-cards-in-herdr) as `Agents: API work`. Since a key is longer than 64 characters, no key can pass for a name.
+- **hive never falls back to another key, or to the subscription.** When the item that the file picks has no key, or something that isn't a key, the step stops before its agent starts, and says which item it is, with the command that puts a key there. When the file can't be read or holds anything but a name, it stops too, and says so without repeating what the file holds, since that could be a key. `hive resume` then goes on.
+
 **In Subscription mode, hive's agents can work on another Claude account than `claude` does.** Sign in to it in a folder of its own in `~/.hive/accounts`, with a name that is up to you:
 
 ```sh
@@ -754,8 +772,8 @@ Both go on when you close Herdr's window, since Herdr keeps its terminals runnin
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
 - **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive) unless you choose another one under **Agents' account** in the settings, and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
-- **It says how hive's agents are billed:** `Agents: API`, or in Subscription mode `Agents: ` and the email of the account that they work on, which can be another one than the bars are of. It has the name of the account's folder when Claude Code gives no email, and is cut to fit, with the whole of it in the tooltip. When the sidebar is narrow, only the tooltip says it. It reads `Agents: subscription` until the accounts are first read, and when Claude Code gives no email for the account that `claude` is signed in to. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** or **Agents' account** in the settings shows at once, and a change to `~/.hive/billing` or `~/.hive/account` made in another way within two minutes. When the folder of the account is missing, the section says so in red, such as `Agents: second missing`, with the command that signs in to it in the tooltip. When one of those files can't be read, or holds something else, the section says `Billing not known` or `Account not known`, and the settings say why.
-- **In API mode, it has the organization's API spend this month beside `Agents: API`,** such as `$12.34`, once you have saved an Admin key in the settings, under **Claude**. Its tooltip, and the section's tooltip when the sidebar is narrow, has the settings' whole line with how old Anthropic's figures are, such as "API spend this month: about $12.34, as of 4h ago". The section reads it when it starts and then every 15 minutes, as its usage only while it shows and the window can be seen, and shows a figure that the settings read, such as after you save a key, at once. In Subscription mode, with no Admin key, or when the spend can't be read, the section shows no figure, and the settings say why.
+- **It says how hive's agents are billed:** in API mode `Agents: API` and the name of the [key that pays](#hive), such as `Agents: API default` or `Agents: API work`, cut to fit, with the whole name and its keychain item in the tooltip. It never shows the key itself. It reads `Agents: API` until the name is first read, a change to `~/.hive/api-key` shows within two minutes, and when that file can't be read or holds something other than a name, the section says `Key not known` in red. In Subscription mode it says `Agents: ` and the email of the account that they work on, which can be another one than the bars are of. It has the name of the account's folder when Claude Code gives no email, and is cut to fit, with the whole of it in the tooltip. When the sidebar is narrow, only the tooltip says it. It reads `Agents: subscription` until the accounts are first read, and when Claude Code gives no email for the account that `claude` is signed in to. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** or **Agents' account** in the settings shows at once, and a change to `~/.hive/billing` or `~/.hive/account` made in another way within two minutes. When the folder of the account is missing, the section says so in red, such as `Agents: second missing`, with the command that signs in to it in the tooltip. When one of those files can't be read, or holds something else, the section says `Billing not known` or `Account not known`, and the settings say why.
+- **In API mode, it has the organization's API spend this month beside `Agents: API` and the key's name,** such as `$12.34`, once you have saved an Admin key in the settings, under **Claude**. Its tooltip, and the section's tooltip when the sidebar is narrow, has the settings' whole line with how old Anthropic's figures are, such as "API spend this month: about $12.34, as of 4h ago". The section reads it when it starts and then every 15 minutes, as its usage only while it shows and the window can be seen, and shows a figure that the settings read, such as after you save a key, at once. In Subscription mode, with no Admin key, or when the spend can't be read, the section shows no figure, and the settings say why.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
 - **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it until you choose the other one under **Agents' account**:
@@ -1224,22 +1242,26 @@ The card to make, with the label Flow/research:
 
 #### Where the pr step's cards go
 
-When a check fails on a card's pull request and [the pr step](#the-default-factory) finds that the card's change doesn't explain it, the step gives a card for each test that failed. With `issues` in `hive.yaml`, as [above](#where-a-routines-card-goes), hive puts each card in an issue there once the step has ended. The hand-off then ends with the issue's link in place of the card's text:
+When a check fails on a card's pull request and [the pr step](#the-default-factory) finds that the card's change doesn't explain it, the step gives a card for each test that failed. With `issues` in `hive.yaml`, as [above](#where-a-routines-card-goes), hive puts each card in an issue there once the step has ended, and starts the card of each issue that it made. The hand-off then ends with the issue's link in place of the card's text, and what became of the start:
 
 ```
 Card 1 of 2, Fix the flaky test of the timer:
 hive made it an issue: LAB-123 Fix the flaky test of the timer, https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
-To start its card: hive run https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
+Its card has started at research, in a hive of its own.
 ```
 
 - **There is one issue for each case,** which is the test's file and full name. The issue's last line names the case by a short hash, with its spaces made even, and the repo, such as `Made by hive for the failed case 3f2a9c81d04e, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own.
 - **When an open issue has that line,** hive adds the card's text to it as a comment, and makes no second issue. The hand-off then has that issue's link. A closed issue, another case or another repo gets a new issue. On GitHub, only an issue that your own account wrote counts, as for a routine.
 - **When the step runs again after your answer,** and the watch has seen no new failure since, hive adds nothing more for a case that the run has put in an issue already, and the hand-off has that issue's link again.
-- **The card waits for you all the same,** with the pull request open as it is. hive starts no issue's card. Start one with the `hive run` that the hand-off gives, or a watch starts a Linear issue from Todo, as it does any other.
-- **The issue gets the step's label,** such as `Flow/research`, where the tracker has it, as a routine's does, and the hand-off says when it has none. A GitHub issue's card starts at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label).
-- **The question that hive posts on the card's own Linear issue** has the same links, since hive puts the cards in issues before it asks.
+- **The card of an issue that hive made starts by itself,** as [a routine's](#where-a-routines-card-goes) does: it gets a worktree, and runs on in a hive of its own, also once the card's own hive has ended. It goes through the factory that the repo's [space](#spaces) names, and starts at the step that the step's label leads to, such as research, also when the issue didn't get that label. That is so whether the card's steps run in the terminal or in a watch's hive, and with a GitHub issue too.
+- **Only an issue that hive has just made is started.** Adding a comment to an open issue starts nothing, and nor does a case that the run put in an issue already. Those hand-offs end with `To start its card: hive run` and the issue's link.
+- **When something else, such as `hive watch`, started the card first,** the hand-off says `Something else, such as hive watch, has started its card already, so hive leaves it to that.`, and no second card starts.
+- **When the card can't be started,** the hand-off says why, and how to start it: `hive run` with the issue's link, or, when the card has its worktree by then, `hive resume` there. hive starts a card only once: a hive that was stopped before it had tried starts it before it asks you, and one that has tried doesn't try again.
+- **The card waits for you all the same,** with the pull request open as it is, whatever became of the start. A start that failed doesn't fail the card.
+- **The issue gets the step's label,** such as `Flow/research`, where the tracker has it, as a routine's does, and the hand-off says when it has none. `hive run` on a GitHub issue starts its card at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label), so the hand-off says so when it gives that command.
+- **The question that hive posts on the card's own Linear issue** has the same links and what became of each start, since hive puts the cards in issues and starts them before it asks.
 - **When the issue can't be made or added to,** such as with no key, the hand-off has the card's title and text, with why. The card still waits for you, and fails over nothing. With no `issues`, it has the card's title and text as before.
-- **When hive is stopped partway,** it puts the rest of the cards in issues as the card goes on, before it asks you, and none of those it noted already.
+- **When hive is stopped partway,** it puts the rest of the cards in issues, and starts the cards of those that it made, as the card goes on, before it asks you, and none of those it noted already.
 - **It needs the same key as a routine's card,** and no agent gets it: hive makes the issue or the comment itself once the step has ended. The step's prompt tells the agent that the issue can be public.
 
 #### What a routine does and keeps
@@ -1518,7 +1540,7 @@ A card starts at the first of these whose label its issue has, or else at the on
 - **hive goes by `x-label` alone, and no agent has a say.** The Open Factory Spec asks for a `when` on each edge, and it is there for people to read.
 - **A label in a group is the group's name, `/` and its own,** such as `Flow/research`, and one in no group is only its name. Both are as Linear has them, capitals too.
 - **Only the issue's own labels count,** not those of the issue it is a part of. A GitHub issue and a card that is only text have none, as far as hive goes.
-- **The card that a routine starts goes by the routine's label too,** whether or not [its issue](#where-a-routines-card-goes) has it. `hive run` on that issue goes by the issue's own labels alone.
+- **The card that a routine starts goes by the routine's label too,** whether or not [its issue](#where-a-routines-card-goes) has it, and so does the card that hive starts for [the pr step's card](#where-the-pr-steps-cards-go), by the step's label. `hive run` on such an issue goes by the issue's own labels alone.
 - **It is settled once, as the run starts,** and kept with the run.
 - **It works only on the edges of the start.** On any other edge hive doesn't look at it.
 
