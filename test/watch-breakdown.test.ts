@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { git, readRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, worktreesOf } from "../src/worktree.ts";
-import { besidesStatuses } from "./fake-claude.ts";
+import { besidesStatuses, leaveSpace } from "./fake-claude.ts";
 import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicedIn, slicing, slicingApart } from "./fake-watch.ts";
 import type { Chained } from "./fake-watch.ts";
 
@@ -83,6 +83,24 @@ test("when a sub-issue can't be started, the watch says why, starts the others, 
   await idle(next);
   assert.deepEqual(cards(), ["lab-15-keep-the-filters"]);
   assert.deepEqual([said.length, calls().length, besidesStatuses(requests).length], before, "nothing is tried, and Linear is asked only for statuses");
+});
+
+test("in a repo that is in no space by then, the watch breaks a card down and clears it away, and says why it starts no sub-issue", async (t) => {
+  const { checkout, watch, said, calls, changes, go } = chain(t, [NEXT], { claude: [slicingApart, asks] });
+  const stands: string[] = [];
+  watch.on.sliced = (_, text) => stands.push(text);
+  await pass(watch);
+  leaveSpace(checkout);
+  await go();
+  assert.equal(madeOf(changes()).length, 2, "both sub-issues are made");
+  assert.deepEqual(worktreesOf(checkout).worktrees, [], "the one that was broken down goes, and none comes");
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.equal(calls().length, 1);
+  for (const name of ["LAB-14", "LAB-15"]) {
+    assert.ok(said.some((line) => line.startsWith(`hive couldn't start ${name} after LAB-13 was broken down: ${LINEAR.link(Number(name.slice(4)))}\n${checkout} is in no space, `)), said.join("\n"));
+    assert.match(didFor(checkout, name).join("\n"), /^LAB-1\d: Couldn't be started after LAB-13 was broken down: \S+ is in no space, [^\n]*$/);
+  }
+  assert.equal(stands[0]!.match(/hive didn't start it, so start it yourself\./g)?.length, 2, stands[0]);
 });
 
 test("a card that the watch broke down is listed with why its worktree is still there, and nothing is made again", async (t) => {

@@ -8,7 +8,7 @@ import { holdOf, lockStart, readRun, saveRun } from "../src/store.ts";
 import type { StoppedBy } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, newRun, statusAnswer } from "./fake-claude.ts";
+import { all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, newRun, statusAnswer } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "./fake-watch.ts";
 
@@ -65,7 +65,7 @@ function fakeTodo(t: TestContext, todo: InTodo[], fails = false) {
 function todoRepo(t: TestContext, { yaml = "issues: LAB\n", space = true }: { yaml?: string | null; space?: boolean } = {}) {
   fakeClaude(t, [asks]);
   fakeGh(t);
-  const { checkout, commitToOrigin } = clonedRepo(t);
+  const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
   if (yaml !== null) commitToOrigin("hive.yaml", yaml);
   if (space) inSpace(t, checkout);
   const said: string[] = [];
@@ -202,7 +202,6 @@ test("an issue in Todo that a merge in the same pass started is left alone", asy
   const next = { ...NEXT, state: "unstarted" };
   const { checkout, watch, said, commitToOrigin, go } = chain(t, [next]);
   commitToOrigin("hive.yaml", "issues: LAB\n");
-  inSpace(t, checkout);
   const inner = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const listed = todoAnswer((JSON.parse(init.body as string) as { query: string }).query, [{ told: next, light: { ...next, blockers: [] } }], false);
@@ -265,15 +264,15 @@ test("while hive can't tell the space's factory, the watch starts no issue in To
   assert.deepEqual(said.slice(states.length), [STARTED(checkout), "LAB-5 is now In Progress."]);
 });
 
-test("a merge still starts what it frees, in the merged card's factory, while the repo is in no space", async (t) => {
-  const { checkout, watch, said, commitToOrigin, factory, go } = chain(t, [NEXT]);
+test("while the repo is in no space, the watch says why it starts neither what a merge frees nor the issues in Todo", async (t) => {
+  const { checkout, watch, said, commitToOrigin, go } = chain(t, [NEXT]);
+  leaveSpace(checkout);
   commitToOrigin("hive.yaml", "issues: LAB\n");
   await pass(watch);
   await go();
-  assert.ok(said.some((line) => line.startsWith("LAB-13 has started, since LAB-12 has merged")), said.join("\n"));
+  assert.ok(said.some((line) => line.startsWith("hive couldn't start LAB-13 after LAB-12 merged: ") && line.includes(`${checkout} is in no space`)), said.join("\n"));
   assert.ok(said.some((line) => line.startsWith("hive starts none of the issues in Todo of the team LAB:\n")), said.join("\n"));
-  const started = worktreesOf(checkout).worktrees.find(({ folder }) => folder.includes("lab-13"))!;
-  assert.equal(readRun(started.folder)!.factory, factory);
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
 });
 
 /** Each row is what Linear has, whether its list of issues in Todo can't be read, and what the watch says of that, by its name in the Watch tab. */
