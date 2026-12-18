@@ -159,7 +159,7 @@ export function addressFile(): string {
   return path.join(homedir(), ".hive", "address");
 }
 
-/** The IP address that the dispatcher of this computer is to listen on, as its file has it now, or null for every network when there is none. It throws a HiveError when the file has anything else or can't be read, since it must not listen on every network then. */
+/** The IP address that the dispatcher of this computer is to listen on, as its file has it now, or null when there is none, for HOST alone. It throws a HiveError when the file has anything else or can't be read, since it must not listen on every network then. */
 export function ownAddress(): string | null {
   const file = addressFile();
   let address: string;
@@ -170,8 +170,8 @@ export function ownAddress(): string | null {
     throw new HiveError(`The address to listen on can't be read from ${file}: ${(error as Error).message}`);
   }
   if (address === "") return null;
-  if (isIP(address) === 0) throw new HiveError(`The dispatcher can't listen on ${address}, which is in ${file}, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen on every network.`);
-  if (isOneOf(address, ["0.0.0.0", "::"])) throw new HiveError(`${address}, which is in ${file}, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen on every network.`);
+  if (isIP(address) === 0) throw new HiveError(`The dispatcher can't listen on ${address}, which is in ${file}, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
+  if (isOneOf(address, ["0.0.0.0", "::"])) throw new HiveError(`${address}, which is in ${file}, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
   return isOneOf(address, [HOST]) ? HOST : address;
 }
 

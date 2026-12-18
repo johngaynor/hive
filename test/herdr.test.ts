@@ -21,7 +21,7 @@ import type { Handoff } from "../src/step.ts";
 import { agentNote, fileOf, git, lock, lockRoutine, lockRun, lockTests, lockWatch, noteRoutine, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../src/worktree.ts";
-import { all, clonedRepo, commands, fakeGh, fakeLinear, ghPull, newRun, setEnv } from "./fake-claude.ts";
+import { all, clonedRepo, commands, fakeGh, fakeLinear, ghPull, inSpace, leaveSpace, newRun, setEnv } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -504,7 +504,20 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, start: null, routines: { running: [], ended: [] }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, routines: { running: [], ended: [] }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
+});
+
+test("the panel has the label of the repo's space, from a card's worktree too, and none when the repo is in no space or in several", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  const label = () => [cardsOf([checkout]).label, cardsOf([folder]).label];
+  assert.deepEqual(label(), Array(2).fill(`Space/${path.basename(path.dirname(checkout))}`));
+  leaveSpace(checkout);
+  assert.deepEqual(label(), [null, null]);
+  inSpace(t, checkout);
+  assert.deepEqual(label(), ["Space/acme", "Space/acme"]);
+  inSpace(t, checkout, { name: "beta" });
+  assert.deepEqual(label(), [null, null]);
 });
 
 test("the panel has the repo's cards also when it can't be told whether there is a dispatcher, and then why", (t) => {
@@ -786,8 +799,8 @@ test("the panel leaves out a routine whose checkout goes while it is read, and s
 
 test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
   const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };
-  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: all([{ ...issue, inverseRelations: all([{ type: "blocks", issue: { id: "id-2" } }]) }]) } }));
-  assert.deepEqual(await answer(["LAB"]), { issues: [{ ...issue, blockers: [{ id: "id-2" }] }] });
+  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: all([{ ...issue, labels: all([{ name: "api", parent: { name: "Space" } }]), inverseRelations: all([{ type: "blocks", issue: { id: "id-2" } }]) }]) } }));
+  assert.deepEqual(await answer(["LAB"]), { issues: [{ ...issue, labels: ["Space/api"], blockers: [{ id: "id-2" }] }] });
   assert.deepEqual(await answer(["--team", "LAB"]), { team: { key: "LAB", name: "Lab" } });
   await assert.rejects(answer([]), /is given a team's key/);
 });

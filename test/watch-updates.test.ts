@@ -5,7 +5,7 @@ import { readDid } from "../src/log.ts";
 import { readRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { didOf, ghPull } from "./fake-claude.ts";
-import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, fixed, idle, opened, runFile, watched } from "./fake-watch.ts";
+import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, fixed, idle, mergeIn, opened, reviewAt, runFile, watched } from "./fake-watch.ts";
 
 /** A failed check on a branch that main has moved on from, as GitHub has it when the check is a required one. */
 const BEHIND = { ...FAILED, mergeStateStatus: "BLOCKED", behind: 2 };
@@ -13,7 +13,9 @@ const BEHIND = { ...FAILED, mergeStateStatus: "BLOCKED", behind: 2 };
 test("a branch that is behind with a failed check is updated, and the watch waits for its new checks", async (t) => {
   const { checkout, folder, gh, calls, watch, commitToOrigin } = watched(t, [opened]);
   commitToOrigin("hive.yaml", "automerge: true");
-  const [before, after] = [commitFiles(folder, "a.txt"), commitFiles(folder, "b.txt")];
+  const before = commitFiles(folder, "a.txt");
+  reviewAt(folder);
+  const after = mergeIn(folder); // GitHub makes the same merge.
   const stands = async (change: object) => {
     gh.set({ [BRANCH]: ghPull({ ...ON, ...change }) });
     const statuses = await pass(watch);
@@ -36,6 +38,16 @@ test("a branch that is behind with a failed check is updated, and the watch wait
   assert.equal(calls().length, 0);
   assert.deepEqual(didFor(checkout, "a-card"), ["a-card: Updated #1 with main, since a check failed on it: tests"]);
   assert.equal(readDid(checkout)[0]!.pull, "#1");
+});
+
+test("auto-merge is turned off for a commit that wasn't reviewed when its branch is updated, also where a check is required", async (t) => {
+  const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+  commitToOrigin("hive.yaml", "automerge: true");
+  commitFiles(folder, "a.txt");
+  reviewAt(folder);
+  gh.set({ [BRANCH]: ghPull({ ...BEHIND, ...ON, headRefOid: commitFiles(folder, "b.txt") }) });
+  assert.match((await pass(watch))[0]!.text, /^waits for the new checks on /);
+  assert.deepEqual([gh.merges().map(({ asked }) => asked), gh.updates()], [[TURN_OFF], [URL]]);
 });
 
 test("a branch is updated once for each commit, and not again for the commit that this made", async (t) => {

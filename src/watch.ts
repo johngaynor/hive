@@ -14,10 +14,10 @@
 // team's issues that were closed more than a day ago. It also keeps
 // the default branch in the repo's main folder up to date, and says when another
 // machine can't run the tests. When the repo's hive.yaml asks for auto-merge,
-// and the pull request leaves alone what only a human may change, it has GitHub
-// merge it once the required checks pass where the default branch requires a
-// check, and merges it itself, as a squash, once every check on it has passed
-// where the default branch requires none. It runs no card that was stopped, and
+// and the pull request leaves alone what only a human may change and has nothing
+// that no reviewer saw, it has GitHub merge it once the required checks pass
+// where the default branch requires a check, and merges it itself, as a squash,
+// once every check on it has passed where the default branch requires none. It runs no card that was stopped, and
 // neither merges it nor lets GitHub do so, until the human goes on with it, here
 // or in Linear.
 //
@@ -47,7 +47,7 @@ import { isBehind, mergePull, readPull, requiresCheck, turnOffAutoMerge, turnOnA
 import type { Pull } from "./github.ts";
 import { keepUnmerged, stopFromLinear } from "./hold.ts";
 import { linesOf, noteDid, stepsLogged } from "./log.ts";
-import { filesChanged, hasOrigin, latestOf, readAt } from "./origin.ts";
+import { filesChanged, hasOrigin, latestOf, onlyMergedSince, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, resumeRun, sentFor } from "./run.ts";
@@ -523,7 +523,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   const updated = sayUpdated(run, pull);
   const note = problemOf(pull);
   if (pull.conflicts === null || note !== null) {
-    const stays = await turnOffUnchecked(card, pull, asks, required);
+    const stays = await turnOffUnchecked(watch, card, run, pull, asks, required);
     if (stays !== null) return needsYou(`${stays}, ${pull.url}`);
   }
   if (pull.conflicts === null) return inHand(`waits for GitHub to say whether it conflicts with ${pull.base}, ${pull.url}${updated}`);
@@ -548,7 +548,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     return inHand(sendBack(watch, card, run, stop, { note, pull, also }));
   }
 
-  const auto = await seeToAutoMerge(watch, card, pull, failed, asks(), required);
+  const auto = await seeToAutoMerge(watch, card, run, pull, failed, asks(), required);
   if (auto.stays) return needsYou(`${auto.why}, ${pull.url}`);
   const soon = Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
   const starting = pull.checks === "none" && soon;
@@ -644,16 +644,22 @@ function whyUnchecked(required: CheckRule): string {
 
 /**
  * Turns auto-merge off on a pull request that something is wrong with, or may
- * be, when the repo asks for auto-merge and GitHub may merge it with no check
- * passed, which is where none is required, so that only the watch merges it, or
- * where GitHub can't say. Where a check is required, it stays as it is. Gives back why it is
- * still on when it can't be turned off, or null.
+ * be, when the repo asks for auto-merge and this one is the human's to merge, or
+ * GitHub may merge it with no check passed, which is where none is required, so
+ * that only the watch merges it, or where GitHub can't say. Otherwise it stays
+ * as it is. Gives back why it is still on when it can't be turned off, or null.
  */
-async function turnOffUnchecked(card: Worktree, pull: Pull, asks: () => Asks, required: AsksRequired): Promise<string | null> {
+async function turnOffUnchecked({ repo }: Watch, card: Worktree, run: Run, pull: Pull, asks: () => Asks, required: AsksRequired): Promise<string | null> {
   if (!pull.autoMerge) return null;
   const asked = asks();
   if (asked.why !== null || !asked.automerge) return null;
-  const why = whyUnchecked(await required(asked.latest.branch));
+  let why: string;
+  try {
+    why = whyYours(repo, run, pull, asked.latest, asked.except);
+  } catch (error) {
+    why = wrongWith(error);
+  }
+  if (why === "") why = whyUnchecked(await required(asked.latest.branch));
   if (why === "") return null;
   try {
     await turnOffAutoMerge(card, pull);
@@ -676,13 +682,13 @@ async function turnOffUnchecked(card: Worktree, pull: Pull, asks: () => Asks, re
  * keeps it off, and when the watch is stopped meanwhile, auto-merge stays as it
  * is.
  */
-async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, failed: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true; merges?: true }> {
+async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: Pull, failed: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true; merges?: true }> {
   if (asks.why !== null) return { on: false, why: asks.why };
   if (!asks.automerge) return { on: false, why: "" };
   let why = "";
   let merges = false;
   try {
-    why = whyYours(repo, pull, asks.latest, asks.except);
+    why = whyYours(repo, run, pull, asks.latest, asks.except);
     const isHeld = () => holdOf(card.folder).isOn();
     if (isHeld()) why = JUST_STOPPED;
     if (why === "" && failed === null) {
@@ -715,14 +721,32 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, faile
  * protects. hive itself protects only the file that holds that list, whatever
  * the list names, since a change to it could take everything else off. A listed
  * folder can also be a link, with no path under it. Case is ignored, since
- * `.Claude` is `.claude` on a Mac's usual disk.
+ * `.Claude` is `.claude` on a Mac's usual disk. One with something that no
+ * reviewer saw is the human's too.
  */
-function whyYours(repo: string, { base, commit }: Pull, latest: Latest, except: string[]): string {
+function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest, except: string[]): string {
   if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
   const listed = [COMMANDS_FILE, ...except].map(withoutCase);
   const isProtected = (name: string) => listed.some((path) => name === path || name.startsWith(`${path}/`));
   const file = filesChanged(repo, latest, commit).find((name) => isProtected(withoutCase(name)));
-  return file === undefined ? "" : `it changes ${file}, so it waits for you to merge it`;
+  return file === undefined ? whyUnreviewed(repo, run, commit, latest) : `it changes ${file}, so it waits for you to merge it`;
+}
+
+/**
+ * Why a pull request whose newest commit is `commit` has something that no
+ * reviewer saw, or an empty text when it hasn't. A reviewer is any agent but the
+ * factory's main one, and what the last of them to be done had before it is what
+ * was seen. Clean merges of the default branch since then change nothing of the
+ * card's. In a factory with no such agent, nothing is ever reviewed, so there
+ * this keeps nothing from merging.
+ */
+function whyUnreviewed(repo: string, { factory, handoffs }: Run, commit: string, latest: Latest): string {
+  const { steps, mainAgent } = readFactory(factory);
+  const isReview = (step: string) => steps[step]!.agent !== mainAgent;
+  if (!Object.keys(steps).some(isReview)) return "";
+  const seen = handoffs.findLast(({ step, next }) => next !== null && isReview(step))?.commit;
+  if (seen === undefined) return "hive has no record of which commit was reviewed, so it waits for you to merge it";
+  return onlyMergedSince(repo, latest, seen, commit) ? "" : "its newest commit wasn't reviewed, so it waits for you to merge it";
 }
 
 /**
@@ -776,9 +800,9 @@ function changeRun(card: Worktree, run: Run, change: () => void): void {
  * the card stands while that is under way. With no `stands`, the card is to go
  * back, and `why` is what kept the branch from being updated, if anything did.
  * Auto-merge stays as it is, which is off unless the default branch requires a
- * check: the files that the pull request changes are the same after it. Where
- * none is required, the update saves the run, so the watch merges the pull
- * request no sooner than 3 minutes after it.
+ * check and the pull request isn't the human's to merge: the card's own changes
+ * are the same after it. Where none is required, the update saves the run, so
+ * the watch merges the pull request no sooner than 3 minutes after it.
  */
 async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal): Promise<{ stands?: string; why?: string }> {
   const { url, base, commit, failed } = pull;
@@ -1086,7 +1110,7 @@ async function follow(watch: Watch, folder: string, hold: Hold, carried: ReturnT
   for (;;) {
     const going = mayBeGoing(carried, pid); // Asked first, since a hive saves its run before it lets go of it.
     try {
-      tellHandoffs(watch, carried);
+      tellHandoffs(watch, carried, going);
       isTold = true;
     } catch {
       isTold = false; // Such as a factory that can't be read. How the card stands says why.
@@ -1119,12 +1143,15 @@ async function follow(watch: Watch, folder: string, hold: Hold, carried: ReturnT
   }
 }
 
-/** Tells each hand-off of the card that no watch has told of yet. */
-function tellHandoffs(watch: Watch, carried: ReturnType<typeof carriedIn>): void {
+/** Tells each hand-off of the card that no watch has told of yet. While the card's hive may still be `going`, that leaves out a last one whose cards it hasn't put in issues yet, so that it is told of with their links. */
+function tellHandoffs(watch: Watch, carried: ReturnType<typeof carriedIn>, going = false): void {
   const [note, run] = [carried.note(), carried.run()];
-  if (note === null || run === null || run.handoffs.length <= note.told) return;
+  if (note === null || run === null) return;
+  const unput = going && (run.handoffs.at(-1)?.cards ?? []).some(({ put }) => put === undefined);
+  const upTo = run.handoffs.length - (unput ? 1 : 0);
+  if (upTo <= note.told) return;
   const factory = readFactory(run.factory);
-  for (let told = note.told + 1; told <= run.handoffs.length; told++) {
+  for (let told = note.told + 1; told <= upTo; told++) {
     const handoffs = run.handoffs.slice(0, told);
     const text = howEnded(factory, { ...run, handoffs });
     carried.tell({ ...note, told }); // First, so that nothing is told twice.
@@ -1490,10 +1517,14 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  * the owner of hive's key put in Todo, as startIssue says. One that someone else
  * put there isn't read again until it changes. Each is
  * started in the factory that the repo's space names by then, and none is when
- * that can't be told. It goes by what a list of them says first, and says
+ * that can't be told. Before it reads the list, it has the tracker make the
+ * space's label, and its group, where the team has neither, as makeLabel does,
+ * and says once what it made. When that fails, it reads no list and starts none.
+ * It goes by what a list of them says first, and says
  * nothing of one that it leaves alone by that, since every pass finds it again.
- * What it says of one that can't be started, of a factory that can't be told and
- * of a list that can't be read, it says once, until that changes. An issue may
+ * What it says of one that can't be started, of a factory that can't be told, of
+ * a label that can't be made and of a list that can't be read, it says once,
+ * until that changes. An issue may
  * have been made just now, by something that is starting it itself, such as a
  * routine: the one that comes first starts it, and the watch says nothing when
  * that is the other. It comes after the cards are looked at, so that what a
@@ -1516,6 +1547,21 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
     const why = wrongWith(error);
     tell(watch, place, `None of its issues in Todo is started: ${firstLine(why)}`, `hive starts none of the issues in Todo of the team ${place}:\n${why}`, true);
     return;
+  }
+  if (tracker.makeLabel !== undefined) {
+    let made: "there" | "made" | "made-group";
+    try {
+      made = await tracker.makeLabel(place, label);
+    } catch (error) {
+      if (await halted()) return;
+      const why = wrongWith(error);
+      tell(watch, place, `None of its issues in Todo is started, since the label ${label} couldn't be made: ${firstLine(why)}`, `hive starts none of the issues in Todo of the team ${place}, since it couldn't make the label ${label} there:\n${why}`, true);
+      return;
+    }
+    // Once it is made, the next pass finds it there, so this is said once.
+    const group = label.slice(0, label.indexOf("/"));
+    if (made === "made") tell(watch, place, `Made the label ${label}`, `hive made the label ${label} in the team ${place}, since an issue in Todo needs it to start.`);
+    if (made === "made-group") tell(watch, place, `Made the label ${label} and its group ${group}`, `hive made the label ${label} in the team ${place}, and its group ${group}, since an issue in Todo needs it to start.`);
   }
   let todo: Todo[];
   try {

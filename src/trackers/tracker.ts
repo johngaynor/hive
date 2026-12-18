@@ -51,6 +51,16 @@ export interface Tracker {
   /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
   todo?(place: string): Promise<Todo[]>;
   /**
+   * Makes sure that such a place that isPlace takes as `place` has the label
+   * `label`, written as an issue's `labels` are, such as `Space/acme`. It makes
+   * the label when neither the place nor the whole workspace has it, and its
+   * group too when that is missing. Gives back whether the label was there, was
+   * made, or was made with its group. Throws a HiveError that says why when the
+   * label can't be looked for or made. A tracker that leaves out todo leaves this
+   * out too.
+   */
+  makeLabel?(place: string, label: string): Promise<"there" | "made" | "made-group">;
+  /**
    * Lists the issues in such a place that were completed or cancelled more than
    * a day ago, for the watch to archive. One that still has an open sub-issue is
    * left out, since hive reads the parent of that, and so is one that is archived

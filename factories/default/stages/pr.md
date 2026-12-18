@@ -80,6 +80,8 @@ The card's title says which test is to be fixed. Its text has, in this order:
 
 **The card's issue can be public.** So write each path from the repo's root, and leave out a home folder, a user name and the name of a machine, also where a failure printed them.
 
+**hive files the card itself** once you have handed off, where the repo says to: it makes an issue of it, or adds it as a comment to the open issue that hive made for the same case before, and puts the link at the end of your hand-off. So don't ask the human to file it. Where the repo doesn't say, hive puts the card there as it is, for the human to make an issue of. Either way, give the card in full, and the case just as the log prints it, since hive finds the open issue by the case.
+
 ### Back from the review step
 
 Once the review step has passed the fix, this step runs again to push it. Do what **Before you push anything** says, and merge nothing in beyond that: if the default branch has moved on again, the watch sees any conflict.
