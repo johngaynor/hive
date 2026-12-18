@@ -9,9 +9,9 @@ import { shownAccount, signIn, whoPays } from "./billing.ts";
 import type { Payer } from "./billing.ts";
 import type { Settings } from "./commands.ts";
 import { HiveError } from "./error.ts";
+import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "./stop.ts";
 import { agentNote } from "./store.ts";
-import { TRACKERS } from "./trackers/index.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -179,13 +179,12 @@ function short(text: string): string {
 function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../bin");
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...keylessEnv(),
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
   };
-  for (const name of [...TRACKERS.flatMap(({ keys }) => keys), "ANTHROPIC_API_KEY"]) delete env[name];
-  if (key !== null) env.ANTHROPIC_API_KEY = key;
+  if (key !== null) env[ANTHROPIC_KEY] = key;
   if (folder !== null) {
     env.CLAUDE_CONFIG_DIR = folder;
     // Claude Code would put either before the folder's sign-in, and so run on another account.
