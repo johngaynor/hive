@@ -44,6 +44,7 @@ blueprint:
     pr:
       worker: foreman
       x-model: sonnet
+      x-card: Flow/research     # for a failed check that the change doesn't explain, since research looks for the cause
       prompt: { file: stages/pr.md }
       outputs: The link to the pull request, or a fix for the reviewer to check.
       to:
