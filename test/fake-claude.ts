@@ -571,6 +571,16 @@ export function clonedRepo(t: TestContext): { origin: string; checkout: string; 
   return { origin, checkout, commitToOrigin };
 }
 
+/** Puts the repo with its main folder in `checkout` in the space called `name`, whose hive.yaml says `file`, or isn't there when that is null. The space is made in the tests' own home folder, and goes when the test ends. Gives back its folder. */
+export function inSpace(t: TestContext, checkout: string, { name = "acme", file = "factory: default\n" }: { name?: string; file?: string | null } = {}): string {
+  const space = path.join(home, ".hive/spaces", name);
+  t.after(() => rmSync(space, { recursive: true, force: true }));
+  mkdirSync(path.join(space, "repos"), { recursive: true });
+  symlinkSync(checkout, path.join(space, "repos", path.basename(path.dirname(checkout)))); // Each clonedRepo is called repo, and only the folder it is in has a name of its own.
+  if (file !== null) writeFileSync(path.join(space, "hive.yaml"), file);
+  return space;
+}
+
 /** A clonedRepo that is hive's own: it has a copy of this hive in it, which can be run from the checkout. */
 export function clonedHive(t: TestContext): ReturnType<typeof clonedRepo> {
   const repo = clonedRepo(t);

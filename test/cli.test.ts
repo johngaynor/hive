@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { git, readRun } from "../src/store.ts";
 import { worktreesOf } from "../src/worktree.ts";
-import { KEY, answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, linearIssue, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, setEnv, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
@@ -42,6 +42,25 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.equal(again.status, 1);
   assert.match(again.stderr, /a branch card\/add-a-json-flag already/);
   assert.equal(claude.calls().length, 1, "no session starts");
+});
+
+test("with no factory given, a card goes through the one that the repo's space names at that moment, also from a worktree", (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const { checkout } = clonedRepo(t);
+  const space = inSpace(t, checkout);
+  const [one, two] = ["one", "two"].map((name) => path.join(`${checkout}-worktrees`, name)) as [string, string];
+  for (const [from, card, folder] of [[checkout, "One", one], [one, "Two", two]] as const) {
+    const { status, stdout, stderr } = hive(from, "run", card);
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${path.basename(folder)}.\nRunning plan`), stdout);
+    assert.equal(readRun(folder)!.factory, FACTORY);
+  }
+
+  writeFileSync(path.join(space, "hive.yaml"), "factory: another\n");
+  const { status, stderr } = hive(checkout, "run", "Three");
+  assert.equal(status, 1);
+  assert.match(stderr, /names the factory another, which hive doesn't have/);
+  assert.equal(claude.calls().length, 2, "no session starts");
 });
 
 test("a Linear issue with the label starts at research, and goes on from there with the issue not read again", (t) => {
@@ -163,8 +182,8 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop", () => {
+test("hive with no command lists hive stop, and hive run with and without a factory", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
-  assert.match(stderr, /\n  hive stop +\S/);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/]) assert.match(stderr, form);
 });
