@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -717,6 +717,9 @@ export function swap(folder: string, file: string, from: string, to: string): vo
   assert.ok(text.includes(from), `${file} has ${from} to swap`);
   writeFileSync(path.join(folder, file), text.replace(from, to));
 }
+
+/** Who can read, write and open a file or folder, such as 0o600. */
+export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
 /** A run that nothing has happened in yet. */
 export function newRun(card: string, folder: string): Run {
