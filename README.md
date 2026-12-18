@@ -547,7 +547,7 @@ Both tabs have all of the team's open issues, however many there are, from one r
 
 **Layout**, the last section of the settings, is a choice of **Vibe** or **Work** for the sidebar. Vibe is the layout this section tells of, and is on until you choose another. The one that is on is marked, and a click on the other applies it at once, with no restart. It is one choice for this computer, the same in every space, and Herdr keeps it when it restarts.
 
-The Work sidebar is for work other than hive's cards. It has the word hive and your spaces, as Vibe does, and no Tests, Services, Usage or Machines. At the bottom left is one cell for this Mac, the same one that [Machines](#your-cards-in-herdr) has for it, with its light, name, CPU figure and chart, and memory meter, and nothing beside it. The middle and the right side are as they are in Vibe. While Work is on, the panel no longer reads the usage of your Claude accounts or how busy the other machines are. It still reads how the machines stand, for the cell's light, the pixel hive and the Machines tab.
+The Work sidebar is for work other than hive's cards. It has the word hive and your spaces, as Vibe does, and no Tests, Services, Usage or Machines. At the bottom left is one cell for this Mac, the same one that [Machines](#your-cards-in-herdr) has for it, with its light, name, CPU figure and chart, and memory meter. Beside it, a **Wi-Fi** cell of the same size shows the rate of this Mac's link with its router, such as `866 Mbps`, and the signal, such as `-52 dBm`. It reads them about every 5 seconds, while Herdr's window can be seen, with `system_profiler SPAirPortDataType -json` alone, which sends nothing over the network, so it uses no data on a tethered connection either. With Wi-Fi off, or no Wi-Fi interface, it says which, and when a read fails, or Wi-Fi is on but joined to no network, it says why. In each of those it shows dashes, never the last figures. A narrow sidebar has this Mac's row alone. The middle and the right side are as they are in Vibe. While Work is on, the panel no longer reads the usage of your Claude accounts or how busy the other machines are. It still reads how the machines stand, for the cell's light, the pixel hive and the Machines tab.
 
 **Chat**, below Agents, is for talking to Claude Code about the space you are in. A chat is plain Claude Code in the space's folder, in auto mode, with a short prompt from hive added. It is no card, and hive doesn't watch it.
 
@@ -653,7 +653,7 @@ hive takes all the readings of a machine over one SSH connection, by the machine
 
 The **Web** tab, right after the Machines tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
 
-- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a row does nothing yet.
+- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
 - **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
 - **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the tab, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
 - **When it is of an older hive,** which can't say what its page shows, the tab says so in place of the phone.
@@ -680,13 +680,14 @@ Both go on when you close Herdr's window, since Herdr keeps its terminals runnin
 - **It says how hive's agents are billed:** `Agents: subscription` or `Agents: API`, or in the tooltip when the sidebar is narrow. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** in the settings shows at once, and a change to `~/.hive/billing` made in another way within two minutes. When that file can't be read, or holds something else, the section says `Billing not known`, and the settings say why.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
-- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows the account that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
+- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
 
   ```sh
   CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
   ```
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
+- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not what hive's agents are billed to.
 
 Below that, **Machines** has a cell for your own computer and for each of the other machines that **Tests** has, two to a row, with your own first. The section is as high as its rows. A cell has:
 
@@ -716,7 +717,7 @@ The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and 
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
-The page only shows things: it has no buttons, and no request to it changes anything. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
+The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
 - **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. This computer needs a Mac for its own figures.
@@ -731,7 +732,7 @@ tailscale serve --bg 4484
 
 That prints the address to open, such as `https://mac.tail1234.ts.net`. It goes on until you turn it off with `tailscale serve --https=443 off`.
 
-- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
+- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the links to their pull requests and issues, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
 - **It answers only to `127.0.0.1`, `localhost` and names that end in `.ts.net`,** with or without a port. Under any other name it refuses the request, so that no web site can read it through your browser. It also refuses any method but GET.
 
 #### A page that starts at login

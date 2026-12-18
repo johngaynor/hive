@@ -22,6 +22,8 @@ export interface Row {
   /** Whether it stands in a box of its own, as a card or a machine does. */
   box: boolean;
   lines: Line[];
+  /** The address that it opens, which is always http or https. A row with none opens nothing. */
+  link?: string;
 }
 
 export interface Section {
@@ -126,9 +128,17 @@ function workersNote(workers: Machines["workers"], now: number): Row[] {
   return workers.machines.length > 0 && now - workers.at > OLD ? [line(`The workers were read ${age(workers.at, now)} ago.`, "quiet")] : [];
 }
 
-function cardRow({ id, title: name, status, text, since }: Card, now: number): Row {
+/** A card opens its pull request, or else the issue that it came from. */
+function cardRow({ id, title: name, status, text, since, link, issue }: Card, now: number): Row {
   const about = [id, age(since, now)].filter((one) => one !== null).join(" · ");
-  return { box: true, lines: [[title(status, TONES[status]), part(about, "quiet")], [title(name)], [part(text, "quiet")]] };
+  const opens = webAddress(link) ?? webAddress(issue);
+  return { box: true, lines: [[title(status, TONES[status]), part(about, "quiet")], [title(name)], [part(text, "quiet")]], ...(opens !== null && { link: opens }) };
+}
+
+/** The address, as a browser has it, when it is one on the web, or else null. A card's text can hold any other, such as one that runs a script. */
+function webAddress(address: string | null): string | null {
+  const url = address === null ? null : URL.parse(address);
+  return url !== null && (url.protocol === "http:" || url.protocol === "https:") ? url.href : null;
 }
 
 /** A machine that runs tests. One that is busy has what it runs and how far that is, and one that can't run any has why. */

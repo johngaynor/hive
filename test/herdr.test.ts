@@ -295,18 +295,19 @@ test("a routine's lines in the log change nothing of a card in the panel or the 
   assert.deepEqual(await look(), before);
 });
 
-const HEADS: [card: string, id: string | null, title: string][] = [
-  ["LAB-123 Export orders as CSV\n\nLink: https://linear.app/a/issue/LAB-123", "LAB-123", "Export orders as CSV"],
-  ["#12 Fix the login link\n\nLink: https://github.com/a/b/issues/12", "#12", "Fix the login link"],
-  ["# Add a --json flag\n\nTo every list command.", null, "Add a --json flag"],
-  ["\nUTF-8 is read wrong\nMore.", null, "UTF-8 is read wrong"],
+/** Each row ends with the link of the issue that the card came from, which is none for one that the human wrote. */
+const HEADS: [card: string, id: string | null, title: string, issue: string | null][] = [
+  ["LAB-123 Export orders as CSV\n\nLink: https://linear.app/a/issue/LAB-123", "LAB-123", "Export orders as CSV", "https://linear.app/a/issue/LAB-123"],
+  ["#12 Fix the login link\n\nLink: https://github.com/a/b/issues/12", "#12", "Fix the login link", "https://github.com/a/b/issues/12"],
+  ["# Add a --json flag\n\nTo every list command.", null, "Add a --json flag", null],
+  ["\nUTF-8 is read wrong\nMore.", null, "UTF-8 is read wrong", null],
 ];
-for (const [card, id, title] of HEADS) {
-  test(`the panel gives the name and the title of the card "${title}"`, (t) => {
+for (const [card, id, title, issue] of HEADS) {
+  test(`the panel gives the name, the title and the issue of the card "${title}"`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, card, []);
     const [read] = cardsOf([checkout]).cards;
-    assert.deepEqual([read!.id, read!.title], [id, title]);
+    assert.deepEqual([read!.id, read!.title, read!.issue], [id, title, issue]);
   });
 }
 

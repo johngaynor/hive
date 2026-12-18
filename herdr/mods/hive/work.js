@@ -1,17 +1,20 @@
 // The Work block, at the bottom of the sidebar while the layout is Work, in
 // place of the Tests, Services, Usage and Machines sections. It has one cell,
 // for this Mac, at the bottom left: the same that the grid of Machines draws
-// for it, with the space beside it empty. The block is as high as the cell,
-// and Herdr is asked to resize it when the sidebar's width changes that.
+// for it, and beside it a Wi-Fi cell of the same size, with the rate of this
+// Mac's link with its router and the signal. The block is as high as a cell,
+// and Herdr is asked to resize it when the sidebar's width changes that. While
+// the sidebar is narrow, it has only this Mac's row.
 //
-// reading.ts reads this computer every two seconds, as the grid does. While
+// reading.ts reads this computer every two seconds, as the grid does, and
+// wifi.ts its Wi-Fi every five, which sends nothing over the network. While
 // Work is on, this also reads tests.ts, as the Tests section does in Vibe, so
 // that the cell's light, the pixel hive and the Machines tab keep how the
 // machines stand. In Vibe it reads nothing.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
-import { HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf } from "./cells.js";
+import { GAP, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf } from "./cells.js";
 import { ink, square } from "./grid.js";
 import { isWork } from "./layout.js";
 import { workingCount } from "./pieces.js";
@@ -19,6 +22,10 @@ import { seen, sent } from "./seen.js";
 import { here, hereName, light, machines, readTests } from "./tests.js";
 
 const READ_MS = 2000;
+const WIFI_MS = 5000;
+
+/** Why a script failed, in its own words: the line of its error, or how it ended. */
+const whyFailed = (code, stderr) => stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`;
 
 /** What `herdr-app check` draws: this Mac with no reading yet, one that is calm and idle, and one that runs high while it runs tests. */
 const reading = (cpu, memory = 40, pressure = null) => ({ cpu, memory, pressure });
@@ -29,6 +36,14 @@ const SAMPLES = [
   { row: { name: HERE, state: "idle", text: "idle", since: null }, history: CALM, now: CALM.at(-1) },
   { row: { name: "john-ms-m5m", state: "busy", text: "add-a-json-flag · build", since: -4, id: "LAB-718" }, history: HIGH, now: HIGH.at(-1) },
 ];
+/** Each state of the Wi-Fi cell, which `herdr-app check` draws beside a calm Mac. */
+const WIFI_SAMPLES = {
+  reading: null,
+  connected: { rate: 866, signal: -52 },
+  off: { off: true },
+  none: { none: true },
+  failed: { problem: "macOS didn't say the Wi-Fi signal" },
+};
 
 /** How high the block is for this width: the line above it, its padding and one cell. Null while the width isn't known. */
 export function workHeight(width, narrow) {
@@ -43,23 +58,36 @@ export class WorkSection {
   problem = null;
   busy = false;
   testsBusy = false;
+  /** This Mac's Wi-Fi as wifi.ts last said it, or `{ problem }` when that failed, or null before the first read ends. */
+  wifi = null;
+  wifiBusy = false;
   height = null; // What the layout was last asked for, so that the first draw always asks.
 
   constructor(cx) {
     if (checking()) return;
     cx.timer.every(READ_MS, (cx) => this.read(cx));
+    cx.timer.every(WIFI_MS, (cx) => this.readWifi(cx));
     this.read(cx);
+    this.readWifi(cx);
+  }
+
+  /** Whether to read now: only in Work, while the window can be seen. */
+  reads() {
+    return isWork() && window()?.visible !== false;
   }
 
   read(cx) {
-    if (!isWork() || window()?.visible === false) return;
+    if (!this.reads()) {
+      this.now = null; // What it read before the pause would pass for the one now when reads start again.
+      return;
+    }
     this.readTests(cx);
     if (this.busy) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/reading.ts`]);
-        if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
+        if (code !== 0) throw new Error(whyFailed(code, stderr));
         this.now = JSON.parse(stdout);
         this.history = [...this.history, this.now].slice(-KEPT);
         this.problem = null;
@@ -68,6 +96,27 @@ export class WorkSection {
         this.problem = error.message;
       }
       this.busy = false;
+      cx.notify();
+    });
+  }
+
+  /** This Mac's Wi-Fi, with system_profiler alone, which costs no data. */
+  readWifi(cx) {
+    if (!this.reads()) {
+      this.wifi = null; // Reading, as before the first, so that no old figure passes for the one now when reads start again.
+      return;
+    }
+    if (this.wifiBusy) return;
+    this.wifiBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/wifi.ts`]);
+        if (code !== 0) throw new Error(whyFailed(code, stderr));
+        this.wifi = JSON.parse(stdout);
+      } catch (error) {
+        this.wifi = { problem: error.message }; // An old figure would pass for the one now.
+      }
+      this.wifiBusy = false;
       cx.notify();
     });
   }
@@ -90,7 +139,7 @@ export class WorkSection {
     const row = machines()[0] ?? (here() === null ? null : { ...here(), name });
     const cell = cellOf(row, { history: this.history, now: this.now }, agents, this.problem, name);
     this.fit(workHeight(width, narrow));
-    return block(t, narrow, cell, width);
+    return block(t, narrow, cell, width, this.wifi);
   }
 
   fit(height) {
@@ -107,21 +156,44 @@ function cellOf(row, gauge, agents, problem, name) {
 }
 
 export function samples(t) {
-  const sample = ({ row, history, now, problem = null }, narrow, id) => {
+  const sample = ({ row, history, now, problem = null }, narrow, id, wifi = WIFI_SAMPLES.connected) => {
     const at = row === null ? null : { ...row, since: row.since === null ? null : Date.now() + row.since * 60_000 };
     const width = narrow ? 44 : 320;
     const cell = cellOf(at, { history, now }, at?.state === "busy" ? 1 : 0, problem, row?.name ?? HERE);
-    return div().id(`work-sample-${id}`).w(width).h(workHeight(width, narrow)).flex_none().child(block(t, narrow, cell, width));
+    return div().id(`work-sample-${id}`).w(width).h(workHeight(width, narrow)).flex_none().child(block(t, narrow, cell, width, wifi));
   };
-  return [...SAMPLES.map((each, i) => sample(each, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
+  return [
+    ...SAMPLES.map((each, i) => sample(each, false, i)),
+    sample(SAMPLES.at(-1), true, "narrow"),
+    ...Object.entries(WIFI_SAMPLES).map(([state, wifi]) => sample(SAMPLES[1], false, `wifi-${state}`, wifi)),
+  ];
 }
 
-function block(t, narrow, cell, width) {
+/** What the Wi-Fi cell says: the rate and signal, each a dash when there is none now, and what stands in place of them. */
+export function wifiText(wifi) {
+  if (wifi !== null && "rate" in wifi) return { rate: `${Math.round(wifi.rate)} Mbps`, signal: `${Math.round(wifi.signal)} dBm`, note: "Link with the router", problem: false };
+  const note = wifi === null ? "Reading" : "off" in wifi ? "Wi-Fi is off" : "none" in wifi ? "No Wi-Fi interface" : wifi.problem;
+  return { rate: "–", signal: "–", note, problem: wifi !== null && "problem" in wifi };
+}
+
+/** This Mac's Wi-Fi, as high as it is wide, framed as a machine's cell is. */
+function wifiCell(t, wifi, side) {
+  const { rate, signal, note, problem } = wifiText(wifi);
+  return v_flex().id("wifi").flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(note)
+    .child(h_flex().flex_none().items_center().child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child("Wi-Fi")))
+    .child(v_flex().flex_1().min_h(0).justify_center().gap(4)
+      .child(div().flex_none().font_family("JetBrains Mono").text_size(16).line_height(1.1).font_semibold().text_color(t.foreground).child(rate))
+      .child(div().flex_none().font_family("JetBrains Mono").child(signal)))
+    .child(div().flex_none().truncate().text_color(problem ? t.ansi1 : t.muted).child(note));
+}
+
+function block(t, narrow, cell, width, wifi) {
   const box = v_flex().id("work").size_full().overflow_hidden().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   if (narrow) {
     return box.items_center().py(PAD).child(h_flex().id("machine-0").flex_none().h(NARROW_ROW).gap(4).items_center().tooltip(`${cell.name}: ${cell.tip}`)
       .child(light(t, { state: cell.light }))
       .child(div().text_color(ink(t, cell.cpuLevel)).child(cell.cpu)));
   }
-  return box.px(SIDE).py(PAD).child(h_flex().flex_none().child(square(t, cell, 0, cellSide(width))));
+  const side = cellSide(width);
+  return box.px(SIDE).py(PAD).child(h_flex().flex_none().gap(GAP).child(square(t, cell, 0, side)).child(wifiCell(t, wifi, side)));
 }
