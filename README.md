@@ -339,13 +339,29 @@ Where a check is required, GitHub has to allow auto-merge and squash merges in t
 gh repo edit --enable-auto-merge --enable-squash-merge
 ```
 
-**Then list the files that only you should merge,** under `automerge-except`. With no list, only `hive.yaml` is protected. So a repo with `automerge: true` should list the files that say what its agents may do and what checks their work, such as `.claude/` and its CI workflows. Add any others that matter, such as its migrations:
+**Then list the files that only you should merge,** under `automerge-except`. With no list, only `hive.yaml` is protected. So a repo with `automerge: true` should list the files that check its agents' work and that say what they may do. Otherwise a pull request can weaken the check that it has to pass, or widen what agents may do, and merge with nobody looking. These are the kinds to list:
+
+| Kind | Such as | Why |
+|---|---|---|
+| What runs the tests | The CI workflows, the `justfile`, and scripts that the tests are run with | A change can skip tests, or have them pass whatever they find |
+| Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
+| What instructs agents | `CLAUDE.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
+| What agents may run | The scripts that [`commands`](#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
+| Code that decides who may do what | In hive's own repo, the files in `src/` that decide what agents may do and what merges | A change can take a limit away for all that comes after it |
+
+List a file before it is there, such as `.mcp.json`, when adding it would matter as much. Add any others that matter, such as the repo's migrations:
 
 ```yaml
 automerge: true
 automerge-except:
-  - .claude/
   - .github/workflows/
+  - justfile
+  - package.json
+  - package-lock.json
+  - .npmrc
+  - CLAUDE.md
+  - .claude/
+  - .mcp.json
   - db/migrations/
 ```
 
