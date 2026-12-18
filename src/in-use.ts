@@ -8,11 +8,10 @@
 // soon. Which checkout the run is of is in a file of its own, and nothing here
 // goes by it.
 
-import { mkdirSync, readFileSync, statSync, utimesSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync, statSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "./error.ts";
-import { isHeld, lock, save } from "./store.ts";
+import { hiveFolder, isHeld, lock, save } from "./store.ts";
 
 /** Notes that this process runs the tests of `checkout` here, since `began`, until the function it gives back is called. Gives null when another run has the note, or may have. */
 export function noteInUse(checkout: string, began = new Date()): (() => void) | null {
@@ -61,7 +60,5 @@ function unlessUnsure<T>(ask: () => T, unsure: T): T {
 
 /** The note's lock, or the file with its checkout. An older hive had such files for other machines too. */
 function fileOf(name: "machines" | "checkouts"): string {
-  const folder = path.join(homedir(), ".hive", "tests", name);
-  mkdirSync(folder, { recursive: true });
-  return path.join(folder, "this one");
+  return path.join(hiveFolder("tests", name), "this one");
 }
