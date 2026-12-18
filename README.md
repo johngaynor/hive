@@ -679,10 +679,14 @@ hive web
 hive web ~/code/api ~/code/shop
 ```
 
-The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and for each repo whether [its watch](#watching-the-cards) runs, how many cards run, and how each card stands, in the words that [Agents in Herdr](#your-cards-in-herdr) has. It also shows each machine, which is this computer and each worker of the dispatcher, with the share of its processors and of its memory in use. It only shows things: it has no buttons, and no request to it changes anything.
+The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and for each repo whether [its watch](#watching-the-cards) runs, how many cards run, and how each card stands, in the words that [Agents in Herdr](#your-cards-in-herdr) has. It also shows each machine, which is this computer and each worker of the dispatcher, with the share of its processors and of its memory in use.
+
+It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
+
+The page only shows things: it has no buttons, and no request to it changes anything.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
-- **What can't be read says why in its place,** such as a repo whose folder has gone, and the rest still shows. This computer needs a Mac for its own figures.
+- **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. This computer needs a Mac for its own figures.
 - **A worker that SSH can't read shows as unreachable,** and the other machines keep their figures. The workers are read together, every few seconds while a page is open. The page never waits for a slow one: it says that they are still being read, or shows the last figures, with how old they are once that is over 15 seconds.
 - **It starts itself again after a change to hive's own code,** as the dispatcher does. Ctrl-C stops it.
 
@@ -694,7 +698,7 @@ tailscale serve --bg 4484
 
 That prints the address to open, such as `https://mac.tail1234.ts.net`. It goes on until you turn it off with `tailscale serve --https=443 off`.
 
-- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits. Don't use `tailscale funnel` for it, which would put it on the open internet.
+- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
 - **It answers only to `127.0.0.1`, `localhost` and names that end in `.ts.net`,** with or without a port. Under any other name it refuses the request, so that no web site can read it through your browser. It also refuses any method but GET.
 
 ### The tests

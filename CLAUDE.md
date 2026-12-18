@@ -28,7 +28,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | `src/compute.ts` | `compute` `tests-saved` |
 | `src/plain.ts` | `plain` `cli-terminal` `tests` `routine` |
 | In `herdr/mods/hive/`: `cards.ts` | `herdr` `routine` `tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `web` `watch-canceled` `dispatcher-refuses` `worker` |
-| In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `in-use` `stands` `tests-panel` `dispatcher-refuses` `worker`, and for all but `tests.ts` also `web` |
+| In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `in-use` `stands` `tests-panel` `dispatcher-refuses` `worker` `web` |
 | In `herdr/mods/hive/`: `machine.ts`, `read-machine.sh` | `machine` |
 | In `herdr/mods/hive/`: `issues.ts` | `herdr` |
 | In `herdr/mods/hive/`: `limits.ts` | `limits` |

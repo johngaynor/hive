@@ -14,13 +14,15 @@ import { setImmediate } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { levelOf, memoryLevel } from "../herdr/mods/hive/cells.js";
 import type { Reading as Load } from "../herdr/mods/hive/reading.ts";
+import type { Row } from "../herdr/mods/hive/tests.ts";
 import { EVERY, GIVE_UP, shown, start } from "../src/page.js";
 import { DISPATCHING, HOST, OWN, dispatcherFile, dispatcherOf } from "../src/reach.ts";
 import { git, lock, lockRun, lockWatch, saveRun, watchOf } from "../src/store.ts";
 import { keeping, latest } from "../src/web.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, LIMIT, answerAt, otherComputer, ownAddresses, portOf, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
+import { CLI, LIMIT, answerAt, otherComputer, ownAddresses, portOf, startDispatcher, startTest, startWorker, tokenOf } from "./dispatching.ts";
 import { clonedHive, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
+import { fakeDispatcher } from "./fake-dispatcher.ts";
 import { remember } from "./leftovers.ts";
 
 process.env.HIVE_WEB_PORT = "0"; // Any that is free, since whoever runs the tests may have a hive web on the usual one.
@@ -54,6 +56,8 @@ interface Reading {
   problem?: string;
   running?: number | null;
   watch?: number | null;
+  waiting?: number;
+  rows?: Row[];
 }
 const allOf = async (port: number) => (JSON.parse((await asked(port, "/state")).body) as { readings: Reading[] }).readings;
 /** All but the machines, which machinesOf gives. */
@@ -73,6 +77,10 @@ interface Piece {
 /** The words of the page, with a line for each piece that has some. */
 const wordsOf = (piece: Piece | string): string => (typeof piece === "string" ? piece : piece.children.map(wordsOf).join("\n"));
 const pageOf = (readings: unknown[], now = Date.now()) => wordsOf(shown({ readings, at: now }, false, now) as Piece);
+
+/** What hive web has of the tests with no dispatcher, while none run here, and how the page says it. */
+const NO_TESTS = { kind: "tests", waiting: 0, rows: [{ name: OWN, state: "idle", text: "idle", more: null, since: null, tests: null }], dispatcher: false };
+const SAYS_NO_TESTS = `Tests\nNo run waits\nIdle\n${OWN}\n`;
 
 /** Where the lock of this computer's dispatcher goes, in a folder that goes after the test. */
 function dispatcherLock(t: TestContext): string {
@@ -110,7 +118,7 @@ for (const [what, given, cwd, repos] of FOLDERS) {
     const [a, b] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
     const card = cardAt(a, "A card");
     const { port, said } = await startWeb(cwd(a, card), given(a, card, b));
-    assert.deepEqual((await readingsOf(port)).map(({ kind, folder }) => folder ?? kind), ["dispatcher", ...repos(a, b)]);
+    assert.deepEqual((await readingsOf(port)).map(({ kind, folder }) => folder ?? kind), ["dispatcher", "tests", ...repos(a, b)]);
     for (const repo of repos(a, b)) assert.ok(said().includes(`\n  ${repo}\n`), said());
   });
 }
@@ -146,7 +154,7 @@ test("hive web starts itself again with new code, on the same port and with the 
   await until("it has started again", () => addressesIn(said()).length === 2 || web.exitCode !== null);
   assert.ok(said().includes("\nhive itself has changed, so hive web starts again.\n"), said());
   assert.deepEqual(addressesIn(said()), [port, port]);
-  assert.deepEqual((await readingsOf(port)).map(({ folder }) => folder), [undefined, checkout]);
+  assert.deepEqual((await readingsOf(port)).map(({ folder }) => folder), [undefined, undefined, checkout]);
   remember();
   const ended = once(web, "close");
   web.kill("SIGINT");
@@ -175,22 +183,22 @@ test("hive web gives how the watch, the dispatcher and each card stand, and noth
     ],
   };
   const up = await readingsOf(port);
-  assert.deepEqual(up, [{ kind: "dispatcher", running }, repo]);
+  assert.deepEqual(up, [{ kind: "dispatcher", running }, NO_TESTS, repo]); // It can't take a run yet, so there is only this computer.
   const now = Math.max(...Object.values(since)) + 240_000;
   const page = pageOf(up, now);
   for (const words of ["Dispatcher\nOn for ", "repo\n", "Watch on for ", "1 card runs", "Asking\n4m\nAsks\nplan asks: Which one?", "Working\nLAB-12 · 4m\nRuns\nplan"]) assert.ok(page.includes(words), `${words} in ${page}`);
 
   for (const stop of free) stop();
-  await until("both are off", async () => (await readingsOf(port)).every((one) => one.running === null || one.watch === null));
+  await until("both are off", async () => (await readingsOf(port)).every((one) => one.kind === "tests" || one.running === null || one.watch === null));
   const down = await readingsOf(port);
-  assert.deepEqual(down, [{ kind: "dispatcher", running: null }, { ...repo, watch: null }]);
-  for (const words of ["Dispatcher\nOff", "Watch off", "1 card runs", "Asking"]) assert.ok(pageOf(down).includes(words), pageOf(down));
+  assert.deepEqual(down, [{ kind: "dispatcher", running: null }, NO_TESTS, { ...repo, watch: null }]);
+  for (const words of ["Dispatcher\nOff", SAYS_NO_TESTS, "Watch off", "1 card runs", "Asking"]) assert.ok(pageOf(down).includes(words), pageOf(down));
 });
 
-/** Each row is a reading that can't be taken, what makes it so once hive web runs, which of the dispatcher, the repo `bad` and the repo `good` it is, and why. */
+/** Each row is a reading that can't be taken, what makes it so once hive web runs, which of the dispatcher, the tests, the repo `bad` and the repo `good` it is, and why. */
 const FAILS: [what: string, spoil: (t: TestContext, bad: string) => void, which: number, why: RegExp][] = [
-  ["a repo whose folder has gone", (_, bad) => rmSync(bad, { recursive: true }), 1, /^it is no git checkout any more$/],
-  ["a repo whose watch can't be told of", (_, bad) => mkdirSync(path.join(bad, ".git/hive-watch.lock")), 1, /^EISDIR: /],
+  ["a repo whose folder has gone", (_, bad) => rmSync(bad, { recursive: true }), 2, /^it is no git checkout any more$/],
+  ["a repo whose watch can't be told of", (_, bad) => mkdirSync(path.join(bad, ".git/hive-watch.lock")), 2, /^EISDIR: /],
   ["the dispatcher", (t) => mkdirSync(dispatcherLock(t)), 0, /^EISDIR: /],
 ];
 for (const [what, spoil, which, why] of FAILS) {
@@ -199,10 +207,10 @@ for (const [what, spoil, which, why] of FAILS) {
     const { port } = await startWeb(tmpdir(), [bad, good]);
     spoil(t, bad);
     const readings = await readingsOf(port);
-    const kinds = [{ kind: "dispatcher" }, { kind: "repo", name: "repo", folder: bad }, { kind: "repo", name: "repo", folder: good }];
+    const kinds = [{ kind: "dispatcher" }, NO_TESTS, { kind: "repo", name: "repo", folder: bad }, { kind: "repo", name: "repo", folder: good }];
     const { problem } = readings[which]!;
     assert.match(problem ?? "", why);
-    const fine = [{ running: null }, { watch: null, working: 0, cards: [] }, { watch: null, working: 0, cards: [] }];
+    const fine = [{ running: null }, {}, { watch: null, working: 0, cards: [] }, { watch: null, working: 0, cards: [] }];
     assert.deepEqual(readings, kinds.map((one, i) => ({ ...one, ...(i === which ? { problem } : fine[i]) })));
 
     const page = pageOf(readings);
@@ -210,6 +218,94 @@ for (const [what, spoil, which, why] of FAILS) {
     const repos = which === 0 ? 2 : 1;
     assert.equal(page.split("Watch off\nNo card runs\nThere are no cards.").length, repos + 1, page);
     assert.equal(page.includes("Dispatcher\nOff"), which !== 0, page);
+    assert.ok(page.includes(SAYS_NO_TESTS), page);
+  });
+}
+
+test("hive web gives what a machine runs, how far that is and how many runs wait, as they change", async (t) => {
+  const { home } = await startDispatcher(t, `printf 'total 3\\npassed one\\nfailed two\\n' >> "$HIVE_TESTS_REPORT"
+until [ -e "$HOME/more" ]; do sleep 0.05; done
+echo passed three >> "$HIVE_TESTS_REPORT"
+until [ -e "$HOME/go" ]; do sleep 0.05; done`);
+  const { port } = await startWeb(clonedRepo(t).checkout);
+  /** The tests as hive web has them once `isSo`, and the page's words. */
+  const testsOnce = async (what: string, isSo: (tests: Reading, row: Row) => boolean) => {
+    let readings: Reading[] = [];
+    await until(what, async () => {
+      readings = await readingsOf(port);
+      return isSo(readings[1]!, readings[1]!.rows![0]!);
+    });
+    return { tests: readings[1]!, page: pageOf(readings, (readings[1]!.rows![0]!.since ?? 0) + 240_000) };
+  };
+  const began = Date.now();
+  const first = startTest(t);
+  await testsOnce("two tests of the first run have ended", (_, { tests }) => tests?.ended === 2);
+  const second = startTest(t);
+  const { tests, page } = await testsOnce("the second run waits", ({ waiting }) => waiting === 1);
+  const { since } = tests.rows![0]!;
+  assert.ok(since! >= began && since! <= Date.now(), String(since));
+  const row = { name: OWN, state: "busy", text: "repo", more: `repo, in ${first.checkout}`, since, tests: { ended: 2, failed: 1, all: 3 } };
+  assert.deepEqual(tests, { kind: "tests", waiting: 1, rows: [row], dispatcher: true });
+  assert.ok(page.includes(`Tests\n1 run waits\nBusy\n4m\n${OWN}\nrepo\n2 of 3 tests ended, 1 failed\n`), page);
+
+  writeFileSync(path.join(home, "more"), "");
+  const { page: later } = await testsOnce("the third test has ended", (_, { tests }) => tests?.ended === 3);
+  assert.ok(later.includes("\n3 of 3 tests ended, 1 failed\n"), later);
+  writeFileSync(path.join(home, "go"), "");
+  for (const { ended, said } of [first, second]) assert.equal(await ended, 0, said());
+  const { tests: after, page: none } = await testsOnce("the machine is idle", (_, { state }) => state === "idle");
+  assert.equal(after.waiting, 0);
+  assert.ok(none.includes(`Tests\nNo run waits\nIdle\n4m\n${OWN}\n`), none);
+});
+
+/** Each row is how the dispatcher answers, given a checkout whose tests run and since when each machine stands so, what hive web then has of the tests, and what the page says 4 minutes later. */
+const DISPATCHERS: [what: string, answer: (checkout: string, since: number) => { status: number; state?: unknown }, has: (checkout: string, since: number) => object, says: string][] = [
+  [
+    "can't say how its machines stand",
+    () => ({ status: 401 }),
+    () => ({ problem: "The dispatcher didn't say how its machines stand. It answered with 401." }),
+    "Can't be read: The dispatcher didn't say how its machines stand. It answered with 401.",
+  ],
+  [
+    "has machines in every state",
+    (checkout, since) => ({
+      status: 200,
+      state: {
+        workers: [
+          { name: OWN, state: "idle", why: null, since, checkout: null },
+          { name: "mini-1", state: "unreachable", why: "it has gone", since, checkout: null },
+          { name: "mini-2", state: "busy", why: null, since, checkout, tests: { ended: 5, failed: 0, total: null } },
+          { name: "mini-3", state: "busy", why: null, since, checkout: "/none/api" },
+        ],
+        waiting: ["/none/a", "/none/b"],
+      },
+    }),
+    (checkout, since) => ({
+      waiting: 2,
+      rows: [
+        { name: OWN, state: "idle", text: "idle", more: null, since, tests: null },
+        { name: "mini-1", state: "unreachable", text: "unreachable", more: "can't run the tests: it has gone", since, tests: null },
+        { name: "mini-2", state: "busy", text: "repo", more: `repo, in ${checkout}`, since, tests: { ended: 5, failed: 0, all: null } },
+        { name: "mini-3", state: "busy", text: "api", more: "api, in /none/api", since, tests: null },
+      ],
+      dispatcher: true,
+    }),
+    `2 runs wait\nIdle\n4m\n${OWN}\nUnreachable\n4m\nmini-1\ncan't run the tests: it has gone\nBusy\n4m\nmini-2\nrepo\n5 tests ended so far, none failed\nBusy\n4m\nmini-3\napi`,
+  ],
+];
+for (const [what, answer, has, says] of DISPATCHERS) {
+  test(`hive web has the tests in their place, and still the rest, when the dispatcher ${what}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const now = Date.now();
+    const since = now - 240_000;
+    const { status, state } = answer(checkout, since);
+    await fakeDispatcher(t, (to) => to.writeHead(status).end(JSON.stringify(state)));
+    const { port } = await startWeb(checkout);
+    const readings = await readingsOf(port);
+    assert.deepEqual(readings[1], { kind: "tests", ...has(checkout, since) });
+    const page = pageOf(readings, now);
+    assert.match(page, /\nDispatcher\nOn for /);
+    assert.ok(page.endsWith(`\nTests\n${says}\nrepo\n${checkout}\nWatch off\nNo card runs\nThere are no cards.`), page);
   });
 }
 
