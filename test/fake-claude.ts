@@ -242,10 +242,10 @@ export function statusAnswer(query: string, variables: unknown, typeOf: (name: s
 /** The type of the status that an issue has in Linear. */
 const typeOfTold = ({ closed, state }: Told) => state ?? (closed ? "completed" : "started");
 
-/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. */
+/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. Nothing is to be archived. */
 export function closing(told: Told, states = STATES): (query: string, variables?: Record<string, string>) => object {
   return (query, variables) => statusAnswer(query, variables, (name) => (name === `LAB-${told.number}` ? typeOfTold(told) : undefined)) ?? ({
-    data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
+    data: query.includes("completedAt") ? { issues: all([]) } : query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
   });
 }
 
