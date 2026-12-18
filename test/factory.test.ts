@@ -27,7 +27,26 @@ test("the default factory reads as plan, build, review, pr, with research first 
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
   assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
+  assert.deepEqual(steps.filter(({ push }) => !push).map(({ name }) => name), ["research"], "the step that reads them may not push");
+  assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
 });
+
+/** Each row is what the pr step is told of a failed check that the card's change may not explain, and the rule that says so. */
+const UNEXPLAINED: [what: string, rule: RegExp][] = [
+  ["to leave the pull request as it is and ask the human", /\*\*It does not\.\*\* [^\n]*change nothing and push nothing for it\. Hand off as needs-human, [^\n]*leave the pull request open, as it is/],
+  ["to give one card for each case", /\*\*It does not\.\*\* [^\n]*give one card for each case that failed/],
+  ["to give no card for a failure that the change explains", /\*\*The change explains the failure\.\*\* [^\n]*Give no card/],
+  ["to give no card when it can't tell", /\*\*You cannot tell\.\*\* [^\n]*Give no card/],
+  ["to give no card when the log names no case", /\*\*You cannot tell\.\*\* [^\n]*the job's log names no case\. Give no card/],
+  ["what a card has", /1\. The check[^\n]*\n2\. The case[^\n]*\n3\. What the failure printed, shortened[^\n]*\n4\. The commit[^\n]*\n5\. Why the card's change does not explain it/],
+  ["to give no cause", /Don't look for the cause of the failure, and give none/],
+  ["that a card's issue can be public", /\*\*The card's issue can be public\.\*\* So write each path from the repo's root, and leave out a home folder, a user name and the name of a machine, also where a failure printed them\./],
+];
+for (const [what, rule] of UNEXPLAINED) {
+  test(`the pr step is told ${what}, after a failed check`, () => {
+    assert.match(readFactory(DEFAULT).steps.pr!.prompt, rule);
+  });
+}
 
 test("the pr step gives a pull request's description on stdin, and writes no file for it", () => {
   const { prompt } = readFactory(DEFAULT).steps.pr!;
@@ -93,18 +112,31 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an empty name for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", 'worker: foreman\n      x-model: ""', "factory.yaml research: its x-model must be the name of a model"],
   ["text for whether a step has the web", "factory.yaml", "to: build\n", 'to: build\n      x-web: "true"\n', "factory.yaml plan: its x-web must be true or false"],
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
+  ["text for whether a step may push", "factory.yaml", "to: build\n", 'to: build\n      x-push: "false"\n', "factory.yaml plan: its x-push must be true or false"],
+  ["nothing for whether a step may push", "factory.yaml", "to: build\n", "to: build\n      x-push: null\n", "factory.yaml plan: its x-push must be true or false"],
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];
 
-test("the flaky-tests routine has one step, with a prompt for it, which says how many runs to make, and for its agent", () => {
-  const folder = path.join(import.meta.dirname, "../routines/flaky-tests");
-  assert.equal(readRoutine(folder).name, "flaky-tests");
-  const { steps, agents } = readFactory(folder);
-  assert.match(steps.judge!.prompt, /Run `hive test` 10 times, and start all 10 runs at once/);
-  assert.deepEqual(Object.values(steps).map(({ name, agent, model, card }) => [name, agent, model, card]), [["judge", "judge", "opus", "Flow/research"]]);
-  for (const { name, prompt } of [steps.judge!, agents.judge!]) assert.notEqual(prompt, "", `${name} has a prompt`);
-});
+/** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, and what no prompt of it may name. */
+const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, never: RegExp | null][] = [
+  ["flaky-tests", "judge", "judge", /Run `hive test` 10 times, and start all 10 runs at once/, null],
+  ["security", "audit", "auditor", /Run no tests/, /hive/i],
+];
+
+for (const [routine, step, agent, runs, never] of ROUTINES) {
+  test(`the ${routine} routine has one step, with a prompt for it, which says how many runs to make, and for its agent`, () => {
+    const folder = path.join(import.meta.dirname, "../routines", routine);
+    assert.equal(readRoutine(folder).name, routine);
+    const { steps, agents } = readFactory(folder);
+    assert.deepEqual(Object.values(steps).map(({ name, agent, model, card, web }) => [name, agent, model, card, web]), [[step, agent, "opus", "Flow/research", false]]);
+    assert.match(steps[step]!.prompt, runs);
+    for (const { name, prompt } of [steps[step]!, agents[agent]!]) {
+      assert.notEqual(prompt, "", `${name} has a prompt`);
+      if (never !== null) assert.doesNotMatch(prompt, never, `the prompt of ${name} works in any repo`);
+    }
+  });
+}
 
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [

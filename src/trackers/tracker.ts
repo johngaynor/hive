@@ -4,7 +4,7 @@
 export interface Tracker {
   /** What a link to one of its issues looks like, to show someone whose link doesn't work. */
   example: string;
-  /** The environment variables that hold its keys. No agent's session is given them. */
+  /** The environment variables that hold its keys. No agent's session is given them, nor are the tests. */
   keys: string[];
   /** What it calls the place that an issue is in, whose id is the issue's `home`. */
   place: "repo" | "team";
@@ -50,6 +50,16 @@ export interface Tracker {
   replyTo?(comment: string): Promise<string | null>;
   /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
   todo?(place: string): Promise<Todo[]>;
+  /**
+   * Lists the issues in such a place that were completed or cancelled more than
+   * a day ago, for the watch to archive. One that still has an open sub-issue is
+   * left out, since hive reads the parent of that, and so is one that is archived
+   * already. It lists no more than one page, so there can be others. Throws as
+   * read does. A tracker that archives nothing leaves this out.
+   */
+  closedLongAgo?(place: string): Promise<IssueName[]>;
+  /** Archives `issue`, which deletes nothing. Throws as read does when it can't. A tracker that leaves out closedLongAgo leaves this out too. */
+  archive?(issue: IssueName): Promise<void>;
   /**
    * Reads the type of the status of each issue that one of `links` leads to, such
    * as `canceled`, all with one query, and gives it back by that link. A link that
@@ -101,6 +111,8 @@ export interface Todo extends IssueName {
   subIssues: boolean;
   /** The issue it is a part of, by its name, and what blocks that, as above, or null. */
   parent: { name: string; blocked: boolean; canceled: string[] } | null;
+  /** Its own labels, as far as the list reads them, each as `Group/name`, or only its name when it is in no group. */
+  labels: string[];
 }
 
 export interface Issue extends IssueName {
