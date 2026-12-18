@@ -213,6 +213,7 @@ test("while a test runs, the Wi-Fi cell says that it is testing, and another cli
   click();
   click();
   assert.equal(testsAsked().length, 1);
+  assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit of 90 seconds, which says why");
   assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "Testing…", "Link with the router"]);
   await answer(TESTED);
   click();

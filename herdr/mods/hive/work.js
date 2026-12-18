@@ -27,6 +27,8 @@ import { here, hereName, light, machines, readTests } from "./tests.js";
 
 const READ_MS = 2000;
 const WIFI_MS = 5000;
+/** How long Herdr leaves a measured test, which is longer than the 90 seconds that wifi.ts gives networkQuality. */
+const TEST_MS = 100_000;
 
 /** Why a script failed, in its own words: the line of its error, or how it ended. */
 const whyFailed = (code, stderr) => stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`;
@@ -141,7 +143,8 @@ export class WorkSection {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/wifi.ts`, "--test"]);
+        // Herdr's own limit would end it at 30 seconds: wifi.ts gives the test 90, and says why when it takes longer.
+        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/wifi.ts`, "--test"], { timeout: TEST_MS });
         if (code !== 0) throw new Error(whyFailed(code, stderr));
         const said = JSON.parse(stdout);
         this.speed = "problem" in said ? said : { ...said, at: Date.now() };
