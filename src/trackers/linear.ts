@@ -214,10 +214,27 @@ export const linear: Tracker = {
         subIssues: issue.children.nodes.some(({ trashed }) => !trashed),
         parent: issue.parent && { name: issue.parent.identifier, blocked: isBlocked(issue.parent), canceled: canceledOf(issue.parent).map(({ identifier }) => identifier) },
         updatedAt: issue.updatedAt,
+        labels: issue.labels.nodes.map(fullName),
       })));
       after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
     } while (after !== undefined);
     return found;
+  },
+  /** The query asks for no others, but what is archived by mistake is out of sight, so each is checked here too. */
+  async closedLongAgo(team) {
+    const { issues } = await ask<{ issues: { nodes: ClosedAnswer[] } }>(`list the closed issues of the team ${team}`, canSeeTeam, CLOSED, { team });
+    const isLongAgo = (at: string | null) => at !== null && Date.now() - Date.parse(at) > DAY;
+    return issues.nodes
+      .filter(({ state, team: own, completedAt, canceledAt, children }) => {
+        const closedAt = state.type === "completed" ? completedAt : state.type === "canceled" ? canceledAt : null;
+        return own.key === team && isLongAgo(closedAt) && children.nodes.length === 0;
+      })
+      .map(({ id, identifier, title, url }) => ({ id, name: identifier, title, link: url }));
+  },
+  async archive({ id, name }) {
+    const what = `archive ${name}`;
+    const { issueArchive, place } = await ask<{ issueArchive?: { success: boolean } | null }>(what, canChange, ARCHIVE, { id });
+    if (issueArchive?.success !== true) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
   },
   async statusTypes(links) {
     // Another workspace can have an issue of the same name, so each goes by both.
@@ -332,10 +349,10 @@ const canSeeIssues = (place: string) => `Check that the account the key in ${pla
 
 /** What other issues are to one, as the list of a team's issues in Todo reads it. The archived count too, since Linear archives an issue some time after it was cancelled. */
 const RELATIONS = "inverseRelations(first: 20, includeArchived: true) { nodes { type issue { identifier trashed state { type } } } pageInfo { hasNextPage } }";
-/** One page of a team's issues in Todo: the first page, or the one after the cursor `after`. The pages are small, since Linear caps what one question may cost. */
+/** One page of a team's issues in Todo: the first page, or the one after the cursor `after`. The pages are small, since Linear caps what one question may cost. The sub-issues are the archived ones too, as the watch archives those that are closed. A few are read of each issue, since some can be in the trash. */
 const TODO = `query ($team: String!, $after: String) {
   issues(first: 25, after: $after, filter: { team: { key: { eq: $team } }, state: { type: { eq: "unstarted" } } }) {
-    nodes { id identifier title url updatedAt children(first: 1) { nodes { trashed } } ${RELATIONS} parent { identifier ${RELATIONS} } }
+    nodes { id identifier title url updatedAt children(first: 5, includeArchived: true) { nodes { trashed } } labels(first: 20) { nodes { name parent { name } } } ${RELATIONS} parent { identifier ${RELATIONS} } }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -352,12 +369,44 @@ interface ToDoAnswer extends ToDoRelations {
   url: string;
   updatedAt: string;
   children: { nodes: { trashed: boolean | null }[] };
+  labels: { nodes: Label[] };
   parent: (ToDoRelations & { identifier: string }) | null;
 }
 
 /** Whether an open issue blocks this one, as far as its first relations say. When there are more of them, it isn't, so that reading it in full says why it doesn't start. */
 function isBlocked({ inverseRelations: { nodes } }: ToDoRelations): boolean {
   return nodes.some(({ type, issue }) => type === "blocks" && !isClosed(issue));
+}
+
+const DAY = 24 * 60 * 60_000;
+/**
+ * A page of a team's issues that were completed or cancelled more than a day
+ * ago, each with an open sub-issue if it has one. Linear leaves out the
+ * archived unless asked, and takes `-P1D` as a day before now. The types that
+ * aren't open are named, so that one that hive doesn't know counts as open.
+ */
+const CLOSED = `query ($team: String!) {
+  issues(first: 250, filter: { team: { key: { eq: $team } }, or: [
+    { state: { type: { eq: "completed" } }, completedAt: { lt: "-P1D" } }
+    { state: { type: { eq: "canceled" } }, canceledAt: { lt: "-P1D" } }
+  ] }) {
+    nodes {
+      id identifier title url completedAt canceledAt state { type } team { key }
+      children(first: 1, filter: { state: { type: { nin: ["completed", "canceled", "duplicate"] } } }) { nodes { id } }
+    }
+  }
+}`;
+/** Linear puts an issue in the trash only when it is asked for that too, which this never does. */
+const ARCHIVE = `mutation ($id: String!) {
+  issueArchive(id: $id) { success }
+}`;
+
+/** A closed issue, as Linear gives it, with the first of its open sub-issues. */
+interface ClosedAnswer extends Pick<Name, "id" | "identifier" | "title" | "url" | "state"> {
+  completedAt: string | null;
+  canceledAt: string | null;
+  team: { key: string };
+  children: { nodes: { id: string }[] };
 }
 
 /** The filter for a team's issues that are open. Linear leaves out the archived, and the trashed, unless asked. */

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -11,6 +11,7 @@ import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Slice } from "../src/card.ts";
 import { readDid } from "../src/log.ts";
+import type { CaseCard } from "../src/step.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import "./leftovers.ts";
@@ -73,6 +74,10 @@ interface Call {
   hadKey: boolean;
   /** The ANTHROPIC_API_KEY in its environment, or null when that had none. */
   billedTo: string | null;
+  /** The CLAUDE_CONFIG_DIR in its environment, or null when that had none. */
+  configDir: string | null;
+  /** Which of the tokens that Claude Code puts before its own sign-in its environment had. */
+  tokens: string[];
   /** When it was called, in milliseconds. */
   at: number;
 }
@@ -80,9 +85,10 @@ interface Call {
 /**
  * Puts a claude first on the PATH that prints the next of `outputs` each time
  * it is called, or the last once they run out. `folder` is a checkout to work
- * in, and `calls` is what each call was given.
+ * in, and `calls` is what each call was given. An error among `outputs` is one
+ * that it fails with.
  */
-export function fakeClaude(t: TestContext, outputs: string[], code = 0): { folder: string; calls: () => Call[] } {
+export function fakeClaude(t: TestContext, outputs: (string | Error)[], code = 0): { folder: string; calls: () => Call[] } {
   const claude = fakeCommand(t, "claude", outputs, code);
   execFileSync("git", ["init", "--quiet"], { cwd: claude.folder });
   return claude;
@@ -249,10 +255,10 @@ export function statusAnswer(query: string, variables: unknown, typeOf: (name: s
 /** The type of the status that an issue has in Linear. */
 const typeOfTold = ({ closed, state }: Told) => state ?? (closed ? "completed" : "started");
 
-/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. The owner of hive's key is ME. */
+/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. Nothing is to be archived. The owner of hive's key is ME. */
 export function closing(told: Told, states = STATES): (query: string, variables?: Record<string, string>) => object {
   return (query, variables) => statusAnswer(query, variables, (name) => (name === `LAB-${told.number}` ? typeOfTold(told) : undefined)) ?? ({
-    data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { viewer: { id: ME }, issue: linearIssue(told) },
+    data: query.includes("completedAt") ? { issues: all([]) } : query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { viewer: { id: ME }, issue: linearIssue(told) },
   });
 }
 
@@ -342,6 +348,18 @@ export function setBilling(t: TestContext, text: string | null): void {
   t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
 }
 
+/** Has `~/.hive/account` say `text` until the test ends, or not be there when that is null, with a folder in `~/.hive/accounts` for each of `names`. Gives back the folder that those are in. */
+export function setAccount(t: TestContext, text: string | null, ...names: string[]): string {
+  const file = path.join(home, ".hive/account");
+  const accounts = path.join(home, ".hive/accounts");
+  mkdirSync(accounts, { recursive: true });
+  for (const name of names) mkdirSync(path.join(accounts, name), { recursive: true });
+  if (text === null) rmSync(file, { force: true });
+  else writeFileSync(file, text);
+  t.after(() => [file, accounts].forEach((made) => rmSync(made, { recursive: true, force: true }))); // A test can put a folder in place of the file.
+  return accounts;
+}
+
 function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "calls.jsonl");
@@ -354,7 +372,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");
@@ -680,7 +698,7 @@ export function tamperedRepo(t: TestContext, tamper: (folder: string, latest: st
 }
 
 /** What claude prints when the session `session` ends with `answer`, having cost `cost` dollars in all. */
-export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[] } | { report: string; card?: { title: string; text: string } | null }, cost = 0): string {
+export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[]; cards?: CaseCard[] } | { report: string; card?: { title: string; text: string } | null }, cost = 0): string {
   return JSON.stringify({ type: "result", session_id: session, total_cost_usd: cost, result: "", structured_output: answer });
 }
 
@@ -711,6 +729,9 @@ export function swap(folder: string, file: string, from: string, to: string): vo
   assert.ok(text.includes(from), `${file} has ${from} to swap`);
   writeFileSync(path.join(folder, file), text.replace(from, to));
 }
+
+/** Who can read, write and open a file or folder, such as 0o600. */
+export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
 /** A run that nothing has happened in yet. */
 export function newRun(card: string, folder: string): Run {

@@ -4,7 +4,7 @@
 // often as its prompt says, and hive counts those runs. Nothing here knows any
 // one routine.
 
-import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { TESTS, runSession } from "./claude.ts";
@@ -17,9 +17,9 @@ import type { Routine, Step } from "./factory.ts";
 import { hasOrigin, latestOf } from "./origin.ts";
 import { RUNS_FOLDER, RUNS_LIST, count, lineOf, outputOf, readRuns } from "./runs.ts";
 import type { Ended } from "./runs.ts";
-import { routinePrompt } from "./step.ts";
+import { CARD_TITLE, MOST_TITLE, routinePrompt } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { ignoreFolder, lockRoutine, noteRoutine, routineIn, sharedFile, testersIn } from "./store.ts";
+import { ignoreFolder, lockRoutine, noteRoutine, routineIn, sharedFile, testersIn, writeOwn } from "./store.ts";
 import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "./worktree.ts";
 
 const ROUTINES = path.join(import.meta.dirname, "../routines");
@@ -106,7 +106,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     ignoreFolder(made, RUNS_FOLDER); // So that each run is logged as on the same code as the first.
     await hearInterrupt(); // One that came meanwhile is heard only now.
     if (stop.signal.aborted) return null;
-    mkdirSync(kept, { recursive: true });
+    mkdirSync(kept, { recursive: true, mode: 0o700 });
     const answer = await ask(routine, made, commit, settings, stop.signal, on);
     if (stop.signal.aborted) return null;
     const { ended, problem } = readRuns(made);
@@ -144,13 +144,10 @@ function runsEndedIn(folder: string): number | null {
   }
 }
 
-/** The most characters in a card's title, since GitHub takes titles of up to 256. */
-const MOST_TITLE = 200;
-
 /** The agent's whole answer: its report, and with a label for one, its card. */
 function answerShape({ card: label }: Step): object {
   const text = { type: "string", pattern: "\\S" };
-  const card = { title: { type: "string", pattern: "^.*\\S.*$", maxLength: MOST_TITLE }, text };
+  const card = { title: CARD_TITLE, text };
   const shape = { type: "object", properties: card, required: Object.keys(card), additionalProperties: false };
   const properties = label === "" ? { report: text } : { report: text, card: { anyOf: [shape, { type: "null" }] } };
   return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
@@ -259,7 +256,7 @@ function saveReport(folder: string, commit: string, runs: Ended[], answer: Answe
   const problem = "problem" in answer ? `The agent gave no report: ${answer.problem}` : null;
   const text = `${countsOf(commit, runs)}\n${"text" in answer ? answer.text : problem}\n`;
   const file = path.join(folder, REPORT);
-  writeFileSync(file, text);
+  writeOwn(file, text);
   const report = { text, file, runs: runs.length, problem };
   if ("problem" in answer || answer.card === undefined) return report;
   const { card } = answer;

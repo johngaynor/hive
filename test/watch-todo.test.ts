@@ -21,7 +21,9 @@ interface InTodo {
   unread?: number;
 }
 
-const FREE: Told = { number: 5, title: "Free card", state: "unstarted" };
+/** The label of the space that inSpace makes, which an issue needs to start from Todo. */
+const SPACE = { name: "acme", group: "Space" };
+const FREE: Told = { number: 5, title: "Free card", state: "unstarted", labels: [SPACE] };
 const PARENT: Told = { number: 4, title: "Parent" };
 const blocker = (): Told => ({ number: 3, title: "Blocker" });
 const LINK = "https://linear.app/acme/issue/LAB-5";
@@ -39,6 +41,7 @@ function todoNode({ told, minutes = 10, light = told, updatedAt = "2026-01-01T00
     createdAt: new Date(Date.now() - minutes * 60_000).toISOString(),
     updatedAt,
     children: { nodes: (light.subIssues ?? []).map(() => ({ trashed: null })) },
+    labels: { nodes: (light.labels ?? []).map(({ name, group }) => ({ name, parent: group === undefined ? null : { name: group } })) },
     inverseRelations: relations(light),
     parent: light.parent === undefined ? null : { identifier: `LAB-${light.parent.number}`, inverseRelations: relations(light.parent) },
   };
@@ -106,6 +109,8 @@ const ROWS: [what: string, todo: InTodo, cards: string[], starts: boolean, held?
   ["one whose cancelled blocker has a card that isn't held yet", { told: { ...FREE, blockers: [CANCELED] } }, [], false, null],
   ["one whose cancelled blocker has a card that the human stopped", { told: { ...FREE, blockers: [CANCELED] } }, [], true, "you"],
   ["one whose cancelled blocker has no card", { told: { ...FREE, blockers: [CANCELED] } }, [], true],
+  ["one with the label of another space", { told: { ...FREE, labels: [{ name: "other", group: "Space" }] } }, [], false],
+  ["one with an open blocker and no Space label", { told: { ...FREE, labels: [], blockers: [blocker()] } }, [], false],
 ];
 
 for (const [what, todo, cards, starts, held] of ROWS) {
@@ -130,6 +135,7 @@ for (const [what, todo, cards, starts, held] of ROWS) {
       assert.ok(asked().every(({ variables }) => variables.id === undefined), "it isn't read in full");
       const list = asked().find(({ query }) => query.includes('"unstarted"'))!.query;
       assert.deepEqual(list.match(/inverseRelations\([^)]*\)/g), Array(2).fill("inverseRelations(first: 20, includeArchived: true)"), "Linear archives what was cancelled");
+      assert.match(list, /children\([^)]*includeArchived: true\)/, "the watch archives what is closed");
     }
   });
 }
@@ -192,6 +198,20 @@ test("an issue in Todo is started once over two passes",async (t) => {
   assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
   assert.deepEqual(changes(), [{ issue: "id-5", state: "progress" }]);
   assert.equal(worktreesOf(checkout).worktrees.filter(({ folder }) => folder.includes("lab-5")).length, 1);
+});
+
+test("of two issues in Todo, a pass starts the one with the space's label, and says nothing of the one with another space's label", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const { asked, changes } = fakeTodo(t, [{ told: FREE }, { told: { number: 7, title: "Elsewhere", state: "unstarted", labels: [{ name: "other", group: "Space" }] } }]);
+  await pass(watch);
+  await idle(watch);
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
+  assert.deepEqual(changes(), [{ issue: "id-5", state: "progress" }]);
+  assert.deepEqual(didFor(checkout, "LAB-7"), []);
+  assert.ok(!asked().some(({ variables }) => variables.id === "LAB-7"), "it isn't read in full");
+  assert.deepEqual(worktreesOf(checkout).worktrees.map(({ folder }) => folder), [folderOf(checkout, cardName("LAB-5 Free card"))]);
 });
 
 test("a blocked issue in Todo starts on the first pass after its blocker is closed", async (t) => {
@@ -293,6 +313,13 @@ const ONCE: [what: string, todo: InTodo[], fails: boolean, name: string, line: R
     false,
     "LAB-5",
     new RegExp(`^hive didn't start LAB-5 from Todo, since it has sub-issues of its own: ${LINK}$`),
+  ],
+  [
+    "an issue in Todo has no Space label",
+    [{ told: { ...FREE, labels: [{ name: "Bug" }] } }],
+    false,
+    "LAB-5",
+    new RegExp(`^hive didn't start LAB-5 from Todo, since it has no Space label: give it Space/acme to start it: ${LINK}$`),
   ],
 ];
 

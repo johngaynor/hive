@@ -19,13 +19,13 @@ import { promisify } from "node:util";
 import { hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
 import { saidBy } from "./error.ts";
+import { KEYS, keylessEnv } from "./keys.ts";
 import { everyTick } from "./lease.ts";
 import { askOrigin } from "./origin.ts";
 import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "./store.ts";
 import { noting, scriptText } from "./tests.ts";
-import { TRACKERS } from "./trackers/index.ts";
 import { pullDefaultBranch, wrongWith } from "./worktree.ts";
 
 /** How long worker.sh has to say whether this machine can take a run, in milliseconds. It is never a limit on a run. */
@@ -224,8 +224,8 @@ async function whyNotUpdated(hive: Code | null, stop: AbortSignal): Promise<stri
     return cannot(wrongWith(error));
   }
   try {
-    // Without --no-save, npm may rewrite package-lock.json, which would be in the way of the next pull.
-    await promisify(execFile)("npm", ["install", "--no-save"], { cwd: folder, env: environment(), timeout: INSTALL_LIMIT, killSignal: "SIGKILL", signal: stop });
+    // Without --no-save, npm may rewrite package-lock.json, which would be in the way of the next pull. With --ignore-scripts, a bad update of a package runs no code just by being installed.
+    await promisify(execFile)("npm", ["install", "--no-save", "--ignore-scripts"],{ cwd: folder, env: environment(), timeout: INSTALL_LIMIT, killSignal: "SIGKILL", signal: stop });
     return null;
   } catch (error) {
     if ((error as { killed?: boolean }).killed) return cannot(`npm install didn't end in ${INSTALL_LIMIT / 60_000} minutes.`);
@@ -281,16 +281,14 @@ function whyNot(error: unknown, name: string): string {
   return said.find((line) => line.startsWith(`${name}: `))?.slice(`${name}: `.length) ?? said.at(-1)!;
 }
 
-/** The text of worker.sh, with the functions it uses. */
+/** The text of worker.sh, with the functions it uses, and the options for env that keep hive's keys from the tests, since the login shell that they run in may set those again. */
 function runScript(): string {
-  return scriptText("overdue.sh") + scriptText("worker.sh");
+  return `keyless='${KEYS.map((name) => `-u ${name}`).join(" ")}'\n${scriptText("overdue.sh")}${scriptText("worker.sh")}`;
 }
 
-/** What the tests and npm get of this process's environment. The tests are an agent's, and no agent is to have the keys of the trackers. AWAKE is for this process alone. */
+/** What the tests and npm get of this process's environment. They get none of hive's keys, since they could print them. AWAKE is for this process alone. */
 function environment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of [AWAKE, ...TRACKERS.flatMap(({ keys }) => keys)]) delete env[key];
-  return env;
+  return { ...keylessEnv(), [AWAKE]: undefined };
 }
 
 interface Lease {

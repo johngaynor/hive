@@ -16,7 +16,7 @@ import { runRoutine } from "../src/routine.ts";
 import { git, isLocked, lockStart, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
-import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, inSpace, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
+import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, inSpace, linearIssue, modeOf, setAccount, setBilling, setEnv, swap, until } from "./fake-claude.ts";
 import { STOP } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -101,6 +101,8 @@ cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; printf 
   assert.ok(report.startsWith(`10 runs on ${commit}: 7 passed, 3 failed.\n`), report);
   assert.ok(report.endsWith(`: run-10.txt\n\n${says}\n`), report);
   assert.equal(path.dirname(path.dirname(file)), path.join(checkout, ".git/hive-reports"));
+  for (const own of [path.dirname(path.dirname(file)), path.dirname(file)]) assert.equal(modeOf(own), 0o700, own);
+  assert.equal(modeOf(file), 0o600);
   const [, printed = ""] = stdout.split("\nThe output of each run is beside it.\n");
   assert.ok(printed.startsWith(plain(`\nThe card to make, with the label Flow/research:\n\n${card.title}\n\n${card.text}\n\n`)), stdout);
   assert.ok(printed.includes(`\`hive-reports/${path.basename(path.dirname(file))}\``), "the card names the folder of the report");
@@ -112,8 +114,13 @@ cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; printf 
   for (let n = 1; n <= 10; n++) {
     assert.match(report, new RegExp(`^- Run ${n} ${how(n)}, in \\d+ seconds?, on this Mac: run-${n}\\.txt$`, "m"));
     assert.match(said[n - 1]!, new RegExp(`^Run ${n} ${how(n)}, in \\d+ seconds?, on this Mac\\. All that it printed is in \\.hive-runs/run-${n}\\.txt\\.$`));
-    for (const runs of [path.dirname(file), path.join(folder, "given")]) assert.equal(readFileSync(path.join(runs, `run-${n}.txt`), "utf8"), `From origin\ntest ${n}\na warning\n`);
+    for (const runs of [path.dirname(file), path.join(folder, "given")]) {
+      const output = path.join(runs, `run-${n}.txt`);
+      assert.equal(readFileSync(output, "utf8"), `From origin\ntest ${n}\na warning\n`);
+      assert.equal(modeOf(output), 0o600, output);
+    }
   }
+  assert.deepEqual([path.join(folder, "given"), path.join(folder, "given/runs.txt")].map(modeOf), [0o700, 0o600], "the agent's copy too");
   assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "?? left\n", "git ignores the runs that the agent is given");
   assert.deepEqual(stateOf(checkout), before);
   assert.ok(!existsSync(path.join(folder, "asked")), "it asks no tracker and no other machine");
@@ -231,6 +238,15 @@ test("a routine's agent gets the keychain's Anthropic key when ~/.hive/billing s
   const { status, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
   assert.equal(status, 0, stderr);
   assert.equal(readFileSync(path.join(folder, "billed"), "utf8"), `${API_KEY}\n`);
+});
+
+test("a routine's agent runs on the account that ~/.hive/account names", (t) => {
+  const folder = commands(t, { claude: `echo "$CLAUDE_CONFIG_DIR" > "$(dirname "$0")/ran-on"; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+  setEnv(t, "CLAUDE_CONFIG_DIR", undefined);
+  const accounts = setAccount(t, "second\n", "second");
+  const { status, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+  assert.equal(status, 0, stderr);
+  assert.equal(readFileSync(path.join(folder, "ran-on"), "utf8"), `${path.join(accounts, "second")}\n`);
 });
 
 test("only the agent of a routine with x-card is asked for a card, and told of it", async (t) => {
@@ -750,6 +766,6 @@ for (const [args, expected, says] of LISTED) {
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
     assert.ok(said.startsWith(`${says}The routines, each run with node ${CLI} do <routine>:\n`), said);
-    assert.match(said, /^  flaky-tests +\S/m);
+    for (const name of ["flaky-tests", "security"]) assert.match(said, new RegExp(`^  ${name} +\\S`, "m"));
   });
 }

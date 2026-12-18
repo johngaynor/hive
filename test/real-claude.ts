@@ -1,8 +1,9 @@
 // Checks with the real Claude Code what the tests can only check with a
 // stand-in: which hooks run in a session, and that its agent follows the repo's
 // CLAUDE.md. Run it by hand, with `node test/real-claude.ts`. It starts two short
-// sessions in a repo of its own that it then removes, on your Claude sign-in, or
-// on your Anthropic API key when ~/.hive/billing says api.
+// sessions in a repo of its own that it then removes, on your Claude sign-in or
+// the account that ~/.hive/account names, or on your Anthropic API key when
+// ~/.hive/billing says api.
 // `hive test` doesn't run it. It can't use fake-claude.ts, which sets another
 // home folder, where there is no sign-in.
 
@@ -17,7 +18,7 @@ import { git } from "../src/store.ts";
 const WORD = "MARMALADE";
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "" });
-const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, card: "", prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
+const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, push: true, card: "", prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
   repos: [],
