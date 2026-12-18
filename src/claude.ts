@@ -9,9 +9,9 @@ import { shownAccount, signIn, whoPays } from "./billing.ts";
 import type { Payer } from "./billing.ts";
 import type { Settings } from "./commands.ts";
 import { HiveError } from "./error.ts";
+import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "./stop.ts";
 import { agentNote } from "./store.ts";
-import { TRACKERS } from "./trackers/index.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -26,8 +26,8 @@ export interface SessionSpec {
   message: string;
   /** The shape its answer must have, as a JSON Schema. Claude Code holds it to this. */
   answer: object;
-  /** What it may do beside reading: change files and run what ALLOWED has, run the tests, or nothing. */
-  may: "change" | "test" | "read";
+  /** What it may do beside reading: change files and run what ALLOWED has, change files and run what ALLOWED_NO_PUSH has, run the tests, or nothing. */
+  may: "change" | "edit" | "test" | "read";
   /** Whether it may search the web and read pages. */
   web: boolean;
   /** More commands that it may run, each exactly as it is here. */
@@ -179,13 +179,12 @@ function short(text: string): string {
 function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../bin");
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...keylessEnv(),
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
   };
-  for (const name of [...TRACKERS.flatMap(({ keys }) => keys), "ANTHROPIC_API_KEY"]) delete env[name];
-  if (key !== null) env.ANTHROPIC_API_KEY = key;
+  if (key !== null) env[ANTHROPIC_KEY] = key;
   if (folder !== null) {
     env.CLAUDE_CONFIG_DIR = folder;
     // Claude Code would put either before the folder's sign-in, and so run on another account.
@@ -226,6 +225,17 @@ export const ALLOWED = {
   ],
 };
 
+/** Those of ALLOWED that commit, push, open a pull request, or change the repo or its index on the way there. */
+const PUSHING = ["git add", "git commit", "git fetch", "git merge", "git push", "git checkout", "git mv", "gh pr create", "gh pr edit"];
+
+/** What an agent that may change files, but not commit or push them, can run beside commands that only read. */
+export const ALLOWED_NO_PUSH: typeof ALLOWED = { ...ALLOWED, withAny: ALLOWED.withAny.filter((command) => !PUSHING.includes(command)) };
+
+/** The rules for Bash that let an agent run these. */
+function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
+  return [...exact, ...withAny.map((command) => `${command}:*`)];
+}
+
 /**
  * The settings that a session gets: the repo's own, and the hook of unlimited for an agent
  * that may run the tests. Of what the repo says on permissions, only what it
@@ -246,7 +256,7 @@ const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
 function sessionArgs({ resume, model, prompt, answer, may, web, commands, settings: repo }: SessionSpec): string[] {
   const settings = sessionSettings(repo, may);
-  const always = { change: [...ALLOWED.exact, ...ALLOWED.withAny.map((command) => `${command}:*`)], test: [TESTS], read: [] };
+  const always = { change: rulesFor(ALLOWED), edit: rulesFor(ALLOWED_NO_PUSH), test: [TESTS], read: [] };
   const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
   return [
     "--print",
@@ -264,6 +274,6 @@ function sessionArgs({ resume, model, prompt, answer, may, web, commands, settin
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
-    ...(may === "change" ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
+    ...(may === "change" || may === "edit" ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
   ];
 }

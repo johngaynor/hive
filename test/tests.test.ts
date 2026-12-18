@@ -10,7 +10,7 @@ import { runCard } from "../src/run.ts";
 import { git, lockRun, noteRoutine, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, uses } from "./dispatching.ts";
+import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "./dispatching.ts";
 import { answered, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
@@ -105,6 +105,13 @@ test("hive test gives the tests none of the variables that git sets to say which
   const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test"], { cwd: checkout, env, encoding: "utf8" });
   assert.equal(status, 0, stderr);
   assert.deepEqual(stdout.trim().split("\n").sort(), Object.keys(settings));
+});
+
+test("with no dispatcher, hive test gives the tests none of hive's keys", (t) => {
+  for (const name of KEY_NAMES) setEnv(t, name, "made-up");
+  commands(t, { just: SAYS_KEYS });
+  const { checkout } = clonedRepo(t);
+  assert.deepEqual(hiveTest(checkout), { status: 0, stdout: "keys:\n", stderr: RUNS_HERE });
 });
 
 test("while a step runs the tests, the watch says so, and the log has when they started and how they ended", async (t) => {
