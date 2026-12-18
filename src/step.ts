@@ -10,7 +10,7 @@ import { DESIGN_FOLDER, designLinks, designPrompt } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
-import { ignoreFolder } from "./store.ts";
+import { git, ignoreFolder, works } from "./store.ts";
 import type { Run, Told } from "./store.ts";
 
 /** How a step ended. */
@@ -30,6 +30,8 @@ export interface Handoff {
   session: string;
   /** What that session had cost by then, in US dollars, with the steps it ran before. */
   sessionCost?: number;
+  /** The newest commit in the worktree as the step began, when its agent isn't the factory's main one. The watch takes that as what was reviewed. A hand-off saved before hive kept this has none. */
+  commit?: string;
   /** What the human said to what it asked, or at each of the step's gates, in turn. */
   answers: string[];
   /** What the watch saw go wrong since, which sends the card back to this step. */
@@ -86,6 +88,8 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const designs = designLinks(card);
   if (designs.length > 0) ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
+  // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
+  const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
@@ -100,7 +104,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     doing,
   });
   const { status, handoff, next = step.next[0]!.step, slices = [], cards = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string; slices?: Slice[]; cards?: CaseCard[] };
-  const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, answers: [] };
+  const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
     return { ...ended, text: [ended.text, ...shown(tidied, step.card)].join("\n\n"), cards: tidied };

@@ -19,6 +19,7 @@ export interface Latest {
 const MOST_SECONDS = 60;
 
 const DEFAULT_BRANCH = "the repo's default branch";
+const NEWEST = "the pull request's newest commit";
 
 /** Whether the repo that `checkout` is of has a remote called origin. */
 export function hasOrigin(checkout: string): boolean {
@@ -68,11 +69,43 @@ export function readLinkedAt(checkout: string, commit: string, file: string): st
  * `checkout` is the repo's main folder, and `latest` is here already.
  */
 export function filesChanged(checkout: string, latest: Latest, commit: string): string[] {
-  bringIn(checkout, { commit }, "the pull request's newest commit");
+  bringIn(checkout, { commit }, NEWEST);
   try {
     return git(checkout, "diff", "--name-only", "--no-renames", "--no-relative", "--ignore-submodules=none", "-z", `${latest.commit}...${commit}`).split("\0").filter((file) => file !== "");
   } catch (error) {
     throw new HiveError(`git can't tell which files the pull request changes: ${saidBy(error)}`);
+  }
+}
+
+/**
+ * Whether a pull request with `commit` as its newest has nothing on top of
+ * `seen` but merges of the default branch, each just as git makes it by itself.
+ * Both `git merge` and GitHub's update of a branch have what is merged in as
+ * the second parent. `checkout` and `latest` are as in filesChanged.
+ */
+export function onlyMergedSince(checkout: string, latest: Latest, seen: string, commit: string): boolean {
+  bringIn(checkout, { commit }, NEWEST);
+  try {
+    for (let at = commit; at !== seen; ) {
+      const [, first, second, ...more] = git(checkout, "rev-list", "--parents", "--max-count=1", at).split(" ");
+      if (first === undefined || second === undefined || more.length > 0) return false;
+      if (!works(checkout, "merge-base", "--is-ancestor", second, latest.commit)) return false;
+      if (git(checkout, "rev-parse", `${at}^{tree}`) !== mergedTree(checkout, first, second)) return false;
+      at = first;
+    }
+    return true;
+  } catch (error) {
+    throw new HiveError(`git can't tell whether the pull request has only what was reviewed: ${saidBy(error)}`);
+  }
+}
+
+/** The files that git has when it merges `second` into `first` by itself, as the hash of their tree, or null when the two conflict. It changes nothing in the checkout. */
+function mergedTree(checkout: string, first: string, second: string): string | null {
+  try {
+    return git(checkout, "merge-tree", "--write-tree", "--no-messages", first, second);
+  } catch (error) {
+    if ((error as { status?: number | null }).status === 1) return null; // Any other status is a failure.
+    throw error;
   }
 }
 

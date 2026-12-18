@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { git } from "../src/store.ts";
 import { pass } from "../src/watch.ts";
 import { commitAll, ghPull } from "./fake-claude.ts";
-import { BRANCH, LISTED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, opened, turnOn, watched } from "./fake-watch.ts";
+import { BRANCH, LISTED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, opened, reviewAt, turnOn, watched } from "./fake-watch.ts";
 
 const NO_LIST = "automerge: true\n";
 
@@ -64,6 +64,7 @@ for (const [what, change, file, on = false, hiveFile = LISTED] of TOUCHES) {
     commitToOrigin("hive.yaml", hiveFile);
     git(folder, "pull", "--quiet", "--ff-only", "origin", "main");
     change(folder);
+    reviewAt(folder);
     const commit = git(folder, "rev-parse", "HEAD");
     const stands = async (pull: object) => {
       gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...(on ? ON : {}), ...pull }) });
