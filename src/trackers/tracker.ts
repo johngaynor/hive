@@ -30,6 +30,8 @@ export interface Tracker {
   close(issue: Issue): Promise<void>;
   /** Moves `issue` to the status for work in hand, and gives back that status's name. A tracker with no such status leaves this out. */
   start?(issue: Issue): Promise<string>;
+  /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
+  todo?(place: string): Promise<Todo[]>;
   /** Reads every issue that `issue` blocks, the closed ones too, for the watch to start once `issue` is closed. Throws as read does. */
   dependents(issue: Issue): Promise<(IssueName & Pick<Issue, "home">)[]>;
 }
@@ -47,6 +49,17 @@ export interface IssueName {
   name: string;
   title: string;
   link: string;
+}
+
+/** An issue that is to do, as far as a list of them tells. Only what is read in full of it counts, so this only says which may be free. */
+export interface Todo extends IssueName {
+  created: Date;
+  /** Whether an open issue blocks it, as far as its first relations say. */
+  blocked: boolean;
+  /** Whether it has a sub-issue. */
+  subIssues: boolean;
+  /** The issue it is a part of, by its name, and whether an open issue blocks that, or null. */
+  parent: { name: string; blocked: boolean } | null;
 }
 
 export interface Issue extends IssueName {

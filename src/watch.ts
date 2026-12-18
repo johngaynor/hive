@@ -5,7 +5,8 @@
 // merged, and each issue above that when the one below was its last open part,
 // starts the issues that any of them was the last blocker of, clears the merged
 // card away, makes the sub-issues of a card that a step it ran breaks down and
-// starts those that nothing blocks, and says how each card stands. It also keeps
+// starts those that nothing blocks, starts each issue in Todo of the Linear team
+// that the repo's hive.yaml names, when nothing blocks it, and says how each card stands. It also keeps
 // the default branch in the repo's main folder up to date, and says when another
 // machine can't run the tests. It merges no pull request itself, but has GitHub
 // do it once the checks pass, when the repo's hive.yaml asks for that and the
@@ -30,7 +31,7 @@ import { NotACard, closeIssue, closedBefore, headOf, readCard } from "./card.ts"
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { HIVE, codeIn, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
-import { COMMANDS_FILE, readAutomerge } from "./commands.ts";
+import { COMMANDS_FILE, parseHiveFile, readAutomerge } from "./commands.ts";
 import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
 import { END, readFactory } from "./factory.ts";
@@ -39,7 +40,7 @@ import { isBehind, readPull, turnOffAutoMerge, turnOnAutoMerge, updateBranch } f
 import type { Pull } from "./github.ts";
 import { keepUnmerged } from "./hold.ts";
 import { linesOf, noteDid, stepsLogged } from "./log.ts";
-import { filesChanged, latestOf } from "./origin.ts";
+import { filesChanged, hasOrigin, latestOf, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "./run.ts";
@@ -48,7 +49,8 @@ import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
 import { carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, Updated } from "./store.ts";
-import type { IssueName } from "./trackers/tracker.ts";
+import { TRACKERS } from "./trackers/index.ts";
+import type { IssueName, Todo } from "./trackers/tracker.ts";
 import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
 
@@ -85,6 +87,8 @@ export interface Watch {
   parents: Promise<unknown>;
   /** What this pass has found became of each parent, by its link, so that nothing of it is said twice, and what it blocked is seen to once. */
   foundParents: Map<string, Closing["closed"]>;
+  /** What was said last of each issue in Todo that couldn't be started, and of the team when its issues there couldn't be read, by its name, so that it isn't said again on every pass. */
+  todoSaid: Map<string, string>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
@@ -106,7 +110,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
@@ -195,6 +199,8 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
   stands.push(...(await Promise.all(started.map((worktree) => look(watch, worktree, asksOnce, stop)))));
   // This comes after the cards, so that one cleared away just now is in what it brings in.
   const updated = await update(watch);
+  // After the cards, so that what a merge started has a card. What it starts is looked at on the next pass.
+  await startTodo(watch, asksOnce, stop);
   const { asked, problem } = await machines;
   const broken = asked.flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));
   const down = broken.map(({ machine, why }) => ({ card: machine, folder: watch.repo, text: `can't run the tests: ${why}`, needsYou: true, resume: false, answer: false }));
@@ -976,6 +982,8 @@ interface Cause {
   since: string;
   after: string;
   free: string;
+  /** Whether why it is left alone is said only when that has changed since the last time, as for an issue that every pass finds again. */
+  once?: true;
 }
 
 /**
@@ -986,7 +994,7 @@ interface Cause {
  * also be why something went wrong. Nothing is said or done then.
  */
 async function startIssue(watch: Watch, factory: string, issue: IssueName, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
-  const { since, after, free } = cause;
+  const { since, after, free, once } = cause;
   try {
     const card = await readCard(issue.link);
     if (await halted()) return "halted";
@@ -997,6 +1005,7 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName, cause
     }
     const started = startCard(watch.repo, factory, card, true);
     const { folder } = started.run;
+    watch.todoSaid.delete(issue.name);
     tell(watch, issue.name, `Started, since ${since}`, `${issue.name} has started, since ${since} and ${free}. It runs in ${folder}, on the branch ${started.branch}.`);
     carryOn(watch, started.run, started.free, stop, async () => {
       if (card.begin !== undefined) watch.on.chained?.(await card.begin());
@@ -1010,20 +1019,69 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName, cause
       return "left";
     }
     const why = wrongWith(error);
-    tell(watch, issue.name, `Couldn't be started ${after}: ${firstLine(why)}`, `hive couldn't start ${issue.name} ${after}: ${issue.link}\n${why}`);
+    tell(watch, issue.name, `Couldn't be started ${after}: ${firstLine(why)}`, `hive couldn't start ${issue.name} ${after}: ${issue.link}\n${why}`, once);
     return "left";
   }
 }
 
 /** Says why the watch doesn't start an issue. */
-function leaveIssue(watch: Watch, { name, link }: IssueName, { after }: Cause, reason: string): void {
-  tell(watch, name, `Not started ${after}, since ${reason}`, `hive didn't start ${name} ${after}, since ${reason}: ${link}`);
+function leaveIssue(watch: Watch, { name, link }: IssueName, { after, once }: Cause, reason: string): void {
+  tell(watch, name, `Not started ${after}, since ${reason}`, `hive didn't start ${name} ${after}, since ${reason}: ${link}`, once);
 }
 
-/** Says what became of the issue called `name`: `line` in the terminal, and `did` in Herdr's Watch tab. */
-function tell(watch: Watch, name: string, did: string, line: string): void {
+/** Says what became of the issue called `name`: `line` in the terminal, and `did` in Herdr's Watch tab. With `once`, it says nothing when that is what it said last of `name`. */
+function tell(watch: Watch, name: string, did: string, line: string, once?: true): void {
+  if (once) {
+    if (watch.todoSaid.get(name) === line) return;
+    watch.todoSaid.set(name, line);
+  }
   watch.on.chained?.(line);
   noteDid(watch.repo, { name, text: did });
+}
+
+/** How long an issue in Todo is left alone after it was made, so that whatever made it can start it first, such as a routine or a breakdown. */
+const TODO_GRACE = 2 * MINUTE;
+/** What an issue that the watch starts from Todo is started by, as its lines say it. */
+const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "nothing blocks it", once: true };
+
+/**
+ * Starts each issue that is in Todo in the place that the repo's hive.yaml names
+ * in `issues`, when its tracker has a Todo, and nothing blocks it, its parent,
+ * or a card in the repo. It goes by what a list of them says first, and says
+ * nothing of one that it leaves alone by that, since every pass finds it again.
+ * What it says of one that can't be started, and of a list that can't be read,
+ * it says once, until that changes. It comes after the cards are looked at, so
+ * that what a merge started has a card by then.
+ */
+async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
+  const halted = async () => watch.ending || (stop !== undefined && (await isStopped(stop)));
+  if (watch.ending || stop?.aborted || !hasOrigin(watch.repo)) return;
+  const asked = asks();
+  if (asked.why !== null) return; // What a card's auto-merge and the update of the default branch say has it.
+  const file = readAt(watch.repo, asked.latest.commit, COMMANDS_FILE);
+  const place = file === null ? null : parseHiveFile(file).issues;
+  const tracker = place === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(place));
+  if (place === null || tracker === undefined) return;
+
+  let todo: Todo[];
+  try {
+    todo = await tracker.todo!(place);
+  } catch (error) {
+    if (await halted()) return;
+    const why = wrongWith(error);
+    tell(watch, place, `Its issues in Todo couldn't be read, so none was started: ${firstLine(why)}`, `hive couldn't read the issues in Todo of the team ${place}, so it started none of them:\n${why}`, true);
+    return;
+  }
+  // Only now, so that what was said of each issue in Todo holds until its team can be read again.
+  for (const name of watch.todoSaid.keys()) if (!todo.some((issue) => issue.name === name)) watch.todoSaid.delete(name);
+  const now = Date.now();
+  const free = todo.filter(
+    ({ name, created, blocked, subIssues, parent }) =>
+      !blocked && !subIssues && !parent?.blocked && now - created.getTime() >= TODO_GRACE && !hasCard(watch.repo, name) && (parent === null || !hasCard(watch.repo, parent.name)),
+  );
+  for (const issue of free) {
+    if ((await startIssue(watch, path.join(HIVE, "factories/default"), issue, FROM_TODO, halted, stop)) === "halted") return;
+  }
 }
 
 function running({ folder }: Worktree | OffBranch): string {
