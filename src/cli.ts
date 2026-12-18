@@ -7,7 +7,7 @@ import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
-import { headOf, linked, putInIssue, readCard } from "./card.ts";
+import { headOf, linked, putInIssue, readCard, settleQuestion } from "./card.ts";
 import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
@@ -29,7 +29,7 @@ import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding } from "./store.ts";
+import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
@@ -202,6 +202,9 @@ async function answer(text: string): Promise<void> {
     const run = keptRun();
     const factory = readFactory(run.factory);
     answerGate(factory, run, text);
+    const lines = await settleQuestion(run);
+    saveRun(run);
+    for (const line of lines) say(line);
     takeUp(run);
     await goOn(factory, run);
   });
@@ -613,6 +616,7 @@ async function runSteps(factory: Factory, run: Run): Promise<Stop> {
       },
       doing: showDoing,
       handoff: (handoff) => printHandoff(handoff),
+      asked: (line) => say(`\n${line}`),
     });
     if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.
     return stop;

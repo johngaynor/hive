@@ -47,7 +47,7 @@ An issue that is part of another has its parent's title, link and description in
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
 
 - **GitHub Issues** needs `gh`, signed in. To break cards down, close their issues and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes), its account has to be allowed to manage the repo's issues, which takes the role Triage or a higher one.
-- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
+- **Linear** needs a personal API key, one that may write, so that hive can move issues, break cards down, close their issues, [post a card's question on its issue](#a-cards-question-on-its-linear-issue) and [make one of a routine's card, or add that to one as a comment](#where-a-routines-card-goes). Keep it in the macOS keychain, in an item called `hive-linear`. This asks for the key, and puts it there in place of any before it:
 
   ```sh
   security add-generic-password -U -s hive-linear -a "$USER" -w
@@ -80,7 +80,7 @@ To go back, put `subscription` there in the same way, or remove the file.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
 
-**When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it. An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
+**When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it, other than [Needs Human](#a-cards-question-on-its-linear-issue). An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
 
 An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both. A blocking relation starts cards too: while `hive watch` runs, every issue that a card's issue blocks, or any issue above that one, [starts by itself](#what-a-merge-starts) once nothing blocks it any more. So mark an issue as blocked by one that hive works on only when you trust its text as well, and keep in mind who else can. A status starts cards as well: while `hive watch` runs, an issue that is [moved to Todo](#what-todo-starts) in the team that the repo's `hive.yaml` names starts by itself. So whoever can move an issue to Todo in that team starts a card, and its text has to be trusted as a blocked issue's is. [Breaking a card down](#breaking-a-card-down) starts cards as well: hive makes sub-issues with the text that the card's step wrote, and starts those that nothing blocks, with no one asked. So does [a routine](#where-a-routines-card-goes), with the text that its agent wrote. On GitHub, whoever opened an issue can also change its text later, until it starts.
 
@@ -272,6 +272,20 @@ It starts each one as `hive run` would, with hive's own `factories/default`, and
 None starts twice. When the team's issues can't be read, or one can't be started once it is read in full, the watch says why once, and again only when the reason changes.
 
 This is for Linear only. With `issues: github`, or no `issues` at all, the watch reads no issues in Todo, since a GitHub issue has only open and closed.
+
+#### A card's question on its Linear issue
+
+When a card from a Linear issue stops to ask you something, or at a gate in its factory, hive posts the question in full as a comment on the issue, and moves the issue to Needs Human. So the board, such as in Linear's app on your phone, shows which cards wait for you, and what they ask. Whoever runs the card does this, `hive run`, `hive answer`, `hive resume` or the watch, and the card waits for you in Herdr and its worktree as before.
+
+- **Make the status yourself.** In the team's settings, under Issue statuses, add one called Needs Human among those that are Started. Its case doesn't matter. hive never moves a card's issue there when it starts, also when it comes first among them.
+- **The comment says it is hive's.** hive posts it with your own key, so Linear shows it as written by you. Its last line is `Asked by hive for LAB-12, at its plan step. Reply in this thread to answer. Only a reply by the owner of hive's Linear key counts.` For a gate in the factory, it has what the gate asks too.
+- **A question longer than 20,000 characters is cut** at its last line break before that, with a line that says it is whole in Herdr's Dashboard, or with `hive resume` in the card's worktree, whose path it gives.
+- **It is posted once for each question.** A card that stops at the same question again, as after `hive resume`, posts nothing new.
+- **Once you answer, in Herdr or with `hive answer`,** hive resolves the comment's thread and moves the issue back to In Progress, and the step runs. A card that asks again gets a new comment, and goes to Needs Human again.
+- **With no Needs Human in the team,** the comment is posted all the same, and the issue stays where it is. hive says once for each card how to make the status.
+- **When hive can't post the comment, move the issue, or resolve the thread,** such as with a key that may not write, it says so in one line, with the issue's link, and the card goes on as it would without. A comment that couldn't be posted is tried again the next time the card stops there.
+
+This is for Linear only. A card from a GitHub issue, or from text, asks only in Herdr and its worktree. A reply in the thread doesn't answer the card yet: answer in Herdr or with `hive answer`.
 
 ### Merging without you
 

@@ -144,9 +144,41 @@ export const linear: Tracker = {
   async close(issue) {
     await moveTo(issue, `close ${issue.name}`, "completed", "counts as completed");
   },
-  /** Both In Progress and In Review are of the type started, so this is the team's first of them, as the team has them in order. */
+  /** Both In Progress and In Review are of the type started, so this is the team's first of them, as the team has them in order, other than Needs Human. */
   start(issue) {
     return moveTo(issue, `move ${issue.name} to In Progress`, "started", "is for work in hand");
+  },
+  /** The status is the team's started one called Needs Human, whatever its case, which the team makes itself. */
+  async ask({ id, name, title, link, home }, text) {
+    const what = `add the question to ${name} ${title} as a comment, ${link}`;
+    const { commentCreate, place } = await ask<{ commentCreate?: { success: boolean; comment?: { id: string } | null } | null }>(what, canChange, COMMENT, { issue: id, text });
+    const comment = commentCreate?.success === true ? commentCreate.comment?.id : undefined;
+    if (comment === undefined) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
+    try {
+      const move = `move ${name} to Needs Human`;
+      const needs = (await statesOf(home, "started", move)).find(isNeedsHuman);
+      if (needs === undefined) return { comment, missing: true };
+      await moveOnly(id, move, needs.id);
+      return { comment, missing: false };
+    } catch (error) {
+      return { comment, missing: false, unmoved: error };
+    }
+  },
+  async settle(issue, comment) {
+    const settled: { unresolved?: unknown; unmoved?: unknown } = {};
+    try {
+      const what = `resolve the thread of the question on ${issue.name}`;
+      const { commentResolve, place } = await ask<{ commentResolve?: { success: boolean } | null }>(what, canChange, RESOLVE, { id: comment });
+      if (commentResolve?.success !== true) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
+    } catch (error) {
+      settled.unresolved = error;
+    }
+    try {
+      await moveTo(issue, `move ${issue.name} to In Progress`, "started", "is for work in hand");
+    } catch (error) {
+      settled.unmoved = error;
+    }
+    return settled;
   },
   async dependents({ id, name }) {
     const found: Dependents["nodes"] = [];
@@ -215,7 +247,10 @@ const WITH_LINE = `query ($team: String!, $line: String!) {
   }
 }`;
 const COMMENT = `mutation ($issue: String!, $text: String!) {
-  commentCreate(input: { issueId: $issue, body: $text }) { success }
+  commentCreate(input: { issueId: $issue, body: $text }) { success comment { id } }
+}`;
+const RESOLVE = `mutation ($id: String!) {
+  commentResolve(id: $id) { success }
 }`;
 /** One page of a team's open issues, the newest first: the first page, or the one after the cursor `after`. */
 const OPEN = `query ($team: String!, $after: String) {
@@ -281,19 +316,34 @@ async function labelsOf(team: string, label: string): Promise<string[]> {
   return found === undefined ? [] : [found.id];
 }
 
-/** The first status of the type `type` of the team with the id `home`, as the team has them in order, since those after it can mean more, such as that it is released. It is undefined when the team has none. `what` is what it is read for, for a message. */
-async function firstState(home: string, type: string, what: string): Promise<{ id: string; name: string } | undefined> {
+/** Whether a status is the one that says an issue waits for the human, which hive goes to only when it asks. */
+function isNeedsHuman({ name }: { name: string }): boolean {
+  return name.trim().toLowerCase() === "needs human";
+}
+
+/** The statuses of the type `type` of the team with the id `home`, as the team has them in order. `what` is what they are read for, for a message. */
+async function statesOf(home: string, type: string, what: string): Promise<{ id: string; name: string; position: number }[]> {
   const { team } = await ask<{ team: { states: { nodes: { id: string; name: string; position: number }[] } } }>(what, canChange, STATES, { team: home, type });
-  return team.states.nodes.sort((a, b) => a.position - b.position)[0];
+  return team.states.nodes.sort((a, b) => a.position - b.position);
+}
+
+/** The first status of the type `type` of the team with the id `home`, as the team has them in order, since those after it can mean more, such as that it is released. Needs Human is never the one, since an issue goes there only when its card asks. It is undefined when the team has none. `what` is as in statesOf. */
+async function firstState(home: string, type: string, what: string): Promise<{ id: string; name: string } | undefined> {
+  return (await statesOf(home, type, what)).find((state) => type !== "started" || !isNeedsHuman(state));
 }
 
 /** Moves `issue` to the team's first status of the type `type`. Gives back its name. */
 async function moveTo({ id, home }: IssueName & { home: string }, what: string, type: string, kind: string): Promise<string> {
   const first = await firstState(home, type, what);
   if (first === undefined) throw new HiveError(`Linear couldn't ${what}: its team has no status that ${kind}.`);
-  const { issueUpdate, place } = await ask<{ issueUpdate: { success: boolean } }>(what, canChange, MOVE, { issue: id, state: first.id });
-  if (!issueUpdate.success) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
+  await moveOnly(id, what, first.id);
   return first.name;
+}
+
+/** Moves the issue with the id `issue` to the status with the id `state`. */
+async function moveOnly(issue: string, what: string, state: string): Promise<void> {
+  const { issueUpdate, place } = await ask<{ issueUpdate?: { success: boolean } | null }>(what, canChange, MOVE, { issue, state });
+  if (issueUpdate?.success !== true) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
 }
 
 /** The parts of an issue that are read. */

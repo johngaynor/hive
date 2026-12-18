@@ -33,6 +33,8 @@ export interface Run {
   told?: Told[];
   /** The last time that a watch had GitHub bring the branch of its pull request up to date. */
   updated?: Updated;
+  /** Whether hive has said that the team of its issue has no status called Needs Human, which it says only once. */
+  toldNoNeedsHuman?: boolean;
 }
 
 /** An update of a pull request's branch for a failed check, with its base merged in. It is saved before GitHub is asked, so that no commit gets a second one. */

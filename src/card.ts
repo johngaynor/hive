@@ -6,7 +6,9 @@
 // routine ends in in an issue: the open one of an earlier run, or a new one.
 
 import { HiveError } from "./error.ts";
+import type { Gate } from "./factory.ts";
 import type { ReportCard } from "./routine.ts";
+import type { Run } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { Issue, IssueName, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";
@@ -94,6 +96,98 @@ async function begin(tracker: Tracker, issue: Issue): Promise<string> {
   } catch (error) {
     return `hive couldn't move ${issue.name} to In Progress, so move it yourself: ${issue.link}. ${wrongWith(error).replace(/\s+/g, " ")}`;
   }
+}
+
+/** How long a question may be in one comment on an issue, in characters. A longer one is cut, and said where it is whole. */
+export const MOST_IN_COMMENT = 20_000;
+
+/**
+ * Posts what the run's last step asked, or what the gate `gate` after it asks,
+ * as a comment on the card's issue, and moves the issue to Needs Human. Only an
+ * issue in a tracker that can do that is asked: no other card sends a request.
+ * It records the question in the hand-off, and that the team has no Needs Human
+ * when it says so, which it does once a card. The caller saves the run. It never
+ * throws, and gives the lines to say.
+ */
+export async function askOnIssue(run: Run, gate: Gate): Promise<string[]> {
+  const asked = withTracker(run.card, "ask");
+  if (asked === null) return [];
+  const { source } = asked;
+  const last = run.handoffs.at(-1)!;
+  let posted: Awaited<ReturnType<NonNullable<Tracker["ask"]>>>;
+  try {
+    const { tracker, issue } = await asked.found();
+    posted = await tracker.ask!(issue, questionText(run, gate, issue.name));
+  } catch (error) {
+    return [`hive couldn't post the question on ${source.name}, so it is only in Herdr and here: ${source.link}. ${oneLine(error)}`];
+  }
+  last.question = { comment: posted.comment, answers: last.answers.length };
+  if (posted.unmoved !== undefined) return [`hive posted the question on ${source.name}, but couldn't move it to Needs Human, so move it yourself: ${source.link}. ${oneLine(posted.unmoved)}`];
+  if (!posted.missing || run.toldNoNeedsHuman) return [];
+  run.toldNoNeedsHuman = true;
+  return [`hive posted the question on ${source.name}, but its team has no started status called Needs Human, so the issue stays where it is. Make one in the team's settings, under Issue statuses, among those that are Started.`];
+}
+
+/**
+ * Once the human has answered the question that askOnIssue posted for the run's
+ * last hand-off, resolves its thread and moves the issue back to In Progress.
+ * It records that it did, so that a later answer does neither again. The caller
+ * saves the run. It never throws, and gives the lines to say.
+ */
+export async function settleQuestion(run: Run): Promise<string[]> {
+  const { question, answers } = run.handoffs.at(-1) ?? {};
+  if (question === undefined || question.settled || answers!.length <= question.answers) return [];
+  question.settled = true;
+  const asked = withTracker(run.card, "settle");
+  if (asked === null) return [];
+  const { source } = asked;
+  try {
+    const { tracker, issue } = await asked.found();
+    const { unresolved, unmoved } = await tracker.settle!(issue, question.comment);
+    return [
+      ...(unresolved === undefined ? [] : [`hive couldn't resolve the question's thread on ${source.name}, so resolve it yourself: ${source.link}. ${oneLine(unresolved)}`]),
+      ...(unmoved === undefined ? [] : [`hive couldn't move ${source.name} back to In Progress, so move it yourself: ${source.link}. ${oneLine(unmoved)}`]),
+    ];
+  } catch (error) {
+    return [`hive couldn't resolve the question's thread on ${source.name}, or move it back to In Progress, so do both yourself: ${source.link}. ${oneLine(error)}`];
+  }
+}
+
+/**
+ * The issue that a card came from, when that is in a tracker that can do `can`,
+ * and how to read it. Which tracker that is goes by the link alone, so that no
+ * other card sends a request, and nothing is read until `found` is called.
+ */
+function withTracker(card: string, can: "ask" | "settle"): { source: { name: string; link: string }; found: () => Promise<{ tracker: Tracker; issue: Issue }> } | null {
+  const source = sourceOf(card);
+  if (source === null || !URL.canParse(source.link)) return null;
+  for (const tracker of TRACKERS.filter((one) => one[can] !== undefined)) {
+    const reading = tracker.read(new URL(source.link));
+    if (reading === null) continue;
+    reading.catch(() => {}); // What went wrong is heard once found is called.
+    return { source, found: async () => ({ tracker, issue: await reading }) };
+  }
+  return null;
+}
+
+/** The question in full, as a comment: what the last step handed off, with what the gate asks when that is one of the factory's, cut where it is too long, and the line that says it is hive's. */
+function questionText({ folder, handoffs }: Run, gate: Gate, name: string): string {
+  const last = handoffs.at(-1)!;
+  const whole = last.needsHuman ? last.text : `${last.text}\n\n${gate.prompt}`;
+  return `${cutToFit(whole, folder)}\n\nAsked by hive for ${name}, at its ${last.step} step. Reply in this thread to answer. Only a reply by the owner of hive's Linear key counts.`;
+}
+
+/** `text` as it is, or when it is longer than a comment may be, cut at its last line break before that, with a line that says where it is whole. */
+function cutToFit(text: string, folder: string): string {
+  if (text.length <= MOST_IN_COMMENT) return text;
+  const at = text.lastIndexOf("\n", MOST_IN_COMMENT);
+  const kept = text.slice(0, at > 0 ? at : MOST_IN_COMMENT).trimEnd();
+  return `${kept}\n\nThe question goes on from here, longer than a comment may be. It is whole in Herdr's Dashboard, or with \`hive resume\` in the card's worktree, ${folder}`;
+}
+
+/** What went wrong, in one line. */
+function oneLine(error: unknown): string {
+  return wrongWith(error).replace(/\s+/g, " ");
 }
 
 /**

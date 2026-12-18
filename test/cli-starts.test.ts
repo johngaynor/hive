@@ -60,7 +60,8 @@ for (const [what, tracker, args, handoffs, blocked = false] of BREAKS) {
     const run = readRun(own)!;
     assert.deepEqual([run.factory, run.card.split("\n")[0], run.byWatch, run.handoffs.map(({ text }) => text)], [FACTORY, `${name(13)} Download a CSV`, undefined, ["Text or a number?"]]);
     assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder, own]);
-    if (isLinear) assert.deepEqual(asked().at(-1)!.variables, { issue: "id-13", state: "progress" });
+    // Once it has moved, its card asks, so hive reads it again to post the question there.
+    if (isLinear) assert.deepEqual(asked().slice(-2).map(({ variables }) => variables), [{ issue: "id-13", state: "progress" }, { id: "LAB-13" }]);
     const moved = isLinear ? "LAB-13 is now In Progress.\n" : "";
     const started = `
 ${name(13)} has started, since ${name(12)} was broken down and nothing blocks it.

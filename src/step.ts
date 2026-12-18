@@ -35,6 +35,18 @@ export interface Handoff {
   settled?: boolean;
   /** Whether the human had the run go on from here after it stopped. */
   resumed?: boolean;
+  /** The question that hive posted on the card's issue as it stopped here, the last one when it stopped more than once. */
+  question?: Question;
+}
+
+/** What a step asked, or a gate after it, as a comment on the card's issue. */
+export interface Question {
+  /** The comment's id, in the issue's tracker. */
+  comment: string;
+  /** How many answers the hand-off had when it was asked, so that a gate after one that was answered is a question of its own. */
+  answers: number;
+  /** Whether its thread has been seen to since it was answered. */
+  settled?: boolean;
 }
 
 /** Something wrong with a card's pull request. */
