@@ -105,6 +105,38 @@ test("in Work, the sections it hides read nothing, and the Work block reads test
   assert.deepEqual(scripts(), [], "no wifi.ts, nor anything else");
 });
 
+/** Each row is how reads are paused, and how they start again. */
+const PAUSES: [what: string, pause: () => void, resume: () => void][] = [
+  ["the window can't be seen", () => (world.visible = false), () => (world.visible = true)],
+  ["the layout is Vibe", () => (world.kept["hive-layout"] = "vibe"), () => (world.kept["hive-layout"] = "work")],
+];
+for (const [what, pause, resume] of PAUSES) {
+  test(`after a pause in reading while ${what}, neither cell shows what it read before as the figure now`, async () => {
+    await start("work");
+    const { WorkSection } = await import("../herdr/mods/hive/work.js");
+    const cx = context();
+    const work: any = new WorkSection(cx);
+    const answerAll = async () => {
+      world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i % 3]));
+      await new Promise(setImmediate);
+    };
+    const shown = () => {
+      const { ids } = drawn(work.draw(THEME, false, 320));
+      return { mac: drawn(ids.get("machine-0")).texts.map(({ text }) => text).includes("63%"), wifi: drawn(ids.get("wifi")).texts.map(({ text }) => text) };
+    };
+    await answerAll();
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "Link with the router"] });
+
+    pause();
+    tickAll(cx);
+    resume();
+    assert.deepEqual(shown(), { mac: false, wifi: ["Wi-Fi", "–", "–", "Reading"] }, "until the next read ends");
+    tickAll(cx);
+    await answerAll();
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "Link with the router"] });
+  });
+}
+
 const FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: macOS didn't say the Wi-Fi signal\n    at wifiOf\n" };
 /** Each row is what wifi.ts answers, read after read, and what the Wi-Fi cell then says, from the top. */
 const WIFI_STATES: [what: string, answers: object[], texts: string[]][] = [

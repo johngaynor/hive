@@ -71,8 +71,16 @@ export class WorkSection {
     this.readWifi(cx);
   }
 
+  /** Whether to read now: only in Work, while the window can be seen. */
+  reads() {
+    return isWork() && window()?.visible !== false;
+  }
+
   read(cx) {
-    if (!isWork() || window()?.visible === false) return;
+    if (!this.reads()) {
+      this.now = null; // What it read before the pause would pass for the one now when reads start again.
+      return;
+    }
     this.readTests(cx);
     if (this.busy) return;
     this.busy = true;
@@ -94,7 +102,11 @@ export class WorkSection {
 
   /** This Mac's Wi-Fi, with system_profiler alone, which costs no data. */
   readWifi(cx) {
-    if (!isWork() || window()?.visible === false || this.wifiBusy) return;
+    if (!this.reads()) {
+      this.wifi = null; // Reading, as before the first, so that no old figure passes for the one now when reads start again.
+      return;
+    }
+    if (this.wifiBusy) return;
     this.wifiBusy = true;
     cx.spawn(async (cx) => {
       try {
