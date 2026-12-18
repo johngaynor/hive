@@ -438,7 +438,9 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * As in linearWith, an issue blocks those that name it in their `blockers`, and
  * once it is closed, it is closed wherever it is named. `closes` is the id of
  * each that it was asked to close. It makes sub-issues as linearWith does, and
- * `makes` is what each of those, and each blocking link, was asked for with.
+ * an issue that is part of none, from 21 on, in acme/api, which has no labels
+ * and no open issue that hive made. `makes` is what each issue that it made,
+ * and each blocking link, was asked for with.
  * Every branch requires a check by a ruleset, until `rule` says what GitHub
  * gives of a branch's rulesets and of its protection, where a string is an error
  * to fail with. `ruleAsks` is the path of each time that it was asked for either.
@@ -495,6 +497,27 @@ if (pr === "api" && ofBranch !== null) {
 }
 if (pr === "api") {
   const given = Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+  const home = { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE" };
+  // The repo has no open issue that hive made, and no label at all.
+  if (given.query.includes("issues(states: OPEN")) {
+    console.log(JSON.stringify({ data: { repository: { ...home, issues: { nodes: [], pageInfo: { hasNextPage: false } } } } }));
+    process.exit();
+  }
+  if (given.query.includes("label(name:")) {
+    console.log(JSON.stringify({ data: { repository: { ...home, label: null } } }));
+    process.exit();
+  }
+  if (given.query.includes("createIssue(") && given.parent === undefined) {
+    const { query, ...asked } = given;
+    fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");
+    const known = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
+    const number = Math.max(20, ...Object.keys(known.answers).map((id) => Number(id.slice(3)))) + 1;
+    const issue = { __typename: "Issue", id: "id-" + number, number, title: asked.title, url: "https://github.com/acme/api/issues/" + number, state: "OPEN", body: asked.text, blockedBy: { nodes: [] }, repository: { id: "home", viewerPermission: "WRITE" }, parent: null, subIssues: { nodes: [] } };
+    known.answers[issue.id] = JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", issueOrPullRequest: issue }, node: { blocking: { nodes: [], pageInfo: { hasNextPage: false } } } } });
+    fs.writeFileSync(${JSON.stringify(issues)}, JSON.stringify(known));
+    console.log(JSON.stringify({ data: { createIssue: { issue } } }));
+    process.exit();
+  }
   if (/(createIssue|addBlockedBy)\\(/.test(given.query)) {
     const { query, ...asked } = given;
     fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");

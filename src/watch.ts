@@ -54,6 +54,7 @@ import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, resumeRun, s
 import { factoryOf, spaceLabel } from "./space.ts";
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
+import { isSeenTo } from "./step.ts";
 import type { Handoff, Note } from "./step.ts";
 import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, readSeen, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, StoppedBy, Updated } from "./store.ts";
@@ -1141,11 +1142,11 @@ async function follow(watch: Watch, folder: string, hold: Hold, carried: ReturnT
   }
 }
 
-/** Tells each hand-off of the card that no watch has told of yet. While the card's hive may still be `going`, that leaves out a last one whose cards it hasn't put in issues yet, so that it is told of with their links. */
+/** Tells each hand-off of the card that no watch has told of yet. While the card's hive may still be `going`, that leaves out a last one whose cards it hasn't put in issues yet, or started the cards of, so that it is told of with their links and what came of the starts. */
 function tellHandoffs(watch: Watch, carried: ReturnType<typeof carriedIn>, going = false): void {
   const [note, run] = [carried.note(), carried.run()];
   if (note === null || run === null) return;
-  const unput = going && (run.handoffs.at(-1)?.cards ?? []).some(({ put }) => put === undefined);
+  const unput = going && (run.handoffs.at(-1)?.cards ?? []).some((card) => !isSeenTo(card));
   const upTo = run.handoffs.length - (unput ? 1 : 0);
   if (upTo <= note.told) return;
   const factory = readFactory(run.factory);
