@@ -14,6 +14,7 @@ blueprint:
       worker: foreman
       x-model: opus
       x-web: true               # the only step that can search the web and read pages
+      x-push: false             # so a page that steers it can't have it commit, push or open a pull request
       prompt: { file: stages/research.md }
       outputs: The Research section, with what the human approved and turned down at its end.
       to:
