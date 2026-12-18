@@ -7,15 +7,16 @@
 //
 // Beside the accounts, it prints how hive's agents are billed, which account
 // they work on in Subscription mode, and the name of the key that they are billed
-// to in API mode, never the key itself.
+// to in API mode, never the key itself. In API mode, it also says whether the
+// keychain has no item for that key, which it asks without asking for the key.
 
 import { execFile } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { readAccount, readApiKey, readBilling } from "../../../src/billing.ts";
-import type { AgentsAccount, Billing } from "../../../src/billing.ts";
+import { apiKeyMissing, readAccount, readApiKey, readBilling } from "../../../src/billing.ts";
+import type { AgentsAccount, ApiKeyPick, Billing } from "../../../src/billing.ts";
 
 /** All that this prints. */
 export interface Reading {
@@ -23,8 +24,8 @@ export interface Reading {
   billing: Billing | null;
   /** The account that they work on in Subscription mode, or null when that can't be told. */
   account: AgentsAccount | null;
-  /** The name of the API key that they are billed to in API mode, or null when that can't be told. */
-  apiKey: string | null;
+  /** The name of the API key that they are billed to in API mode, and whether it is missing from the keychain, which is only asked in API mode, or null when the name can't be told. */
+  apiKey: ApiKeyPick | null;
   accounts: Account[];
 }
 
@@ -180,6 +181,9 @@ function orNull<T>(read: () => T): T | null {
 if (import.meta.main) {
   const all = await accounts();
   // They are read last, since the accounts can take a minute, and the settings dialog may have set them meanwhile.
-  const reading: Reading = { billing: orNull(readBilling), account: orNull(readAccount), apiKey: orNull(readApiKey), accounts: all };
+  const billing = orNull(readBilling);
+  const name = orNull(readApiKey);
+  const apiKey = name === null ? null : { name, missing: billing === "api" && (await apiKeyMissing(name)) };
+  const reading: Reading = { billing, account: orNull(readAccount), apiKey, accounts: all };
   console.log(JSON.stringify(reading));
 }
