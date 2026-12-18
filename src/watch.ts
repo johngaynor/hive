@@ -48,7 +48,7 @@ import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, sentFor } from "./run.ts";
 import { standsHere } from "./stands.ts";
-import { startCard } from "./start.ts";
+import { isStartedElsewhere, startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
 import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, Updated } from "./store.ts";
@@ -1136,7 +1136,7 @@ interface Cause {
   since: string;
   after: string;
   free: string;
-  /** Whether why it is left alone is said only when that has changed since the last time, as for an issue that every pass finds again. */
+  /** Whether every pass finds the issue again. Why it is left alone is then said only when that has changed since the last time, and not at all when something else started it first, such as a routine that made it. */
   once?: true;
 }
 
@@ -1156,7 +1156,7 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName & { pa
     if (await halted()) return "halted";
     // Nothing may be waited for from here until the card has its run. Another card that merged may have blocked the issue too, and start it meanwhile.
     if (hasCard(watch.repo, issue.name)) {
-      leaveIssue(watch, issue, cause, "it has a card already");
+      if (!once) leaveIssue(watch, issue, cause, "it has a card already");
       return "started";
     }
     if ((issue.parked ?? null) !== null) {
@@ -1178,6 +1178,7 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName & { pa
       leaveIssue(watch, issue, cause, error.reason);
       return "left";
     }
+    if (once && isStartedElsewhere(error, watch.repo, issue.name)) return "left";
     const why = wrongWith(error);
     tell(watch, issue.name, `Couldn't be started ${after}: ${firstLine(why)}`, `hive couldn't start ${issue.name} ${after}: ${issue.link}\n${why}`, once);
     return "left";
@@ -1199,8 +1200,6 @@ function tell(watch: Watch, name: string, did: string, line: string, once?: true
   noteDid(watch.repo, { name, text: did });
 }
 
-/** How long an issue in Todo is left alone after it was made, so that whatever made it can start it first, such as a routine or a breakdown. */
-const TODO_GRACE = 2 * MINUTE;
 /** What an issue that the watch starts from Todo is started by, as its lines say it. */
 const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "nothing blocks it", once: true };
 
@@ -1210,8 +1209,11 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  * or a card in the repo. It goes by what a list of them says first, and says
  * nothing of one that it leaves alone by that, since every pass finds it again.
  * What it says of one that can't be started, and of a list that can't be read,
- * it says once, until that changes. It comes after the cards are looked at, so
- * that what a merge started has a card by then.
+ * it says once, until that changes. An issue may have been made just now, by
+ * something that is starting it itself, such as a routine: the one that comes
+ * first starts it, and the watch says nothing when that is the other. It comes
+ * after the cards are looked at, so that what a merge started has a card by
+ * then.
  */
 async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
   const halted = async () => watch.ending || (stop !== undefined && (await isStopped(stop)));
@@ -1234,10 +1236,9 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
   }
   // Only now, so that what was said of each issue in Todo holds until its team can be read again.
   for (const name of watch.todoSaid.keys()) if (!todo.some((issue) => issue.name === name)) watch.todoSaid.delete(name);
-  const now = Date.now();
   const free = todo.filter(
-    ({ name, created, blocked, subIssues, parent }) =>
-      !blocked && !subIssues && !parent?.blocked && now - created.getTime() >= TODO_GRACE && !hasCard(watch.repo, name) && (parent === null || !hasCard(watch.repo, parent.name)),
+    ({ name, blocked, subIssues, parent }) =>
+      !blocked && !subIssues && !parent?.blocked && !hasCard(watch.repo, name) && (parent === null || !hasCard(watch.repo, parent.name)),
   );
   for (const issue of free) {
     if ((await startIssue(watch, path.join(HIVE, "factories/default"), issue, FROM_TODO, halted, stop)) === "halted") return;

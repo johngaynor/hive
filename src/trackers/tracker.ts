@@ -83,7 +83,6 @@ export interface IssueName {
 
 /** An issue that is to do, as far as a list of them tells. Only what is read in full of it counts, so this only says which may be free. */
 export interface Todo extends IssueName {
-  created: Date;
   /** Whether an open issue blocks it, as far as its first relations say. */
   blocked: boolean;
   /** Whether it has a sub-issue. */

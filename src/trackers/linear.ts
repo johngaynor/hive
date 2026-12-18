@@ -209,7 +209,6 @@ export const linear: Tracker = {
       const { issues } = await ask<{ issues: { nodes: ToDoAnswer[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>(`list the issues in Todo of the team ${team}`, canSeeTeam, TODO, { team, after });
       found.push(...issues.nodes.map((issue) => ({
         ...nameOf({ ...issue, trashed: null, state: { type: "unstarted" } }),
-        created: new Date(issue.createdAt),
         blocked: isBlocked(issue),
         subIssues: issue.children.nodes.some(({ trashed }) => !trashed),
         parent: issue.parent && { name: issue.parent.identifier, blocked: isBlocked(issue.parent) },
@@ -261,7 +260,7 @@ const RELATIONS = "inverseRelations(first: 20) { nodes { type issue { trashed st
 /** One page of a team's issues in Todo: the first page, or the one after the cursor `after`. The pages are small, since Linear caps what one question may cost. */
 const TODO = `query ($team: String!, $after: String) {
   issues(first: 25, after: $after, filter: { team: { key: { eq: $team } }, state: { type: { eq: "unstarted" } } }) {
-    nodes { id identifier title url createdAt children(first: 1) { nodes { trashed } } ${RELATIONS} parent { identifier ${RELATIONS} } }
+    nodes { id identifier title url children(first: 1) { nodes { trashed } } ${RELATIONS} parent { identifier ${RELATIONS} } }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -276,7 +275,6 @@ interface ToDoAnswer extends ToDoRelations {
   identifier: string;
   title: string;
   url: string;
-  createdAt: string;
   children: { nodes: { trashed: boolean | null }[] };
   parent: (ToDoRelations & { identifier: string }) | null;
 }
