@@ -1,8 +1,8 @@
 // Prints how each card of a repo stands, whether the repo has a watch, the
 // command that starts a card in it, which routines run on it and which ended,
-// this computer's dispatcher and what it did, and the version of this hive, as
-// JSON, for the panel to draw. It is given folders, and the repo is that of the
-// first one in a checkout. With none, it still prints the last two. Of the
+// this computer's dispatcher and what it did, its hive web, and the version of
+// this hive, as JSON, for the panel to draw. It is given folders, and the repo is
+// that of the first one in a checkout. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -21,6 +21,7 @@ import { dispatcherOf } from "../../../src/reach.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
 import { readRuns } from "../../../src/runs.ts";
 import { standsHere } from "../../../src/stands.ts";
+import { runningWeb } from "../../../src/web.ts";
 import { checkoutOf, isLocked, isTesting, readLook, readRun, readSeen, readTests, routineRunning, runnerOf, savedAt, testersIn, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
@@ -159,6 +160,11 @@ export interface Dispatcher {
   folder: string;
 }
 
+export interface Web {
+  /** The process of the hive web that runs on this computer, since when, in milliseconds since 1970, and the port that it serves on, or null when none does. */
+  running: (NonNullable<Watch["running"]> & { port: number }) | null;
+}
+
 /** The repo's main folder, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end. With no repo, since none of the folders is in a checkout, there is none of these. */
 export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]; watch: Watch | null; start: string[] | null } {
   const checkout = folders.find((folder) => checkoutOf(folder) !== null);
@@ -223,6 +229,16 @@ function readWatch(repo: string): Watch {
 function readDispatcher(): Dispatcher | { problem: string } {
   try {
     return { running: inMilliseconds(dispatcherOf()), did: readDispatched().reverse(), start: [...HIVE, "dispatcher"], folder: homedir() };
+  } catch (error) {
+    return { problem: firstLine((error as Error).message) };
+  }
+}
+
+/** The hive web of this computer, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
+function readWeb(): Web | { problem: string } {
+  try {
+    const running = runningWeb();
+    return { running: running && { ...inMilliseconds(running)!, port: running.port } };
   } catch (error) {
     return { problem: firstLine((error as Error).message) };
   }
@@ -371,5 +387,5 @@ function showNewest(panel: string): void {
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
   const read = cardsOf(process.argv.slice(2));
-  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), version: hiveVersion() }));
+  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), web: readWeb(), version: hiveVersion() }));
 }

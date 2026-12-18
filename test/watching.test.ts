@@ -8,8 +8,8 @@ const API = "/code/api";
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
 const running = { since: SINCE };
 
-test("the Services row is 36px high, and 60px in the folded sidebar, where its icons are one above the other", () => {
-  assert.deepEqual([heightOf(false), heightOf(true)], [36, 60]);
+test("the Services row is 36px high, and 84px in the folded sidebar, where its three icons are one above the other", () => {
+  assert.deepEqual([heightOf(false), heightOf(true)], [36, 84]);
 });
 
 /** How a dispatcher can stand, and what hovering its icon says in each. */
