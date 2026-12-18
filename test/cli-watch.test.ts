@@ -8,7 +8,7 @@ import { END } from "../src/factory.ts";
 import { readDid } from "../src/log.ts";
 import { git, isLocked, lockRun, lockWatch, readLook, readRun, saveRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
+import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, inSpace, newRun, setEnv, until } from "./fake-claude.ts";
 import { CLI, FACTORY, STOPS, asks, hive } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -51,20 +51,24 @@ test("the watch lists every card, those that need you first, and goes on when th
   assert.equal(existsSync(three), false);
 });
 
-/** Each row is what the repo's hive.yaml says, whether a watch runs for the repo, and what hive watching then prints, with the repo's folder for `<repo>`. */
-const WATCHING: [yaml: string, runs: boolean, says: string][] = [
-  ["issues: LAB\n", true, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that nothing blocks."],
-  ["issues: github\n", true, "A hive watch runs for <repo>, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run."],
-  ["issues: LAB\n", false, "No hive watch runs for <repo>, so nothing starts an issue in Todo. Start a card with hive run."],
+/** Each row is what the repo's hive.yaml says, whether a watch runs for the repo, whether the repo is in a space, and what hive watching then prints, with the repo's folder for `<repo>`, and `…` at the end for more that isn't told here. */
+const WATCHING: [yaml: string, runs: boolean, space: boolean, says: string][] = [
+  ["issues: LAB\n", true, true, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that nothing blocks.\n"],
+  ["issues: LAB\n", true, false, "A hive watch runs for <repo>, but starts none of the issues in Todo of the Linear team LAB:\n<repo> is in no space, so hive can't tell which factory its cards go through. To make a space, with a name and a factory of your choice:\n  mkdir -p …"],
+  ["issues: github\n", true, false, "A hive watch runs for <repo>, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.\n"],
+  ["issues: LAB\n", false, false, "No hive watch runs for <repo>, so nothing starts an issue in Todo. Start a card with hive run.\n"],
 ];
-for (const [yaml, runs, says] of WATCHING) {
-  test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"} and hive.yaml has ${yaml.trim()}`, (t) => {
-    const { checkout, commitToOrigin } = clonedRepo(t);
+for (const [yaml, runs, space, says] of WATCHING) {
+  test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"}, hive.yaml has ${yaml.trim()} and the repo is in ${space ? "a" : "no"} space`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
     commitToOrigin("hive.yaml", yaml);
+    if (space) inSpace(t, checkout);
     if (runs) t.after(lockWatch(checkout)!);
     const { status, stdout, stderr } = hive(checkout, "watching");
     assert.equal(stderr, "");
-    assert.equal(stdout, `${says.replace("<repo>", checkout)}\n`);
+    const expected = says.replaceAll("<repo>", checkout);
+    if (expected.endsWith("…")) assert.equal(stdout.slice(0, expected.length - 1), expected.slice(0, -1));
+    else assert.equal(stdout, expected);
     assert.equal(status, 0);
   });
 }
