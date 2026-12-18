@@ -10,8 +10,9 @@
 // its name. settings.js shares the billing and the account, so that a choice
 // made in the settings shows at once. limits.ts reads all of it. This
 // only draws it.
-// With Billing API, it shows the organization's API spend this month beside the
-// billing, with the settings' whole line in the tooltip. It has spend.ts read it
+// With Billing API, it shows the API spend this month of the key that pays beside
+// the billing, with the settings' whole line in the tooltip, which names the key.
+// spend.ts gives no figure when it can't tell which key at Anthropic that is. It has spend.ts read it
 // as it starts and then every 15 minutes while it shows, and shares the answer through usage.js,
 // as the settings do after a save, so that what either read last shows at once.
 import { div } from "gpui-kit";
@@ -67,6 +68,7 @@ const SAMPLES = [
   [account({ asOf: Infinity, fiveHour: limit(76, "3:40pm"), weekly: limit(100, "Dec 21 12:30pm") }, null, "someone.with.a.long.name@a-long-company-name.example.com"), "subscription"],
   [account(null, "claude isn't installed, or isn't on your PATH", "second")],
   [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } }],
+  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z" }, key: "work" }, OWN, "work"],
 ];
 /** Those that a narrow section draws as it does one of the others. The check stops a drawing that takes too long, so they are only drawn wide. */
 const WIDE_SAMPLES = [

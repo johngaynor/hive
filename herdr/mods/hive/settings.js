@@ -29,7 +29,9 @@
 // read the organization's API spend this month. Once keys.ts says that it is set,
 // as the dialog opens and after it is saved, the dialog runs spend.ts, which reads
 // it, and shows the total, and how old Anthropic's figures are, or why it has none.
-// It shares what spend.ts said through usage.js. With no Admin key, nothing runs.
+// With Billing API, that is the spend of the API key that hive's agents are billed
+// to, which the line names. It shares what spend.ts said through usage.js. With no
+// Admin key, nothing runs.
 //
 // With an Admin key, the part below it also has the plan's monthly API credit, in
 // dollars, and the day of the month it arrives, each in a box set with Enter or
@@ -37,7 +39,8 @@
 // and it saves that, or refuses it with why, and then reads the spend again. Each
 // box shows what is kept once spend.ts has said it, unless something else is typed
 // there. With both set, the line says how much of the credit is used, from the
-// last credit day, and never more than the credit.
+// last credit day, and never more than the credit. A key's spend is counted from
+// that day too, but says nothing of the credit, which is the organization's.
 //
 // Layout's is a choice of Vibe or Work for the sidebar, one for this computer,
 // whatever space you are in. layout.js keeps it, and applies it at once.
@@ -146,6 +149,7 @@ const STATES = [
   { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, account: { on: null, busy: false, say: { text: "/Users/you/.hive/account has something other than the name of a folder in it, so hive can't tell which account its agents run on.", bad: true } }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
   { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
   { space: "api", say: null, credits: { busy: true }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z", used: 1234 }, credit: { dollars: 200, day: 15 } } },
+  { space: "api", say: null, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z" }, key: "work", credit: { dollars: 200, day: 15 } } },
   { space: "api", say: null, credits: { busy: false, credit: { text: "The monthly credit has to be a positive number of dollars, such as 200.", bad: true }, day: { text: "The credit day has to be a whole number from 1 to 31.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { spend: { cents: 41280, refreshedAt: null, used: 19950 }, credit: { dollars: 199.5, day: 31 } } },
   { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, anthropic: { problem: "it gave no answer in 30 seconds" }, admin: { set: false }, environment: false }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
   {
@@ -508,13 +512,15 @@ export function readable(text) {
   } catch {
     // As below.
   }
-  const { spend, problem, credit } = answer ?? {};
+  const { spend, problem, credit, key } = answer ?? {};
   const unreadable = { problem: "spend.ts gave an answer that can't be read." };
   const either = (value) => value === null || typeof value === "number";
   if (credit !== undefined && !(either(credit?.dollars) && either(credit?.day))) return unreadable;
   const told = credit === undefined ? {} : { credit: { dollars: credit.dollars, day: credit.day } };
   if (typeof problem === "string") return { problem, ...told };
-  if (spend === null || (typeof spend?.cents === "number" && (spend.refreshedAt === null || typeof spend.refreshedAt === "string") && (spend.used === undefined || typeof spend.used === "number"))) return { spend, ...told };
+  if (key !== undefined && typeof key !== "string") return unreadable;
+  const whose = key === undefined ? {} : { key };
+  if (spend === null || (typeof spend?.cents === "number" && (spend.refreshedAt === null || typeof spend.refreshedAt === "string") && (spend.used === undefined || typeof spend.used === "number"))) return { spend, ...whose, ...told };
   return unreadable;
 }
 
@@ -561,7 +567,7 @@ function unknown(problem) {
   return { linear: { problem }, anthropic: { problem }, admin: { problem } };
 }
 
-/** What is said of the organization's API spend this month, as `spend` is in Settings, or null for no line. `now` is when it is drawn. */
+/** What is said of the API spend this month, as `spend` is in Settings, or null for no line. That is the spend of the API key that hive's agents are billed to when spend.ts names one, and else the organization's. `now` is when it is drawn. */
 export function spendLine(spend, now = Date.now()) {
   if (spend === null) return null;
   if (spend.reading) return { text: "Reading the API spend this month…", bad: false };
@@ -570,6 +576,11 @@ export function spendLine(spend, now = Date.now()) {
   const at = refreshedAt === null ? NaN : Date.parse(refreshedAt);
   const hours = Math.floor((now - at) / 3_600_000);
   const age = Number.isNaN(at) ? "" : `, as of ${hours < 1 ? "under 1h" : `${hours}h`} ago`;
+  if (spend.key !== undefined) {
+    // The credit is the organization's, so it only says where the period starts.
+    const since = spend.credit?.dollars != null && spend.credit?.day != null ? "since the credit day" : "this month";
+    return { text: `API spend of ${spend.key} ${since}: about ${money(cents)}${age}`, bad: false };
+  }
   const credit = spend.credit?.dollars ?? null;
   if (used === undefined || credit === null) return { text: `API spend this month: about ${money(cents)}${age}`, bad: false };
   const whole = money(Math.round(credit * 100), true);

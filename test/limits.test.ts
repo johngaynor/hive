@@ -308,6 +308,7 @@ function spending(section: any) {
 const SPENDS: [what: string, billing: string | null, answer: object, figure: [short: string, line: string] | null][] = [
   ["a total from 2 hours ago", "api", SPENT(1234, hoursAgo(2)), ["$12.34", "API spend this month: about $12.34, as of 2h ago"]],
   ["a total with no age", "api", SPENT(123456, null), ["$1,234.56", "API spend this month: about $1,234.56"]],
+  ["the total of the key that pays", "api", { code: 0, stdout: `${JSON.stringify({ spend: { cents: 1234, refreshedAt: hoursAgo(2) }, key: "default" })}\n`, stderr: "" }, ["$12.34", "API spend of default this month: about $12.34, as of 2h ago"]],
   ["a total, with Billing Subscription", "subscription", SPENT(1234, hoursAgo(2)), null],
   ["a total, with the billing not known", null, SPENT(1234, hoursAgo(2)), null],
   ["no Admin key", "api", NO_ADMIN_KEY, null],
