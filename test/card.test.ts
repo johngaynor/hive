@@ -413,7 +413,8 @@ const KEEPERS: Record<"LAB" | "github", Keeper> = {
       const requests = fakeLinear(t, forRoutine(nodes, labels));
       return () => requests.map(({ init }) => JSON.parse(init.body as string));
     },
-    reads: (line, label) => [{ team: "LAB", line }, { key: "LAB" }, { team: "home", type: "unstarted" }, { name: label.split("/").at(-1) }],
+    // The routine's label, and then the space's.
+    reads: (line, label) => [{ team: "LAB", line }, { key: "LAB" }, { team: "home", type: "unstarted" }, { name: label.split("/").at(-1) }, { name: "acme" }],
     label: /nodes \{ id name parent \{ name \} team \{ id \} \}/,
     // The first of the team's statuses of the type unstarted, by position.
     issue: ["issueCreate", (title, description, labelIds) => ({ teamId: "home", stateId: "todo", title, description, labelIds })],
@@ -477,12 +478,12 @@ const PICKED: [what: string, label: string, has: object[], gets: string[], place
   ["has the label only in other capitals", "Flow/research", [{ id: "small", name: "flow/research" }], [], "github"],
 ];
 
-/** What Linear answers as a routine's card is put in an issue, with `open` as what it finds of the issues there, and `labels` as its labels. An issue that it makes is LAB-12. The team has the statuses of STATES, or none of the type unstarted when `unstarted` is false. */
+/** What Linear answers as a routine's card is put in an issue, with `open` as what it finds of the issues there, and `labels` as its labels, of which it gives those with the name asked for. An issue that it makes is LAB-12. The team has the statuses of STATES, or none of the type unstarted when `unstarted` is false. */
 const forRoutine = (open: object[], labels: object[], unstarted = true) => (query: string, variables: Record<string, string>) => ({
   data: /issues\(/.test(query) ? { issues: { nodes: open } }
     : /teams\(/.test(query) ? { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } }
     : /team\(/.test(query) ? { team: { states: { nodes: unstarted ? STATES[variables.type!] : [] } } }
-    : /issueLabels\(/.test(query) ? { issueLabels: { nodes: labels } }
+    : /issueLabels\(/.test(query) ? { issueLabels: { nodes: labels.filter((label) => (label as { name: string }).name === variables.name) } }
     : /commentCreate\(/.test(query) ? { commentCreate: { success: true } }
     : { issueCreate: { issue: linearIssue({ number: 12, title: "Fix the timer" }) } },
 });
@@ -491,7 +492,7 @@ for (const [what, label, has, gets, place = "LAB"] of PICKED) {
   const { tracker, made, readsLabels, tell, reads, label: asksLabel, issue: [mutation, make] } = KEEPERS[place];
   test(`a routine's card becomes a ${tracker} issue that is part of no other, ${gets.length > 0 ? "with" : "without"} its label, when ${tracker} ${what}`, async (t) => {
     const told = tell(t, [[]], has);
-    const put = await putInIssue(place, { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label, from: "Made by a routine." });
+    const put = await putInIssue(place, { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label, from: "Made by a routine." }, "Space/acme");
     assert.deepEqual(put, { issue: { id: "id-12", title: "Fix the timer", ...made }, isNew: true, labelled: gets.length > 0, readsLabels });
 
     const asked = told();
@@ -501,6 +502,32 @@ for (const [what, label, has, gets, place = "LAB"] of PICKED) {
     assert.deepEqual(changesOf(asked), [mutation]);
     const { query, variables } = asked.at(-1)!;
     assert.deepEqual(inputOf(query, variables), make("Fix the timer", "It failed in 3 of 10 runs.\n\nMade by a routine.", gets));
+  });
+}
+
+const FLOW = labelled("flow", "Flow", "home");
+/** Each row is the labels that Linear has, beside those of other names, the label of the repo's space or null when it is in none, the ids that a routine's issue gets, and whether it has the routine's own label. */
+const SPACED: [what: string, has: object[], space: string | null, gets: string[], labelled: boolean][] = [
+  ["the team has the space's label", [FLOW, labelled("space", "Space", "home", "acme")], "Space/acme", ["flow", "space"], true],
+  ["the whole workspace has the space's label", [FLOW, labelled("space", "Space", null, "acme")], "Space/acme", ["flow", "space"], true],
+  ["only another team has the space's label", [FLOW, labelled("space", "Space", "web", "acme")], "Space/acme", ["flow"], true],
+  ["there is no label for the space", [FLOW, labelled("other", "Type", "home", "acme")], "Space/acme", ["flow"], true],
+  ["there is the space's label, and not the routine's", [labelled("space", "Space", "home", "acme")], "Space/acme", ["space"], false],
+  ["the repo is in no space", [FLOW, labelled("space", "Space", "home", "acme")], null, ["flow"], true],
+];
+
+for (const [what, has, space, gets, isLabelled] of SPACED) {
+  test(`when ${what}, a routine's Linear issue gets ${gets.join(" and ")}, and hive makes no label`, async (t) => {
+    const requests = fakeLinear(t, forRoutine([], has));
+    const put = await putInIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: "Made by a routine." }, space);
+    assert.equal(put.isNew && put.labelled, isLabelled);
+
+    const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> });
+    const names = asked.filter(({ query }) => /issueLabels\(/.test(query)).map(({ variables }) => variables.name);
+    assert.deepEqual(names, space === null ? ["research"] : ["research", "acme"]);
+    assert.deepEqual(changesOf(asked), ["issueCreate"]);
+    const { query, variables } = asked.at(-1)!;
+    assert.deepEqual(inputOf(query, variables), KEEPERS.LAB.issue[1]("Fix the timer", "It failed in 3 of 10 runs.\n\nMade by a routine.", gets));
   });
 }
 
@@ -519,7 +546,7 @@ const UNSTARTED_NONE: [what: string, make: (t: TestContext) => Promise<object[]>
     "a routine's issue",
     async (t) => {
       const requests = fakeLinear(t, forRoutine([], [labelled("own", "Flow", "home")], false));
-      await putInIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: "Made by a routine." });
+      await putInIssue("LAB", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: "Made by a routine." }, null);
       const asked = requests.map(({ init }) => JSON.parse(init.body as string)).filter(({ query }) => query.startsWith("mutation"));
       return asked.map(({ query, variables }) => inputOf(query, variables));
     },
@@ -561,7 +588,7 @@ for (const place of ["LAB", "github"] as const) {
     if (only !== place) continue;
     test(`when ${what}, a routine's card becomes ${gets === null ? "a new issue" : "a comment on that, and no issue"} in ${tracker}`, async (t) => {
       const told = tell(t, then === undefined ? [open] : [open, then], []);
-      const put = await putInIssue(place, { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: FROM });
+      const put = await putInIssue(place, { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: FROM }, "Space/acme");
       assert.deepEqual([put.isNew, put.issue.id], [gets === null, gets ?? "id-12"]);
 
       const asked = told();
@@ -593,7 +620,7 @@ const NOT_KEPT: [what: string, answers: (string | Error)[], why: RegExp, changes
 for (const [what, answers, why, changes] of NOT_KEPT) {
   test(`when ${what}, a routine's card is put in no issue, and hive says why`, async (t) => {
     const gh = fakeGhIssues(t, answers);
-    await assert.rejects(putInIssue("github", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: FROM }), (error) => {
+    await assert.rejects(putInIssue("github", { title: "Fix the timer", text: "It failed in 3 of 10 runs.", label: "Flow/research", from: FROM }, "Space/acme"), (error) => {
       assert.ok(error instanceof HiveError, String(error));
       assert.match(error.message, why);
       return true;

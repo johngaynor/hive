@@ -18,8 +18,8 @@ export interface Tracker {
   addSubIssue(parent: Issue, title: string, text: string): Promise<IssueName>;
   /** Whether `name` can be what a repo calls one of its places, such as the key of a team. It asks no one whether there is such a place. */
   isPlace(name: string): boolean;
-  /** Makes an issue that is part of no other in the place that isPlace takes as `place`. It gets the label `label`, such as `Flow/research`, when there is one, and `labelled` says whether there was. */
-  addIssue(place: string, title: string, text: string, label: string): Promise<{ issue: IssueName; labelled: boolean }>;
+  /** Makes an issue that is part of no other in the place that isPlace takes as `place`. It gets the label `label`, such as `Flow/research`, when there is one, and `labelled` says whether there was. Where the tracker reads a space's label, it also gets `space`, such as `Space/hive`, when there is one, which `labelled` says nothing of. */
+  addIssue(place: string, title: string, text: string, label: string, space: string | null): Promise<{ issue: IssueName; labelled: boolean }>;
   /** Finds the newest open issue in such a place that has `line` as a line of its description, or gives null when there is none. Where anyone can open an issue, only one that hive's own account wrote counts. Throws as read does when it can't tell, or when hive may not change the issues there. */
   findOpen(place: string, line: string): Promise<IssueName | null>;
   /** Adds `text` to `issue` as a comment. */
