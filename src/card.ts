@@ -13,7 +13,7 @@ import type { Gate } from "./factory.ts";
 import type { ReportCard } from "./routine.ts";
 import type { Run } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import type { Issue, IssueName, Mover, Tracker } from "./trackers/tracker.ts";
+import type { Issue, IssueName, Mover, PutThere, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";
 
 export interface Card {
@@ -345,6 +345,20 @@ export async function whoMovedToTodo(link: string): Promise<Mover> {
     if (asked !== null) return asked;
   }
   return null;
+}
+
+/**
+ * Who put the issue at `link` in its present status, as whoPutThere says it, or
+ * null when it isn't in one that a watch starts an issue in any more. It is
+ * "unchecked" for a tracker that doesn't say, such as one with no Todo. Throws a
+ * HiveError that says why when that can't be read.
+ */
+export async function whoPutThere(link: string): Promise<PutThere | null | "unchecked"> {
+  for (const tracker of TRACKERS) {
+    const asked = tracker.whoPutThere?.(new URL(link)) ?? null;
+    if (asked !== null) return asked;
+  }
+  return "unchecked";
 }
 
 /** An issue that another one blocked. */
