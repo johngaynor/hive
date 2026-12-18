@@ -51,6 +51,14 @@ export interface Tracker {
   /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
   todo?(place: string): Promise<Todo[]>;
   /**
+   * Reads the type of the status of each issue that one of `links` leads to, such
+   * as `canceled`, all with one query, and gives it back by that link. A link that
+   * isn't to one of this tracker's is left out, and so is an issue that the
+   * tracker doesn't list. Nothing is sent when no link is left. Throws as read
+   * does. A tracker whose issues have no such statuses leaves this out.
+   */
+  statusTypes?(links: string[]): Promise<Map<string, string>>;
+  /**
    * Reads every issue that `issue` blocks, the closed ones too, for the watch to
    * start once `issue` is closed. Each has `parked`, the name of its status when
    * that parks it, as the backlog and triage do, or else null. Throws as read does.

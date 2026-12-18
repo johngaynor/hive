@@ -96,10 +96,9 @@ export const linear: Tracker = {
   keys: [KEY],
   place: "team",
   readsLabels: true,
-  read({ hostname, pathname }) {
-    const [, workspace, id] = /^\/([^/]+)\/issue\/(\w+-\d+)(?:\/[^/]*)?\/?$/.exec(pathname) ?? [];
-    if (hostname !== "linear.app" || workspace === undefined || id === undefined) return null;
-    return readIssue(id, workspace);
+  read(link) {
+    const at = partsOf(link);
+    return at && readIssue(at.id, at.workspace);
   },
   readNamed(name) {
     if (!/^[a-z]\w*-\d+$/i.test(name)) return null;
@@ -219,7 +218,43 @@ export const linear: Tracker = {
     } while (after !== undefined);
     return found;
   },
+  async statusTypes(links) {
+    // Another workspace can have an issue of the same name, so each goes by both.
+    const keyOf = ({ workspace, id }: { workspace: string; id: string }) => `${workspace}/${id}`.toLowerCase();
+    const wanted = links.flatMap((link) => {
+      const at = partsOf(new URL(link));
+      return at === null ? [] : [{ link, key: keyOf(at), team: at.id.split("-")[0]!.toUpperCase(), number: Number(at.id.split("-")[1]) }];
+    });
+    const types = new Map<string, string>();
+    if (wanted.length === 0) return types;
+    const teams = [...new Set(wanted.map(({ team }) => team))];
+    const filter = { or: teams.map((key) => ({ team: { key: { eq: key } }, number: { in: wanted.filter(({ team }) => team === key).map(({ number }) => number) } })) };
+    const found = new Map<string, string>();
+    let after: string | undefined; // The first page has no cursor.
+    do {
+      const { issues } = await ask<{ issues: { nodes: Pick<Name, "url" | "state">[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>("give the statuses of the cards' issues", canSeeIssues, STATUSES, { filter, after });
+      for (const { url, state } of issues.nodes) found.set(keyOf(partsOf(new URL(url))!), state.type);
+      after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
+    } while (after !== undefined);
+    for (const { link, key } of wanted) if (found.has(key)) types.set(link, found.get(key)!);
+    return types;
+  },
 };
+
+/** The workspace and the name of the issue that `link` leads to, or null when it isn't a link to one of Linear's. */
+function partsOf({ hostname, pathname }: URL): { workspace: string; id: string } | null {
+  const [, workspace, id] = /^\/([^/]+)\/issue\/(\w+-\d+)(?:\/[^/]*)?\/?$/.exec(pathname) ?? [];
+  return hostname !== "linear.app" || workspace === undefined || id === undefined ? null : { workspace, id };
+}
+
+/** One page of the statuses of the issues that `filter` finds: the first page, or the one after the cursor `after`. Linear archives an issue some time after it was cancelled, and leaves out the archived unless asked. */
+const STATUSES = `query ($filter: IssueFilter!, $after: String) {
+  issues(first: 250, after: $after, includeArchived: true, filter: $filter) {
+    nodes { url state { type } }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+const canSeeIssues = (place: string) => `Check that the account the key in ${place} belongs to can see the cards' issues.`;
 
 /** What other issues are to one, as the list of a team's issues in Todo reads it. */
 const RELATIONS = "inverseRelations(first: 20) { nodes { type issue { trashed state { type } } } pageInfo { hasNextPage } }";
@@ -496,7 +531,7 @@ async function findKey(): Promise<{ key: string; place: string }> {
 }
 
 /** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. A variable that is undefined isn't sent. `given` is a key to use in place of hive's own. */
-async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | string[] | undefined>, given?: { key: string; place: string }): Promise<T & { place: string }> {
+async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | object | undefined>, given?: { key: string; place: string }): Promise<T & { place: string }> {
   const { key, place } = given ?? (await findKey());
   if (key === "") throw new HiveError(`${KEY} isn't set, and hive found no key in the macOS keychain either, in an item called ${LINEAR_ITEM}. It goes to Linear with one. Create a key ${newKey("either of the two")}`);
   if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`What is in ${place} isn't a key: it has spaces or other characters that no key has. Create a new one ${newKey(place)}`);

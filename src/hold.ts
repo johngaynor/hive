@@ -1,7 +1,8 @@
 // What `hive stop` does with a card. One that is running is stopped, and one
 // that has been through all its steps is held while it waits on its pull
 // request, so that no watch sends it back and GitHub doesn't merge it by
-// itself. Any other is stopped already.
+// itself. Any other is stopped already. Also what the watch does with a card
+// whose issue was cancelled in Linear, which is held wherever it has got to.
 
 import { existsSync } from "node:fs";
 import { HiveError } from "./error.ts";
@@ -10,7 +11,7 @@ import { readPull, turnOffAutoMerge } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { position } from "./run.ts";
 import { stopRun } from "./stop.ts";
-import { holdOf, isLocked, readRun } from "./store.ts";
+import { cancellationOf, holdOf, isLocked, readRun } from "./store.ts";
 import { offBranch, worktreesOf, wrongWith } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
@@ -29,6 +30,27 @@ export async function stopCard(checkout: string): Promise<Stopped> {
   holdOf(checkout).put();
   if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
   return isAtEnd(checkout) ? { atEnd: true, mayMerge: await findAndKeep(checkout) } : { atEnd: false, mayMerge: null };
+}
+
+/**
+ * Holds the card in `checkout` as stopped from Linear, whatever it is at, notes
+ * that its issue's cancellation was seen, and then stops what runs it. Gives
+ * back false when it was held already, and leaves it alone then. Once the hold
+ * is on it stays on, also when this throws a HiveError since what runs the card
+ * hasn't ended. The note comes before the wait for that, so that a human who
+ * goes on with the card at once doesn't have it stopped again. Auto-merge is
+ * for the watch to turn off, as for any held card.
+ */
+export async function stopFromLinear(checkout: string): Promise<boolean> {
+  const isNew = holdOf(checkout).put("Linear");
+  cancellationOf(checkout).see();
+  if (!isNew) return false;
+  try {
+    if (isLocked(checkout)) await stopRun(checkout, "Linear");
+  } catch (error) {
+    if (!existsSync(checkout) || isLocked(checkout)) throw error; // Otherwise it ended by itself meanwhile.
+  }
+  return true;
 }
 
 /** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold. */
@@ -69,7 +91,7 @@ async function findAndKeep(checkout: string): Promise<string | null> {
   }
 }
 
-/** Turns auto-merge off on the open pull request of a card that the human stopped, when it is on. Gives back why it can't, or null. */
+/** Turns auto-merge off on the open pull request of a card that was stopped, when it is on. Gives back why it can't, or null. */
 export async function keepUnmerged(card: Worktree, pull: Pull): Promise<string | null> {
   if (pull.state !== "OPEN" || !pull.autoMerge) return null;
   try {

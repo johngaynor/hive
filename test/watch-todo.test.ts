@@ -7,7 +7,7 @@ import { HIVE } from "../src/code.ts";
 import { readRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { all, clonedRepo, closing, fakeClaude, fakeGh, fakeLinear } from "./fake-claude.ts";
+import { all, clonedRepo, closing, fakeClaude, fakeGh, fakeLinear, statusAnswer } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, idle } from "./fake-watch.ts";
 
@@ -50,6 +50,8 @@ function fakeTodo(t: TestContext, todo: InTodo[], fails = false) {
   const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
     const listed = todoAnswer(query, todo, fails);
     if (listed !== null) return listed;
+    const statuses = statusAnswer(query, variables, () => "started");
+    if (statuses !== null) return statuses;
     const told = todo.find(({ told }) => `LAB-${told.number}` === variables.id)?.told ?? todo[0]!.told;
     return closing(told)(query, variables);
   });
