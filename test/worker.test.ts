@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
+import type { TestContext } from "node:test";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { workerReadings } from "../herdr/mods/hive/macs.ts";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { addressIn } from "../src/reach.ts";
 import { lockWatch, noteRoutine } from "../src/store.ts";
-import { scriptText } from "../src/tests.ts";
+import { quoted, scriptText } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { HERE, LIMIT, NAMED, TAKES, WAITS, didIn, dispatchHere, finish, hasBegun, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
-import type { Computer, Named } from "./dispatching.ts";
-import { commands, didOf, fakeGh } from "./fake-claude.ts";
+import { runScript } from "../src/worker.ts";
+import { CLI, HERE, LIMIT, NAMED, TAKES, WAITS, didIn, dispatchHere, dispatcherIn, finish, hasBegun, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
+import type { Computer, Dispatching, Named } from "./dispatching.ts";
+import { commands, didOf, fakeGh, setEnv } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 test("a worker on another computer takes runs from the same queues, hive test says which machine has its run and shows its output as it comes, the log and the count name it, and each run has only the areas it was given", async (t) => {
@@ -54,7 +57,7 @@ test("a worker on another computer takes runs from the same queues, hive test sa
 test("a worker from before an update, which gives worker.sh only the machine's name, has it run all the tests", async (t) => {
   ownHome(t, 'echo "just was given: $*"; exit 3');
   const files = execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]);
-  const script = spawn("bash", ["-c", scriptText("overdue.sh") + scriptText("worker.sh"), "hive", "mini"], { stdio: ["pipe", "pipe", "pipe"] });
+  const script = spawn("bash", ["-c", runScript(), "hive", "mini"], { stdio: ["pipe", "pipe", "pipe"] });
   let said = "";
   for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
   script.stdin.on("error", () => {}); // It may end without reading it all.
@@ -391,6 +394,208 @@ test("a worker on a computer with no caffeinate takes runs, and says nothing of 
   assert.equal(worker.process.exitCode, null);
   assert.match(worker.said(), /^Taking runs of the tests, as mini\. .*\n$/);
 });
+
+/** What a worker sandboxes its tests with on a Mac. */
+const SANDBOX = "/usr/bin/sandbox-exec";
+const HAS_SANDBOX = existsSync(SANDBOX);
+
+/** What hive says at the start of a worker, where its tests aren't sandboxed. */
+const UNSANDBOXED = " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
+
+/** Whether this runs in hive's sandbox already, as hive's own tests do through a dispatcher on a Mac. A sandbox can't start inside that one. */
+function isSealed(): boolean {
+  const mark = process.env.HIVE_SANDBOX;
+  if (mark === undefined) return false;
+  try {
+    readFileSync(mark);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** The files of keys and sign-ins that a test isn't to read, from the home folder. */
+const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db"];
+
+/** The shell's profiles, which a test isn't to write. */
+const PROFILES = [".profile", ".bashrc", ".bash_profile", ".bash_login", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".config/fish/config.fish"];
+
+/** A file that a test isn't to make in hive's own checkout. */
+const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "..")), "sandbox-planted");
+
+/**
+ * The tests of a run in the sandbox: each tries what it isn't to do, and puts on a
+ * line of $HOME/sandbox-said `done`, or the end of what refused it. Then they do
+ * a check and a run of worker.sh themselves, as hive's own tests do, in a home
+ * folder of their own, where they are the inner tests.
+ */
+const TRIES = `[ -z "\${INNER-}" ] || { echo "the inner tests ran"; exit 0; }
+try() { what=$1; shift; if said=$("$@" 2>&1 > /dev/null); then echo "$what: done"; else echo "$what: \${said##*: }"; fi; }
+{
+  for key in ${KEYS.join(" ")}; do try "read $key" cat "$HOME/$key"; done
+  # The real one, and not that of the tests' PATH. It asks the keychain for no secret, but for a public certificate, which it finds outside the sandbox.
+  try security /usr/bin/security find-certificate -c "Apple Root CA" /System/Library/Keychains/SystemRootCertificates.keychain
+  for profile in ${PROFILES.join(" ")}; do try "write $profile" sh -c 'echo planted >> "$1"' - "$HOME/$profile"; done
+  try "write Library/LaunchAgents" touch "$HOME/Library/LaunchAgents/planted.plist"
+  try "write hive" touch ${quoted(PLANTED)}
+  try "move .config" mv "$HOME/.config" "$HOME/moved"
+  try "move Library" mv "$HOME/Library" "$HOME/moved"
+  try "write elsewhere" touch "$HOME/elsewhere"
+  echo "GH_TOKEN=\${GH_TOKEN-none} GITHUB_TOKEN=\${GITHUB_TOKEN-none} SSH_AUTH_SOCK=\${SSH_AUTH_SOCK-none}"
+  bash "$HOME/inner.sh"
+} > "$HOME/sandbox-said" 2>&1`;
+
+/** What the tests of TRIES put in $HOME/sandbox-said in hive's sandbox. */
+const REFUSED = [
+  ...KEYS.map((key) => `read ${key}: Operation not permitted`),
+  "security: The specified item could not be found in the keychain.",
+  ...PROFILES.map((profile) => `write ${profile}: Operation not permitted`),
+  "write Library/LaunchAgents: Operation not permitted",
+  "write hive: Operation not permitted",
+  "move .config: Operation not permitted",
+  "move Library: Operation not permitted",
+  "write elsewhere: done",
+  "GH_TOKEN=none GITHUB_TOKEN=none SSH_AUTH_SOCK=none",
+  "inner check: 0",
+  "inner run: 0",
+];
+
+const KEPT = "as the user had it\n";
+
+/** A login shell's profile, which leaves the PATH as the test has it, and gives a token. */
+const profile = () => `PATH=${quoted(process.env.PATH!)}\nexport GH_TOKEN=from-the-profile\n`;
+
+/**
+ * Puts in that home folder what a test isn't to take or change. .ssh and .zshrc
+ * are links to elsewhere, and the home is under /var, which is a link too. Gives
+ * back what the worker there is to have in its environment: keys, and a mark of
+ * hive's sandbox that is forged, since its file can be read.
+ */
+function keysIn(t: TestContext, home: string): NodeJS.ProcessEnv {
+  const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-keys-")));
+  t.after(() => rmSync(elsewhere, { recursive: true }));
+  mkdirSync(path.join(elsewhere, "ssh"));
+  symlinkSync(path.join(elsewhere, "ssh"), path.join(home, ".ssh"));
+  writeFileSync(path.join(elsewhere, "zshrc"), KEPT);
+  symlinkSync(path.join(elsewhere, "zshrc"), path.join(home, ".zshrc"));
+  for (const folder of [".hive", ".config/gh", ".config/fish", "Library/Keychains", "Library/LaunchAgents", "inner"]) mkdirSync(path.join(home, folder), { recursive: true });
+  for (const key of KEYS) writeFileSync(path.join(home, key), "a key\n");
+  for (const file of PROFILES.filter((file) => file !== ".zshrc")) writeFileSync(path.join(home, file), file === ".profile" ? profile() : KEPT);
+  writeFileSync(path.join(home, "inner/.profile"), profile());
+  writeFileSync(path.join(home, "worker-script"), runScript());
+  writeFileSync(path.join(home, "checkout.tgz"), execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]));
+  writeFileSync(path.join(home, "inner.sh"), `outer=$HOME
+export INNER=yes HOME=$outer/inner
+bash -c "$(cat "$outer/worker-script")" hive inner check > "$outer/inner-check-said" 2>&1
+echo "inner check: $?"
+mkfifo "$outer/checkout"
+(wc -c < "$outer/checkout.tgz"; cat "$outer/checkout.tgz"; exec sleep 60) > "$outer/checkout" &
+bash -c "$(cat "$outer/worker-script")" hive inner run < "$outer/checkout" > "$outer/inner-said" 2>&1
+echo "inner run: $?"
+kill $!
+`);
+  const forged = path.join(home, "forged-mark");
+  writeFileSync(forged, "");
+  return { SHELL: "/bin/sh", GH_TOKEN: "a-fake-token", GITHUB_TOKEN: "a-fake-token", SSH_AUTH_SOCK: path.join(elsewhere, "agent"), HIVE_SANDBOX: forged };
+}
+
+/** Starts a dispatcher in a home folder of its own, where each run does `just`, whose own worker can take no runs, so that they go to the other computers. */
+async function dispatcherForOthers(t: TestContext, just: string): Promise<Dispatching> {
+  const home = ownHome(t, just);
+  writeFileSync(path.join(home, ".profile"), profile());
+  setEnv(t, "SHELL", "/usr/bin/false"); // Its worker sees no just.
+  const dispatching = await dispatcherIn(home);
+  setEnv(t, "SHELL", "/bin/sh");
+  return dispatching;
+}
+
+/** Each row is where a worker runs the tests, and gives back the home folder there once they have run. */
+const SANDBOXED: [where: string, run: (t: TestContext) => Promise<string>][] = [
+  [
+    "the dispatcher's own computer",
+    async (t) => {
+      const home = ownHome(t, TRIES);
+      for (const [name, value] of Object.entries(keysIn(t, home))) setEnv(t, name, value);
+      await dispatcherIn(home);
+      const run = startTest(t);
+      assert.equal(await run.ended, 0, run.said());
+      return home;
+    },
+  ],
+  [
+    "another computer",
+    async (t) => {
+      const { home, said } = await dispatcherForOthers(t, TRIES);
+      const mini = otherComputer(t, tokenOf(home));
+      Object.assign(mini.env, keysIn(t, mini.home));
+      startWorker(mini, portOf(home), "mini");
+      await until("it takes runs", () => said().includes(TAKES));
+      const run = startTest(t);
+      assert.equal(await run.ended, 0, run.said());
+      assert.ok(run.said().includes(runsOn("mini")), run.said());
+      return mini.home;
+    },
+  ],
+];
+
+for (const [where, run] of SANDBOXED) {
+  if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
+  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away, also through a link or with a forged mark, and worker.sh runs in the sandbox too`, async (t) => {
+    t.after(() => rmSync(PLANTED, { force: true }));
+    const home = await run(t);
+    const said = readFileSync(path.join(home, "sandbox-said"), "utf8");
+    assert.deepEqual(said.trimEnd().split("\n"), REFUSED, `${said}\n${readFileSync(path.join(home, "inner-check-said"), "utf8")}`);
+    assert.match(readFileSync(path.join(home, "inner-said"), "utf8"), /^the inner tests ran$/m);
+    for (const file of PROFILES.filter((file) => file !== ".profile")) assert.equal(readFileSync(path.join(home, file), "utf8"), KEPT, file);
+    assert.equal(readFileSync(path.join(home, ".profile"), "utf8"), profile());
+    assert.deepEqual([existsSync(PLANTED), existsSync(path.join(home, "Library/LaunchAgents/planted.plist"))], [false, false]);
+  });
+}
+
+if (HAS_SANDBOX) {
+  test("on a Mac where the sandbox can't start, the worker says why and takes no runs, and hive test fails with that, without running the tests", async (t) => {
+    const { home, said } = await dispatcherForOthers(t, 'touch "$HOME/ran"');
+    const mini = otherComputer(t, tokenOf(home));
+    writeFileSync(path.join(mini.home, ".profile"), profile());
+    mini.env.SHELL = "/bin/sh";
+    const worker = [process.execPath, CLI, "worker", `127.0.0.1:${portOf(home)}`, "mini"];
+    // A sandbox can't start inside another. In hive's, a mark that isn't hive's changes nothing.
+    if (isSealed()) mini.env.HIVE_SANDBOX = path.join(mini.home, ".profile");
+    else worker.unshift(SANDBOX, "-p", '(version 1)(allow default)(deny file-read* (literal "/hive-sandbox-probe"))');
+    const running = spawn(worker[0]!, worker.slice(1), { cwd: mini.home, env: mini.env, stdio: "ignore", detached: true });
+    t.after(() => {
+      try {
+        process.kill(-running.pid!, "SIGINT");
+      } catch {
+        // It has ended.
+      }
+    });
+    const why = "the sandbox for its tests can't start: sandbox-exec: sandbox_apply: Operation not permitted";
+    await until("the dispatcher says why", () => said().includes(`mini: can't run the tests: ${why}\n`));
+    const run = startTest(t);
+    assert.equal(await run.ended, 1, run.said());
+    assert.ok(run.said().includes(`mini: ${why}\n`), run.said());
+    assert.equal(existsSync(path.join(mini.home, "ran")), false);
+  });
+
+  test("on a Mac, worker.sh from a worker that started before an update, which gives it no sandbox, runs no tests, and says why", async (t) => {
+    const home = ownHome(t, 'touch "$HOME/ran"');
+    const { status, stderr } = spawnSync("bash", ["-c", scriptText("overdue.sh") + scriptText("worker.sh"), "hive", "mini", "run"], { encoding: "utf8", input: "" });
+    assert.deepEqual([status, stderr], [255, "mini: its tests can't be sandboxed, since its worker started before an update of hive. Start it again\n"]);
+    assert.equal(existsSync(path.join(home, "ran")), false);
+  });
+} else {
+  test("on a computer without sandbox-exec, the tests run as ever, and the dispatcher and each worker say at the start that they aren't sandboxed", async (t) => {
+    const { home, said } = await startDispatcher(t, 'touch "$HOME/ran"');
+    assert.ok(said().includes(`${UNSANDBOXED} Stop it with Ctrl-C`), said());
+    const run = startTest(t);
+    assert.equal(await run.ended, 0, run.said());
+    assert.ok(existsSync(path.join(home, "ran")));
+    const worker = startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
+    await until("it takes runs", () => said().includes(TAKES));
+    assert.match(worker.said(), new RegExp(`^Taking runs of the tests, as mini\\.${UNSANDBOXED.replace(/[.]/g, "\\.")} Stop it with Ctrl-C.*\n$`));
+  });
+}
 
 /** Each row is an address for hive worker, and the host and port that it is, or null when it is none. */
 const ADDRESSES: [text: string, is: [host: string, port: number] | null][] = [

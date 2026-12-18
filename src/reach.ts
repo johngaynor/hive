@@ -35,7 +35,7 @@ export const PORT = 4483;
  * for hive test. So one that can run only some areas of the tests says so in each
  * answer about a run, in the header AREAS, and hive test goes by that.
  */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5; // 5 is the first whose worker.sh sandboxes the tests, which an older worker's doesn't.
 
 /** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
 export const OTHER_HIVE = "x-other-hive";

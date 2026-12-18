@@ -27,6 +27,18 @@
 # can take a run, by how it exits.
 # No $2 is a run of all the tests. A hive that was updated while it goes on, such
 # as a worker, gives none, as it reads this file anew for each run.
+#
+# On a Mac, the tests run in the sandbox of sandbox.sb, which worker.ts puts in
+# $sandbox_profile, with the checkout of hive that it runs from in $hive_checkout.
+# They can't read the keys and sign-ins in the home folder, ask the keychain for
+# a key, or write what runs later outside the sandbox, such as the shell's
+# profiles. A sandbox can't start inside another, and hive's own tests start
+# workers. So the sandbox has HIVE_SANDBOX name a file that it can't read, and a
+# run that can't start a sandbox goes on in the one it is in, but only when that
+# file can't be read. Anywhere else, the mark changes nothing. When the sandbox
+# can't start otherwise, the machine can't take runs, and says why. A computer
+# without sandbox-exec, such as one with Linux, runs the tests with no sandbox.
+# They never get GH_TOKEN, GITHUB_TOKEN or SSH_AUTH_SOCK, not even from a profile.
 
 set -u
 exec 3<&0 < /dev/null
@@ -40,6 +52,10 @@ watcher=
 counter=
 testing=
 stopped=
+sandbox=/usr/bin/sandbox-exec
+sealed=$own/sealed
+# How the tests are sandboxed: by this script, in the sandbox that it is in already, or not at all.
+sandboxing=
 
 say() {
   echo "$name: $1" >&2
@@ -181,14 +197,99 @@ keep_counting() {
 # hive lets through only names that mean nothing to a shell (see AREA in tests.ts).
 just_test() {
   export HIVE_TESTS_REPORT=$report
-  "${SHELL:-bash}" -lc "exec just test $areas" 3<&- 4<&-
+  local command="exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK just test $areas"
+  if [ "$sandboxing" = own ]; then
+    sandbox_args
+    HIVE_SANDBOX=$sealed "$sandbox" "${args[@]}" "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
+  else
+    "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
+  fi
   local code=$?
   times > "$own/times"
   return "$code"
 }
 
+# The real path of $1, which is a full one, with no links in it, as the sandbox goes by those. One that isn't there is
+# where it would be. Only the shell's own commands and readlink, as the PATH may have no others.
+real_path() {
+  local path=${1%/} rest= link
+  for _ in {1..40}; do
+    until [ -z "$path" ] || [ -e "$path" ] || [ -L "$path" ]; do
+      rest=/${path##*/}$rest
+      path=${path%/*}
+    done
+    [ -L "$path" ] || break
+    link=$(/usr/bin/readlink "$path") || return
+    case $link in
+      /*) path=${link%/} ;;
+      *) path=${path%/*}/${link%/} ;;
+    esac
+  done
+  if [ -z "$path" ]; then
+    : # The root.
+  elif [ -d "$path" ]; then
+    path=$(CDPATH= cd -P -- "$path" && pwd -P) || return
+  else
+    link=$(CDPATH= cd -P -- "${path%/*}/" && pwd -P) || return
+    path=${link%/}/${path##*/}
+  fi
+  path=${path%/}$rest
+  echo "${path:-/}"
+}
+
+# Each of these, one to a line, with the real path of the link itself where it is one, and of where it leads.
+places() {
+  local place folder
+  for place; do
+    folder=$(real_path "${place%/*}")
+    echo "${folder%/}/${place##*/}"
+    real_path "$place"
+  done
+}
+
+# Puts in args what sandbox-exec is to be given before the command, for the sandbox of sandbox.sb.
+sandbox_args() {
+  local profile
+  args=(-p "$sandbox_profile")
+  args+=(-D "UNREADABLE=$(places "$HOME/.hive" "$HOME/.ssh" "$HOME/.config/gh" "$HOME/Library/Keychains" "$sealed")")
+  for profile in .profile .bashrc .bash_profile .bash_login .zshenv .zprofile .zshrc .zlogin .zlogout .config/fish; do
+    set -- "$@" "$HOME/$profile"
+  done
+  args+=(-D "UNWRITABLE=$(places "$hive_checkout" "$HOME/Library/LaunchAgents" "$@")")
+}
+
+# Whether this is in hive's sandbox already: HIVE_SANDBOX names a file that can't be read, as the sandbox has it. A file that is only not there, or that the user may not read, isn't that.
+is_sealed() {
+  local said
+  [ -n "${HIVE_SANDBOX-}" ] || return 1
+  said=$(cat "$HIVE_SANDBOX" 2>&1 > /dev/null) && return 1
+  case $said in
+    *"Operation not permitted"*) return 0 ;;
+  esac
+  return 1
+}
+
+# Sets how the tests are sandboxed here, or fails with why they can't be.
+choose_sandbox() {
+  local said
+  if [ ! -e "$sandbox" ]; then
+    sandboxing=none
+    return
+  fi
+  [ -n "${sandbox_profile-}" ] && [ -n "${hive_checkout-}" ] || fail "its tests can't be sandboxed, since its worker started before an update of hive. Start it again"
+  sandbox_args
+  if said=$("$sandbox" "${args[@]}" /usr/bin/true 2>&1); then
+    sandboxing=own
+  elif is_sealed; then
+    sandboxing=sealed
+  else
+    fail "the sandbox for its tests can't start: ${said%%$'\n'*}"
+  fi
+}
+
 "${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
+choose_sandbox
 if [ "$what" = check ]; then
   ahead > /dev/null # For what it clears away.
   exit 0
@@ -196,7 +297,7 @@ fi
 
 trap finish EXIT
 trap "stopped=yes; exit 143" TERM INT HUP
-mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && cd "$own/repo" || fail "couldn't make a folder in $runs"
+mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && : > "$sealed" && cd "$own/repo" || fail "couldn't make a folder in $runs"
 
 # Passes stdin on, so that its end is seen while nothing reads it. The pipe is
 # opened to write too, or this would wait until something does read it.

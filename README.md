@@ -939,7 +939,15 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. Once your computer [has a name](#running-the-tests-on-other-machines), that is there in place of `this Mac`. The place goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
 - **A run of only [some areas](#the-tests) keeps them,** also when it goes back in its queue or [the dispatcher starts again](#when-the-dispatcher-stops). A dispatcher that still runs an older hive would run all the tests instead. So `hive test` with areas then cancels its run, and says to start the dispatcher again.
 - **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
-- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without the key that hive reads Linear with.
+- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without the key that hive reads Linear with, and without `GH_TOKEN`, `GITHUB_TOKEN` and `SSH_AUTH_SOCK`, also when your shell's profile sets them.
+- **On a Mac, they run in a sandbox that keeps your keys and sign-ins from them,** with macOS's `sandbox-exec`, on the dispatcher's computer and on [each other machine](#running-the-tests-on-other-machines):
+  - They can't read or change `~/.hive`, `~/.ssh`, `~/.config/gh` or `~/Library/Keychains`, and can't ask the keychain for a key, such as with `security`.
+  - They can't change what would run later outside the sandbox: the checkout of hive that runs them, your shell's profiles, such as `~/.zshrc`, `~/.zprofile` and `~/.profile`, `~/.config/fish` and `~/Library/LaunchAgents`. Nor can they move away the folders that these are in.
+  - Where one of these is a link, both the link and where it leads are kept from them.
+  - All else is as it was: they can reach the network, and read the other files in your home folder.
+  - When the sandbox can't start, the machine takes no runs, and says why. A test that starts a sandbox of its own can't have it start inside hive's. One that runs `hive worker` or `hive dispatcher` itself, as hive's own tests do, goes on in hive's sandbox, by a mark that it puts in `HIVE_SANDBOX`. The mark counts only inside hive's sandbox.
+  - A computer without `sandbox-exec`, such as one with Linux, runs them with no sandbox, as before. The dispatcher and `hive worker` say so when they start.
+  - Tests that run with no dispatcher, in the checkout, run with no sandbox either.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
 - **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
@@ -1018,7 +1026,7 @@ Add the port when it isn't 4483, as in `mac.local:5000`. On a network that you t
 
 Each machine needs:
 
-- **Node 24 or newer, and hive,** with `npm install --ignore-scripts` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
+- **Node 24 or newer, and hive,** with `npm install --ignore-scripts` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. So a worker whose hive is older than the [sandbox](#taking-turns-with-the-tests) gets none until it has updated itself. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
 
@@ -1033,7 +1041,7 @@ When macOS on the dispatcher's computer asks whether `node` may accept incoming 
 
 **On a network that you don't trust, have the dispatcher listen on one address,** such as its computer's Tailscale address, as [below](#listening-on-one-address). All of it goes over plain HTTP, so the token and your code cross the network unencrypted. Whoever reads the token there can run any command as you on each of these machines.
 
-The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself). A test can do anything on each machine that your account there can.
+The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself). On a Mac, they run in [the same sandbox](#taking-turns-with-the-tests), which keeps the keys and sign-ins of your account there from them. Otherwise, a test can do anything on each machine that your account there can.
 
 #### A worker that starts by itself
 
@@ -1359,7 +1367,7 @@ Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can se
 
 The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
 
-**This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
+**This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them. Through the dispatcher on a Mac, they run in [a sandbox](#taking-turns-with-the-tests) that keeps your keys and sign-ins from them, but they can still reach the network and read your other files. With no dispatcher, or on a computer without `sandbox-exec`, a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
 Sessions load the factory and these parts of the repo, and no settings of yours, neither from `~/.claude` nor from the folder of [another account](#hive):
 

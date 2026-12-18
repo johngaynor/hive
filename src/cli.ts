@@ -41,7 +41,7 @@ import { runTests } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { WEB_PORT, serveWeb, webOf } from "./web.ts";
-import { keepAwake, work } from "./worker.ts";
+import { keepAwake, sandboxNote, work } from "./worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -446,7 +446,7 @@ async function dispatcher(): Promise<void> {
       port,
       {
         listening: (own, address) => {
-          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
+          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)}${sandboxNote()} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
           if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
         },
         says: complain,

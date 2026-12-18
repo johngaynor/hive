@@ -13,10 +13,11 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { existsSync, realpathSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
-import { hasChanged } from "./code.ts";
+import { HIVE, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
 import { saidBy } from "./error.ts";
 import { everyTick } from "./lease.ts";
@@ -24,7 +25,7 @@ import { askOrigin } from "./origin.ts";
 import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "./store.ts";
-import { noting, scriptText } from "./tests.ts";
+import { noting, quoted, scriptText } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import { pullDefaultBranch, wrongWith } from "./worktree.ts";
 
@@ -186,7 +187,7 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
         }
       }
       if (why.length === 0) {
-        if (!isFine) tell(`Taking runs of the tests, as ${name}. Stop it with Ctrl-C, which stops its tests too, and gives its run back.`);
+        if (!isFine) tell(`Taking runs of the tests, as ${name}.${sandboxNote()} Stop it with Ctrl-C, which stops its tests too, and gives its run back.`);
         isFine = await takeRun();
         continue;
       }
@@ -281,15 +282,24 @@ function whyNot(error: unknown, name: string): string {
   return said.find((line) => line.startsWith(`${name}: `))?.slice(`${name}: `.length) ?? said.at(-1)!;
 }
 
-/** The text of worker.sh, with the functions it uses. */
-function runScript(): string {
-  return scriptText("overdue.sh") + scriptText("worker.sh");
+/** The text of worker.sh, with the functions it uses, and the sandbox for the tests with the checkout of hive that it keeps them from. */
+export function runScript(): string {
+  const sandbox = `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\n`;
+  return sandbox + scriptText("overdue.sh") + scriptText("worker.sh");
 }
 
-/** What the tests and npm get of this process's environment. The tests are an agent's, and no agent is to have the keys of the trackers. AWAKE is for this process alone. */
+/** What worker.sh runs the tests in on a Mac. */
+const SANDBOX = "/usr/bin/sandbox-exec";
+
+/** What a worker says at its start of how its tests are sandboxed: nothing where they are, as on a Mac. */
+export function sandboxNote(): string {
+  return existsSync(SANDBOX) ? "" : " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
+}
+
+/** What the tests and npm get of this process's environment. The tests are an agent's, and no agent is to have the keys of the trackers, nor those that reach GitHub. AWAKE is for this process alone. */
 function environment(): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  for (const key of [AWAKE, ...TRACKERS.flatMap(({ keys }) => keys)]) delete env[key];
+  for (const key of [AWAKE, "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", ...TRACKERS.flatMap(({ keys }) => keys)]) delete env[key];
   return env;
 }
 
