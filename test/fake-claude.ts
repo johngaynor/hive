@@ -73,6 +73,10 @@ interface Call {
   hadKey: boolean;
   /** The ANTHROPIC_API_KEY in its environment, or null when that had none. */
   billedTo: string | null;
+  /** The CLAUDE_CONFIG_DIR in its environment, or null when that had none. */
+  configDir: string | null;
+  /** Which of the tokens that Claude Code puts before its own sign-in its environment had. */
+  tokens: string[];
   /** When it was called, in milliseconds. */
   at: number;
 }
@@ -80,9 +84,10 @@ interface Call {
 /**
  * Puts a claude first on the PATH that prints the next of `outputs` each time
  * it is called, or the last once they run out. `folder` is a checkout to work
- * in, and `calls` is what each call was given.
+ * in, and `calls` is what each call was given. An error among `outputs` is one
+ * that it fails with.
  */
-export function fakeClaude(t: TestContext, outputs: string[], code = 0): { folder: string; calls: () => Call[] } {
+export function fakeClaude(t: TestContext, outputs: (string | Error)[], code = 0): { folder: string; calls: () => Call[] } {
   const claude = fakeCommand(t, "claude", outputs, code);
   execFileSync("git", ["init", "--quiet"], { cwd: claude.folder });
   return claude;
@@ -330,6 +335,18 @@ export function setBilling(t: TestContext, text: string | null): void {
   t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
 }
 
+/** Has `~/.hive/account` say `text` until the test ends, or not be there when that is null, with a folder in `~/.hive/accounts` for each of `names`. Gives back the folder that those are in. */
+export function setAccount(t: TestContext, text: string | null, ...names: string[]): string {
+  const file = path.join(home, ".hive/account");
+  const accounts = path.join(home, ".hive/accounts");
+  mkdirSync(accounts, { recursive: true });
+  for (const name of names) mkdirSync(path.join(accounts, name), { recursive: true });
+  if (text === null) rmSync(file, { force: true });
+  else writeFileSync(file, text);
+  t.after(() => [file, accounts].forEach((made) => rmSync(made, { recursive: true, force: true }))); // A test can put a folder in place of the file.
+  return accounts;
+}
+
 function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], code: number, complaint = ""): { folder: string; calls: () => Call[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "calls.jsonl");
@@ -342,7 +359,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");

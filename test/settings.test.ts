@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { keyToBill } from "../src/billing.ts";
+import { whoPays } from "../src/billing.ts";
 import { API_KEY, KEY, fakeKeychain, setBilling, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
@@ -711,7 +711,7 @@ for (const [what, key, accounts] of BEFORE) {
     assert.deepEqual(keychain.items(), [...others, [item, ME, pasted]]);
     assert.deepEqual(got(), key === "linear" ? [pasted] : [], "only Linear's key is checked with Linear");
     setBilling(t, "api");
-    assert.equal(await keyToBill(), key === "anthropic" ? pasted : "the-anthropic-key", "what the next step is billed to, which is never the Admin key");
+    assert.equal((await whoPays()).key, key === "anthropic" ? pasted : "the-anthropic-key", "what the next step is billed to, which is never the Admin key");
   });
 }
 
@@ -839,7 +839,7 @@ test("what the panel's script sets is what hive's next agent is billed to, also 
   for (const [mode, key] of [["api", API_KEY], ["subscription", null]] as const) {
     assert.deepEqual(run(mode), BILLED(mode));
     assert.equal(readFileSync(FILE, "utf8"), `${mode}\n`);
-    assert.equal(await keyToBill(), key);
+    assert.equal((await whoPays()).key, key);
   }
 });
 
