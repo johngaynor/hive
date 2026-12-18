@@ -121,6 +121,7 @@ for (const [what, todo, cards, starts, held] of ROWS) {
       assert.ok(asked().every(({ variables }) => variables.id === undefined), "it isn't read in full");
       const list = asked().find(({ query }) => query.includes('"unstarted"'))!.query;
       assert.deepEqual(list.match(/inverseRelations\([^)]*\)/g), Array(2).fill("inverseRelations(first: 20, includeArchived: true)"), "Linear archives what was cancelled");
+      assert.match(list, /children\([^)]*includeArchived: true\)/, "the watch archives what is closed");
     }
   });
 }

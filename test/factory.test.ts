@@ -115,14 +115,25 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];
 
-test("the flaky-tests routine has one step, with a prompt for it, which says how many runs to make, and for its agent", () => {
-  const folder = path.join(import.meta.dirname, "../routines/flaky-tests");
-  assert.equal(readRoutine(folder).name, "flaky-tests");
-  const { steps, agents } = readFactory(folder);
-  assert.match(steps.judge!.prompt, /Run `hive test` 10 times, and start all 10 runs at once/);
-  assert.deepEqual(Object.values(steps).map(({ name, agent, model, card }) => [name, agent, model, card]), [["judge", "judge", "opus", "Flow/research"]]);
-  for (const { name, prompt } of [steps.judge!, agents.judge!]) assert.notEqual(prompt, "", `${name} has a prompt`);
-});
+/** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, and what no prompt of it may name. */
+const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, never: RegExp | null][] = [
+  ["flaky-tests", "judge", "judge", /Run `hive test` 10 times, and start all 10 runs at once/, null],
+  ["security", "audit", "auditor", /Run no tests/, /hive/i],
+];
+
+for (const [routine, step, agent, runs, never] of ROUTINES) {
+  test(`the ${routine} routine has one step, with a prompt for it, which says how many runs to make, and for its agent`, () => {
+    const folder = path.join(import.meta.dirname, "../routines", routine);
+    assert.equal(readRoutine(folder).name, routine);
+    const { steps, agents } = readFactory(folder);
+    assert.deepEqual(Object.values(steps).map(({ name, agent, model, card, web }) => [name, agent, model, card, web]), [[step, agent, "opus", "Flow/research", false]]);
+    assert.match(steps[step]!.prompt, runs);
+    for (const { name, prompt } of [steps[step]!, agents[agent]!]) {
+      assert.notEqual(prompt, "", `${name} has a prompt`);
+      if (never !== null) assert.doesNotMatch(prompt, never, `the prompt of ${name} works in any repo`);
+    }
+  });
+}
 
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [

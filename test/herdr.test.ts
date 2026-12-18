@@ -382,11 +382,12 @@ test("the panel adds up what a card's steps have cost, and says which hive runs 
   const free = lockRun(folder)!;
   await logStep({ ...run, started: "2025-01-01T00:00:00.000Z" }, "plan", async () => handoff("plan", "build", { session: "earlier", sessionCost: 8 }));
   assert.deepEqual(look(), [null, process.pid], "an earlier run of a card of that name doesn't count");
+  await logStep(run, "research", async () => handoff("research", "plan", { session: "research", sessionCost: 2 }));
   await logStep(run, "plan", async () => handoff("plan", "build", { sessionCost: 0.5 }));
   await logStep(run, "build", async () => handoff("build", "review", { sessionCost: 1.75 }));
-  assert.deepEqual(look(), [1.75, process.pid]);
+  assert.deepEqual(look(), [3.75, process.pid], "each session counts once");
   free();
-  assert.deepEqual(look(), [1.75, null]);
+  assert.deepEqual(look(), [3.75, null]);
 });
 
 test("the panel says when a card's sub-issues are being made", (t) => {
