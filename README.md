@@ -230,7 +230,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
 - **It lists a card whose start was cut off,** such as by Ctrl-C while git made the worktree, with the commands that clear it away. It doesn't run them itself. Until you do, starting the card again gives you the same commands. When they would lose work, it says so.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
-- **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why. When that step finds that the card's change doesn't explain the failure, the card waits for you, and [its hand-off ends with a card](#the-default-factory) for each test that failed.
+- **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why. When that step finds that the card's change doesn't explain the failure, the card waits for you, and [its hand-off ends with a card](#the-default-factory) for each test that failed, or with the link to [the issue that hive put it in](#where-the-pr-steps-cards-go).
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict and no failed check.
 
 #### A watch that starts at login
@@ -1198,6 +1198,26 @@ With no `issues` there, hive makes no issue. It prints the card, with its title,
 The card to make, with the label Flow/research:
 ```
 
+#### Where the pr step's cards go
+
+When a check fails on a card's pull request and [the pr step](#the-default-factory) finds that the card's change doesn't explain it, the step gives a card for each test that failed. With `issues` in `hive.yaml`, as [above](#where-a-routines-card-goes), hive puts each card in an issue there once the step has ended. The hand-off then ends with the issue's link in place of the card's text:
+
+```
+Card 1 of 2, Fix the flaky test of the timer:
+hive made it an issue: LAB-123 Fix the flaky test of the timer, https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
+To start its card: hive run https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
+```
+
+- **There is one issue for each case,** which is the test's file and full name. The issue's last line names the case by a short hash, with its spaces made even, and the repo, such as `Made by hive for the failed case 3f2a9c81d04e, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own.
+- **When an open issue has that line,** hive adds the card's text to it as a comment, and makes no second issue. The hand-off then has that issue's link. A closed issue, another case or another repo gets a new issue. On GitHub, only an issue that your own account wrote counts, as for a routine.
+- **When the step runs again after your answer,** and the watch has seen no new failure since, hive adds nothing more for a case that the run has put in an issue already, and the hand-off has that issue's link again.
+- **The card waits for you all the same,** with the pull request open as it is. hive starts no issue's card. Start one with the `hive run` that the hand-off gives, or a watch starts a Linear issue from Todo, as it does any other.
+- **The issue gets the step's label,** such as `Flow/research`, where the tracker has it, as a routine's does, and the hand-off says when it has none. A GitHub issue's card starts at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label).
+- **The question that hive posts on the card's own Linear issue** has the same links, since hive puts the cards in issues before it asks.
+- **When the issue can't be made or added to,** such as with no key, the hand-off has the card's title and text, with why. The card still waits for you, and fails over nothing. With no `issues`, it has the card's title and text as before.
+- **When hive is stopped partway,** it puts the rest of the cards in issues as the card goes on, before it asks you, and none of those it noted already.
+- **It needs the same key as a routine's card,** and no agent gets it: hive makes the issue or the comment itself once the step has ended. The step's prompt tells the agent that the issue can be public.
+
 #### What a routine does and keeps
 
 - **It works on the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
@@ -1235,7 +1255,7 @@ blueprint:
 - **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate or `x-web`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
-- **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive adds them to the end of the hand-off with the label to give them. hive makes no issue of those.
+- **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive puts each [in an issue](#where-the-pr-steps-cards-go) where `issues` in `hive.yaml` says, or else adds them to the end of the hand-off with the label to give them.
 
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
@@ -1460,7 +1480,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
-4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](#watching-the-cards) doesn't put right. When the card's change doesn't explain the failed check, such as for a flaky test, it changes nothing and asks you, with a card at the end of its hand-off for each test that failed, for you to make an issue of as it is. A human merges the pull request, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
+4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](#watching-the-cards) doesn't put right. When the card's change doesn't explain the failed check, such as for a flaky test, it changes nothing and asks you, with a card for each test that failed. hive puts each [in an issue](#where-the-pr-steps-cards-go) where the repo says to, and the hand-off ends with the link. Elsewhere it ends with the card, for you to make an issue of as it is. A human merges the pull request, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](#your-cards-in-herdr) does that for a card that it makes. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 

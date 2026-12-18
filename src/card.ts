@@ -3,9 +3,11 @@
 // slices that a step gave, moves it to In Progress as the card starts, closes
 // it once the card has merged, and each issue above it once the one below was
 // its last open part, and says what they blocked. Reads the statuses of the
-// issues of many cards at once. Also puts the card that a
-// routine ends in in an issue: the open one of an earlier run, or a new one.
+// issues of many cards at once. Also puts the card that a routine ends in, or
+// that a step gives for a failed case, in an issue: the open one of an earlier
+// run or failure, or a new one.
 
+import { createHash } from "node:crypto";
 import { HiveError } from "./error.ts";
 import type { Gate } from "./factory.ts";
 import type { ReportCard } from "./routine.ts";
@@ -273,7 +275,7 @@ export interface NewIssue {
 }
 
 /**
- * Puts a routine's card in an issue in `place`, as the repo's hive.yaml has it.
+ * Puts a routine's card, or a step's for a failed case, in an issue in `place`, as the repo's hive.yaml has it.
  * That is a comment on the open issue with the line `from`, which says where a
  * card came from. With no such issue, it is a new one, with that line as its
  * last. `labelled` is false when the label isn't there, since hive makes none.
@@ -288,6 +290,22 @@ export async function putInIssue(place: string, { title, text, from, label }: Om
     return { issue: open, isNew: false };
   }
   return { ...(await tracker.addIssue(place, title, `${text}\n\n${from}`, label)), isNew: true, readsLabels: tracker.readsLabels };
+}
+
+/**
+ * The line that says which failed case of the repo called `repo` a step's card
+ * is for, for its issue to have, so that putInIssue finds the open one by it. It
+ * is plain text, with a short hash of the case, since a tracker may rewrite the
+ * Markdown characters in a test's name. Spaces don't count in the case.
+ */
+export function fromOfCase(repo: string, testCase: string): string {
+  const hash = createHash("sha256").update(evenCase(testCase)).digest("hex").slice(0, 12);
+  return `Made by hive for the failed case ${hash}, in the repo ${repo}.`;
+}
+
+/** A case with its spaces made even, as fromOfCase goes by it. */
+export function evenCase(testCase: string): string {
+  return testCase.trim().replace(/\s+/g, " ");
 }
 
 /** The name of the issue that a card came from, or null when it came from none, and its title. The text of one that came from an issue starts with both, and then its link, as cardOf writes it. */

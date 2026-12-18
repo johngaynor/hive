@@ -1073,7 +1073,7 @@ async function follow(watch: Watch, folder: string, hold: Hold, carried: ReturnT
   for (;;) {
     const going = mayBeGoing(carried, pid); // Asked first, since a hive saves its run before it lets go of it.
     try {
-      tellHandoffs(watch, carried);
+      tellHandoffs(watch, carried, going);
       isTold = true;
     } catch {
       isTold = false; // Such as a factory that can't be read. How the card stands says why.
@@ -1106,12 +1106,15 @@ async function follow(watch: Watch, folder: string, hold: Hold, carried: ReturnT
   }
 }
 
-/** Tells each hand-off of the card that no watch has told of yet. */
-function tellHandoffs(watch: Watch, carried: ReturnType<typeof carriedIn>): void {
+/** Tells each hand-off of the card that no watch has told of yet. While the card's hive may still be `going`, that leaves out a last one whose cards it hasn't put in issues yet, so that it is told of with their links. */
+function tellHandoffs(watch: Watch, carried: ReturnType<typeof carriedIn>, going = false): void {
   const [note, run] = [carried.note(), carried.run()];
-  if (note === null || run === null || run.handoffs.length <= note.told) return;
+  if (note === null || run === null) return;
+  const unput = going && (run.handoffs.at(-1)?.cards ?? []).some(({ put }) => put === undefined);
+  const upTo = run.handoffs.length - (unput ? 1 : 0);
+  if (upTo <= note.told) return;
   const factory = readFactory(run.factory);
-  for (let told = note.told + 1; told <= run.handoffs.length; told++) {
+  for (let told = note.told + 1; told <= upTo; told++) {
     const handoffs = run.handoffs.slice(0, told);
     const text = howEnded(factory, { ...run, handoffs });
     carried.tell({ ...note, told }); // First, so that nothing is told twice.

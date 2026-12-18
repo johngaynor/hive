@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { afterStarts, breakDown, closeIssue, putInIssue, readCard, statusTypesOf } from "../src/card.ts";
+import { afterStarts, breakDown, closeIssue, fromOfCase, putInIssue, readCard, statusTypesOf } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { checkKey, openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
@@ -572,6 +572,32 @@ for (const place of ["LAB", "github"] as const) {
       assert.deepEqual(asked[0]!.variables, variables(FROM));
       for (const part of has) assert.match(asked[0]!.query, part, "it is asked for all that hive goes by, which the stand-in gives unasked");
       if (then !== undefined) assert.deepEqual(asked[1], { query: asked[0]!.query, variables: { ...variables(FROM), after: "cursor-1" } });
+    });
+  }
+}
+
+const CASE = "test/timer.test.ts > the timer ends";
+
+test("the line of a step's card for a failed case is plain text, with no more of the case than a short hash", () => {
+  assert.match(fromOfCase("api", CASE), /^Made by hive for the failed case [0-9a-f]{12}, in the repo api\.$/);
+});
+
+/** Each row is the case that a step's card is for, and the repo, beside an open issue that hive made for CASE in the repo api, and whether that issue is the one for it. */
+const CASES: [what: string, repo: string, testCase: string, same: boolean][] = [
+  ["the same case", "api", CASE, true],
+  ["the same case, with its spaces made otherwise", "api", `  test/timer.test.ts  >\tthe timer   ends\n`, true],
+  ["another case", "api", "test/timer.test.ts > the timer starts", false],
+  ["the same case in another repo", "web", CASE, false],
+];
+
+for (const place of ["LAB", "github"] as const) {
+  const { tracker, tell, issue: [makes], comment: [adds] } = KEEPERS[place];
+  for (const [what, repo, testCase, same] of CASES) {
+    test(`a step's card for ${what} becomes ${same ? "a comment on the open issue for the failed case" : "a new issue"} in ${tracker}`, async (t) => {
+      const told = tell(t, [[{ number: 3, text: `It failed.\n\n${fromOfCase("api", CASE)}` }]], []);
+      const put = await putInIssue(place, { title: "Fix the timer", text: "It failed again.", label: "Flow/research", from: fromOfCase(repo, testCase) });
+      assert.deepEqual([put.isNew, put.issue.id], [!same, same ? "id-3" : "id-12"]);
+      assert.deepEqual(changesOf(told()), [same ? adds : makes]);
     });
   }
 }
