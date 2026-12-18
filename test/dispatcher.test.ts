@@ -14,7 +14,7 @@ import { dispatch } from "../src/dispatcher.ts";
 import { openQueue } from "../src/queue.ts";
 import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../src/reach.ts";
 import { lock, noteRoutine, saveRun } from "../src/store.ts";
-import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, answerAt, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownAddresses, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, WAITS, answerAt, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "./dispatching.ts";
 import type { Named } from "./dispatching.ts";
 import { KEY, commitAll, newRun, setEnv, until } from "./fake-claude.ts";
 import { HEADING } from "./last-part.ts";
@@ -70,11 +70,10 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   const [use, ...more] = uses();
   assert.deepEqual([use!.on, use!.passed, use!.tests, use!.card, typeof use!.waited, typeof use!.cpu, more], [undefined, false, 1, { id: null, title: "A card" }, "number", "number", []]);
 
-  const token = path.join(home, ".hive/dispatcher/token");
-  assert.equal(statSync(token).mode & 0o777, 0o600);
+  for (const file of ["token", "own-token"]) assert.equal(statSync(path.join(home, ".hive/dispatcher", file)).mode & 0o777, 0o600, file);
   const environment = readFileSync(path.join(home, "env"), "utf8");
   for (const [what, text] of Object.entries({ "the dispatcher": said(), "hive test": stdout + stderr, "the tests' environment": environment })) {
-    assert.ok(!text.includes(readFileSync(token, "utf8")), `${what} has no token`);
+    for (const token of [tokenOf(home), ownTokenOf(home)]) assert.ok(!text.includes(token), `${what} has no token`);
     assert.doesNotMatch(text, /Warning/);
   }
   assert.doesNotMatch(environment, /LINEAR_API_KEY/, "nor a key that no agent is given");
@@ -351,14 +350,17 @@ const OLDER: [when: string, knows: string[], says: string, asks: string[]][] = [
 for (const [when, knows, says, asks] of OLDER) {
   test(`hive test with areas cancels its run and says why when a dispatcher of an older hive ${when}`, async (t) => {
     const asked: string[] = [];
-    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+    const sent = new Set<string | undefined>();
+    const answers = (answer: ServerResponse, { method, url, headers }: IncomingMessage) => {
       asked.push(`${method} ${url!.split("?")[0]}`);
+      sent.add(headers.authorization);
       answer.end();
     };
     await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...(knows.includes(method!) ? { "x-areas": "yes" } : {}) }));
     const { said, ended } = startTest(t, undefined, "tests", "step");
     assert.equal(await ended, 1);
     assert.deepEqual([said(), asked], [says, asks]);
+    assert.deepEqual([...sent], ["Bearer a token"], "the only token that an older dispatcher has");
   });
 }
 
@@ -538,31 +540,56 @@ test("a test that reads the dispatcher's rows while they are locked waits until 
   assert.deepEqual(await ended, [0, null]);
 });
 
-test("a request without the dispatcher's token does nothing", async (t) => {
+/** Who is heard on a route: this computer alone, with its own token or with either one, or any computer with the workers' token. */
+type Heard = "own" | "either" | "workers";
+
+/** Each row is a route with what would do something there, who is heard on it, and a request there that changes nothing, with the status that it gets when it is heard. */
+const ROUTES: [method: string, route: string, heard: Heard, harmless: string, status: number, body?: string][] = [
+  ["POST", "/runs?queue=mine&checkout=/tmp", "own", "/runs?queue=mine", 400, "files"],
+  ["GET", "/state", "own", "/state", 200],
+  ["GET", "/runs/none", "own", "/runs/none", 404],
+  ["PUT", "/runs/1", "own", "/runs/1", 404],
+  ["GET", "/runs/1?from=0", "either", "/runs/1?from=none", 400],
+  ["DELETE", "/runs/1", "either", "/runs/999", 204],
+  ["GET", `/work?worker=mini&id=1&version=${PROTOCOL}&ready=yes`, "workers", "/work", 400],
+  ["POST", "/takes/1/output?from=0", "workers", "/takes/1/output?from=0", 410, '{"out":"aGk="}\n{"code":0}\n'],
+  ["POST", "/takes/1/heartbeat", "workers", "/takes/1/heartbeat", 410],
+  ["POST", "/leave?worker=mini&id=1", "workers", "/leave?worker=mini&id=1", 204],
+  ["GET", "/nothing", "workers", "/nothing", 404],
+  ["GET", "//", "workers", "//", 404], // Which is no URL.
+];
+
+test("each route hears only the token that is for it, and those of hive test and the panel only this computer, and a request that isn't heard does nothing", async (t) => {
   const { home } = await startDispatcher(t, NAMED);
   const runs = await startAll(t, home, ["a", "b"]);
   const before = rowsIn(home);
-  const [port, token] = [portOf(home), tokenOf(home)];
-  /** Each row is a route, with what would do something there. */
-  const routes: [method: string, route: string, body?: string][] = [
-    ["POST", "/runs?queue=mine&checkout=/tmp", "files"],
-    ["GET", "/runs/1?from=0"],
-    ["DELETE", "/runs/1"],
-    ["GET", `/work?worker=mini&id=1&version=${PROTOCOL}&ready=yes`],
-    ["POST", "/takes/1/output?from=0", '{"out":"aGk="}\n{"code":0}\n'],
-    ["GET", "/state"],
-    ["GET", "/nothing"],
-    ["GET", "//"], // Which is no URL.
+  const [port, token, own] = [portOf(home), tokenOf(home), ownTokenOf(home)];
+  const other = (await ownAddresses()).find((host) => host !== "::1" && !host.startsWith("127."));
+  assert.ok(other !== undefined, "this computer is on a network, so that a request can come from an address that isn't its own loopback");
+  const sends: [what: string, authorization: string | undefined][] = [
+    ["no token", undefined],
+    ["an empty token", "Bearer "],
+    ["a wrong token", `Bearer ${"0".repeat(token.length)}`],
+    ["the workers' token alone", token],
+    ["its own token alone", own],
+    ["the workers' token", `Bearer ${token}`],
+    ["its own token", `Bearer ${own}`],
   ];
-  const wrong = [undefined, "Bearer ", `Bearer ${"0".repeat(token.length)}`, token];
-  for (const [method, route, body] of routes) {
-    for (const authorization of wrong) {
-      const answer = await fetch(`http://127.0.0.1:${port}${route}`, { method, ...(body === undefined ? {} : { body }), headers: authorization === undefined ? {} : { authorization } });
-      assert.deepEqual([answer.status, await answer.text()], [401, ""], `${method} ${route}`);
+  const wrong: string[] = [];
+  for (const [method, route, heard, harmless, status, body] of ROUTES) {
+    for (const [from, host] of [["this computer", HOST], ["another", other]] as const) {
+      for (const [what, authorization] of sends) {
+        const isHeard = what === "the workers' token" ? heard === "workers" || (heard === "either" && host === HOST) : what === "its own token" && heard !== "workers" && host === HOST;
+        const url = `http://${host.includes(":") ? `[${host}]` : host}:${port}${isHeard ? harmless : route}`;
+        const answer = await fetch(url, { method, ...(body === undefined ? {} : { body }), headers: authorization === undefined ? {} : { authorization } });
+        const text = answer.status === 401 ? await answer.text() : "";
+        if (answer.status !== 401) await answer.body?.cancel(); // That of a run would go on for as long as the run does.
+        const [got, expected] = [`${answer.status}${text}`, String(isHeard ? status : 401)];
+        if (got !== expected) wrong.push(`${method} ${route} from ${from} with ${what}: ${got}, not ${expected}`);
+      }
     }
   }
-  const right = await fetch(`http://127.0.0.1:${port}/nothing`, { headers: { authorization: `Bearer ${token}` } });
-  assert.equal(right.status, 404, "with the token, it is heard");
+  assert.deepEqual(wrong, []);
   assert.deepEqual(rowsIn(home), before);
   for (const { name, ended, said } of runs) {
     letEnd(home, name);

@@ -4,7 +4,7 @@
 
 import { inspect } from "node:util";
 import { plain } from "./plain.ts";
-import { OWN, dispatcherHere } from "./reach.ts";
+import { OWN, dispatcherHere, tokenHere } from "./reach.ts";
 import { work } from "./worker.ts";
 
 process.on("uncaughtException", (error) => {
@@ -21,7 +21,7 @@ await work({
   reach: () => {
     const dispatcher = dispatcherHere();
     if (dispatcher === null) throw new Error("it isn't running");
-    return dispatcher;
+    return { ...dispatcher, token: tokenHere() }; // As any other worker.
   },
   say: () => {}, // It has the dispatcher's terminal, where the dispatcher says how each worker stands.
   stop: stop.signal,

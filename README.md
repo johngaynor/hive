@@ -893,7 +893,12 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on every network that the computer is on, unless you [name one address](#listening-on-one-address) in `~/.hive/address`. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
 The file `did.jsonl` there has what it did, for [the Dispatcher tab in Herdr](#your-cards-in-herdr).
-The file `token` there is made on the first start, and only you can read it. The dispatcher refuses every request without it, since whoever has it can run any command as you, on each machine that takes runs. hive reads it from there by itself, and never prints it. For a new one, stop the dispatcher, remove the file and start the dispatcher again. Then copy it to each of the other machines again.
+It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
+
+- **`token` is for the workers.** It can only take runs and say how they went. It is the one that you [copy to each of the other machines](#running-the-tests-on-other-machines).
+- **`own-token` is for this computer alone,** where `hive test`, the watch and the Herdr panel use it. Whoever has it here can run any command as you, on each machine that takes runs. So never copy it. The dispatcher takes it from no other computer.
+
+For a new one of either, stop the dispatcher, remove the file and start the dispatcher again. After a new `token`, copy that to each of the other machines again.
 
 #### A dispatcher that starts by itself
 
@@ -966,7 +971,7 @@ Each machine needs:
 
 - **Node 24 or newer, and hive,** with `npm install` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
-- **The dispatcher's token,** once. Copy it from the dispatcher's computer after its first start:
+- **The workers' token,** once. Copy it from the dispatcher's computer after its first start, and not `own-token`, which is beside it:
 
   ```sh
   ssh mini-1 'mkdir -p ~/.hive/dispatcher && chmod 700 ~/.hive/dispatcher'
@@ -977,7 +982,7 @@ Each machine needs:
 
 When macOS on the dispatcher's computer asks whether `node` may accept incoming connections, allow it, or no other machine can reach it.
 
-**On a network that you don't trust, have the dispatcher listen on one address,** such as its computer's Tailscale address, as [below](#listening-on-one-address). All of it goes over plain HTTP, so the token and your code cross the network unencrypted. Whoever reads the token there can run any command as you on each of these machines.
+**On a network that you don't trust, have the dispatcher listen on one address,** such as its computer's Tailscale address, as [below](#listening-on-one-address). All of it goes over plain HTTP, so the workers' token and your code cross the network unencrypted. Whoever reads that token there can pass for a worker: they can't hand in a run, but they get your code and can say how its tests ended. Whoever can change what crosses the network can also run any command as you on each of these machines.
 
 The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself). A test can do anything on each machine that your account there can.
 

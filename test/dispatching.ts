@@ -243,9 +243,10 @@ export const statuses = (home: string) => rowsIn(home).map(([, status]) => statu
 /** The names in the rows of the panel's Tests section. */
 export const names = async () => (await lineNow()).rows.map(({ name }) => name);
 
-/** The port that the dispatcher of that home folder listens on, and its token. */
+/** The port that the dispatcher of that home folder listens on, its workers' token, and the token that is for its own computer alone. */
 export const portOf = (home: string) => Number(readFileSync(path.join(home, ".hive/dispatcher/port"), "utf8"));
 export const tokenOf = (home: string) => readFileSync(path.join(home, ".hive/dispatcher/token"), "utf8");
+export const ownTokenOf = (home: string) => readFileSync(path.join(home, ".hive/dispatcher/own-token"), "utf8");
 
 /** What a request with no token gets at that address, for a path that the dispatcher has unless it is given: a status, or the code of the error. */
 export async function answerAt(host: string, port: number, route = "/state"): Promise<number | string | undefined> {
