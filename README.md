@@ -19,11 +19,13 @@ Check a factory and print its steps:
 hive show factories/default
 ```
 
-Run a card through a factory, from any checkout of the card's repo:
+Put your repo in [a space](#spaces), which names the factory that its cards go through. Then run a card, from any checkout of the repo:
 
 ```sh
-hive run <hive>/factories/default "Add a --json flag"
+hive run "Add a --json flag"
 ```
+
+To try another factory out, give its folder before the card, as in `hive run <folder> "Add a --json flag"`. The card then goes through that one, and the repo needs no space.
 
 The card gets a worktree and a branch of its own, named after its first line.
 This one gets the folder `<repo>-worktrees/add-a-json-flag`, beside the repo, and the branch `card/add-a-json-flag`.
@@ -32,10 +34,10 @@ It starts from the latest commit on origin's default branch, and leaves your own
 A card can also be the issue that holds it, given by its link or its name:
 
 ```sh
-hive run <hive>/factories/default https://github.com/acme/api/issues/12
-hive run <hive>/factories/default https://linear.app/acme/issue/LAB-123/export-orders
-hive run <hive>/factories/default "#12"
-hive run <hive>/factories/default LAB-123
+hive run https://github.com/acme/api/issues/12
+hive run https://linear.app/acme/issue/LAB-123/export-orders
+hive run "#12"
+hive run LAB-123
 ```
 
 `#12` is the issue of that number in the GitHub repo you run hive from, so one in another repo needs its link. In a fork with a remote called `upstream`, it is the issue in that repo. Keep the quotes, since some shells drop whatever comes after a bare `#`.
@@ -1149,8 +1151,27 @@ To list the commits whose tests both failed and passed, with no uncommitted chan
 jq -rs 'map(select(.commit and (.uncommitted | not) and (.areas | not))) | group_by(.commit)[] | select(any(.event == "failed") and any(.event == "passed")) | .[0].commit' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
 ```
 
+### Spaces
+
+A space is a folder in `~/.hive/spaces` for repos that belong together. It names the factory that their cards go through. This makes one called `acme`, with the repo whose main folder is `~/code/api`:
+
+```sh
+mkdir -p ~/.hive/spaces/acme/repos
+echo "factory: default" > ~/.hive/spaces/acme/hive.yaml
+ln -s ~/code/api ~/.hive/spaces/acme/repos/
+```
+
+To put another repo in it, make one more link in its `repos`.
+
+- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. For now nothing else does: the cards that hive starts by itself, and the Dashboard's Start, go as their own sections here say.
+- **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
+- **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
+- **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
+- **No card starts when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run` then makes nothing, says what to do, and exits with 1.
+
 ### What a repo needs
 
+- **[A space](#spaces) on your computer,** which names the factory that its cards go through.
 - **A `just test`:** a `justfile` whose `test` recipe runs all of the repo's tests. A card's worktree starts with nothing installed, so the recipe sets up what the tests need first.
 - **An `origin` on GitHub**, with `gh` signed in, for the pull request.
 - **A check on its pull requests that runs `just test`,** so that a failing test never reaches the default branch. hive's own is [`.github/workflows/tests.yml`](.github/workflows/tests.yml).
