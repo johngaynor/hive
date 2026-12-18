@@ -86,6 +86,16 @@ export interface Tracker {
    */
   whoMovedToTodo?(link: URL): Promise<Mover> | null;
   /**
+   * Asks who put the issue that `link` leads to in its present status, when that
+   * is one that a watch starts an issue in: one that is to do, as Todo is, or
+   * one for work in hand, as In Progress is. That is whoever made the newest move
+   * of it, or whoever made it when it was never moved. Gives null in place of a
+   * promise when it isn't a link to one of this tracker's. Throws as read does. A
+   * tracker that leaves out todo leaves this out too, and its issues start
+   * whoever put them there.
+   */
+  whoPutThere?(link: URL): Promise<PutThere | null> | null;
+  /**
    * Reads every issue that `issue` blocks, the closed ones too, for the watch to
    * start once `issue` is closed. Each has `parked`, the name of its status when
    * that parks it, as the backlog and triage do, or else null. Throws as read does.
@@ -95,6 +105,12 @@ export interface Tracker {
 
 /** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
 export type Mover = "owner" | "other" | "unnamed" | null;
+
+/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. */
+export interface PutThere {
+  by: Exclude<Mover, null>;
+  status: string;
+}
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */
 export function hasLine(text: string, line: string): boolean {
@@ -121,6 +137,8 @@ export interface Todo extends IssueName {
   subIssues: boolean;
   /** The issue it is a part of, by its name, and what blocks that, as above, or null. */
   parent: { name: string; blocked: boolean; canceled: string[] } | null;
+  /** When it was last changed, as the tracker says it, so that what was found of it holds until then. */
+  updatedAt: string;
   /** Its own labels, as far as the list reads them, each as `Group/name`, or only its name when it is in no group. */
   labels: string[];
 }

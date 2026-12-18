@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { git, readRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, worktreesOf } from "../src/worktree.ts";
-import { besidesStatuses, leaveSpace } from "./fake-claude.ts";
+import { SOMEONE, all, besidesStatuses, leaveSpace } from "./fake-claude.ts";
 import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicedIn, slicing, slicingApart } from "./fake-watch.ts";
 import type { Chained } from "./fake-watch.ts";
 
@@ -83,6 +83,25 @@ test("when a sub-issue can't be started, the watch says why, starts the others, 
   await idle(next);
   assert.deepEqual(cards(), ["lab-15-keep-the-filters"]);
   assert.deepEqual([said.length, calls().length, besidesStatuses(requests).length], before, "nothing is tried, and Linear is asked only for statuses");
+});
+
+test("a sub-issue that Linear says someone other than the owner of hive's key made isn't started, and the watch says why", async (t) => {
+  const { checkout, watch, said, calls, go } = chain(t, [NEXT], { claude: [slicing, asks] });
+  const inner = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const response = await inner(url, init);
+    const { query, variables } = JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
+    if (!query.includes("history(") || variables.id !== "LAB-14") return response;
+    const { data } = (await response.json()) as { data: { issue: object } };
+    return new Response(JSON.stringify({ data: { ...data, issue: { ...data.issue, history: all([]), creator: { id: SOMEONE } } } }));
+  });
+  await pass(watch);
+  await go();
+  const why = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
+  assert.ok(said.includes(`hive didn't start LAB-14, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: https://linear.app/acme/issue/LAB-14`), said.join("\n"));
+  assert.deepEqual(didFor(checkout, "LAB-14"), [`LAB-14: Not started, since ${why}`]);
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
+  assert.equal(calls().length, 1, "only the step that broke the card down ran");
 });
 
 test("in a repo that is in no space by then, the watch breaks a card down and clears it away, and says why it starts no sub-issue", async (t) => {
