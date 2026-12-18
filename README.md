@@ -400,7 +400,7 @@ automerge-except:
   - db/migrations/
 ```
 
-Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. For this list too, only the file on the default branch on GitHub counts.
+Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. Capitals make no difference, and neither do letters that a Mac's disk takes for the same, so `.claude/` covers `.Claude/settings.json` too. For this list too, only the file on the default branch on GitHub counts.
 
 - **Some pull requests wait for you, whether a check is required or not:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed. Where no check is required, it merges none either that GitHub says is blocked, such as by a review that it needs, or behind its base.
 - **So does one with a commit that wasn't reviewed.** hive keeps which commit the card's worktree was at when the review began, where a review is a step of any other agent than the factory's main one, and the last one that was done counts. On top of that commit, only merges of the default branch may follow, by the pr step or by the watch, with just what git makes of them by itself. After anything else, such as a later fix, an edit in such a merge or a conflict settled in it, the watch says `its newest commit wasn't reviewed, so it waits for you to merge it`. A card with no record of a reviewed commit, such as one whose review ran on an older hive, waits for you too. In a factory where the main agent does every step, nothing is reviewed, so this keeps nothing from merging. It takes git 2.38 or newer, and with an older one, a pull request with such a merge waits for you.
@@ -1355,6 +1355,8 @@ The main agent carries its session on from step to step. It starts a new one aft
 - **`git`** with `status`, `log`, `diff`, `show`, `add`, `commit`, `fetch`, `merge`, `push`, `checkout`, `restore`, `rm` or `mv`, and any arguments after that.
 - **`gh`** with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, and any arguments after that.
 
+At a step with [`x-push: false`](#keeping-a-step-from-pushing), such as research, it can still change files, but gets none of `git add`, `git commit`, `git fetch`, `git merge`, `git push`, `git checkout`, `git mv`, `gh pr create` and `gh pr edit`.
+
 Any other agent gets a fresh session each time and can only read.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
@@ -1427,8 +1429,25 @@ research:
 Its agent is told so, and nobody is asked. With `false`, or without the key, a search is refused. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
 - **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. When the same step runs again, such as after your answer, it goes on in its own session.
-- **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
+- **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-push: false`](#keeping-a-step-from-pushing), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](#what-an-agent-can-do) is refused, since there is no one to ask.
+
+### Keeping a step from pushing
+
+The main agent can't commit, push or open a pull request at a step that has `x-push: false` in `factory.yaml`, hive's own key as `x-model` is:
+
+```yaml
+research:
+  worker: foreman
+  x-push: false
+```
+
+It can still change files, run `hive test`, run `git restore` and `git rm`, and read with `git` and `gh`. It is told only of [the commands that it can run](#what-an-agent-can-do). With `true`, or without the key, it can run all of them. hive refuses a factory where it is anything else, and `hive show` says which steps have it as `false`.
+
+- **It holds for that step alone.** The step after one that can use the web starts a fresh session, and any other step carries on the main agent's session with its own commands.
+- **It matters only for the main agent,** since any other can only read, whatever the key says.
+- **The repo can still allow such a command.** One that [its `hive.yaml` names](#more-commands-for-the-agents), such as a `git push`, runs in every step.
+- **It doesn't hold the tests.** The agent can write a test and run it, and [a test can do anything that you can](#what-an-agent-can-do).
 
 ### Starting at another step by a label
 
@@ -1467,7 +1486,7 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](#your-cards-in-herdr) does that for a card that it makes. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 
-- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off.
+- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off. Research [can't commit, push or open a pull request](#keeping-a-step-from-pushing).
 - **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
 - **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
 

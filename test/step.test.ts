@@ -22,6 +22,14 @@ const MAIN_TOOLS = [
   "Bash(gh run view:*),Bash(gh run list:*),Bash(gh issue view:*),Bash(gh issue list:*)",
 ].join(",");
 
+/** The same at a step whose agent may not push. */
+const NO_PUSH_TOOLS = [
+  "Bash(git branch --show-current),Bash(hive test:*)",
+  "Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git restore:*),Bash(git rm:*)",
+  "Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr checks:*),Bash(gh pr diff:*)",
+  "Bash(gh run view:*),Bash(gh run list:*),Bash(gh issue view:*),Bash(gh issue list:*)",
+].join(",");
+
 /** The rules for Bash in what claude was given, without the `Bash()` around each. */
 function rulesIn(args: string[]): string[] {
   const tools = args.find((arg) => arg.startsWith("--allowedTools=")) ?? "";
@@ -96,6 +104,7 @@ const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it 
 /** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and to run fewer only by area. */
 const TOLD: [step: string, instead: RegExp[]][] = [
   ["plan", [HOUR,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/, /To run fewer tests, name areas, as in `hive test <area> <area>`/, /When hive refuses areas, it says why\. Then run `hive test` with none, which runs all the tests/]],
+  ["research", [HOUR, /`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder\.\n/, /To run fewer tests, name areas, as in `hive test <area> <area>`/]],
   ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
 ];
 
@@ -106,6 +115,7 @@ for (const [step, instead] of TOLD) {
     const prompt = toldAsAllowed(claude.calls()[0]!.args);
     for (const text of [...instead, /refused, unless you are told that this repo allows it/, /A refusal is no reason to stop, unless the step's own rules say to ask the human about it/]) assert.match(prompt, text);
     assert.doesNotMatch(prompt, /has no time limit/);
+    if (!factory.steps[step]!.push) assert.doesNotMatch(prompt, /git (add|commit|push|merge|fetch|checkout|mv)\b|gh pr (create|edit)\b/, "it names no command that the step may not run");
   });
 }
 
@@ -169,7 +179,7 @@ test("the main agent is allowed each git and gh command that its steps tell it t
 
 /** Each row is a step, and what its agent may run in a repo that names the commands `just lint` and `gh api user`. */
 const ALLOWED: [step: string, tools: string][] = [
-  ["research", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user),WebSearch,WebFetch`],
+  ["research", `${NO_PUSH_TOOLS},Bash(just lint),Bash(gh api user),WebSearch,WebFetch`],
   ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
   ["build", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`],
   ["review", "Bash(just lint),Bash(gh api user)"],
@@ -224,6 +234,7 @@ const settingsWith = (command: string) => {
 
 /** Each row is a step, and how many hooks of hive's own its agent gets before a tool is used. */
 const HOOKS: [step: string, own: number][] = [
+  ["research", 1],
   ["build", 1],
   ["review", 0],
 ];
