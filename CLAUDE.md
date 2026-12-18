@@ -12,8 +12,8 @@ A test file that you add or change is an area of its own. For any other file, fi
 
 | What changed | Its areas |
 |---|---|
-| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `dispatcher-refuses` `worker-updates` `worker`, for `stands.ts` also `herdr`, and for `dispatcher.ts` and `reach.ts` also `web` |
-| In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `install` `dispatcher-refuses` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `dispatcher-refuses` `worker`, and for `runs.ts` also `herdr` |
+| In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `dispatcher-refuses` `worker-updates` `worker`, for `stands.ts` also `herdr`, and for `dispatcher.ts`, `reach.ts` and `stands.ts` also `web` |
+| In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `install` `dispatcher-refuses` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `dispatcher-refuses` `worker`, for `runs.ts` also `herdr`, and for `tests.ts` also `web` |
 | `src/launchd.ts` | `install` |
 | In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests` |
 | `src/billing.ts` | `step` `routine` `cli-picks-up` `settings` `limits` |
@@ -28,7 +28,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | `src/compute.ts` | `compute` `tests-saved` |
 | `src/plain.ts` | `plain` `cli-terminal` `tests` `routine` |
 | In `herdr/mods/hive/`: `cards.ts` | `herdr` `routine` `tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `web` `watch-canceled` `dispatcher-refuses` `worker` |
-| In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `in-use` `stands` `tests-panel` `dispatcher-refuses` `worker` |
+| In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `in-use` `stands` `tests-panel` `dispatcher-refuses` `worker`, and for all but `tests.ts` also `web` |
 | In `herdr/mods/hive/`: `machine.ts`, `read-machine.sh` | `machine` |
 | In `herdr/mods/hive/`: `issues.ts` | `herdr` |
 | In `herdr/mods/hive/`: `limits.ts` | `limits` |
@@ -37,7 +37,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | In `herdr/mods/hive/`: `runs.ts` | `compute` |
 | In `herdr/mods/hive/`: `billing.ts`, `keys.ts` | `settings` |
 | In `herdr/mods/hive/`: `starting.js` | `starting` `issues` `agents` `cli-chat` |
-| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `ended` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `wordmark` |
+| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `ended` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `wordmark`, and for `cells.js` also `web` |
 | `hive.yaml` | `commands` |
 | `README.md`, this file | None |
 

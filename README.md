@@ -678,10 +678,11 @@ hive web
 hive web ~/code/api ~/code/shop
 ```
 
-The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and for each repo whether [its watch](#watching-the-cards) runs, how many cards run, and how each card stands, in the words that [Agents in Herdr](#your-cards-in-herdr) has. It only shows things: it has no buttons, and no request to it changes anything.
+The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and for each repo whether [its watch](#watching-the-cards) runs, how many cards run, and how each card stands, in the words that [Agents in Herdr](#your-cards-in-herdr) has. It also shows each machine, which is this computer and each worker of the dispatcher, with the share of its processors and of its memory in use. It only shows things: it has no buttons, and no request to it changes anything.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
-- **What can't be read says why in its place,** such as a repo whose folder has gone, and the rest still shows.
+- **What can't be read says why in its place,** such as a repo whose folder has gone, and the rest still shows. This computer needs a Mac for its own figures.
+- **A worker that SSH can't read shows as unreachable,** and the other machines keep their figures. The workers are read together, every few seconds while a page is open. The page never waits for a slow one: it says that they are still being read, or shows the last figures, with how old they are once that is over 15 seconds.
 - **It starts itself again after a change to hive's own code,** as the dispatcher does. Ctrl-C stops it.
 
 It listens on `127.0.0.1`, port 4484, and on no other address, so hive itself opens no port to the network. Set `HIVE_WEB_PORT` in its terminal for another port. To reach it from your phone, have [Tailscale](https://tailscale.com) on both, and put the page on your tailnet over HTTPS:

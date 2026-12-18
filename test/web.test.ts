@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,19 +12,21 @@ import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import { levelOf, memoryLevel } from "../herdr/mods/hive/cells.js";
+import type { Reading as Load } from "../herdr/mods/hive/reading.ts";
 import { EVERY, GIVE_UP, shown, start } from "../src/page.js";
-import { DISPATCHING, HOST, dispatcherFile, dispatcherOf } from "../src/reach.ts";
+import { DISPATCHING, HOST, OWN, dispatcherFile, dispatcherOf } from "../src/reach.ts";
 import { git, lock, lockRun, lockWatch, saveRun, watchOf } from "../src/store.ts";
-import { keeping } from "../src/web.ts";
+import { keeping, latest } from "../src/web.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, LIMIT, answerAt, ownAddresses } from "./dispatching.ts";
-import { clonedHive, clonedRepo, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
+import { CLI, LIMIT, answerAt, otherComputer, ownAddresses, portOf, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
+import { clonedHive, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 process.env.HIVE_WEB_PORT = "0"; // Any that is free, since whoever runs the tests may have a hive web on the usual one.
 
 /** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
-const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
+const test = (name: string, work: (t: TestContext) => void | Promise<void>, skip: string | false = false) => anyTest(name, { timeout: LIMIT, skip }, work);
 const until = (what: string, isSo: () => boolean | Promise<boolean>) => untilIn(what, isSo, 30);
 
 /** Each address that hive web has said its page is at. */
@@ -53,7 +55,15 @@ interface Reading {
   running?: number | null;
   watch?: number | null;
 }
-const readingsOf = async (port: number) => (JSON.parse((await asked(port, "/state")).body) as { readings: Reading[] }).readings;
+const allOf = async (port: number) => (JSON.parse((await asked(port, "/state")).body) as { readings: Reading[] }).readings;
+/** All but the machines, which machinesOf gives. */
+const readingsOf = async (port: number) => (await allOf(port)).filter(({ kind }) => kind !== "machines");
+
+interface Machines extends Reading {
+  here: { name: string; reading?: Load; problem?: string };
+  workers: { at: number; machines: { name: string; reading: Load | null }[] } | { problem: string } | null;
+}
+const machinesOf = async (port: number) => (await allOf(port)).find(({ kind }) => kind === "machines") as Machines;
 
 interface Piece {
   tag: string;
@@ -223,6 +233,144 @@ test("pages that ask at once share a reading, and it is kept for a while after i
   finish(2);
   assert.deepEqual([await third, taken], [2, 2]);
 });
+
+test("a reading that no one waits for is given as it last was while the next is under way, and not once it is too old", async (t) => {
+  t.mock.method(performance, "now", () => now);
+  let [now, taken] = [0, 0];
+  let finish = (_: number) => {};
+  const take = () => {
+    taken++;
+    return new Promise<number>((resolve) => (finish = resolve));
+  };
+  const read = latest(take, 5000, 60_000);
+  assert.deepEqual([read(), read(), taken], [null, null, 1]);
+  now = 30_000;
+  finish(1);
+  await setImmediate();
+  now += 4999;
+  assert.deepEqual([read(), taken], [1, 1]);
+  now += 1;
+  assert.deepEqual([read(), read(), taken], [1, 1, 2]);
+  now += 54_999;
+  assert.deepEqual([read(), taken], [1, 2]);
+  now += 1;
+  assert.deepEqual([read(), taken], [null, 2]);
+  finish(2);
+  await setImmediate();
+  assert.deepEqual([read(), taken], [2, 2]);
+});
+
+/** What ssh prints of a machine with /proc whose processors are 40% in use, and its memory 75%. */
+const SAYS = `echo "@@ linux
+@@ stat
+cpu 1000 0 500 9000
+@@ stat
+cpu 1300 0 600 9600
+@@ meminfo
+MemTotal: 1000 kB
+MemAvailable: 250 kB"`;
+const SAID: Load = { cpu: 40, memory: 75, pressure: null };
+
+/** Starts a dispatcher with a worker of each name, and a hive web, where `ssh` is what an ssh does once $2 is the machine. Gives back the folder that this ssh is in too. */
+async function startWithWorkers(t: TestContext, names: string[], ssh: string) {
+  const { home, said } = await startDispatcher(t, "true");
+  for (const name of names) startWorker(otherComputer(t, tokenOf(home)), portOf(home), name);
+  await until("the workers take runs", () => names.every((name) => said().includes(`${name}: takes runs.\n`)));
+  const folder = commands(t, { ssh: `while [ "$1" != -- ]; do shift; done; ${ssh}` });
+  const { checkout } = clonedRepo(t);
+  return { checkout, folder, port: (await startWeb(checkout)).port };
+}
+
+/** The machines, once the workers have been read. */
+async function readMachines(port: number): Promise<Machines> {
+  let machines = await machinesOf(port);
+  await until("the workers are read", async () => (machines = await machinesOf(port)).workers !== null);
+  return machines;
+}
+
+test("hive web gives how busy each worker's machine is, and one that SSH can't read is unreachable beside the others", async (t) => {
+  const { port } = await startWithWorkers(t, ["deaf", "mini"], `[ "$2" != deaf ] || exit 255; ${SAYS}`);
+  const machines = await readMachines(port);
+  assert.deepEqual((machines.workers as { machines: unknown }).machines, [{ name: "deaf", reading: null }, { name: "mini", reading: SAID }]);
+  assert.equal(machines.here.name, OWN);
+  const page = pageOf([machines]);
+  assert.ok(page.includes("Machines\nthis Mac\n"), page);
+  assert.ok(page.endsWith("\ndeaf\nUnreachable\nmini\nProcessors 40%\nMemory 75%"), page);
+});
+
+test("while workers are slow to answer, hive web says so and gives the rest as it is now, and asks each only once however many pages ask", async (t) => {
+  const { checkout, folder, port } = await startWithWorkers(t, ["mini", "slow"], `cd "$(dirname "$0")"; echo "$2" >> calls; until [ -e go ]; do sleep 0.05; done; ${SAYS}`);
+  const calls = () => (existsSync(path.join(folder, "calls")) ? readFileSync(path.join(folder, "calls"), "utf8").trim().split("\n").sort() : []);
+  assert.equal((await machinesOf(port)).workers, null);
+  await until("both are asked", () => calls().length >= 2);
+  cardAt(checkout, "A new card");
+  await until("the new card shows", async () => pageOf(await allOf(port)).includes("A new card"));
+  const many = await Promise.all(Array.from({ length: 20 }, () => machinesOf(port)));
+  assert.deepEqual(many.map(({ workers }) => workers), Array(20).fill(null));
+  assert.ok(pageOf([many[0]]).endsWith("\nThe workers are still being read."), pageOf([many[0]]));
+  assert.deepEqual(calls(), ["mini", "slow"]);
+  writeFileSync(path.join(folder, "go"), "");
+  const { workers } = await readMachines(port);
+  assert.deepEqual((workers as { machines: unknown }).machines, ["mini", "slow"].map((name) => ({ name, reading: SAID })));
+});
+
+test("with no dispatcher, hive web gives how busy this Mac is, and no other machine", async (t) => {
+  const { port } = await startWeb(clonedRepo(t).checkout);
+  const machines = await machinesOf(port);
+  const { cpu, memory, pressure } = machines.here.reading!;
+  assert.ok(cpu >= 0 && cpu <= 100 && memory > 0 && memory < 100, `${cpu}% and ${memory}% are no shares`);
+  assert.ok(["normal", "warning", "critical"].includes(pressure!));
+  assert.match(pageOf([machines]), /^[^\n]+\nMachines\nthis Mac\nProcessors \d+%\nMemory \d+%[^\n]*$/);
+}, process.platform !== "darwin" && "it reads macOS's own tools");
+
+test("this Mac, when it can't be read, says why in its place and leaves the rest, and with no dispatcher no worker is waited for", async (t) => {
+  const { checkout } = clonedHive(t);
+  const script = path.join(checkout, "herdr/mods/hive/reading.ts");
+  mkdirSync(path.dirname(script), { recursive: true });
+  writeFileSync(script, 'throw new Error("macOS didn\'t say its memory pressure");\n');
+  cpSync(path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), path.join(path.dirname(script), "cards.ts")); // It says that no dispatcher runs.
+  const { port } = await startWeb(checkout, [], "src/cli.ts");
+  const machines = await machinesOf(port);
+  const { here, workers } = machines;
+  assert.deepEqual(here, { name: OWN, problem: "macOS didn't say its memory pressure" });
+  assert.deepEqual((workers as { machines: unknown }).machines, []);
+  assert.ok(pageOf([machines]).endsWith("Machines\nthis Mac\nCan't be read: macOS didn't say its memory pressure"), pageOf([machines]));
+  const page = pageOf([{ kind: "machines", here, workers: { at: Date.now(), machines: [{ name: "mini", reading: SAID }] } }]);
+  assert.ok(page.endsWith("Machines\nthis Mac\nCan't be read: macOS didn't say its memory pressure\nmini\nProcessors 40%\nMemory 75%"), page);
+});
+
+/** Each row is how the workers were read, and what the page says below the machines. */
+const WORKERS: [what: string, workers: (now: number) => unknown, says: string][] = [
+  ["a while ago", (now) => ({ at: now - 40_000, machines: [{ name: "mini", reading: null }] }), "mini\nUnreachable\nThe workers were read 40s ago."],
+  ["not at all", () => ({ problem: "The dispatcher gave no answer in 5 seconds." }), "The workers can't be read: The dispatcher gave no answer in 5 seconds."],
+];
+for (const [what, workers, says] of WORKERS) {
+  test(`the page says so when the workers were read ${what}`, () => {
+    const now = Date.now();
+    const page = pageOf([{ kind: "machines", here: { name: OWN, reading: SAID }, workers: workers(now) }], now);
+    assert.ok(page.endsWith(`\nProcessors 40%\nMemory 75%\n${says}`), page);
+  });
+}
+
+/** Each row is a reading, and what the page says of its memory. */
+const BUSY: [reading: Load, memory: string][] = [
+  [{ cpu: 74, memory: 74, pressure: null }, "Memory 74%"],
+  [{ cpu: 75, memory: 75, pressure: null }, "Memory 75%"],
+  [{ cpu: 89, memory: 89, pressure: null }, "Memory 89%"],
+  [{ cpu: 90, memory: 90, pressure: null }, "Memory 90%"],
+  [{ cpu: 12.4, memory: 95.6, pressure: "normal" }, "Memory 96%"],
+  [{ cpu: 100, memory: 50, pressure: "warning" }, "Memory 50%, pressure warning"],
+  [{ cpu: 0, memory: 50, pressure: "critical" }, "Memory 50%, pressure critical"],
+];
+for (const [reading, memory] of BUSY) {
+  test(`the page has the colours that the panel has for ${JSON.stringify(reading)}`, () => {
+    const all = (one: Piece | string): Piece[] => (typeof one === "string" ? [] : [one, ...one.children.flatMap(all)]);
+    const page = all(shown({ readings: [{ kind: "machines", here: { name: OWN, reading }, workers: { at: 0, machines: [] } }], at: 0 }, false, 0) as Piece);
+    const colourOf = (words: string) => page.find(({ children }) => children.length === 1 && children[0] === words)?.className;
+    const colours = { normal: "", warning: "needs", critical: "stuck" };
+    assert.deepEqual([colourOf(`Processors ${Math.round(reading.cpu)}%`), colourOf(memory)], [colours[levelOf(reading.cpu)], colours[memoryLevel(reading) as keyof typeof colours]]);
+  });
+}
 
 /** Each row is a request, as its method and Host, and the status it gets. With no Host it is the one that hive web says. */
 const REQUESTS: [method: string, host: string | undefined, status: number][] = [

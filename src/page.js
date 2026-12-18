@@ -13,12 +13,22 @@ const TONES = { Stuck: "stuck", "No PR": "needs", "Approve?": "needs", Asking: "
 /** How each kind of reading shows. One that this page doesn't know, such as from a later hive, is left out. */
 const KINDS = {
   dispatcher: ({ running }, now) => [service("", running, now)],
+  machines: ({ here, workers }, now) => [
+    piece("ul", "", ...[here, ...(workers?.machines ?? [])].map(machinePiece)),
+    ...workersNote(workers, now),
+  ],
   repo: ({ watch, working, cards }, now) => [
     service("Watch ", watch, now),
     piece("p", "", `${working === 0 ? "No" : working} card${working > 1 ? "s" : ""} run${working > 1 ? "" : "s"}`),
     cards.length === 0 ? piece("p", "quiet", "There are no cards.") : piece("ul", "", ...cards.map((card) => cardPiece(card, now))),
   ],
 };
+
+/** The heading of each kind that has no name of its own. */
+const HEADINGS = { dispatcher: "Dispatcher", machines: "Machines" };
+
+/** From how old the workers' readings are said to be so, in milliseconds. A slow worker holds up those of the others too. */
+const OLD = 15_000;
 
 /** An element of the page, as its tag, its class and what is in it: other elements, and text. */
 function piece(tag, className, ...children) {
@@ -36,7 +46,7 @@ export function shown(last, failed, now) {
 
 function readingPiece(reading, now) {
   if (!Object.hasOwn(KINDS, reading.kind)) return [];
-  const { name = "Dispatcher", folder, problem } = reading;
+  const { name = HEADINGS[reading.kind], folder, problem } = reading;
   return [piece("section", "",
     piece("h2", "", name),
     ...(folder === undefined ? [] : [piece("p", "quiet folder", folder)]), // Two repos can have the same name.
@@ -47,6 +57,30 @@ function readingPiece(reading, now) {
 function service(name, since, now) {
   if (since === null) return piece("p", "stuck", name === "" ? "Off" : `${name}off`);
   return piece("p", "on", `${name === "" ? "On" : `${name}on`} for ${age(since, now)}`);
+}
+
+/** A machine, with the share of its processors and of its memory in use. */
+function machinePiece({ name, reading, problem }) {
+  return piece("li", "", piece("p", "title", name), problem !== undefined ? piece("p", "stuck", `Can't be read: ${problem}`) : reading === null ? piece("p", "stuck", "Unreachable") : busyPiece(reading));
+}
+
+/** The colours are the panel's, as cells.js has them: a Mac says by its pressure how high its memory is, and another machine has only how much is in use. */
+function busyPiece({ cpu, memory, pressure }) {
+  const short = pressure === "warning" || pressure === "critical" ? `, pressure ${pressure}` : "";
+  const memoryTone = pressure === null ? tone(memory) : { warning: "needs", critical: "stuck" }[pressure] ?? "";
+  return piece("p", "head", piece("span", tone(cpu), `Processors ${Math.round(cpu)}%`), piece("span", memoryTone, `Memory ${Math.round(memory)}%${short}`));
+}
+
+/** The colour of a share in use, in percent. */
+function tone(percent) {
+  return percent >= 90 ? "stuck" : percent >= 75 ? "needs" : "";
+}
+
+/** What there is to say of the workers as a whole, which is nothing when they were read just now. */
+function workersNote(workers, now) {
+  if (workers === null) return [piece("p", "note", "The workers are still being read.")];
+  if (workers.problem !== undefined) return [piece("p", "stuck", `The workers can't be read: ${workers.problem}`)];
+  return workers.machines.length > 0 && now - workers.at > OLD ? [piece("p", "note", `The workers were read ${age(workers.at, now)} ago.`)] : [];
 }
 
 function cardPiece({ id, title, status, text, since }, now) {

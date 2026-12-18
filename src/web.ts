@@ -6,8 +6,9 @@
 // still have a name of its own lead to 127.0.0.1, so a request under any name but
 // the few that are known gets nothing.
 //
-// The readings come from what the Herdr panel runs too, herdr/mods/hive/cards.ts,
-// as a process of its own for each. So one that fails or hangs spoils no other.
+// The readings come from what the Herdr panel runs too, in herdr/mods/hive: cards.ts,
+// reading.ts and macs.ts, as a process of its own for each. So one that fails or
+// hangs spoils no other. No answer waits for macs.ts, since a worker can be slow.
 
 import { execFile } from "node:child_process";
 import { once } from "node:events";
@@ -18,19 +19,30 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Card, Dispatcher, Watch, cardsOf } from "../herdr/mods/hive/cards.ts";
+import type { workerReadings } from "../herdr/mods/hive/macs.ts";
+import type { Reading as Load } from "../herdr/mods/hive/reading.ts";
 import { HiveError } from "./error.ts";
-import { HOST } from "./reach.ts";
+import { HOST, ownNameOrOwn } from "./reach.ts";
 
 /** The port when HIVE_WEB_PORT names none, which is the one after the dispatcher's. */
 export const WEB_PORT = 4484;
 
-const CARDS = path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts");
+const SCRIPTS = path.join(import.meta.dirname, "../herdr/mods/hive");
 
 /** How long a reading is kept for whoever asks next, in milliseconds. */
 const KEEP = 3000;
 
 /** How long a reading can take, in milliseconds. The page waits longer than that, so that one that hangs leaves it the others. */
 const LIMIT = 10_000;
+
+/** How long the workers' readings are kept, in milliseconds, which is as often as the panel takes them. */
+const WORKERS_KEEP = 5000;
+
+/** How old the workers' readings can be and still be given, in milliseconds. They are that old when no page was open for a while. */
+const WORKERS_MOST = 60_000;
+
+/** How long the workers' readings can take, in milliseconds, which is more than macs.ts gives the dispatcher and then SSH. */
+const WORKERS_LIMIT = 40_000;
 
 /** The most that a reading can print, in bytes. It has all that each card's last step said. */
 const MOST = 64 * 1024 * 1024;
@@ -51,10 +63,21 @@ interface Problem {
   problem: string;
 }
 
+/** How busy this computer is, by the name that the user gave it. */
+type Here = { name: string } & ({ reading: Load } | Problem);
+
+/** A worker's machine, whose reading is null when it can't be reached or doesn't say how busy it is. */
+type Worker = Awaited<ReturnType<typeof workerReadings>>[number];
+
+/** The machines of the dispatcher's workers, and when they were read. With no dispatcher there are none. */
+type Workers = { at: number; machines: Worker[] } | Problem;
+
 /** One thing that the page shows, which stands by itself. Each time is in milliseconds since 1970. */
 export type Reading =
   /** Since when this computer's dispatcher runs, or null when none does. */
   | ({ kind: "dispatcher" } & ({ running: number | null } | Problem))
+  /** How busy each machine is. `workers` is null while they are still being read. */
+  | { kind: "machines"; here: Here; workers: Workers | null }
   /** A repo by its main folder, since when its watch runs, or null when none does, how many of its cards run, and its cards, those that need the human first. */
   | ({ kind: "repo"; name: string; folder: string } & ({ watch: number | null; working: number; cards: Pick<Card, "id" | "title" | "status" | "text" | "since">[] } | Problem));
 
@@ -63,7 +86,15 @@ type Printed = Omit<ReturnType<typeof cardsOf>, "watch"> & { watch: Watch | null
 
 /** Serves the page of these repos, each given by its main folder, until `stop`. `listening` is told the port, which is another one when `port` is 0. */
 export async function serveWeb(port: number, repos: string[], listening: (port: number) => void, stop: AbortSignal): Promise<void> {
-  const readings = [() => readDispatcher(stop), ...repos.map((repo) => () => readRepo(repo, stop))].map((take) => keeping(take, KEEP));
+  const dispatcher = keeping(() => readDispatcher(stop), KEEP);
+  const here = keeping(() => readHere(stop), KEEP);
+  const workers = latest(() => readWorkers(stop), WORKERS_KEEP, WORKERS_MOST);
+  const machines = async (): Promise<Reading> => {
+    const [own, dispatching] = await Promise.all([here(), dispatcher()]);
+    const alone = "running" in dispatching && dispatching.running === null;
+    return { kind: "machines", here: own, workers: alone ? { at: Date.now(), machines: [] } : workers() };
+  };
+  const readings = [dispatcher, machines, ...repos.map((repo) => keeping(() => readRepo(repo, stop), KEEP))];
   const file = (name: string) => readFileSync(path.join(import.meta.dirname, name));
   const [page, script] = [file("page.html"), file("page.js")];
   /** What each path gives, as its type and how to get it. */
@@ -116,10 +147,51 @@ export function keeping<T>(take: () => Promise<T>, keep: number): () => Promise<
   };
 }
 
+/**
+ * Gives what `take` last gave, and has no one wait for it: it is null before
+ * there is any, and once that is `most` milliseconds old. Whoever asks has the next
+ * one taken when the last is older than `keep`. `take` is never to throw.
+ */
+export function latest<T>(take: () => Promise<T>, keep: number, most: number): () => T | null {
+  let last: { taken: T; at: number } | null = null;
+  let taking = false;
+  return () => {
+    const age = last === null ? Infinity : performance.now() - last.at;
+    if (!taking && age >= keep) {
+      taking = true;
+      void take().then((taken) => {
+        last = { taken, at: performance.now() };
+        taking = false;
+      });
+    }
+    return last === null || age >= most ? null : last.taken;
+  };
+}
+
+/** How busy this computer is. */
+async function readHere(stop: AbortSignal): Promise<Here> {
+  const name = ownNameOrOwn();
+  try {
+    return { name, reading: await read<Load>("reading.ts", [], LIMIT, stop) };
+  } catch (error) {
+    return { name, problem: (error as Error).message };
+  }
+}
+
+/** How busy the machine of each of the dispatcher's workers is. */
+async function readWorkers(stop: AbortSignal): Promise<Workers> {
+  try {
+    const machines = await read<Worker[]>("macs.ts", [], WORKERS_LIMIT, stop);
+    return { at: Date.now(), machines };
+  } catch (error) {
+    return { problem: (error as Error).message };
+  }
+}
+
 async function readDispatcher(stop: AbortSignal): Promise<Reading> {
   const kind = "dispatcher";
   try {
-    const { dispatcher } = await read([], stop);
+    const { dispatcher } = await readCards([], stop);
     return "problem" in dispatcher ? { kind, problem: dispatcher.problem } : { kind, running: dispatcher.running?.since ?? null };
   } catch (error) {
     return { kind, problem: (error as Error).message };
@@ -129,7 +201,7 @@ async function readDispatcher(stop: AbortSignal): Promise<Reading> {
 async function readRepo(folder: string, stop: AbortSignal): Promise<Reading> {
   const own = { kind: "repo", name: path.basename(folder), folder } as const;
   try {
-    const { repo, watch, cards } = await read([folder], stop);
+    const { repo, watch, cards } = await readCards([folder], stop);
     if (repo !== folder) return { ...own, problem: "it is no git checkout any more" };
     return {
       ...own,
@@ -142,14 +214,17 @@ async function readRepo(folder: string, stop: AbortSignal): Promise<Reading> {
   }
 }
 
-/** What cards.ts prints of these folders. It throws with why when it fails. */
-async function read(folders: string[], signal: AbortSignal): Promise<Printed> {
+/** What cards.ts prints of these folders. It throws as `read` does. */
+const readCards = (folders: string[], signal: AbortSignal) => read<Printed>("cards.ts", folders, LIMIT, signal);
+
+/** What that script of the panel's prints, which has `limit` milliseconds. It throws with why when it fails. */
+async function read<T>(script: string, args: string[], limit: number, signal: AbortSignal): Promise<T> {
   try {
-    const { stdout } = await promisify(execFile)(process.execPath, [CARDS, ...folders], { maxBuffer: MOST, timeout: LIMIT, killSignal: "SIGKILL", signal });
-    return JSON.parse(stdout) as Printed;
+    const { stdout } = await promisify(execFile)(process.execPath, [path.join(SCRIPTS, script), ...args], { maxBuffer: MOST, timeout: limit, killSignal: "SIGKILL", signal });
+    return JSON.parse(stdout) as T;
   } catch (error) {
     const { killed, stderr, message } = error as Error & { killed?: boolean; stderr?: string };
-    if (killed) throw new Error(`it took longer than ${LIMIT / 1000} seconds`);
+    if (killed) throw new Error(`it took longer than ${limit / 1000} seconds`);
     const said = /^\w*Error(?: \[\w+\])?: (.+)$/m.exec(stderr ?? "")?.[1]; // Node prints the line of code that threw before it.
     throw new Error(said ?? message.split("\n")[0]);
   }
