@@ -192,13 +192,13 @@ For each card's pull request, it does what GitHub's answer calls for:
 | It conflicts | Sends the card back to its last step, once for each commit |
 | A check failed, and its branch is behind its base with no conflict | Updates the branch, as `gh pr update-branch` does, and waits for the new checks, once for each commit |
 | A check failed, and its branch isn't behind, or was just updated, or can't be | Sends the card back to its last step, once for each commit |
-| Its checks passed | Lists it as ready for you to merge, unless [GitHub merges it by itself](#merging-without-you) |
+| Its checks passed | Lists it as ready for you to merge, unless [it merges by itself](#merging-without-you), by GitHub or by the watch |
 | It was closed without merging | Lists it for you |
 | It merged | Closes the issue the card came from, and each parent above it that then has no other open sub-issue, [starts the issues](#what-a-merge-starts) that any of them was the last blocker of, and removes the card's worktree, and its branch here and on GitHub |
 
 It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
 
-- **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you) and its default branch requires a check. The watch then has GitHub merge each one once its required checks pass.
+- **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you). The watch then has GitHub merge each one once its required checks pass, where the default branch requires a check, or merges it itself once every check on it has passed, where the default branch requires none.
 - **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr or [at login](#a-watch-that-starts-at-login) has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
@@ -208,7 +208,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
 - **It starts itself again after a change to hive's own code.** That is only so for a watch on hive's own repo, run from the repo's main folder, once that folder has the commit. It says so, and goes on at once in the same terminal with the new code. The steps that it was running go on meanwhile, each to its end with the code that it began with, and the new watch sees those cards through from there. Only a card that it is [breaking down](#breaking-a-card-down) at that moment is finished first. When the new code can't start, such as when it needs a package that isn't installed, the watch ends with the reason, and is yours to start again.
 - **You can stop it at any time,** with Ctrl-C. Each step that a watch started stops too, also one from before the watch started itself again, and the watch ends once they have. The next `hive watch` runs those steps again and sees their cards through. That holds for a card that it sent back, and for one that [a merge started](#what-a-merge-starts), whatever step it was at. A card that your own `hive run`, `hive answer` or `hive resume` is running goes on when you stop the watch. In the fraction of a second in which the watch is only just coming up, also as it starts itself again, Ctrl-C ends it at once, and steps that were running from before go on. Start the watch and stop it again to stop those. A card that you started with `hive run` and stopped before a step was done waits for your `hive resume`.
-- **You can stop one card and keep the watch,** with `hive stop` in the card's worktree, also while the card only waits on its pull request. The watch then lists the card under what needs you, as stopped by you, with the link of its pull request, and never sends it back to a step or has GitHub merge it, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away. You can also stop a card from your phone, [by moving its Linear issue to Canceled](#stopping-a-card-from-linear), and go on with that one by moving the issue to Todo.
+- **You can stop one card and keep the watch,** with `hive stop` in the card's worktree, also while the card only waits on its pull request. The watch then lists the card under what needs you, as stopped by you, with the link of its pull request, and never sends it back to a step, merges it or has GitHub merge it, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away. You can also stop a card from your phone, [by moving its Linear issue to Canceled](#stopping-a-card-from-linear), and go on with that one by moving the issue to Todo.
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
 - **What goes wrong with one card doesn't stop it for the others.** It lists that card for you, with what went wrong.
 - **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
@@ -315,23 +315,25 @@ This is for Linear only. Stop a card from a GitHub issue, or from text, with `hi
 
 ### Merging without you
 
-A repo whose default branch requires a check can have its cards' pull requests merge by themselves, with this in `hive.yaml` at its root:
+A repo can have its cards' pull requests merge by themselves, once tested, with this in `hive.yaml` at its root:
 
 ```yaml
 automerge: true
 ```
 
-`hive watch` then turns on GitHub's auto-merge, as a squash, for each card's open pull request. `automerge` is `true` or `false`, and `false` when it isn't there. As with [`commands`](#more-commands-for-the-agents), only the file on the default branch on GitHub counts, so a card's agent can't set it for itself.
+`automerge` is `true` or `false`, and `false` when it isn't there. As with [`commands`](#more-commands-for-the-agents), only the file on the default branch on GitHub counts, so a card's agent can't set it for itself.
 
-**First have the repo require a check on its default branch,** in a branch protection rule or a ruleset on GitHub. With no required check, GitHub's auto-merge could merge a pull request before its checks have run. So the watch asks GitHub whether the default branch requires one, and goes by the answer:
+With no required check, GitHub's own auto-merge could merge a pull request before its checks have run. So `hive watch` asks GitHub whether the default branch requires a check, in a branch protection rule or a ruleset, and goes by the answer:
 
 | The default branch | What the watch does |
 |---|---|
-| Requires a check | Turns auto-merge on, and GitHub merges the pull request once its required checks pass |
-| Requires none, such as in a private repo on GitHub's free plan, which can't have such a rule | Keeps auto-merge off, and turns it off where it is on. Once the checks have passed, it lists the pull request as ready to merge, and says that it waits for you since the default branch requires no check |
-| Can't be told, since GitHub can't say | Keeps auto-merge off, and turns it off where it is on. It says why once, until the reason changes, and asks again on the next pass |
+| Requires a check | Turns on GitHub's auto-merge, as a squash, for each card's open pull request, and GitHub merges it once its required checks pass |
+| Requires none, such as in a private repo on GitHub's free plan, which can't have such a rule | Keeps GitHub's auto-merge off, and turns it off where it is on. It waits until every check on the pull request has passed, and at least 3 minutes since the card's last step, so that a slower check has had time to show, and then merges it itself, as a squash, only if its newest commit is still the one whose checks it saw. The next pass clears the card away as after any merge |
+| Can't be told, since GitHub can't say | Keeps auto-merge off, and turns it off where it is on, and merges nothing itself. It says why once, until the reason changes, and asks again on the next pass |
 
-Where a check is required, GitHub has to allow auto-merge and squash merges in the repo too. With admin rights on it, run this once from a checkout of it:
+Where no check is required, a pull request with no check at all isn't merged, since nothing counts as passed when nothing ran. The watch lists it as ready for you to merge, and says why once. When its own merge fails, such as when the branch got a new commit meanwhile, the watch lists the pull request as ready to merge, with why, and tries again on the next pass.
+
+Where a check is required, GitHub has to allow auto-merge and squash merges in the repo too. With admin rights on it, run this once from a checkout of it. Where none is required, only squash merges need to be allowed:
 
 ```sh
 gh repo edit --enable-auto-merge --enable-squash-merge
@@ -349,12 +351,13 @@ automerge-except:
 
 Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. For this list too, only the file on the default branch on GitHub counts.
 
-- **Some pull requests wait for you even where a check is required:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
+- **Some pull requests wait for you, whether a check is required or not:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed. Where no check is required, it merges none either that GitHub says is blocked, such as by a review that it needs, or behind its base.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
 - **It stays as it is when the watch updates a branch** [for a failed check](#watching-the-cards), since the files that the pull request changes are the same after that. Where no check is required, or GitHub can't say, the watch turns it off first. Where it is on, GitHub merges the pull request once the new checks pass.
-- **It is off for a card that you stopped,** here or [from Linear](#stopping-a-card-from-linear). `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true` and the default branch requires a check.
+- **It is off for a card that you stopped,** here or [from Linear](#stopping-a-card-from-linear). `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. The watch doesn't merge such a card itself either. After `hive resume`, the watch turns it on again where `automerge` is `true` and the default branch requires a check, and merges the pull request itself again where none is required.
 - **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
-- **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, or when the pull request needs a review or is behind its base.
+- **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, when the pull request needs a review or is behind its base, or when the watch's own merge failed.
+- **It updates a branch for a failed check in either case.** Where no check is required, that starts the 3 minutes again, so the watch merges the pull request no sooner than 3 minutes after the update, and once the new checks have passed.
 - **Taking the key out turns nothing off.** A pull request that has auto-merge on already keeps it, until you turn it off on GitHub.
 
 ### Your cards in Herdr
@@ -649,7 +652,7 @@ hive takes all the readings of a machine over one SSH connection, by the machine
 
 The **Web** tab, right after the Machines tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
 
-- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a row does nothing yet.
+- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
 - **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
 - **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the tab, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
 - **When it is of an older hive,** which can't say what its page shows, the tab says so in place of the phone.
@@ -673,16 +676,17 @@ Both go on when you close Herdr's window, since Herdr keeps its terminals runnin
 **Usage** says how much of your Claude subscription's limits is used, and when each starts again: the 5-hour one, and the weekly one for all models. A bar is orange from 75%, and red from 90%.
 
 - **It has the email of the account that `claude` is signed in to,** which hive's agents work on in [Subscription mode](#hive), and counts all that the account is used for, on any computer. The panel asks Claude Code every two minutes, as `/usage` does, which takes no tokens.
-- **It says how hive's agents are billed:** `Agents: subscription` or `Agents: API`, or in the tooltip when the sidebar is narrow. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** in the settings shows at once, and a change to `~/.hive/billing` made in another way within two minutes. When that file can't be read, or holds something else, the section says `Billing not known`, and the settings say why. With several accounts, only the first section says it.
+- **It says how hive's agents are billed:** `Agents: subscription` or `Agents: API`, or in the tooltip when the sidebar is narrow. In API mode the bars are no longer about hive's agents, and still show, since chats use the subscription. A choice under **Billing** in the settings shows at once, and a change to `~/.hive/billing` made in another way within two minutes. When that file can't be read, or holds something else, the section says `Billing not known`, and the settings say why.
 - **A dash is a limit with no figure,** such as a 5-hour one when your subscription has none now.
 - **With no connection, Claude Code gives the last figures it got.** Once they are over 15 minutes old, the section says how old.
-- **A second account gets a section of its own** once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
+- **Every account's usage is in the settings,** under **Claude**, then **Usage**, behind the gear: each account's name, its 5-hour and weekly figures, and why it has none when it is signed out, on an API key, or can't be read. Until the section has read them once since Herdr started, the settings say that the usage is being read. The section stays one section high, and shows one account, by default the one that `claude` is signed in to. A second account is there once you sign in to it on this computer, in a folder of its own. Yours stays signed in as it was, and in Subscription mode hive's agents go on with it:
 
   ```sh
   CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login
   ```
 
   The name of the folder is up to you, and each folder in `~/.hive/accounts` is one more account. To take one out, sign out with `claude auth logout` in the same way, then remove its folder.
+- **You pick the account that the section shows,** with a click on it under **Usage** in the settings, once there are two accounts or more. The section shows it at once, and the settings mark it as they mark the Billing choice that is on. Herdr keeps the pick when it starts again. With no pick, or once the account picked is no longer read, the section shows the one that `claude` is signed in to. The pick changes only what the section shows, and not what hive's agents are billed to.
 
 Below that, **Machines** has a cell for your own computer and for each of the other machines that **Tests** has, two to a row, with your own first. The section is as high as its rows. A cell has:
 
@@ -712,7 +716,7 @@ The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and 
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
-The page only shows things: it has no buttons, and no request to it changes anything. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
+The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
 - **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. This computer needs a Mac for its own figures.
@@ -727,7 +731,7 @@ tailscale serve --bg 4484
 
 That prints the address to open, such as `https://mac.tail1234.ts.net`. It goes on until you turn it off with `tailscale serve --https=443 off`.
 
-- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
+- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the links to their pull requests and issues, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
 - **It answers only to `127.0.0.1`, `localhost` and names that end in `.ts.net`,** with or without a port. Under any other name it refuses the request, so that no web site can read it through your browser. It also refuses any method but GET.
 
 #### A page that starts at login

@@ -1,0 +1,49 @@
+// What the Usage section last read of the Claude accounts, which it shares so
+// that the settings can show every account, and what both say of an account.
+// Also the account that the section shows, which is picked in the settings and
+// kept by its name, so that Herdr has it still when it starts again.
+// It is a file of its own since limits.js imports settings.js, which would else
+// have to import limits.js back.
+import { setShared, shared } from "herdr";
+
+const USAGE = "hive-usage";
+const PICK = "hive-usage-pick";
+/** From how much used a limit is in each colour, in percent. */
+const WARNING = 75;
+const CRITICAL = 90;
+export const NO_LIMITS = "None: signed out, or on an API key.";
+
+/** The accounts as limits.ts gave them when the Usage section last read them in this run of Herdr, or null before that. Herdr keeps shared values when it starts again, so the section clears it when it starts. */
+export function usage() {
+  return shared(USAGE) ?? null;
+}
+
+export function tellUsage(accounts) {
+  if (JSON.stringify(accounts) !== JSON.stringify(usage())) setShared(USAGE, accounts); // It has every part of Herdr drawn again.
+}
+
+/** The name of the account that was picked in the settings, or null when none was. Unlike the usage, it is kept from Herdr's last run. */
+export function picked() {
+  return shared(PICK) ?? null;
+}
+
+export function pick(name) {
+  if (name !== picked()) setShared(PICK, name); // It has every part of Herdr drawn again.
+}
+
+/** The account to show of `accounts`: the one named `name`, by default the one picked, or else the first, the one `claude` is signed in to. */
+export function shown(accounts, name = picked()) {
+  return (name === null ? undefined : accounts.find((account) => account?.name === name)) ?? accounts[0];
+}
+
+/** What to draw of a limit. One that has started again since has no figure, as one that isn't known. */
+export function row(t, name, limit) {
+  if (!limit || limit.resetsAt <= Date.now()) return { name, figure: "–", ink: t.dim, used: 0, color: t.accent, resets: "" };
+  const used = Math.min(100, Math.round(limit.used));
+  // Herdr has no name of its own for a warning. The colour of what needs you is the same orange.
+  const color = used >= CRITICAL ? t.ansi1 : used >= WARNING ? t.blocked : t.accent;
+  return { name, figure: `${used}%`, ink: t.foreground, used, color, resets: limit.resets };
+}
+
+/** What is said of an account in place of its figures: why it has none, or null when it has them. */
+export const noteOf = ({ limits, problem = null }) => problem ?? (limits === null ? NO_LIMITS : null);

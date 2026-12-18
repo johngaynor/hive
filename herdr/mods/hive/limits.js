@@ -1,25 +1,26 @@
 // The Usage section: how much of the Claude subscription's five-hour and
 // weekly limits is used, and when each starts again. A bar turns orange, then
-// red, as little is left. With several accounts, each has a section of its own,
-// and their place in the layout grows with them. The first one also says how
-// hive's agents are billed, which settings.js shares, so that a choice made in
-// the settings shows at once. limits.ts reads all of it. This only draws it.
+// red, as little is left. It is one section high whatever the number of
+// accounts, and shows the one picked in the settings, or else the first, the one
+// `claude` is signed in to. Every account is in the settings, under Claude, which
+// get what this read through usage.js, and the pick goes back through it, so that
+// the section shows it at once.
+// The section also says how hive's agents are billed, which settings.js shares,
+// so that a choice made in the settings shows at once. limits.ts reads all of
+// it. This only draws it.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
 import { isWork } from "./layout.js";
 import { billing, tellBilling } from "./settings.js";
+import { noteOf, row, shown, tellUsage } from "./usage.js";
 
 const MINUTE = 60_000;
 const READ_MS = 2 * MINUTE;
-/** How high one section is, as the layout has it. */
+/** How high the section is, as the layout has it. */
 const HEIGHT = 64;
 /** Figures older than this say how old they are. With no connection, Claude Code gives the last ones it got. */
 const OLD_MS = 15 * MINUTE;
-/** From how much used a bar is in each colour, in percent. */
-const WARNING = 75;
-const CRITICAL = 90;
-const NO_LIMITS = "None: signed out, or on an API key.";
 
 /** What the first section says of how hive's agents are billed, by the mode, and what its tooltip does. */
 const BILLED = {
@@ -45,19 +46,21 @@ const WIDE_SAMPLES = [
 
 export class LimitsSection {
   accounts = [undefined]; // One that isn't known yet.
-  height = null;
+  /** Whether the layout has been asked for the section's height, which it may have from an older hive that grew it with each account. */
+  sized = false;
   busy = false;
   /** Whether a read was left out while the sidebar was in Work. */
   missed = false;
 
   constructor(cx) {
     if (checking()) return;
+    tellUsage(null); // Herdr keeps it from its last run, when it would pass for the figures now.
     cx.timer.every(READ_MS, (cx) => this.read(cx));
     this.read(cx);
   }
 
   read(cx) {
-    const first = this.height === null; // The first look is never put off.
+    const first = !this.sized; // The first look is never put off.
     if (isWork()) {
       this.missed = true; // Work hides the section. Once it shows again, it reads at once, and not two minutes on.
       return;
@@ -74,10 +77,10 @@ export class LimitsSection {
         this.accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
       }
       this.busy = false;
-      const height = HEIGHT * this.accounts.length;
-      if (height !== this.height) run("layout.resize", { id: "hive-limits", px: height });
-      this.height = height;
+      if (!this.sized) run("layout.resize", { id: "hive-limits", px: HEIGHT });
+      this.sized = true;
       tellBilling(mode);
+      tellUsage(this.accounts);
       cx.notify();
     });
   }
@@ -87,9 +90,10 @@ export class LimitsSection {
       this.missed = false;
       this.read(cx);
     }
+    const account = shown(this.accounts);
     // Before the first read, no billing means only that it hasn't been read.
-    const mode = billing() ?? (this.accounts[0] === undefined ? undefined : null);
-    return v_flex().size_full().overflow_hidden().children(this.accounts.map((account, i) => section(t, narrow, account, i, i === 0 ? mode : undefined)));
+    const mode = billing() ?? (account === undefined ? undefined : null);
+    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode));
   }
 }
 
@@ -106,7 +110,7 @@ function section(t, narrow, account, id, mode) {
   const billed = mode === undefined ? null : BILLED[mode] ?? NOT_KNOWN;
   const { name = null, limits, problem = null } = account ?? {};
   const rows = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
-  const note = problem ?? (limits === null ? NO_LIMITS : null);
+  const note = noteOf({ limits, problem });
   const box = v_flex().id(`limits-${id}`).flex_none().w_full().h(HEIGHT).overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   if (narrow) {
     const said = note ?? rows.map(({ name, figure, resets }) => `${name}: ${figure}${resets && `, resets ${resets}`}`).join(". ");
@@ -122,15 +126,6 @@ function section(t, narrow, account, id, mode) {
         .when(name !== null, (el) => el.child(div().id(`limits-name-${id}`).min_w(0).truncate().tooltip(name).child(name))))
       .when(age > OLD_MS, (el) => el.child(div().flex_none().text_color(t.dim).child(`${ago(age)} ago`))))
     .child(note === null ? meters(t, rows) : div().id(`limits-note-${id}`).h(32).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(note).child(note));
-}
-
-/** What to draw of a limit. One that has started again since has no figure, as one that isn't known. */
-function row(t, name, limit) {
-  if (!limit || limit.resetsAt <= Date.now()) return { name, figure: "–", ink: t.dim, used: 0, color: t.accent, resets: "" };
-  const used = Math.min(100, Math.round(limit.used));
-  // Herdr has no name of its own for a warning. The colour of what needs you is the same orange.
-  const color = used >= CRITICAL ? t.ansi1 : used >= WARNING ? t.blocked : t.accent;
-  return { name, figure: `${used}%`, ink: t.foreground, used, color, resets: limit.resets };
 }
 
 /** In columns, so that the two bars start and end at the same place. */
