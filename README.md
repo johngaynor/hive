@@ -196,7 +196,7 @@ Nothing starts the watch for you, unless you have it [start at login](#a-watch-t
 hive watch
 ```
 
-`hive watching`, from any checkout of the repo, says whether a watch runs for it, and changes nothing. It prints one of four things, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues`, and which team that is; that a watch runs but starts none of that team's issues in Todo, and why, since hive can't tell the factory from the repo's [space](#spaces); that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. In the second, `hive run <card>` starts nothing either until the space is put right. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
+`hive watching`, from any checkout of the repo, says whether a watch runs for it, and changes nothing. It prints one of four things, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues` that have the label of the repo's space and that nothing blocks, with which team and which label, as in `Space/hive`; that a watch runs but starts none of that team's issues in Todo, and why, since hive can't tell the factory from the repo's [space](#spaces); that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. In the second, `hive run <card>` starts nothing either until the space is put right. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
 
 It looks at every card of the repo once a minute, and prints how they stand whenever that changes, with those that need you first.
 For each card's pull request, it does what GitHub's answer calls for:
@@ -217,7 +217,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr or [at login](#a-watch-that-starts-at-login) has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
-- **It starts each Linear issue in Todo that nothing blocks,** in the team that the repo's `hive.yaml` names, as [What Todo starts](#what-todo-starts) says.
+- **It starts each Linear issue in Todo that has the label of the repo's space and that nothing blocks,** in the team that the repo's `hive.yaml` names, as [What Todo starts](#what-todo-starts) says.
 - **It archives that team's issues that have been closed for more than a day,** about once an hour, as [What the watch archives](#what-the-watch-archives) says.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent with another open sub-issue stays open, and so does all above it.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
@@ -282,6 +282,8 @@ Some of it is still yours:
 #### What Todo starts
 
 With a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB` for [a routine's card](#where-a-routines-card-goes), the watch reads that team's issues in Todo once a pass, which is about once a minute. Todo is any status of Linear's type unstarted, whatever the team calls it. So you can start a card from anywhere Linear runs, such as its app on your phone, by moving its issue to Todo. The watch goes by the status, not by the move, so an issue that you moved while no watch ran starts when one runs again.
+
+It starts only an issue with the label of the repo's [space](#spaces): `Space/<name>`, after the name of the space's folder in `~/.hive/spaces`, as in `Space/hive`, a label `hive` in a group `Space`. So spaces that share a team, as `hive` and `hive-demo` share LAB, each start only their own cards. Make the label by hand in Linear for now. An issue with the label of another space is left alone, and the watch says nothing of it, since that space's watch starts it. An issue with no `Space` label isn't started, and the watch says why once, and again only when that changes, as in `hive didn't start LAB-5 from Todo, since it has no Space label: give it Space/acme to start it: …`. That is after the rules below, so a blocked issue gets no such line. [`hive watching`](#watching-the-cards) names the label. `hive run` starts an issue whatever its labels.
 
 It starts each one as `hive run` would, in the factory that the repo's [space](#spaces) names, and moves it to In Progress. It reads the space on each pass, so a change there counts for the next start, with no restart of the watch. It says so, as in `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in …`. It leaves one alone, and says nothing of it, that:
 
@@ -372,13 +374,29 @@ Where a check is required, GitHub has to allow auto-merge and squash merges in t
 gh repo edit --enable-auto-merge --enable-squash-merge
 ```
 
-**Then list the files that only you should merge,** under `automerge-except`. With no list, only `hive.yaml` is protected. So a repo with `automerge: true` should list the files that say what its agents may do and what checks their work, such as `.claude/` and its CI workflows. Add any others that matter, such as its migrations:
+**Then list the files that only you should merge,** under `automerge-except`. With no list, only `hive.yaml` is protected. So a repo with `automerge: true` should list the files that check its agents' work and that say what they may do. Otherwise a pull request can weaken the check that it has to pass, or widen what agents may do, and merge with nobody looking. These are the kinds to list:
+
+| Kind | Such as | Why |
+|---|---|---|
+| What runs the tests | The CI workflows, the `justfile`, and scripts that the tests are run with | A change can skip tests, or have them pass whatever they find |
+| Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
+| What instructs agents | `CLAUDE.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
+| What agents may run | The scripts that [`commands`](#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
+| Code that decides who may do what | In hive's own repo, the files in `src/` that decide what agents may do and what merges | A change can take a limit away for all that comes after it |
+
+List a file before it is there, such as `.mcp.json`, when adding it would matter as much. Add any others that matter, such as the repo's migrations:
 
 ```yaml
 automerge: true
 automerge-except:
-  - .claude/
   - .github/workflows/
+  - justfile
+  - package.json
+  - package-lock.json
+  - .npmrc
+  - CLAUDE.md
+  - .claude/
+  - .mcp.json
   - db/migrations/
 ```
 
@@ -594,7 +612,7 @@ When the chat proposes several cards together, it gives the order between them i
 
 A card that another one blocks is never in Todo without that relation, since the watch could start it at once. The chat makes the blocker first, and then the card with the relation set from the start. Where it can't do that, it makes the card in the backlog, sets the relation, and then moves the card to Todo.
 
-The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the watch starts it on its next pass, within about a minute, and the chat doesn't run `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. When the watch starts none since hive can't tell the factory from the repo's [space](#spaces), `hive run` wouldn't either, so the proposal says that, and the chat asks you how to put the space right. The chat also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there. It makes that card in the backlog, so that the watch doesn't start it first.
+The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the chat gives the card the label that `hive watching` names, such as `Space/hive`, and the watch starts it on its next pass, within about a minute, and the chat doesn't run `hive run`. When the chat can't set that label, it says so in its reply and starts the card with `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. When the watch starts none since hive can't tell the factory from the repo's [space](#spaces), `hive run` wouldn't either, so the proposal says that, and the chat asks you how to put the space right. The chat also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there. It makes that card in the backlog, so that the watch doesn't start it first.
 
 A card that asks a question instead of asking for a change, such as how something works, which way to go, or whether something is wrong, gets the label `research` of the label group `Flow` from the chat, so that it [starts at research](#the-default-factory). The proposal says so, and your yes covers that too. The chat sets the label as it creates the card, and not after, since the watch may start a card in Todo at once, and goes by the labels that the issue has then. When neither the team nor the whole workspace has that label, the chat makes neither the label nor the group, and the proposal says that the label is missing and that the card would start at plan. For a card that you ask for yourself, it sets the label without asking again, and its reply says that it did, or that the label is missing. Such a card always gets an issue: the chat doesn't start it with `hive run` and its text, since a card that is only text has no label.
 
@@ -1341,14 +1359,14 @@ Both can also run commands that only read, as Claude Code judges them, and those
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can search the web and read pages.
 
-The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
+The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` too, all from the commit that the routine is on.
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
 Sessions load the factory and these parts of the repo, and no settings of yours, neither from `~/.claude` nor from the folder of [another account](#hive):
 
 - **`.claude/settings.json`, from the default branch on GitHub,** as with [`hive.yaml`](#more-commands-for-the-agents). Its hooks run in every step. A hook that a card's branch adds or changes there doesn't run until it is merged. Of its `permissions`, only `deny` and `ask` count, since only `hive.yaml` can allow more.
-- **`CLAUDE.md` and `.claude/CLAUDE.md`, from the card's worktree.** hive gives each agent their text, and tells it to read those in the folders that it works in. One that links to a file outside the worktree is left out.
+- **`CLAUDE.md` and `.claude/CLAUDE.md`.** hive gives each agent their text, and tells it to read those in the folders that it works in. The main agent gets them from the card's worktree. Any other agent, such as the reviewer, gets them from the default branch on GitHub, at the same commit as `hive.yaml`, so the agent that built a change can't use them to tell its reviewer what to do. In a repo with no origin, it gets them from the worktree too. One that links to a file outside the repo is left out.
 
 Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.
 A script in the repo that one of those hooks runs, or a command in `hive.yaml`, is the card's own version of it, which an agent can have changed.

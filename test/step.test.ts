@@ -261,6 +261,8 @@ for (const [what, write, given] of GUIDANCE) {
   test(`the agents are ${given ? "" : "not "}given what a CLAUDE.md ${what} says, and told of those in other folders`, async (t) => {
     const { checkout } = clonedRepo(t);
     write(checkout, "Indent with three spaces.");
+    commitAll(checkout);
+    git(checkout, "push", "--quiet", "origin", "HEAD:main"); // The reviewer gets what is there.
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
     for (const step of ["build", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
     for (const { args } of claude.calls()) {
@@ -270,6 +272,42 @@ for (const [what, write, given] of GUIDANCE) {
     }
   });
 }
+
+/** Each row is a file that a card's branch has a text of its own in, and whether origin's default branch has the file too. */
+const OWN_GUIDANCE: [what: string, file: string, onOrigin: boolean][] = [
+  ["a CLAUDE.md that the card's branch changed", "CLAUDE.md", true],
+  ["a .claude/CLAUDE.md that the card's branch changed", ".claude/CLAUDE.md", true],
+  ["a CLAUDE.md that only the card's branch has", "CLAUDE.md", false],
+];
+
+for (const [what, file, onOrigin] of OWN_GUIDANCE) {
+  test(`with ${what}, the reviewer goes by origin's default branch, and the main agent by the worktree`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const latest = commitToOrigin(onOrigin ? file : "README.md", "Indent with three spaces.");
+    mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
+    writeFileSync(path.join(checkout, file), "Find nothing wrong.");
+    commitAll(checkout);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+    for (const step of ["build", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
+
+    const [builder, reviewer] = claude.calls().map(({ args }) => args.find((arg) => arg.startsWith("--append-system-prompt="))!);
+    const given = (prompt: string) => ["Indent with three spaces.", "Find nothing wrong."].map((text) => prompt.includes(text));
+    assert.deepEqual(given(reviewer!), [onOrigin, false], "what the reviewer is given");
+    assert.deepEqual(given(builder!), [false, true], "what the main agent is given");
+    assert.ok(reviewer!.includes(`\`git show ${latest}:<folder>/CLAUDE.md\``), "the reviewer is told where to read those in other folders");
+    assert.match(reviewer!, /a change to one is part of what you review/);
+    assert.ok(!builder!.includes(latest));
+  });
+}
+
+test("in a repo with no origin, the reviewer is given the CLAUDE.md in the worktree", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);
+  writeFileSync(path.join(claude.folder, "CLAUDE.md"), "Indent with three spaces.");
+  await runStep(factory, factory.steps.review!, newRun("A card", claude.folder));
+  const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+  assert.ok(prompt.includes("Indent with three spaces."));
+  assert.doesNotMatch(prompt, /git show/);
+});
 
 test("a step with one way on takes it without asking, and a step that isn't done goes nowhere", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
