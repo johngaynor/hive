@@ -1379,14 +1379,17 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName & { pa
   try {
     const card = await readCard(issue.link, ({ name }) => stillBlocks(watch, name));
     let put: Awaited<ReturnType<typeof whoPutThere>> = "unchecked";
-    if ((issue.parked ?? null) === null) {
+    // Linear is asked only once what needs no request leaves the issue to start.
+    if ((issue.parked ?? null) === null && !hasCard(watch.repo, issue.name)) {
       try {
         put = await whoPutThere(issue.link);
       } catch (error) {
         if (await halted()) return "halted";
         const why = wrongWith(error);
         const text = `Who moved it to its status or made it there couldn't be read, so it wasn't started: ${firstLine(why)}`;
-        tell(watch, issue.name, text, `hive couldn't read who moved ${issue.name} to its status or made it there, so it didn't start it, and tries again on the next pass:\n${why}`, true);
+        // Only Todo finds an issue again on the next pass. What else leads to one tries once.
+        const then = once ? ", and tries again on the next pass:" : `. Once you have checked who did, start it with hive run: ${issue.link}`;
+        tell(watch, issue.name, text, `hive couldn't read who moved ${issue.name} to its status or made it there, so it didn't start it${then}\n${why}`, true);
         return "left";
       }
     }
