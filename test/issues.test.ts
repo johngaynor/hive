@@ -159,7 +159,7 @@ async function spacesPanel(seen: object, tab: string) {
   return made;
 }
 
-test("both tabs leave out the issues of another space, and count only those they list", async () => {
+test("both tabs leave out the issues of another space, and count only those they list, but Block Chains shows another space's blocker over what it blocks, only there, tagged with its space", async () => {
   const { pick, draw, pill } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
   const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
   const rows = (name: string, status = "Backlog") => [name, `About ${name}`, status];
@@ -169,11 +169,14 @@ test("both tabs leave out the issues of another space, and count only those they
   pick("Block Chains");
   assert.deepEqual(listed("chains"), [
     "Ready to start", "Start all", ...rows("LAB-2"), "Start",
-    "Blocked", "LAB-4", "About LAB-4", "by LAB-3", "Backlog",
+    "Blocked", "LAB-3", "About LAB-3", "web", "Todo", "LAB-4", "About LAB-4", "by LAB-3", "Backlog",
     "Unblocked", ...rows("LAB-2"), ...rows("LAB-1", "Todo"),
-  ], "the one with no label is ready to start, and the one that another space's issue blocks stays blocked");
+  ], "the one with no label is ready to start, and the one that another space's issue blocks stays blocked, under that one");
   const { ids } = draw();
   assert.ok(ids.has("start-LAB-2") && !ids.has("start-LAB-4"));
+  const tag = ids.get("issue-space-head-LAB-3");
+  assert.deepEqual([read(tag).texts.map(({ text }) => text), tag.tip], [["web"], "Of the space web, not this one"]);
+  assert.deepEqual(["start-LAB-3", "issue-ready-LAB-3", "issue-LAB-3"].filter((id) => ids.has(id)), [], "it is only a blocker, with no Start");
   assert.deepEqual(pill(), ["Issues", "3"]);
 });
 
