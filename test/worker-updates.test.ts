@@ -57,7 +57,7 @@ test("a worker whose hive doesn't match updates it, installs its packages, start
   assert.equal(awake.length, 1, "what keeps its Mac awake goes on after the restart, which starts no second one");
   assert.ok(isGoing(worker.process.pid!));
   assert.equal(git(checkout, "rev-parse", "HEAD"), latest);
-  assert.equal(readFileSync(path.join(mini.home, "npm-ran"), "utf8"), `${checkout}: install --no-save, key: , awake: \n`, "once, with no tracker's key, and not as if it were the worker itself");
+  assert.equal(readFileSync(path.join(mini.home, "npm-ran"), "utf8"), `${checkout}: install --no-save --ignore-scripts, key: , awake: \n`, "once, with no tracker's key, and not as if it were the worker itself");
   assert.ok(said().endsWith(`mini: can't run the tests: ${NO_MATCH}\nmini: was stopped.\nmini: takes runs.\n`), said());
   for (const [run, on] of [[b, mini.home], [a, home]] as const) {
     letEnd(on, run.name);
