@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -454,6 +454,9 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * Every branch requires a check by a ruleset, until `rule` says what GitHub
  * gives of a branch's rulesets and of its protection, where a string is an error
  * to fail with. `ruleAsks` is the path of each time that it was asked for either.
+ * Its calls are safe to run at once, as the watch does for its cards: each
+ * change is made under a lock, and each file is written whole, so that a read
+ * never sees it half-written.
  */
 export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; updates: () => string[]; tell: (issues: Told[]) => void; closes: () => string[]; makes: () => object[]; rule: (rules: object[] | string, protection?: object | string) => void; ruleAsks: () => string[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
@@ -466,16 +469,21 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
   const updates = () => readFileSync(updated, "utf8").split("\n").slice(0, -1);
   const merges = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { asked: string; at: number }) : []);
   const makes = () => (existsSync(made) ? readFileSync(made, "utf8").trim().split("\n").map((line) => JSON.parse(line) as object) : []);
-  const set = (pulls: Record<string, object | string>) => writeFileSync(file, JSON.stringify(pulls));
+  // A gh may read the file while a test writes it, so it is written beside it and moved into place whole.
+  const save = (to: string, text: string) => {
+    writeFileSync(`${to}.${process.pid}`, text);
+    renameSync(`${to}.${process.pid}`, to);
+  };
+  const set = (pulls: Record<string, object | string>) => save(file, JSON.stringify(pulls));
   const closes = () => readFileSync(closed, "utf8").split("\n").slice(0, -1);
   const tell = (known: Told[]) => {
     const blockedBy = (blocker: Told) => known.filter(({ blockers = [] }) => blockers.some(({ number }) => number === blocker.number));
     const answers = Object.fromEntries(known.map((told) => [`id-${told.number}`, ghIssue(told, blockedBy(told))]));
-    writeFileSync(issues, JSON.stringify({ answers, done: known.filter((told) => told.closed).map(({ number }) => `id-${number}`) }));
+    save(issues, JSON.stringify({ answers, done: known.filter((told) => told.closed).map(({ number }) => `id-${number}`) }));
   };
   const branch = path.join(folder, "branch.json");
   const ruleLog = path.join(folder, "rule-asks.txt");
-  const rule = (rules: object[] | string, protection: object | string = UNPROTECTED) => writeFileSync(branch, JSON.stringify({ rules, protection }));
+  const rule = (rules: object[] | string, protection: object | string = UNPROTECTED) => save(branch, JSON.stringify({ rules, protection }));
   const ruleAsks = () => readFileSync(ruleLog, "utf8").split("\n").slice(0, -1);
   set({});
   tell([]);
@@ -488,6 +496,27 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
     `#!${process.execPath}
 const fs = require("node:fs");
 const [pr, command, which, ...options] = process.argv.slice(2);
+// The watch runs a gh for each card at once, so a change is made under a lock, which is freed however this ends.
+const lock = () => {
+  const held = ${JSON.stringify(path.join(folder, "lock"))};
+  const until = Date.now() + 10000;
+  for (;;) {
+    try {
+      fs.mkdirSync(held);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    if (Date.now() > until) throw new Error("this gh waited 10 seconds for the lock " + held + ", which another gh holds");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+  process.on("exit", () => fs.rmSync(held, { recursive: true, force: true }));
+};
+// A read with no lock may come at any time, so a file is written beside it and moved into place whole.
+const save = (file, text) => {
+  fs.writeFileSync(file + "." + process.pid, text);
+  fs.renameSync(file + "." + process.pid, file);
+};
 const compared = /^repos\\/{owner}\\/{repo}\\/compare\\/(.+)\\.\\.\\.(.+)$/.exec(command);
 if (pr === "api" && compared !== null) {
   const pulls = Object.values(JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8")));
@@ -510,6 +539,7 @@ if (pr === "api") {
   if (/(createIssue|addBlockedBy)\\(/.test(given.query)) {
     const { query, ...asked } = given;
     fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");
+    lock();
     const known = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
     const change = (id, by) => {
       const { data } = JSON.parse(known.answers[id]);
@@ -532,7 +562,7 @@ if (pr === "api") {
       change(issue.parent.id, ({ subIssues }) => subIssues.nodes.find(({ id }) => id === issue.id).blockedBy.nodes.push(blocker));
       console.log("{}");
     }
-    fs.writeFileSync(${JSON.stringify(issues)}, JSON.stringify(known));
+    save(${JSON.stringify(issues)}, JSON.stringify(known));
     process.exit();
   }
   if (given.query.startsWith("mutation")) {
@@ -547,6 +577,7 @@ if (pr === "api") {
   console.log(JSON.stringify(answer, (_, value) => (closed.includes(value?.id) ? { ...value, state: "CLOSED" } : value)));
   process.exit();
 }
+if (pr === "pr" && command === "merge") lock();
 const pulls = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8"));
 if (pr === "pr" && command === "merge") {
   fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ asked: [which, ...options].join(" "), at: Date.now() }) + "\\n");
@@ -558,7 +589,7 @@ if (pr === "pr" && command === "merge") {
   if (options.includes("--auto")) pull.autoMergeRequest = { mergeMethod: "SQUASH" };
   else if (options.includes("--disable-auto")) pull.autoMergeRequest = null;
   else pull.state = "MERGED";
-  fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify(pulls));
+  save(${JSON.stringify(file)}, JSON.stringify(pulls));
   process.exit();
 }
 if (pr === "pr" && command === "update-branch") {
