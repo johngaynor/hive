@@ -12,11 +12,13 @@
 // whatever runs it, goes on with such a card once that owner has moved the issue
 // to Todo, and says how each card stands. It also keeps
 // the default branch in the repo's main folder up to date, and says when another
-// machine can't run the tests. It merges no pull request itself, but has GitHub
-// do it once the checks pass, when the repo's hive.yaml asks for that, its
-// default branch requires a check, and the pull request leaves alone what only a
-// human may change. It runs no card that was stopped, and keeps GitHub from
-// merging it, until the human goes on with it, here or in Linear.
+// machine can't run the tests. When the repo's hive.yaml asks for auto-merge,
+// and the pull request leaves alone what only a human may change, it has GitHub
+// merge it once the required checks pass where the default branch requires a
+// check, and merges it itself, as a squash, once every check on it has passed
+// where the default branch requires none. It runs no card that was stopped, and
+// neither merges it nor lets GitHub do so, until the human goes on with it, here
+// or in Linear.
 //
 // The steps of a card run in a hive of the card's own, which the watch starts
 // and follows. How far the watch got is kept with each card's run, so it can be
@@ -40,7 +42,7 @@ import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
 import { END, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
-import { isBehind, readPull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge, updateBranch } from "./github.ts";
+import { isBehind, mergePull, readPull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge, updateBranch } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { keepUnmerged, stopFromLinear } from "./hold.ts";
 import { linesOf, noteDid, stepsLogged } from "./log.ts";
@@ -100,6 +102,8 @@ export interface Watch {
   statusesSaid: string | null;
   /** Why GitHub couldn't say last whether the default branch requires a check, so that it isn't said again on every pass, or null once it can. */
   requiredSaid: string | null;
+  /** The cards whose pull request the watch would merge itself but for having no check, by folder, once that is said, so that it isn't said again on every pass. Each goes once its pull request has checks. */
+  uncheckedSaid: Set<string>;
   /** Why each card whose issue is cancelled couldn't be held last, by its folder, so that it isn't said again on every pass. */
   stopsSaid: Map<string, string>;
   /** Why each card that Linear stopped stays so though its issue is in Todo, by its folder, so that it isn't said again on every pass. */
@@ -125,7 +129,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), repliesSaid: new Map(), statusesSaid: null, requiredSaid: null, stopsSaid: new Map(), movesSaid: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), repliesSaid: new Map(), statusesSaid: null, requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
@@ -507,6 +511,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
 
   if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
   noteUpdated(card, run, pull);
+  if (pull.checks !== "none") watch.uncheckedSaid.delete(card.folder);
   const updated = sayUpdated(run, pull);
   const note = problemOf(pull);
   if (pull.conflicts === null || note !== null) {
@@ -537,15 +542,54 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
 
   const auto = await seeToAutoMerge(watch, card, pull, failed, asks(), required);
   if (auto.stays) return needsYou(`${auto.why}, ${pull.url}`);
-  const starting = pull.checks === "none" && Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
+  const soon = Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
+  const starting = pull.checks === "none" && soon;
   const checking = starting || pull.checks === "running";
   if (auto.on) {
     if (checking || pull.held === null) return inHand(`GitHub merges it once its required checks pass, ${pull.url}${updated}`);
-    return needsYou(`auto-merge is on, but GitHub says that the pull request is ${pull.held === "behind" ? `behind ${pull.base}` : "blocked, such as by a review that it needs"}, ${pull.url}`);
+    return needsYou(`auto-merge is on, but ${whyHeld(pull)}, ${pull.url}`);
   }
   if (checking) return inHand(`waits for ${starting ? "checks to start" : "the checks"} on ${pull.url}${updated}`);
+  if (auto.merges) return mergeItself(watch, card, run, pull, soon);
   const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
+}
+
+/**
+ * Merges a pull request into a default branch that requires no check, once
+ * every check on it has passed, GitHub holds it back for nothing, and 3 minutes
+ * have gone by since the card's run was last saved, so that a slower check has
+ * had time to show. Its checks have ended, and nothing else keeps it from the
+ * watch. With no check at all, it isn't merged, and the watch says why once
+ * for each card, until `seeTo` sees the pull request with checks. A merge that fails is
+ * tried again on the next pass.
+ */
+async function mergeItself(watch: Watch, card: Worktree, run: Run, pull: Pull, soon: boolean): Promise<Status> {
+  const { inHand, needsYou } = standsOf(card);
+  const last = run.handoffs.at(-1)!;
+  if (pull.checks === "none") {
+    if (!watch.uncheckedSaid.has(card.folder)) {
+      watch.uncheckedSaid.add(card.folder);
+      watch.on.chained?.(`hive doesn't merge ${nameOf(card)}, since no check has run on ${pull.url}, and nothing counts as passed when nothing ran. Merge it yourself, or have a check run on it.`);
+      noteDid(watch.repo, { name: issueOf(run), text: `Not merged, since no check has run on ${numberOf(pull)}`, pull: numberOf(pull) });
+    }
+    return needsYou(`ready to merge, ${pull.url}, but no check has run on it, so the watch doesn't merge it`);
+  }
+  if (pull.held !== null) return needsYou(`ready to merge, ${pull.url}, but ${whyHeld(pull)}`);
+  if (soon) return inHand(`waits ${CHECKS_START / MINUTE} minutes after ${last.step} before it merges it, so that a slower check can show, ${pull.url}`);
+  if (holdOf(card.folder).isOn()) return needsYou(`${JUST_STOPPED}, ${pull.url}`); // It may have been stopped since this pass looked.
+  try {
+    await mergePull(card, pull);
+  } catch (error) {
+    return needsYou(`ready to merge, ${pull.url}, but ${wrongWith(error)}`);
+  }
+  noteDid(watch.repo, { name: issueOf(run), text: `Merged ${numberOf(pull)} as a squash, since every check on it passed and the default branch requires none`, pull: numberOf(pull) });
+  return inHand(`the watch merged it, ${pull.url}`);
+}
+
+/** What GitHub's own rules hold a pull request back for, when they do. */
+function whyHeld({ held, base }: Pull): string {
+  return `GitHub says that the pull request is ${held === "behind" ? `behind ${base}` : "blocked, such as by a review that it needs"}`;
 }
 
 /** What the repo asks for on origin's default branch, with that branch's newest commit, or why that can't be told. */
@@ -583,9 +627,9 @@ async function readRequired(watch: Watch, branch: string, stop?: AbortSignal): P
   }
 }
 
-/** Why a pull request is the human's to merge by what the default branch requires, or an empty text when it isn't, or when the watch was stopped before it knew. */
+/** Why GitHub's auto-merge is to be off by what the default branch requires, or an empty text when it isn't, or when the watch was stopped before it knew. Where none is required, the watch merges the pull request itself. */
 function whyUnchecked(required: CheckRule): string {
-  if (required === "none") return "the default branch requires no check, so it waits for you to merge it";
+  if (required === "none") return "the default branch requires no check, so only the watch merges it";
   if (required === "unknown") return "hive couldn't tell whether the default branch requires a check, so it waits for you to merge it";
   return "";
 }
@@ -593,7 +637,8 @@ function whyUnchecked(required: CheckRule): string {
 /**
  * Turns auto-merge off on a pull request that something is wrong with, or may
  * be, when the repo asks for auto-merge and GitHub may merge it with no check
- * passed. Where a check is required, it stays as it is. Gives back why it is
+ * passed, which is where none is required, so that only the watch merges it, or
+ * where GitHub can't say. Where a check is required, it stays as it is. Gives back why it is
  * still on when it can't be turned off, or null.
  */
 async function turnOffUnchecked(card: Worktree, pull: Pull, asks: () => Asks, required: AsksRequired): Promise<string | null> {
@@ -614,38 +659,45 @@ async function turnOffUnchecked(card: Worktree, pull: Pull, asks: () => Asks, re
 /**
  * Turns GitHub's auto-merge on for an open pull request with nothing wrong,
  * when the repo asks for it and its default branch requires a check, or off when
- * this one is the human's to merge. Gives back whether it is on, or else why
- * not, which is empty when the repo doesn't ask for it or `failed` says why.
- * `stays` is when it is on, shouldn't be, and can't be turned off. GitHub is
- * asked what the branch requires only when nothing else keeps it off, and when
- * the watch is stopped meanwhile, auto-merge stays as it is.
+ * this one is the human's to merge, or the watch's own. Gives back whether it
+ * is on, or else why not, which is empty when the repo doesn't ask for it,
+ * `failed` says why, or `merges` is on, which says that the default branch
+ * requires no check, so that the watch merges the pull request itself once its
+ * checks have passed. `stays` is when it is on, shouldn't be, and can't be
+ * turned off. GitHub is asked what the branch requires only when nothing else
+ * keeps it off, and when the watch is stopped meanwhile, auto-merge stays as it
+ * is.
  */
-async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, failed: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true }> {
+async function seeToAutoMerge({ repo }: Watch, card: Worktree, pull: Pull, failed: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true; merges?: true }> {
   if (asks.why !== null) return { on: false, why: asks.why };
   if (!asks.automerge) return { on: false, why: "" };
   let why = "";
+  let merges = false;
   try {
     why = whyYours(repo, pull, asks.latest, asks.except);
     const isHeld = () => holdOf(card.folder).isOn();
     if (isHeld()) why = JUST_STOPPED;
     if (why === "" && failed === null) {
       const checked = await required(asks.latest.branch);
-      why = isHeld() ? JUST_STOPPED : whyUnchecked(checked); // It may have been stopped while GitHub was asked.
+      if (isHeld()) why = JUST_STOPPED; // It may have been stopped while GitHub was asked.
+      else if (checked === "none") merges = true;
+      else why = whyUnchecked(checked);
       if (why === "" && checked === "stopped") return { on: pull.autoMerge, why };
     }
-    if (why === "" && failed === null) {
+    if (why === "" && failed === null && !merges) {
       if (!pull.autoMerge) await turnOnAutoMerge(card, pull);
       return { on: true, why: "" };
     }
   } catch (error) {
     why = wrongWith(error);
   }
-  if (!pull.autoMerge) return { on: false, why };
+  const off = { on: false, why, ...(merges ? { merges: true as const } : {}) };
+  if (!pull.autoMerge) return off;
   try {
     await turnOffAutoMerge(card, pull);
-    return { on: false, why };
+    return off;
   } catch (error) {
-    return { on: false, why: `${why || failed}, but ${wrongWith(error)}`, stays: true };
+    return { on: false, why: `${why || failed || whyUnchecked("none")}, but ${wrongWith(error)}`, stays: true };
   }
 }
 
@@ -705,7 +757,9 @@ function changeRun(card: Worktree, run: Run, change: () => void): void {
  * the card stands while that is under way. With no `stands`, the card is to go
  * back, and `why` is what kept the branch from being updated, if anything did.
  * Auto-merge stays as it is, which is off unless the default branch requires a
- * check: the files that the pull request changes are the same after it.
+ * check: the files that the pull request changes are the same after it. Where
+ * none is required, the update saves the run, so the watch merges the pull
+ * request no sooner than 3 minutes after it.
  */
 async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal): Promise<{ stands?: string; why?: string }> {
   const { url, base, commit, failed } = pull;
