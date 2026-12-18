@@ -357,11 +357,11 @@ async function startWithWorkers(t: TestContext, names: string[], ssh: string) {
   return { checkout, folder, port: (await startWeb(checkout)).port };
 }
 
-/** What the page says of the machines, once the workers have been read. */
+/** What the page says of the machines, once the workers have been read, without the line that says why this computer can't be, which it has where this isn't a Mac. */
 async function readMachines(port: number): Promise<string> {
   let page = "";
   await until("the workers are read", async () => !(page = pageOf(await machinesOf(port))).includes("still being read"));
-  return page;
+  return page.replace(/\nThis computer can't be read: [^\n]*$/, "");
 }
 
 test("hive web gives how busy each worker's machine is, and one that SSH can't read is unreachable beside the others", async (t) => {
