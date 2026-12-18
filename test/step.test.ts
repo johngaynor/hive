@@ -272,7 +272,49 @@ test("a step with one way on takes it without asking, and a step that isn't done
   }
 });
 
-const csv = { title: "Download a CSV", text: "Done when: there is a button.", needs: [] };
+const ASKED = "The check test failed, and the change doesn't explain it.\n\nGo on?";
+const timer = { title: "Fix the test of the timer", text: "It printed:\n\n    3 is not 4", case: "test/timer.test.ts: counts to four" };
+const clock = { title: "Fix the test of the clock", text: "It printed nothing.", case: "test/clock.test.ts: ticks" };
+
+/** Each row is how a step with the label Flow/research for its cards ends, the cards it gives, if any, the cards that are kept, and what hive adds to its hand-off. */
+const GIVES: [what: string, status: "done" | "needs-human" | "failed", cards: (typeof timer)[] | undefined, kept: (typeof timer)[] | undefined, added: string][] = [
+  ["needs the human and gives a card", "needs-human", [{ title: ` ${timer.title} `, text: `${timer.text}\n`, case: ` ${timer.case}` }], [timer], `\n\nThe card to make, with the label Flow/research:\n\n${timer.title}\n\n${timer.text}`],
+  ["needs the human and gives two cards", "needs-human", [timer, clock], [timer, clock], `\n\nCard 1 of 2 to make, with the label Flow/research:\n\n${timer.title}\n\n${timer.text}\n\nCard 2 of 2 to make, with the label Flow/research:\n\n${clock.title}\n\n${clock.text}`],
+  ["needs the human and gives an empty list of cards", "needs-human", [], undefined, ""],
+  ["needs the human and gives no cards", "needs-human", undefined, undefined, ""],
+  ["is done and gives a card", "done", [timer], undefined, ""],
+  ["failed and gives a card", "failed", [timer], undefined, ""],
+];
+for (const [what, status, cards, kept, added] of GIVES) {
+  test(`a step that ${what} has ${kept === undefined ? "only its own words" : "what to make of it at the end"} in its hand-off`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status, handoff: ASKED, ...(cards && { cards }) })]);
+    const handoff = await runStep(factory, { ...factory.steps.build!, card: "Flow/research" }, newRun("A card", claude.folder));
+    assert.deepEqual([handoff.text, handoff.cards], [`${ASKED}${added}`, kept]);
+    assert.deepEqual([handoff.needsHuman, handoff.next], [status === "needs-human", status === "done" ? "review" : null]);
+  });
+}
+
+test("only the agent of a step with x-card is asked for cards, and told of them", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
+  for (const card of ["Flow/research", ""]) await runStep(factory, { ...factory.steps.build!, card }, newRun("A card", claude.folder));
+  const [labelled, without] = claude.calls().map(({ args, message }) => ({ message, schema: JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length)) }));
+
+  const { cards, ...others } = labelled!.schema.properties;
+  assert.deepEqual({ ...labelled!.schema, properties: others }, without!.schema, "cards are the only difference, and may be left out");
+  assert.equal(cards.maxItems, 20);
+  assert.deepEqual(cards.items.required, ["title", "text", "case"]);
+  assert.equal(cards.items.properties.title.maxLength, 200, "no title is one that a tracker refuses");
+  for (const key of ["title", "case"]) {
+    const pattern = new RegExp(cards.items.properties[key].pattern);
+    assert.deepEqual(["A line", " ", "Two\nlines"].map((text) => pattern.test(text)), [true, false, false], `a ${key} is one line`);
+  }
+
+  const [before, told] = labelled!.message.split("\n- **cards:** ");
+  assert.equal(before, without!.message, "what it is told of cards comes last, and is the only difference");
+  for (const text of [/at most 20/, /needs-human/, /name the rest in your hand-off/, /from the repo's root/, /just as the log prints it/]) assert.match(told!, text);
+});
+
+const csv = { title: "Download a CSV",text: "Done when: there is a button.", needs: [] };
 const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
 const sliced = (status: string, ...slices: object[]) => JSON.stringify({ type: "result", session_id: "s1", structured_output: { status, handoff: "It is more than one slice.", slices } });
 /** As many slices as `count`, with nothing wrong with any of them. */

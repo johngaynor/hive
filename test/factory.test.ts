@@ -27,7 +27,25 @@ test("the default factory reads as plan, build, review, pr, with research first 
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
   assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
+  assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
 });
+
+/** Each row is what the pr step is told of a failed check that the card's change may not explain, and the rule that says so. */
+const UNEXPLAINED: [what: string, rule: RegExp][] = [
+  ["to leave the pull request as it is and ask the human", /\*\*It does not\.\*\* [^\n]*change nothing and push nothing for it\. Hand off as needs-human, [^\n]*leave the pull request open, as it is/],
+  ["to give one card for each case", /\*\*It does not\.\*\* [^\n]*give one card for each case that failed/],
+  ["to give no card for a failure that the change explains", /\*\*The change explains the failure\.\*\* [^\n]*Give no card/],
+  ["to give no card when it can't tell", /\*\*You cannot tell\.\*\* [^\n]*Give no card/],
+  ["to give no card when the log names no case", /\*\*You cannot tell\.\*\* [^\n]*the job's log names no case\. Give no card/],
+  ["what a card has", /1\. The check[^\n]*\n2\. The case[^\n]*\n3\. What the failure printed, shortened[^\n]*\n4\. The commit[^\n]*\n5\. Why the card's change does not explain it/],
+  ["to give no cause", /Don't look for the cause of the failure, and give none/],
+  ["that a card's issue can be public", /\*\*The card's issue can be public\.\*\* So write each path from the repo's root, and leave out a home folder, a user name and the name of a machine, also where a failure printed them\./],
+];
+for (const [what, rule] of UNEXPLAINED) {
+  test(`the pr step is told ${what}, after a failed check`, () => {
+    assert.match(readFactory(DEFAULT).steps.pr!.prompt, rule);
+  });
+}
 
 test("the pr step gives a pull request's description on stdin, and writes no file for it", () => {
   const { prompt } = readFactory(DEFAULT).steps.pr!;

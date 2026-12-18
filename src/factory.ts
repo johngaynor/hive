@@ -44,7 +44,7 @@ export interface Step {
   model: string;
   /** Whether its agent can search the web and read pages. */
   web: boolean;
-  /** The label of the card that its agent gives beside its report, in a routine. Empty when it gives none. A factory's steps don't use it. */
+  /** The label of the card that its agent gives beside its report, in a routine, or of those it can give beside what it asks the human, in a factory. Empty when it gives none. */
   card: string;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
@@ -279,7 +279,7 @@ interface OfsStage {
   "x-model"?: unknown;
   /** hive's own key too: whether the stage's agent can use the web. */
   "x-web"?: unknown;
-  /** And this one: the label of the card that the agent of a routine gives beside its report. */
+  /** And this one: the label of the cards that the stage's agent gives. */
   "x-card"?: unknown;
   stages?: unknown;
 }
