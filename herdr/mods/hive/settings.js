@@ -28,6 +28,14 @@
 // it, and shows the total, and how old Anthropic's figures are, or why it has none.
 // It shares what spend.ts said through usage.js. With no Admin key, nothing runs.
 //
+// With an Admin key, the part below it also has the plan's monthly API credit, in
+// dollars, and the day of the month it arrives, each in a box set with Enter or
+// Set. spend.ts keeps both in ~/.hive/credit: the dialog runs it with the value,
+// and it saves that, or refuses it with why, and then reads the spend again. Each
+// box shows what is kept once spend.ts has said it, unless something else is typed
+// there. With both set, the line says how much of the credit is used, from the
+// last credit day, and never more than the credit.
+//
 // Layout's is a choice of Vibe or Work for the sidebar, one for this computer,
 // whatever space you are in. layout.js keeps it, and applies it at once.
 //
@@ -63,6 +71,17 @@ const KEYS = {
     about: "An Admin API key from the Claude Console, under Admin keys, to show what your organization has spent on the API this month, also outside hive. hive uses it for nothing else, and no agent gets it.",
   },
 };
+/** The monthly credit and its day, each by its name here: what the dialog calls it, what spend.ts is given it with, the id of its box, and what is said above that. */
+const CREDITS = {
+  credit: {
+    name: "Monthly credit", flag: "--credit", box: "settings-credit", placeholder: "Dollars, such as 200",
+    about: "Your plan's monthly API credit, in dollars. With it and the credit day, the line above says how much of the credit is used.",
+  },
+  day: {
+    name: "Credit day", flag: "--day", box: "settings-credit-day", placeholder: "1 to 31",
+    about: "The day of the month on which the credit arrives. The spend is counted from 00:00 UTC on it, or on the last day of a month too short for it.",
+  },
+};
 const BILLING = "hive-billing";
 /** The ways to bill, as ~/.hive/billing has them, and what the dialog calls each. */
 const MODES = { subscription: "Subscription", api: "API" };
@@ -95,7 +114,7 @@ const SEVERAL = [
   account(null, null, "claude isn't installed, or isn't on your PATH"),
 ];
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. */
 const STATES = [
   { space: null, say: null, billing: UNREAD, keys: null, layout: "work", usage: null },
   { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, admin: { set: false }, environment: false }, usage: SEVERAL, picked: SEVERAL[1].name },
@@ -103,6 +122,8 @@ const STATES = [
   { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: true }, removals: { linear: removing("linear"), anthropic: refused("anthropic", "security: SecKeychainItemDelete: User interaction is not allowed."), admin: removing("admin") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } } },
   { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
   { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
+  { space: "api", say: null, credits: { busy: true }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z", used: 1234 }, credit: { dollars: 200, day: 15 } } },
+  { space: "api", say: null, credits: { busy: false, credit: { text: "The monthly credit has to be a positive number of dollars, such as 200.", bad: true }, day: { text: "The credit day has to be a whole number from 1 to 31.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { spend: { cents: 41280, refreshedAt: null, used: 19950 }, credit: { dollars: 199.5, day: 31 } } },
   { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, anthropic: { problem: "it gave no answer in 30 seconds" }, admin: { set: false }, environment: false }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
   {
     space: "api", say: { text: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear.", bad: true },
@@ -124,13 +145,24 @@ export class Settings {
   keyBusy = false;
   /** The last removal of each key that failed or still goes on, by the key's name in KEYS: whether it goes on, and what is said of it. */
   removals = {};
-  /** The organization's API spend this month: null while there is no line for it, `{ reading: true }` while spend.ts runs, and else what spend.ts said, as `{ spend }` or `{ problem }`. */
+  /** The organization's API spend this month: null while there is no line for it, `{ reading: true }` while spend.ts runs, and else what spend.ts said, as `{ spend }` or `{ problem }`, with `credit` when it said one. */
   spend = null;
+  /** The same as `say`, for the box of the credit and of its day, by its name in CREDITS. */
+  creditSays = {};
+  /** Whether the credit or its day is being set. Only one is at a time, since each run of spend.ts saves the file whole. */
+  creditBusy = false;
+  /** What the dialog last put in each box of CREDITS, which it puts the kept value in place of, but not what was typed. */
+  creditFilled = { credit: "", day: "" };
 
   constructor(cx) {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
     this.keyBoxes = { linear: keyBox(), anthropic: keyBox(), admin: keyBox() };
+    this.creditBoxes = Object.fromEntries(Object.entries(CREDITS).map(([name, { placeholder }]) => [name, InputState.new({ placeholder })]));
     if (checking()) return;
+    for (const [name, box] of Object.entries(this.creditBoxes)) {
+      box.on("submit", (_event, cx) => this.setCredit(name, cx));
+      box.on("change", (_event, cx) => cx.notify());
+    }
     // The dialog is of the space that was active when it opened, whichever is active later.
     this.space = space();
     this.box.set_value(teamFor(this.space?.id) ?? "");
@@ -147,14 +179,52 @@ export class Settings {
   draw(t) {
     const of = (say, box) => (say?.of === box.value() ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.entries(this.keyBoxes).map(([key, box]) => [key, of(this.keySays[key], box)])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend };
-    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), remove: (key, cx) => this.remove(key, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx) };
-    return page(t, this.box, this.keyBoxes, state, does);
+    const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box)])) };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits };
+    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), remove: (key, cx) => this.remove(key, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx) };
+    return page(t, this.box, this.keyBoxes, this.creditBoxes, state, does);
   }
 
   samples(t) {
-    const does = { close() {}, save() {}, saveKey() {}, bill() {}, remove() {}, lay() {}, pickAccount() {} };
-    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, state, does)));
+    const does = { close() {}, save() {}, saveKey() {}, bill() {}, remove() {}, lay() {}, pickAccount() {}, setCredit() {} };
+    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, this.creditBoxes, state, does)));
+  }
+
+  /** Has spend.ts keep what is in the box of `name` in CREDITS, and shows the spend that it then reads. When spend.ts refuses it, it says why under the box, and the line stays as it was. */
+  setCredit(name, cx) {
+    if (this.creditBusy) return; // A click can come before the buttons are drawn as dimmed.
+    const box = this.creditBoxes[name];
+    const sent = box.value();
+    this.creditBusy = true;
+    this.creditSays[name] = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/spend.ts`, CREDITS[name].flag, sent.trim()], { timeout: SPEND_MS });
+        if (code !== 0) throw new Error(reason(code, stderr));
+        if (box.value() === sent) this.creditFilled[name] = sent; // So that it shows the value as it is kept, but not over what was typed meanwhile.
+        this.took(readable(stdout));
+      } catch (error) {
+        this.creditSays[name] = { of: sent, text: error.message, bad: true };
+      } finally {
+        this.creditBusy = false;
+        cx.notify();
+      }
+    });
+  }
+
+  /** Shows and shares what spend.ts said, and puts the credit that it said in the boxes. */
+  took(answer) {
+    const said = answer.spend === null ? null : answer;
+    this.spend = said;
+    tellSpend(said);
+    const { dollars = null, day = null } = answer.credit ?? {};
+    for (const [name, value] of [["credit", dollars], ["day", day]]) {
+      const text = value === null ? "" : String(value);
+      const box = this.creditBoxes[name];
+      if (box.value() === this.creditFilled[name]) box.set_value(text);
+      this.creditFilled[name] = text;
+    }
   }
 
   /** Sets the layout of the sidebar, vibe or work, at once. */
@@ -220,9 +290,7 @@ export class Settings {
       } catch (error) {
         answer = { problem: error.message };
       }
-      const said = answer.spend === null ? null : answer;
-      this.spend = said;
-      tellSpend(said);
+      this.took(answer);
       cx.notify();
     });
   }
@@ -351,25 +419,29 @@ async function runKeys(...args) {
   return stdout;
 }
 
-/** What spend.ts prints. It throws an Error that says why when it couldn't run. */
-async function runSpend() {
+/** What spend.ts prints. It throws an Error that says why when it couldn't run. The Usage section runs it too. */
+export async function runSpend() {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/spend.ts`], { timeout: SPEND_MS });
   if (code !== 0) throw new Error(reason(code, stderr));
   return stdout;
 }
 
-/** What spend.ts said in `text`, as `{ spend }` or `{ problem }`, or a problem when that can't be read. */
-function readable(text) {
+/** What spend.ts said in `text`, as `{ spend }` or `{ problem }`, each with `credit` when it said one, or a problem when that can't be read. The Usage section reads it too. */
+export function readable(text) {
   let answer = null;
   try {
     answer = JSON.parse(text);
   } catch {
     // As below.
   }
-  const { spend, problem } = answer ?? {};
-  if (typeof problem === "string") return { problem };
-  if (spend === null || (typeof spend?.cents === "number" && (spend.refreshedAt === null || typeof spend.refreshedAt === "string"))) return { spend };
-  return { problem: "spend.ts gave an answer that can't be read." };
+  const { spend, problem, credit } = answer ?? {};
+  const unreadable = { problem: "spend.ts gave an answer that can't be read." };
+  const either = (value) => value === null || typeof value === "number";
+  if (credit !== undefined && !(either(credit?.dollars) && either(credit?.day))) return unreadable;
+  const told = credit === undefined ? {} : { credit: { dollars: credit.dollars, day: credit.day } };
+  if (typeof problem === "string") return { problem, ...told };
+  if (spend === null || (typeof spend?.cents === "number" && (spend.refreshedAt === null || typeof spend.refreshedAt === "string") && (spend.used === undefined || typeof spend.used === "number"))) return { spend, ...told };
+  return unreadable;
 }
 
 /** A removal that goes on, and one that failed. Functions, so that STATES can use them. */
@@ -416,20 +488,29 @@ function unknown(problem) {
 }
 
 /** What is said of the organization's API spend this month, as `spend` is in Settings, or null for no line. `now` is when it is drawn. */
-function spendLine(spend, now = Date.now()) {
+export function spendLine(spend, now = Date.now()) {
   if (spend === null) return null;
   if (spend.reading) return { text: "Reading the API spend this month…", bad: false };
   if (spend.problem !== undefined) return { text: `hive can't show the API spend this month: ${spend.problem}`, bad: true };
-  const { cents, refreshedAt } = spend.spend;
-  const [whole, part] = (cents / 100).toFixed(2).split(".");
-  const dollars = `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${part}`;
+  const { cents, refreshedAt, used } = spend.spend;
   const at = refreshedAt === null ? NaN : Date.parse(refreshedAt);
-  if (Number.isNaN(at)) return { text: `API spend this month: about ${dollars}`, bad: false };
   const hours = Math.floor((now - at) / 3_600_000);
-  return { text: `API spend this month: about ${dollars}, as of ${hours < 1 ? "under 1h" : `${hours}h`} ago`, bad: false };
+  const age = Number.isNaN(at) ? "" : `, as of ${hours < 1 ? "under 1h" : `${hours}h`} ago`;
+  const credit = spend.credit?.dollars ?? null;
+  if (used === undefined || credit === null) return { text: `API spend this month: about ${money(cents)}${age}`, bad: false };
+  const whole = money(Math.round(credit * 100), true);
+  // Included credits go before purchased ones, so what is over the credit is from those.
+  if (cents > used) return { text: `API credit: ${whole} of ${whole} used${age}. The rest is from purchased credits.`, bad: false };
+  return { text: `API credit: about ${money(used)} of ${whole} used${age}`, bad: false };
 }
 
-function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals, layout = "vibe", usage = null, picked = null, spend = null }, { close, save, saveKey, bill, remove, lay, pickAccount }) {
+/** `cents` as dollars, such as $1,234.56, and with `short`, as $200 when it is whole dollars. The Usage section uses it for its figure. */
+export function money(cents, short = false) {
+  const [whole, part] = (cents / 100).toFixed(2).split(".");
+  return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
+}
+
+function page(t, box, keyBoxes, creditBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false } }, { close, save, saveKey, bill, remove, lay, pickAccount, setCredit }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -440,6 +521,13 @@ function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, bil
     entry(t, keyBoxes[key], KEYS[key].box, `${KEYS[key].box}-save`, "Save", saves.busy, (cx) => saveKey(key, cx)),
     ...(saves[key] ? [said(t, saves[key])] : []),
     ...keyLines(t, key, keys, removals, remove),
+  ];
+  /** The box of the credit or of its day, with what is said above it, and of its last set. Only with an Admin key. */
+  const creditPart = (name) => [
+    div().pt(4).text_color(t.foreground).child(CREDITS[name].name),
+    div().text_color(t.muted).child(CREDITS[name].about),
+    entry(t, creditBoxes[name], CREDITS[name].box, `${CREDITS[name].box}-set`, "Set", credits.busy, (cx) => setCredit(name, cx)),
+    ...(credits[name] ? [said(t, credits[name])] : []),
   ];
   return v_flex().size_full().bg(t.background).text_size(12)
     .child(h_flex().flex_none().h(40).px(16).items_center().justify_between().border_b(1).border_color(t.border)
@@ -468,6 +556,7 @@ function page(t, box, keyBoxes, { space, say, busy, saves = { busy: false }, bil
       .children(keyPart("anthropic"))
       .children(keyPart("admin"))
       .when(spent !== null, (el) => el.child(said(t, spent)))
+      .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")]))
       .child(heading(t, "Layout").pt(12))
       .child(div().text_color(t.muted).child("How the sidebar looks on this computer, in every space. Vibe has hive's Tests, Services, Usage and Machines. Work has none of those, and only a cell for this Mac at the bottom. It changes at once."))
       .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(LAYOUTS).map(([name, label]) => choice(t, `settings-layout-${name}`, label, name === layout, false, (cx) => lay(name, cx))))));
