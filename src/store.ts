@@ -183,16 +183,58 @@ export function agentLeftIn(checkout: string): number | null {
   return agent !== null && !isHeld(fileOf(checkout, RUN_LOCK), RUNNING) ? agent : null;
 }
 
+/** Where the stop of a card came from: the human here, with hive stop or in Herdr, or a move of its issue to Canceled in Linear. */
+export type StoppedBy = "you" | "Linear";
+
 /**
- * The hold on the card in `checkout`, which is on from when the human stops the
- * card until they go on with it. Until then, no watch runs it. It is a file of
+ * The hold on the card in `checkout`, which is on from when the card is stopped
+ * until the human goes on with it. Until then, no watch runs it. It is a file of
  * its own, since the hive that has the run locked is another one, and saves the
  * run whole. Only getting the hold runs git, so it can be asked after the
  * worktree has gone too, and is off then.
  */
-export function holdOf(checkout: string): { isOn: () => boolean; put: () => void; lift: () => void } {
+export function holdOf(checkout: string): {
+  isOn: () => boolean;
+  /** Where the stop came from, or null when the hold is off. */
+  by: () => StoppedBy | null;
+  /** Puts the hold on, and gives back whether it did. One from Linear never takes the place of a hold that is on, and the human's does. */
+  put: (by?: StoppedBy) => boolean;
+  lift: () => void;
+} {
   const file = fileOf(checkout, HOLD);
-  return { isOn: () => existsSync(file), put: () => writeFileSync(file, ""), lift: () => rmSync(file, { force: true }) };
+  const by = () => {
+    const held = read(file);
+    return held === null ? null : held === "Linear" ? "Linear" : "you"; // The human's is empty, as it was before hive kept this.
+  };
+  const put = (by: StoppedBy = "you") => {
+    if (by === "Linear") return writeNew(file, by);
+    writeFileSync(file, "");
+    return true;
+  };
+  return { isOn: () => existsSync(file), by, put, lift: () => rmSync(file, { force: true }) };
+}
+
+/** Writes `file` unless there is one already, and gives back whether it did. */
+function writeNew(file: string, text: string): boolean {
+  try {
+    writeFileSync(file, text, { flag: "wx" });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return false;
+  }
+}
+
+/**
+ * Whether a watch has seen that the issue of the card in `checkout` is
+ * cancelled, and the card was held then. It stays so when the human goes on with
+ * the card, so that the same cancellation doesn't stop it again, until a watch
+ * finds the issue not cancelled and forgets it. It is a file of its own, as the
+ * hold is.
+ */
+export function cancellationOf(checkout: string): { isSeen: () => boolean; see: () => void; forget: () => void } {
+  const file = fileOf(checkout, CANCELED);
+  return { isSeen: () => existsSync(file), see: () => writeFileSync(file, ""), forget: () => rmSync(file, { force: true }) };
 }
 
 /** The file that has what the hive that startApart or startCarrying started last prints as it runs the card in `checkout`. */
@@ -472,6 +514,7 @@ const ROUTINE_RUNNING = "a routine is running in this checkout";
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
 const HOLD = "hive-stopped";
+const CANCELED = "hive-canceled";
 const OUTPUT = "hive-output.txt";
 const CARRIED = "hive-carried.json";
 const ENDING = "hive-ending.txt";

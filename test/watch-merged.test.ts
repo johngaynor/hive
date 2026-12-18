@@ -8,7 +8,7 @@ import { readDid } from "../src/log.ts";
 import { git, holdOf, lockRun, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, closing, closingLinear, didOf, fakeGh, fakeLinear, ghPull, linearWith, newRun } from "./fake-claude.ts";
+import { besidesStatuses, clonedRepo, closing, closingLinear, didOf, fakeGh, fakeLinear, ghPull, linearWith, newRun } from "./fake-claude.ts";
 import { BRANCH, CLOSES_PARENT, ENDS_PARENT, LAB, commitOn, fromIssue, opened, watched } from "./fake-watch.ts";
 
 test("a merged card whose run was saved before hive kept when it began is cleared away", async (t) => {
@@ -51,7 +51,7 @@ test("the issue of a card whose pull request was closed without merging is left 
   const { watch, told } = fromIssue(t, "CLOSED");
   const { requests } = closingLinear(t, ISSUE);
   assert.match((await pass(watch))[0]!.text, /closed without merging/);
-  assert.deepEqual([requests, told], [[], []]);
+  assert.deepEqual([besidesStatuses(requests), told], [[], []]);
 });
 
 /** What Linear answers as it closes ISSUE, but with `answer` to the queries that `query` finds. */

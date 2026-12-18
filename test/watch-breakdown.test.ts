@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { git, readRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, worktreesOf } from "../src/worktree.ts";
+import { besidesStatuses } from "./fake-claude.ts";
 import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicedIn, slicing, slicingApart } from "./fake-watch.ts";
 import type { Chained } from "./fake-watch.ts";
 
@@ -76,12 +77,12 @@ test("when a sub-issue can't be started, the watch says why, starts the others, 
 
   git(checkout, "branch", "-D", "card/lab-14-download-a-csv"); // It could be started now.
   rmSync(path.join(folder, "notes.txt"));
-  const before = [said.length, calls().length, requests.length];
+  const before = [said.length, calls().length, besidesStatuses(requests).length];
   const next = newWatch(checkout, { chained: (line) => said.push(line) });
   await pass(next);
   await idle(next);
   assert.deepEqual(cards(), ["lab-15-keep-the-filters"]);
-  assert.deepEqual([said.length, calls().length, requests.length], before, "nothing is tried, and Linear isn't asked");
+  assert.deepEqual([said.length, calls().length, besidesStatuses(requests).length], before, "nothing is tried, and Linear is asked only for statuses");
 });
 
 test("a card that the watch broke down is listed with why its worktree is still there, and nothing is made again", async (t) => {

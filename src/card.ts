@@ -2,7 +2,8 @@
 // link or the name of the issue that holds it. Breaks that issue down into the
 // slices that a step gave, moves it to In Progress as the card starts, closes
 // it once the card has merged, and each issue above it once the one below was
-// its last open part, and says what they blocked. Also puts the card that a
+// its last open part, and says what they blocked. Reads the statuses of the
+// issues of many cards at once. Also puts the card that a
 // routine ends in in an issue: the open one of an earlier run, or a new one.
 
 import { HiveError } from "./error.ts";
@@ -286,6 +287,19 @@ export function sourceOf(card: string): { name: string; link: string } | null {
   const [, name, link] = /^(\S+) .*\n\nLink: (\S+)(?:\n\n|$)/.exec(card) ?? [];
   // Someone can write such a line in a card of their own, about an issue that isn't the card.
   return name === undefined || link === undefined || !link.split("/").includes(name.replace("#", "")) ? null : { name, link };
+}
+
+/**
+ * The type of the status of the issue that each of `cards` came from, such as
+ * `canceled`, by the issue's link as sourceOf gives it. Each tracker that has
+ * such statuses is asked once for all of its own, and not at all when none is.
+ * An issue that its tracker doesn't list is left out. Throws a HiveError that
+ * says why when they can't be read.
+ */
+export async function statusTypesOf(cards: string[]): Promise<Map<string, string>> {
+  const links = [...new Set(cards.flatMap((card) => sourceOf(card)?.link ?? []))].filter((link) => URL.canParse(link));
+  const types = await Promise.all(TRACKERS.map((tracker) => tracker.statusTypes?.(links)));
+  return new Map(types.flatMap((some) => [...(some ?? [])]));
 }
 
 /** An issue that another one blocked. */

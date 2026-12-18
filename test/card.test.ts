@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { afterStarts, breakDown, closeIssue, putInIssue, readCard } from "../src/card.ts";
+import { afterStarts, breakDown, closeIssue, putInIssue, readCard, statusTypesOf } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { checkKey, openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
@@ -351,6 +351,25 @@ test("a breakdown goes on where it stopped when Linear gives the issue's sub-iss
     [block("id-12", "id-11"), make("Pick the dates", "From a calendar."), block("id-13", "id-11"), block("id-13", "id-12")],
   );
   assert.equal(issue.subIssues.length, old.length + 3);
+});
+
+test("the statuses of many cards' issues are read with one query, page by page, each by its team, its number and its workspace", async (t) => {
+  const link = (name: string, workspace = "acme") => `https://linear.app/${workspace}/issue/${name}`;
+  const card = (name: string, at = link(name)) => `${name} A card\n\nLink: ${at}\n\nWhat it asks.`;
+  const node = (name: string, type: string) => ({ url: `${link(name)}/its-title`, state: { type } });
+  const pages = [[node("LAB-12", "canceled"), node("WEB-3", "started")], [node("LAB-7", "duplicate"), node("LAB-9", "canceled")]];
+  const requests = fakeLinear(t, (_query: string, { after }: Record<string, string>) => {
+    const page = after === undefined ? 0 : 1;
+    return { data: { issues: { nodes: pages[page], pageInfo: { hasNextPage: page === 0, endCursor: "cursor-1" } } } };
+  });
+  const elsewhere = link("LAB-9", "other");
+  const types = await statusTypesOf([card("LAB-12"), card("WEB-3", `${link("WEB-3")}/old-title`), card("LAB-7"), card("LAB-8"), card("LAB-9", elsewhere), card("#12", GITHUB), "A text"]);
+  assert.deepEqual([...types], [[link("LAB-12"), "canceled"], [`${link("WEB-3")}/old-title`, "started"], [link("LAB-7"), "duplicate"]], "LAB-8 isn't listed, and the LAB-9 that is listed is another one");
+
+  const asked = requests.map(({ init }) => JSON.parse(init.body as string));
+  const filter = { or: [{ team: { key: { eq: "LAB" } }, number: { in: [12, 7, 8, 9] } }, { team: { key: { eq: "WEB" } }, number: { in: [3] } }] };
+  assert.deepEqual(asked.map(({ variables }) => variables), [{ filter }, { filter, after: "cursor-1" }]);
+  assert.match(asked[0].query, /issues\([^)]*includeArchived: true/, "Linear archives what was cancelled");
 });
 
 /** A label as Linear tells of it. It is the whole workspace's when `team` is null, and in no group when `group` is. */

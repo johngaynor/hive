@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import { agentIn, agentLeftIn, holdOf, runnerOf, watchOf } from "./store.ts";
+import type { StoppedBy } from "./store.ts";
 
 /** How long a hive and its agent get to end. Herdr's Watch tab gives a watch as long. */
 const MOST_SECONDS = 20;
@@ -61,9 +62,9 @@ function endBy(signal: NodeJS.Signals): void {
  * The watch itself has a card only for a moment, such as before it hands it to
  * that hive, and is never interrupted, since it and its other cards go on. A
  * watch of an older hive ran the steps itself, so there it is only the agent.
- * Throws a HiveError with the reason when it can't.
+ * `by` is where the stop came from. Throws a HiveError with the reason when it can't.
  */
-export async function stopRun(checkout: string): Promise<void> {
+export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<void> {
   const pid = runnerOf(checkout);
   if (pid === null) throw notRunning(checkout);
   const byWatch = pid === watchOf(checkout)?.pid;
@@ -71,7 +72,7 @@ export async function stopRun(checkout: string): Promise<void> {
   const wasOn = hold.isOn();
   const stopAgent = agentStopper(checkout);
   try {
-    hold.put(); // First, so that the watch neither goes on to the next step nor sends the card back meanwhile.
+    hold.put(by); // First, so that the watch neither goes on to the next step nor sends the card back meanwhile.
     if (byWatch) stopAgent();
     else interrupt(pid);
   } catch (error) {

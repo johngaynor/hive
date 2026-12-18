@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { holdOf, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import type { Watch } from "../src/watch.ts";
-import { STATES, fakeLinear, linearIssue, newRun } from "./fake-claude.ts";
+import { STATES, fakeLinear, linearIssue, newRun, statusAnswer } from "./fake-claude.ts";
 import { didFor, handoff, idle, watched } from "./fake-watch.ts";
 
 const CARD = "LAB-12 A card\n\nLink: https://linear.app/acme/issue/LAB-12";
@@ -39,7 +39,7 @@ function threadLinear(t: TestContext, comments: Comment[], failing = 0) {
     if (query.includes("commentResolve")) return { data: { commentResolve: { success: true } } };
     if (query.includes("issueUpdate")) return { data: { issueUpdate: { success: true } } };
     if (/team\(/.test(query)) return { data: { team: { states: { nodes: STATES[variables.type!] } } } };
-    return { data: { issue: linearIssue({ number: 12, title: "A card" }) } };
+    return statusAnswer(query, variables, () => "started") ?? { data: { issue: linearIssue({ number: 12, title: "A card" }) } };
   });
   const asked = () => requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
   return { changes: () => asked().filter(({ query }) => query.startsWith("mutation")).map(({ variables }) => variables), reads: () => reads };
