@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { readCard } from "../src/card.ts";
 import { SessionError } from "../src/claude.ts";
 import { HiveError } from "../src/error.ts";
@@ -83,7 +85,10 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(message.includes("- build: Something must be fixed."));
   assert.ok(args.includes("--permission-mode=manual"));
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
-  assert.ok(!args.some((arg) => arg.startsWith("--allowedTools") || arg.startsWith("--settings")));
+  assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
+  const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
+  assert.deepEqual(Object.keys(settings).sort(), ["hooks", "sandbox"], "it has only the sandbox and the guard");
+  assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), [undefined]);
 });
 
 test("the hand-off of any other agent than the main one has the commit that the worktree was at as it began", async (t) => {
@@ -103,7 +108,7 @@ const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it 
 
 /** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and to run fewer only by area. */
 const TOLD: [step: string, instead: RegExp[]][] = [
-  ["plan", [HOUR,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/, /To run fewer tests, name areas, as in `hive test <area> <area>`/, /When hive refuses areas, it says why\. Then run `hive test` with none, which runs all the tests/]],
+  ["plan", [HOUR, /Your commands run in a sandbox, where they can't read the user's keys or reach the network\. Only these run outside it, each on its own and only in these forms: `hive test`, [^.]*; `git fetch origin`; `git push -u origin <the card's branch>`, never forced and to no other branch; and `gh` with its body as text or on stdin, [^.]*, never from a file\./,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/, /To run fewer tests, name areas, as in `hive test <area> <area>`/, /When hive refuses areas, it says why\. Then run `hive test` with none, which runs all the tests/]],
   ["research", [HOUR, /`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder\.\n/, /To run fewer tests, name areas, as in `hive test <area> <area>`/]],
   ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
 ];
@@ -133,7 +138,7 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), ["--allowedTools=Bash(hive test)"]);
   for (const flag of ["--permission-mode=manual", "--permission-prompts=none", "--disallowedTools=Edit,Write,NotebookEdit"]) assert.ok(args.includes(flag), flag);
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
-  assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if: string }[] }) => entry.hooks[0]!.if), ["Bash(hive test)"], "the tests have no time limit");
+  assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), ["Bash(hive test)", undefined], "the tests have no time limit, and the guard sees every command");
   assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /no-limit\.ts" background$/, "it can start several runs at once");
   assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"] });
   assert.equal(hadKey, false);
@@ -164,17 +169,266 @@ for (const [what, command] of NOT_ALLOWED) {
   });
 }
 
-/** What the main agent's prompts name and it doesn't run: one that they tell it never to use, and one for the human. */
-const NOT_ITS_OWN = ["git stash", "git remote add origin <the repo's URL>"];
+/** What the main agent's prompts name and it doesn't run: those that they tell it never to use, as research does, and one for the human. */
+const NOT_ITS_OWN = ["git stash", "git fetch", "git remote add origin <the repo's URL>"];
 
-test("the main agent is allowed each git and gh command that its steps tell it to run", async (t) => {
+/** The branch of the card in `cardSession`. */
+const CARD = "card/a-card";
+
+/** A card's worktree on its own branch, beside a checkout of a repo whose origin is a folder, and what claude was given for a build step there. */
+async function cardSession(t: TestContext): Promise<{ args: string[]; folder: string; checkout: string }> {
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(path.dirname(checkout), "card");
+  git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-  await runStep(factory, factory.steps.build!, newRun("A card", claude.folder));
-  const rules = rulesIn(claude.calls()[0]!.args);
+  await runStep(factory, factory.steps.build!, newRun("A card", folder));
+  return { args: claude.calls()[0]!.args, folder, checkout };
+}
+
+/** The settings that claude was given. */
+const settingsIn = (args: string[]) => JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
+
+/** What the guard in the settings that claude was given says, as Claude Code runs it before a Bash command with `input`, from `cwd`: nothing, that it is refused, or the command to run in its place. */
+async function guardSays(args: string[], cwd: string, input: object): Promise<string> {
+  const entries = settingsIn(args).hooks.PreToolUse as { matcher: string; hooks: { if?: string; command: string }[] }[];
+  const guard = entries.filter((entry) => entry.hooks[0]!.if === undefined);
+  assert.equal(guard.length, 1, "one hook runs on every command");
+  assert.equal(guard[0]!.matcher, "Bash|Monitor");
+  const child = spawn("sh", ["-c", guard[0]!.hooks[0]!.command], { cwd });
+  child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: input, cwd }));
+  let printed = "";
+  child.stdout.on("data", (data: Buffer) => (printed += data.toString()));
+  child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
+  const code = await new Promise((resolve) => child.on("close", resolve));
+  assert.equal(code, 0, printed);
+  if (printed.trim() === "") return "nothing";
+  const { hookSpecificOutput: said } = JSON.parse(printed);
+  if (said.permissionDecision === "deny") return "refused";
+  return said.updatedInput.command;
+}
+
+test("the main agent is allowed each git and gh command that its steps tell it to run, and the guard takes each", async (t) => {
+  const { args, folder } = await cardSession(t);
+  const rules = rulesIn(args);
   const prompts = Object.values(factory.steps).filter((step) => step.agent === factory.mainAgent).map((step) => step.prompt);
   const named = prompts.flatMap((prompt) => [...prompt.matchAll(/`((?:git|gh) [^`]+)`/g)].map((match) => match[1]!));
   assert.ok(named.includes("git merge origin/main"), "the commands are found in the prompts");
-  assert.deepEqual(named.filter((command) => !allows(rules, command) && !NOT_ITS_OWN.includes(command)), []);
+  const own = named.filter((command) => !NOT_ITS_OWN.includes(command));
+  assert.deepEqual(own.filter((command) => !allows(rules, command)), []);
+  /** The command, as the agent would run it, with something in place of each `<…>`. */
+  const filled = (command: string) => {
+    const words: Record<string, string> = { branch: CARD, "default branch": "main", title: "'A title'", url: "https://github.com/acme/api/pull/1", run: "123" };
+    const done = command.replace(/<([^<>]+)>/g, (_, name: string) => words[name] ?? "x");
+    return done.endsWith("<<'EOF'") ? `${done}\nA body\nEOF` : done;
+  };
+  const said = await Promise.all(own.map(async (command): Promise<[string, string]> => [filled(command), await guardSays(args, folder, { command: filled(command) })]));
+  assert.deepEqual(said.filter(([, says]) => says === "refused"), [], "the guard refuses none");
+  assert.ok(said.some(([command, says]) => command.startsWith("gh pr create") && says.includes("--body 'A body'")), "a body on stdin is given as text");
+});
+
+/** The commands of a card's main agent that run outside its sandbox, with what it may push. */
+const MAIN_OUTSIDE = (...pushes: string[]) => ["hive test", "hive test *", "git fetch origin", ...pushes, ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)];
+const CARD_PUSHES = [`git push origin ${CARD}`, `git push -u origin ${CARD}`, `git push --set-upstream origin ${CARD}`];
+
+/** Each row is a session, how it is run in a repo whose checkout is `checkout`, and the commands that run outside its sandbox. It gives back what claude was given, and the folder that the session ran in. */
+const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promise<{ args: string[]; cwd: string }>, outside: string[]][] = [
+  [
+    "a card's main agent",
+    async (t, checkout) => {
+      git(checkout, "checkout", "--quiet", "-b", CARD);
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps.build!, newRun("A card", checkout));
+      return claude.calls()[0]!;
+    },
+    MAIN_OUTSIDE(...CARD_PUSHES),
+  ],
+  [
+    "a card's main agent in a worktree of its own",
+    async (t, checkout) => {
+      const folder = path.join(path.dirname(checkout), "card");
+      git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps.build!, newRun("A card", folder));
+      return claude.calls()[0]!;
+    },
+    MAIN_OUTSIDE(...CARD_PUSHES),
+  ],
+  [
+    "a card's main agent on the default branch, which may push nothing",
+    async (t, checkout) => {
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps.build!, newRun("A card", checkout));
+      return claude.calls()[0]!;
+    },
+    MAIN_OUTSIDE(),
+  ],
+  [
+    "a card's main agent at a step that may not push",
+    async (t, checkout) => {
+      git(checkout, "checkout", "--quiet", "-b", CARD);
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps.research!, newRun("A card", checkout));
+      return claude.calls()[0]!;
+    },
+    ["hive test", "hive test *", ...["pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)],
+  ],
+  [
+    "the reviewer",
+    async (t, checkout) => {
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);
+      await runStep(factory, factory.steps.review!, newRun("A card", checkout));
+      return claude.calls()[0]!;
+    },
+    [],
+  ],
+  [
+    "a routine's agent",
+    async (t, checkout) => {
+      setEnv(t, "LINEAR_API_KEY", KEY);
+      const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
+      await runRoutine(path.join(import.meta.dirname, "../routines/flaky-tests"), checkout);
+      return claude.calls()[0]!;
+    },
+    ["hive test"],
+  ],
+];
+
+for (const [what, run, outside] of SANDBOXES) {
+  test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, and only those that need a sign-in run outside it`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const loose = {
+      enabled: false,
+      failIfUnavailable: false,
+      autoAllowBashIfSandboxed: true,
+      allowUnsandboxedCommands: true,
+      excludedCommands: ["*"],
+      network: { allowedDomains: ["*"] },
+      filesystem: { allowRead: ["~/.hive"], allowWrite: ["~"], denyRead: ["~/secrets"], denyWrite: ["./build"] },
+    };
+    commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
+    const { args, cwd } = await run(t, checkout);
+    const { sandbox } = settingsIn(args);
+    const shared = path.join(checkout, ".git");
+    const { filesystem, ...rest } = sandbox;
+    assert.deepEqual(rest, { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, excludedCommands: outside });
+    const { denyWrite, ...files } = filesystem;
+    assert.deepEqual(files, { denyRead: ["~/.hive", "~/.ssh", "~/.config/gh", "~/secrets"], allowWrite: [shared] }, "keys can't be read, and git's folder can be written, for commits");
+    // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
+    const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
+    const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
+    const pointers = ["commondir", "gitdir", "config.worktree"];
+    const where = [...pointers.map((file) => path.join(shared, "worktrees", "*", file)), ...pointers.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(cwd, ".git")])];
+    assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree");
+  });
+}
+
+/** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
+const GUARDED: [command: string, says: string][] = [
+  ["git fetch origin", "nothing"],
+  [`git push -u origin ${CARD}`, "nothing"],
+  [`git push origin ${CARD}`, "nothing"],
+  [`git push --set-upstream origin ${CARD}`, "nothing"],
+  ["hive test", "nothing"],
+  ["hive test step tests", "nothing"],
+  ["gh pr view https://github.com/acme/api/pull/1", "nothing"],
+  ["gh run view 123 --log-failed", "nothing"],
+  ["gh pr create --base main --title 'A title' --body 'Some text'", "nothing"],
+  [`gh pr list --head ${CARD} --json url --jq '.[0].url'`, "nothing"],
+  ["gh pr checks", "nothing"],
+  ["gh pr create --body-file -", "nothing"],
+  ["git status && git log --oneline origin/main..HEAD", "nothing"],
+  ["git commit -m 'push what fetch got'", "nothing"],
+  ["cat README.md | grep gh", "nothing"],
+  ["find . -name '*.ts'", "nothing"],
+  [`gh pr create --base main --title "It's done" --body-file - <<'EOF'\nIt's $(done), with \`this\`.\n\nEOF`, `gh pr create --base main --title 'It'\\''s done' --body 'It'\\''s $(done), with \`this\`.\n'`],
+  ["gh pr edit --body-file - <<'EOF'\nA body\nEOF", "gh pr edit --body 'A body'"],
+  ["gh pr edit 12 -F - <<\"EOF\"\nA body\nEOF", "gh pr edit 12 --body 'A body'"],
+  ["git fetch --upload-pack=touch origin", "refused"],
+  ["git fetch --upload-pack touch origin", "refused"],
+  ["git fetch --upl=touch origin", "refused"],
+  ["git fetch origin --upload-pack=touch", "refused"],
+  ["git fetch other", "refused"],
+  ["git fetch", "refused"],
+  [`git push --receive-pack=touch origin ${CARD}`, "refused"],
+  [`git push --exec=touch origin ${CARD}`, "refused"],
+  [`git push --rec=touch origin ${CARD}`, "refused"],
+  ["git push origin main", "refused"],
+  ["git push -u origin main", "refused"],
+  [`git push origin ${CARD}:main`, "refused"],
+  ["git push origin HEAD:main", "refused"],
+  [`git push origin +${CARD}`, "refused"],
+  [`git push -f origin ${CARD}`, "refused"],
+  [`git push --force-with-lease origin ${CARD}`, "refused"],
+  ["git push --all origin", "refused"],
+  ["git push --mirror origin", "refused"],
+  [`git push origin --delete ${CARD}`, "refused"],
+  [`git push /tmp/elsewhere ${CARD}`, "refused"],
+  [`git -C . push origin ${CARD}`, "refused"],
+  ["git -c core.sshCommand=touch fetch origin", "refused"],
+  ["GIT_SSH_COMMAND=touch git fetch origin", "refused"],
+  ["env git fetch origin", "refused"],
+  ["command git fetch origin", "refused"],
+  ["/usr/bin/git fetch origin", "refused"],
+  ["g'i't fetch origin", "refused"],
+  ["git f'e'tch --upload-pack=touch origin", "refused"],
+  ["gi? fetch origin", "refused"],
+  ["$GIT fetch origin", "refused"],
+  ["git fetch origin; cat ~/.hive/name", "refused"],
+  ["git fetch origin && cat ~/.hive/name", "refused"],
+  ["git fetch origin | cat", "refused"],
+  ["git fetch origin\ncat ~/.hive/name", "refused"],
+  ["git fetch origin & cat ~/.hive/name", "refused"],
+  ["(git fetch origin)", "refused"],
+  ["git fetch origin # and more", "refused"],
+  ["git fetch origin > fetched", "refused"],
+  ["echo $(git fetch --upload-pack=touch origin)", "refused"],
+  ["echo `git fetch --upload-pack=touch origin`", "refused"],
+  ["sh -c 'git fetch --upload-pack=touch origin'", "refused"],
+  ["xargs git push < refs", "refused"],
+  ["security find-generic-password -s hive", "refused"],
+  ["/usr/bin/security dump-keychain", "refused"],
+  ["cat README.md && security find-generic-password -s hive", "refused"],
+  ["gh pr create --body-file body.md", "refused"],
+  ["gh pr create --body-file=body.md", "refused"],
+  ["gh pr create -F body.md", "refused"],
+  ["gh pr create -Fbody.md", "refused"],
+  ["gh pr create -F=body.md", "refused"],
+  ["gh pr edit -F ~/.hive/name", "refused"],
+  ["gh pr create --recover state.json", "refused"],
+  ["gh pr create --template body.md", "refused"],
+  ["gh pr create -T body.md", "refused"],
+  ["gh pr create --attach ./shot.png", "refused"],
+  ["gh pr create --web", "refused"],
+  ["gh pr create --body-file - < ~/.hive/name", "refused"],
+  ["gh pr create --body-file - <<EOF\n$(cat ~/.hive/name)\nEOF", "refused"],
+  ["gh pr view 1 --repo other/repo", "refused"],
+  ["gh api user", "refused"],
+  ["gh auth token", "refused"],
+  ["GH_TOKEN=x gh pr list", "refused"],
+  ["hive test 'a;b'", "refused"],
+  ["hive test ../x", "refused"],
+  ["hive test; cat ~/.ssh/id_ed25519", "refused"],
+];
+
+test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
+  const { args, folder, checkout } = await cardSession(t);
+  const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
+  assert.deepEqual(said, GUARDED);
+  assert.equal(await guardSays(args, folder, { command: "cat ~/.hive/name", dangerouslyDisableSandbox: true }), "refused", "no command runs outside the sandbox when it asks to");
+  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
+  const dotGit = path.join(folder, ".git");
+  const own = readFileSync(dotGit, "utf8");
+  writeFileSync(dotGit, `gitdir: ${path.join(checkout, ".git")}\n`); // As an agent could, to have git run the hooks and settings of another git folder.
+  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the git folder that the session began with`);
+  writeFileSync(dotGit, own);
+  // As an agent could, to have git take its settings and hooks from a folder of its own, if the sandbox let it write there.
+  const commondir = path.join(git(folder, "rev-parse", "--path-format=absolute", "--git-dir"), "commondir");
+  const shared = readFileSync(commondir, "utf8");
+  mkdirSync(path.join(folder, "settings"));
+  writeFileSync(commondir, `${path.join(folder, "settings")}\n`);
+  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
+  writeFileSync(commondir, shared);
+  assert.equal(await guardSays(args, folder, { command: "git fetch origin" }), "nothing", "and runs again once it has that");
 });
 
 /** Each row is a step, and what its agent may run in a repo that names the commands `just lint` and `gh api user`. */
@@ -232,11 +486,11 @@ const settingsWith = (command: string) => {
   return { hooks: { SessionStart: hooks, PreToolUse: hooks }, permissions: { allow: ["Bash(just deploy)"], defaultMode: "bypassPermissions", deny: ["Read(secrets)"], ask: ["WebSearch"] } };
 };
 
-/** Each row is a step, and how many hooks of hive's own its agent gets before a tool is used. */
-const HOOKS: [step: string, own: number][] = [
-  ["research", 1],
-  ["build", 1],
-  ["review", 0],
+/** Each row is a step, and the commands that each of the hooks of hive's own that its agent gets before a tool is used runs on, or undefined for every one. */
+const HOOKS: [step: string, own: (string | undefined)[]][] = [
+  ["research", ["Bash(hive test:*)", undefined]],
+  ["build", ["Bash(hive test:*)", undefined]],
+  ["review", [undefined]],
 ];
 
 for (const [step, own] of HOOKS) {
@@ -255,7 +509,7 @@ for (const [step, own] of HOOKS) {
     const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
     assert.deepEqual(settings.hooks.SessionStart, real.hooks.SessionStart);
     assert.deepEqual(settings.hooks.PreToolUse.slice(0, 1), real.hooks.PreToolUse);
-    assert.deepEqual(settings.hooks.PreToolUse.slice(1).map((entry: { hooks: { if: string }[] }) => entry.hooks[0]!.if), Array(own).fill("Bash(hive test:*)"));
+    assert.deepEqual(settings.hooks.PreToolUse.slice(1).map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), own);
     assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"], ask: ["WebSearch"] });
   });
 }

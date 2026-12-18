@@ -1,0 +1,594 @@
+// A hook that Claude Code runs before each of an agent's commands. The agent's
+// commands run in Claude Code's sandbox, but for a few that can't: the tests,
+// and the git and gh commands that need a sign-in. Those run with the user's
+// full rights, so this takes each of them only in a form that it knows to be
+// safe, and refuses any other spelling of them. It also refuses what reaches
+// the keychain, and a command that asks to run outside the sandbox.
+//
+// It is given the session's folder, the git folder that the folder had as the
+// session began, and the card's branch when it may push one, as `--folder=`,
+// `--git-dir=` and `--push=`. It prints nothing for a command that it has no
+// word on. Otherwise it prints a refusal, or, for gh with its body on stdin,
+// the same command with that body given as text: Claude Code keeps a command
+// with a heredoc in the sandbox, where gh can't sign in.
+
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+
+/** Where a session works, and what it may push. */
+export interface Place {
+  folder: string;
+  /** The git folder of `folder` as the session began. */
+  gitDir: string;
+  /** The git folder that all the repo's worktrees share, where git finds their settings and hooks, as the session began. */
+  commonDir: string;
+  /** The card's branch, the one branch that the session may push. */
+  push?: string | undefined;
+}
+
+/** What the guard says of a command: refuse it with why, run another in its place, or nothing. */
+export type Verdict = { deny: string } | { command: string } | null;
+
+const TEST_FORM = "`hive test`, with plain names of areas after it or none";
+const FETCH_FORM = "`git fetch origin`, exactly";
+const pushForm = (branch: string | undefined) => (branch === undefined ? "no push, since this session may push no branch" : `\`git push -u origin ${branch}\`, never forced and to no other branch`);
+const GH_FORM = "`gh` with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, with its body only as text or on stdin, as in `--body-file - <<'EOF'`";
+const ON_ITS_OWN = "on its own, by its plain name, with no variable set before it, no redirection and nothing else in the command";
+
+/** A gh flag: its long name, its short one or "", and whether it takes a value. */
+type Flag = [long: string, short: string, value: boolean];
+
+/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo. */
+const GH: Record<string, { flags: Flag[]; args: number }> = {
+  "pr create": {
+    args: 0,
+    flags: [
+      ["assignee", "a", true],
+      ["base", "B", true],
+      ["body", "b", true],
+      ["body-file", "F", true],
+      ["draft", "d", false],
+      ["fill", "f", false],
+      ["fill-first", "", false],
+      ["fill-verbose", "", false],
+      ["head", "H", true],
+      ["label", "l", true],
+      ["milestone", "m", true],
+      ["no-maintainer-edit", "", false],
+      ["project", "p", true],
+      ["reviewer", "r", true],
+      ["title", "t", true],
+    ],
+  },
+  "pr edit": {
+    args: 1,
+    flags: [
+      ["add-assignee", "", true],
+      ["add-label", "", true],
+      ["add-project", "", true],
+      ["add-reviewer", "", true],
+      ["base", "B", true],
+      ["body", "b", true],
+      ["body-file", "F", true],
+      ["milestone", "m", true],
+      ["remove-assignee", "", true],
+      ["remove-label", "", true],
+      ["remove-milestone", "", false],
+      ["remove-project", "", true],
+      ["remove-reviewer", "", true],
+      ["title", "t", true],
+    ],
+  },
+  "pr view": { args: 1, flags: [["comments", "c", false], ["jq", "q", true], ["json", "", true], ["template", "t", true]] },
+  "pr list": {
+    args: 0,
+    flags: [
+      ["app", "", true],
+      ["assignee", "a", true],
+      ["author", "A", true],
+      ["base", "B", true],
+      ["draft", "d", false],
+      ["head", "H", true],
+      ["jq", "q", true],
+      ["json", "", true],
+      ["label", "l", true],
+      ["limit", "L", true],
+      ["search", "S", true],
+      ["state", "s", true],
+      ["template", "t", true],
+    ],
+  },
+  "pr checks": {
+    args: 1,
+    flags: [
+      ["fail-fast", "", false],
+      ["interval", "i", true],
+      ["jq", "q", true],
+      ["json", "", true],
+      ["required", "", false],
+      ["template", "t", true],
+      ["watch", "", false],
+    ],
+  },
+  "pr diff": { args: 1, flags: [["color", "", true], ["exclude", "e", true], ["name-only", "", false], ["patch", "", false]] },
+  "run view": {
+    args: 1,
+    flags: [
+      ["attempt", "a", true],
+      ["exit-status", "", false],
+      ["job", "j", true],
+      ["jq", "q", true],
+      ["json", "", true],
+      ["log", "", false],
+      ["log-failed", "", false],
+      ["template", "t", true],
+      ["verbose", "v", false],
+    ],
+  },
+  "run list": {
+    args: 0,
+    flags: [
+      ["all", "a", false],
+      ["branch", "b", true],
+      ["commit", "c", true],
+      ["created", "", true],
+      ["event", "e", true],
+      ["jq", "q", true],
+      ["json", "", true],
+      ["limit", "L", true],
+      ["status", "s", true],
+      ["template", "t", true],
+      ["user", "u", true],
+      ["workflow", "w", true],
+    ],
+  },
+  "issue view": { args: 1, flags: [["comments", "c", false], ["jq", "q", true], ["json", "", true], ["template", "t", true]] },
+  "issue list": {
+    args: 0,
+    flags: [
+      ["app", "", true],
+      ["assignee", "a", true],
+      ["author", "A", true],
+      ["jq", "q", true],
+      ["json", "", true],
+      ["label", "l", true],
+      ["limit", "L", true],
+      ["mention", "", true],
+      ["milestone", "m", true],
+      ["search", "S", true],
+      ["state", "s", true],
+      ["template", "t", true],
+      ["type", "", true],
+    ],
+  },
+};
+
+/** The gh commands that an agent may run. claude.ts allows them, and they run outside the sandbox. */
+export const GH_COMMANDS = Object.keys(GH);
+
+/** A word of a command, as far as it can be told without running anything. */
+interface Word {
+  kind: "word";
+  /** Its text with the quotes and escapes taken off. A substitution or a variable is left as it is written. */
+  text: string;
+  /** As it is written. */
+  raw: string;
+  /** Whether it has a quote or an escape in it. */
+  quoted: boolean;
+  /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace or a tilde. */
+  expands: boolean;
+  /** The commands that its substitutions run. */
+  inner: string[];
+}
+
+/** What the shell puts between commands, such as `;`, `&&`, `|`, `(`, a newline or a comment. */
+interface Op {
+  kind: "op";
+  text: string;
+}
+
+/** A redirection. A heredoc has its text, once the line after it has been read. */
+interface Redir {
+  kind: "redir";
+  text: string;
+  heredoc?: { delimiter: string; body: string; quoted: boolean };
+}
+
+type Token = Word | Op | Redir;
+
+/** A command that this can't read, as one with a quote that isn't closed. */
+class Unreadable extends Error {}
+
+/** Where the bracket is that closes one just before `start`, with what is quoted in between skipped over. */
+function closing(text: string, start: number, open: string, close: string): number {
+  let depth = 1;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i]!;
+    if (char === "\\") i++;
+    else if (char === "'") {
+      i = text.indexOf("'", i + 1);
+      if (i < 0) break;
+    } else if (char === '"' || char === "`") {
+      for (i++; i < text.length && text[i] !== char; i++) if (text[i] === "\\") i++;
+    } else if (char === open) depth++;
+    else if (char === close && --depth === 0) return i;
+  }
+  throw new Unreadable();
+}
+
+/** The command in words, operators and redirections, as bash reads it. */
+export function lex(command: string): Token[] {
+  const tokens: Token[] = [];
+  const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
+  let word: Word | null = null;
+  let i = 0;
+  const current = (): Word => {
+    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, inner: [] };
+    return word;
+  };
+  const end = () => {
+    if (word !== null) tokens.push(word);
+    word = null;
+  };
+  /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
+  const expansion = (w: Word, to: number, inner?: string) => {
+    w.text += command.slice(i, to);
+    w.raw += command.slice(i, to);
+    w.expands = true;
+    if (inner !== undefined) w.inner.push(inner);
+    i = to;
+  };
+  /** Reads a `$…` at `i` into the word. */
+  const dollar = (w: Word) => {
+    const next = command[i + 1];
+    if (next === "(") {
+      const at = closing(command, i + 2, "(", ")");
+      const inside = command.slice(i + 2, at);
+      return expansion(w, at + 1, inside.startsWith("(") && inside.endsWith(")") ? inside.slice(1, -1) : inside);
+    }
+    if (next === "{") return expansion(w, closing(command, i + 2, "{", "}") + 1);
+    if (next === "'") {
+      let at = i + 2;
+      while (at < command.length && command[at] !== "'") at += command[at] === "\\" ? 2 : 1;
+      if (at >= command.length) throw new Unreadable();
+      return expansion(w, at + 1);
+    }
+    if (next !== undefined && /[\w@*#?$!-]/.test(next)) w.expands = true;
+    w.text += "$";
+    w.raw += "$";
+    i++;
+  };
+  /** Reads a backtick substitution at `i` into the word. */
+  const backtick = (w: Word) => {
+    let at = i + 1;
+    while (at < command.length && command[at] !== "`") at += command[at] === "\\" ? 2 : 1;
+    if (at >= command.length) throw new Unreadable();
+    expansion(w, at + 1, command.slice(i + 1, at));
+  };
+  while (i < command.length) {
+    const char = command[i]!;
+    if (char === "\\" && command[i + 1] === "\n") {
+      i += 2;
+    } else if (char === " " || char === "\t") {
+      end();
+      i++;
+    } else if (char === "\n") {
+      end();
+      i++;
+      for (const { heredoc } of waiting.splice(0)) {
+        const lines = command.slice(i).split("\n");
+        const last = lines.findIndex((line) => line === heredoc!.delimiter);
+        if (last < 0) throw new Unreadable();
+        heredoc!.body = lines.slice(0, last).join("\n");
+        i += lines.slice(0, last + 1).join("\n").length + 1;
+      }
+      tokens.push({ kind: "op", text: "\n" });
+    } else if (char === "#" && word === null) {
+      const at = command.indexOf("\n", i);
+      tokens.push({ kind: "op", text: "#" });
+      i = at < 0 ? command.length : at;
+    } else if (char === "&" && command[i + 1] === ">") {
+      end();
+      const text = command.startsWith("&>>", i) ? "&>>" : "&>";
+      tokens.push({ kind: "redir", text });
+      i += text.length;
+    } else if (";&|()".includes(char)) {
+      end();
+      const text = [";;&", "&&", "||", ";;", ";&", "|&"].find((op) => command.startsWith(op, i)) ?? char;
+      tokens.push({ kind: "op", text });
+      i += text.length;
+    } else if ((char === "<" || char === ">") && command[i + 1] === "(") {
+      const at = closing(command, i + 2, "(", ")");
+      expansion(current(), at + 1, command.slice(i + 2, at));
+    } else if (char === "<" || char === ">") {
+      const before = word as Word | null; // The functions above change it, which TypeScript doesn't see.
+      if (before !== null && /^\d+$/.test(before.raw)) word = null; // The number of a file descriptor.
+      end();
+      const text = ["<<<", "<<-", "<<", "<>", "<&", ">>", ">&", ">|"].find((op) => command.startsWith(op, i)) ?? char;
+      i += text.length;
+      const redir: Redir = { kind: "redir", text };
+      tokens.push(redir);
+      if (text === "<<" || text === "<<-") {
+        while (command[i] === " " || command[i] === "\t") i++;
+        const start = i;
+        while (i < command.length && !" \t\n;&|()<>".includes(command[i]!)) i++;
+        const raw = command.slice(start, i);
+        const delimiter = raw.replace(/['"\\]/g, "");
+        if (delimiter === "") throw new Unreadable();
+        redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw };
+        waiting.push(redir);
+      }
+    } else if (char === "'") {
+      const at = command.indexOf("'", i + 1);
+      if (at < 0) throw new Unreadable();
+      const w = current();
+      w.text += command.slice(i + 1, at);
+      w.raw += command.slice(i, at + 1);
+      w.quoted = true;
+      i = at + 1;
+    } else if (char === '"') {
+      const w = current();
+      w.quoted = true;
+      w.raw += '"';
+      i++;
+      while (command[i] !== '"') {
+        if (i >= command.length) throw new Unreadable();
+        const inside = command[i]!;
+        if (inside === "\\" && i + 1 < command.length) {
+          const next = command[i + 1]!;
+          w.text += next === "\n" ? "" : '$`"\\'.includes(next) ? next : `\\${next}`;
+          w.raw += command.slice(i, i + 2);
+          i += 2;
+        } else if (inside === "$") dollar(w);
+        else if (inside === "`") backtick(w);
+        else {
+          w.text += inside;
+          w.raw += inside;
+          i++;
+        }
+      }
+      w.raw += '"';
+      i++;
+    } else if (char === "\\") {
+      const w = current();
+      w.text += command[i + 1] ?? "";
+      w.raw += command.slice(i, i + 2);
+      w.quoted = true;
+      i += 2;
+    } else if (char === "$") {
+      dollar(current());
+    } else if (char === "`") {
+      backtick(current());
+    } else {
+      const w = current();
+      if ("*?[{~".includes(char)) w.expands = true;
+      w.text += char;
+      w.raw += char;
+      i++;
+    }
+  }
+  end();
+  if (waiting.length > 0) throw new Unreadable();
+  while (tokens.length > 0 && tokens.at(-1)!.kind === "op" && (tokens.at(-1) as Op).text === "\n") tokens.pop();
+  return tokens;
+}
+
+/** The commands among the tokens, each with the words and redirections between two operators. */
+function commandsIn(tokens: Token[]): Token[][] {
+  const commands: Token[][] = [[]];
+  for (const token of tokens) {
+    if (token.kind === "op") commands.push([]);
+    else commands.at(-1)!.push(token);
+  }
+  return commands.filter((command) => command.length > 0);
+}
+
+const wordsOf = (tokens: Token[]) => tokens.filter((token): token is Word => token.kind === "word");
+
+/** Programs that run a command that their words name, and words of the shell that come before a command. */
+const RUNS_ANOTHER = new Set(["env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function"]);
+
+/** The programs that the guard has a word on. */
+const GUARDED = ["git", "gh", "hive", "security"];
+
+/** What a command is, of those that the guard has a word on. `hidden` is one whose name the guard can't be sure of, or one that another program runs. */
+type Kind = "fetch" | "push" | "git" | "gh" | "test" | "security" | "hidden";
+
+/** Whether the word sets a variable for the command after it. */
+const isAssignment = (word: Word) => /^[A-Za-z_]\w*\+?=/.test(word.raw);
+
+/** Whether a word that the shell changes, by a glob or a brace, could become one of `names`. One with a variable or a substitution could become anything. */
+function couldBe(raw: string, names: string[]): boolean {
+  if (/[$`]/.test(raw)) return true;
+  let pattern = "";
+  for (let i = 0; i < raw.length; i++) {
+    const char = raw[i]!;
+    const close = char === "[" ? raw.indexOf("]", i + 2) : char === "{" ? raw.indexOf("}", i + 1) : -1;
+    if (char === "*") pattern += ".*";
+    else if (char === "?") pattern += ".";
+    else if (close > 0) {
+      pattern += ".*";
+      i = close;
+    } else if (/[\w-]/.test(char)) pattern += char;
+    else if (char === "/" || char === "~") pattern = "";
+    else pattern += `\\${char}`;
+  }
+  return names.some((name) => new RegExp(`^${pattern}$`, "i").test(name));
+}
+
+/** What the command in the words is, or null when it is none that the guard has a word on. */
+function kindOf(words: Word[]): Kind | null {
+  const first = words.findIndex((word) => !isAssignment(word));
+  if (first < 0) return null;
+  const program = words[first]!;
+  if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
+  const name = path.basename(program.text);
+  const rest = words.slice(first + 1);
+  if (RUNS_ANOTHER.has(name)) {
+    const texts = rest.map((word) => word.text);
+    return [texts.join(" "), ...texts].some(isGuarded) ? "hidden" : null;
+  }
+  if (name === "security") return "security";
+  if (name === "gh") return "gh";
+  if (name === "hive") return rest[0]?.text === "test" ? "test" : null;
+  if (name !== "git") return null;
+  if (rest.some((word) => /^--(upload-pack|receive-pack|exec)/.test(word.text))) return "git";
+  let at = 0;
+  while (at < rest.length && rest[at]!.text.startsWith("-")) at += ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"].includes(rest[at]!.text) ? 2 : 1;
+  const sub = rest[at];
+  if (sub === undefined) return null;
+  if (sub.expands) return couldBe(sub.raw, ["fetch", "push"]) ? "git" : null;
+  return sub.text === "fetch" || sub.text === "push" ? sub.text : null;
+}
+
+/** Whether the command, or one that it runs, is one that the guard has a word on. */
+function isGuarded(command: string): boolean {
+  let tokens: Token[];
+  try {
+    tokens = lex(command);
+  } catch {
+    return GUARDED.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(command));
+  }
+  if (wordsOf(tokens).some((word) => word.inner.some(isGuarded))) return true;
+  return commandsIn(tokens).some((part) => kindOf(wordsOf(part)) !== null);
+}
+
+/** The word, quoted for the shell where it needs to be. */
+export function quote(text: string): string {
+  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
+/** Whether the command runs in the session's own folder, and that still has the git folders that it began with, its own and the shared one. An agent that pointed it at others could have git run the hooks and settings there. */
+function inPlace({ folder, gitDir, commonDir }: Place, cwd: string): boolean {
+  try {
+    if (realpathSync(cwd) !== realpathSync(folder)) return false;
+    const dotGit = path.join(folder, ".git");
+    const named = statSync(dotGit).isDirectory() ? dotGit : path.resolve(folder, /^gitdir: (.*)$/m.exec(readFileSync(dotGit, "utf8"))![1]!.trim());
+    if (realpathSync(named) !== realpathSync(gitDir)) return false;
+    // A worktree's git folder names the shared one, where git finds the settings and hooks. A repo's own git folder is that.
+    const commondir = path.join(named, "commondir");
+    const common = statSync(commondir, { throwIfNoEntry: false }) === undefined ? named : path.resolve(named, readFileSync(commondir, "utf8").trim());
+    return realpathSync(common) === realpathSync(commonDir);
+  } catch {
+    return false;
+  }
+}
+
+/** The words of a gh command after `gh <command> <sub>`, with a body on stdin given as text instead, or what is wrong with them. */
+function ghArgs(sub: string, args: string[], stdin: string | null): string[] | string {
+  const { flags, args: most } = GH[sub]!;
+  const out: string[] = [];
+  let positional = 0;
+  let onStdin = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    let flag: Flag | undefined;
+    let value: string | undefined;
+    if (/^--[^=]/.test(arg)) {
+      const at = arg.indexOf("=");
+      const name = at < 0 ? arg.slice(2) : arg.slice(2, at);
+      if (at >= 0) value = arg.slice(at + 1);
+      flag = flags.find(([long]) => long === name);
+    } else if (/^-[A-Za-z]$/.test(arg)) {
+      flag = flags.find(([, short]) => short === arg[1]);
+    } else if (arg.startsWith("-")) {
+      return `\`${arg}\` isn't taken: give each flag on its own, as \`-x value\` or \`--name value\``;
+    } else {
+      if (++positional > most) return `\`gh ${sub}\` takes ${most === 0 ? "no word" : "one word"} that isn't a flag`;
+      out.push(arg);
+      continue;
+    }
+    if (flag === undefined) return `\`gh ${sub}\` doesn't take \`${arg.split("=")[0]}\` here: it names a file, opens an editor or a browser, pushes, picks another repo, or isn't one that hive knows`;
+    const [long, , takes] = flag;
+    if (!takes) {
+      if (value !== undefined && value !== "true" && value !== "false") return `\`--${long}\` is true or false`;
+      out.push(arg);
+      continue;
+    }
+    if (value === undefined) {
+      if (i + 1 >= args.length) return `\`${arg}\` needs a value`;
+      value = args[++i]!;
+    }
+    if (long === "body-file") {
+      if (value !== "-") return "a body is never read from a file: give it on stdin, as in `--body-file - <<'EOF'`, or as text with `--body`";
+      if (onStdin) return "a body is given once";
+      onStdin = true;
+      out.push(...(stdin === null ? ["--body-file", "-"] : ["--body", stdin]));
+      continue;
+    }
+    out.push(`--${long}`, value);
+  }
+  if (stdin !== null && !onStdin) return "a heredoc is only for the body, with `--body-file -`";
+  return out;
+}
+
+/** What the guard says of a Bash command, in the session at `place`, run from `cwd`. */
+export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
+  if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
+  const { command } = input;
+  if (typeof command !== "string") return null;
+  let tokens: Token[];
+  try {
+    tokens = lex(command);
+  } catch {
+    return isGuarded(command) ? { deny: "hive can't read this command. Write it plainly, with each quote closed." } : null;
+  }
+  const parts = commandsIn(tokens);
+  const nested = wordsOf(tokens).some((word) => word.inner.some(isGuarded));
+  const found = parts.map((part) => kindOf(wordsOf(part))).find((kind) => kind !== null);
+  if (found === undefined && !nested) return null;
+  if (found === "security") return { deny: "The keychain is out of an agent's reach." };
+  const forms = `These run outside the sandbox only ${ON_ITS_OWN}: ${TEST_FORM}; ${FETCH_FORM}; ${pushForm(place.push)}; and ${GH_FORM}.`;
+  const alone = { deny: `Run this ${ON_ITS_OWN}. ${forms}` };
+  if (nested || found === "hidden" || parts.length !== 1 || tokens.some((token) => token.kind === "op")) return alone;
+  const part = parts[0]!;
+  const words = wordsOf(part);
+  const redirs = part.filter((token): token is Redir => token.kind === "redir");
+  const program = words[0]!;
+  if (words.some((word) => word.expands || isAssignment(word)) || program.quoted || program.text.includes("/")) return alone;
+  const texts = words.map((word) => word.text);
+  if (found === "gh") {
+    const heredoc = redirs.length === 1 && redirs[0]!.text === "<<" ? (redirs[0]!.heredoc ?? null) : null;
+    if (redirs.length > (heredoc === null ? 0 : 1)) return { deny: `A gh command takes no redirection but a heredoc for its body, as in \`--body-file - <<'EOF'\`. ${forms}` };
+    if (heredoc !== null && !heredoc.quoted) return { deny: "Quote the word that ends the heredoc, as in `<<'EOF'`, so that its text is taken as it is." };
+    const sub = texts.slice(1, 3).join(" ");
+    if (!(sub in GH)) return { deny: `This gh command isn't one that an agent may run. ${forms}` };
+    const args = ghArgs(sub, texts.slice(3), heredoc === null ? null : heredoc.body);
+    if (typeof args === "string") return { deny: `${args[0]!.toUpperCase()}${args.slice(1)}.` };
+    if (!inPlace(place, cwd)) return { deny: "gh runs only in the card's own folder, with the git folder that it began with." };
+    return heredoc === null ? null : { command: ["gh", ...sub.split(" "), ...args].map(quote).join(" ") };
+  }
+  if (redirs.length > 0 || words.some((word) => word.quoted)) return alone;
+  if (found === "test") return texts.slice(2).every((area) => /^\w[\w.-]*$/.test(area)) ? null : { deny: `Run the tests as ${TEST_FORM}.` };
+  const line = texts.join(" ");
+  if (found === "fetch" && line !== "git fetch origin") return { deny: `Fetch only with ${FETCH_FORM}.` };
+  const pushes = place.push === undefined ? [] : ["git push origin", "git push -u origin", "git push --set-upstream origin"].map((start) => `${start} ${place.push}`);
+  if (found === "push" && !pushes.includes(line)) return { deny: `Push only with ${pushForm(place.push)}.` };
+  if (found === "git") return { deny: `This git command isn't taken. ${forms}` };
+  if (!inPlace(place, cwd)) return { deny: "git fetches and pushes only in the card's own folder, with the git folder that it began with." };
+  return null;
+}
+
+/** The place, from the hook's arguments. */
+function placeFrom(args: string[]): Place {
+  const given = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+  return { folder: given("folder") ?? "", gitDir: given("git-dir") ?? "", commonDir: given("common-dir") ?? "", push: given("push") };
+}
+
+/** Whether this file is what node was asked to run, as by Claude Code, and not one that is imported. */
+function isRun(): boolean {
+  try {
+    return realpathSync(process.argv[1]!) === realpathSync(import.meta.filename);
+  } catch {
+    return false;
+  }
+}
+
+if (isRun()) {
+  const { tool_input: input = {}, cwd = "" } = JSON.parse(readFileSync(0, "utf8")) as { tool_input?: Record<string, unknown>; cwd?: string };
+  const verdict = judge(input, placeFrom(process.argv.slice(2)), cwd);
+  if (verdict !== null) {
+    const said = "deny" in verdict ? { permissionDecision: "deny", permissionDecisionReason: verdict.deny } : { updatedInput: { ...input, command: verdict.command } };
+    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", ...said } }));
+  }
+}

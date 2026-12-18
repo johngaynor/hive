@@ -52,6 +52,7 @@ automerge-except:
   - src/dispatcher.ts
   - src/reach.ts
   - src/no-limit.ts
+  - src/guard.ts
 
 # A routine's card becomes an issue of this Linear team, and starts. See "Where
 # a routine's card goes" in README.md.
