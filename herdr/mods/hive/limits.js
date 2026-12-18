@@ -10,7 +10,7 @@
 // it. This only draws it.
 // With Billing API, it shows the organization's API spend this month beside the
 // billing, with the settings' whole line in the tooltip. It has spend.ts read it
-// as it starts and then every 15 minutes, and shares the answer through usage.js,
+// as it starts and then every 15 minutes while it shows, and shares the answer through usage.js,
 // as the settings do after a save, so that what either read last shows at once.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -58,8 +58,10 @@ export class LimitsSection {
   busy = false;
   /** Whether a read was left out while the sidebar was in Work. */
   missed = false;
-  /** Whether spend.ts is running. */
+  /** Whether spend.ts is running, whether it has been run once, and whether a read of it was left out while the sidebar was in Work. */
   spendBusy = false;
+  spendRead = false;
+  spendMissed = false;
 
   constructor(cx) {
     if (checking()) return;
@@ -71,10 +73,15 @@ export class LimitsSection {
     this.readSpend(cx);
   }
 
-  /** Has spend.ts read the organization's API spend, and shares what it said. With no Admin key, it asks Anthropic nothing, and the section shows no spend. */
+  /** Has spend.ts read the organization's API spend, and shares what it said. With no Admin key, it asks Anthropic nothing, and the section shows no spend. As the usage, it isn't read while Work hides the section, and then is at once when it shows again, nor while the window can't be seen, but for the first read. */
   readSpend(cx) {
-    if (this.spendBusy) return;
+    if (isWork()) {
+      this.spendMissed = true;
+      return;
+    }
+    if (this.spendBusy || (this.spendRead && window()?.visible === false)) return;
     this.spendBusy = true;
+    this.spendRead = true;
     cx.spawn(async (cx) => {
       let answer;
       try {
@@ -118,6 +125,10 @@ export class LimitsSection {
     if (this.missed && !isWork() && cx !== undefined) {
       this.missed = false;
       this.read(cx);
+    }
+    if (this.spendMissed && !isWork() && cx !== undefined) {
+      this.spendMissed = false;
+      this.readSpend(cx);
     }
     const account = shown(this.accounts);
     // Before the first read, no billing means only that it hasn't been read.

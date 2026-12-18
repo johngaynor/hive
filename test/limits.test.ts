@@ -271,6 +271,10 @@ test("the section reads the API spend every 15 minutes, and shows at once what t
   assert.deepEqual(spending(section).beside, ["Agents: API", "$50.00"]);
 
   const asked = world.asked.length;
+  world.visible = false;
+  tick(context());
+  assert.equal(world.asked.length, asked, "nothing is read while the window can't be seen");
+  world.visible = true;
   const { tellSpend } = await import("../herdr/mods/hive/usage.js");
   tellSpend({ spend: { cents: 99, refreshedAt: null } }); // As the settings do once spend.ts has read the spend of a new Admin key.
   assert.deepEqual(spending(section).beside, ["Agents: API", "$0.99"]);
