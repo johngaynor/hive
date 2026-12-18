@@ -25,7 +25,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -42,7 +42,7 @@ import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
 import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
-import { lock, readRun, save } from "./store.ts";
+import { hiveFolder, lock, readRun, save } from "./store.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -85,7 +85,7 @@ export class AlreadyRuns extends HiveError {}
 
 /** What is told of a dispatcher while it runs. */
 export interface Told {
-  /** It can take runs, from other computers only on `address`, unless that is null for every network. */
+  /** It can take runs, from other computers only on `address`, or from none when that is null, since it listens on HOST alone then. */
   listening?: (port: number, address: string | null) => void;
   /** How a worker stands now, or what became of it. A worker may have written some of it. */
   says?: (text: string) => void;
@@ -157,7 +157,7 @@ export function portIn(env: NodeJS.ProcessEnv, name = "HIVE_DISPATCHER_PORT", us
 export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
   checkOwnName();
   const address = ownAddress();
-  mkdirSync(path.dirname(dispatcherFile("lock")), { recursive: true, mode: 0o700 });
+  hiveFolder("dispatcher");
   const free = lock(dispatcherFile("lock"), DISPATCHING);
   if (free === null) throw new AlreadyRuns("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
   const [isAt, did] = [dispatcherFile("port"), dispatcherFile("did.jsonl")];
@@ -175,7 +175,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
       const desk = openDesk(queue, on, record, hold, lease, alone);
-      const hosts = address === null ? [undefined] : [...new Set([address, HOST])];
+      const hosts = [...new Set([address ?? HOST, HOST])]; // With no address named, no other computer reaches it.
       const servers = hosts.map((host) => ({ host, server: serve(tokens, desk) }));
       const close = () => {
         for (const { server } of servers) server.close();
@@ -234,15 +234,14 @@ function madeToken(name: "token" | "own-token"): string {
   return token;
 }
 
-/** Listens on that address of this computer, or on every network that it is on when there is none, for the workers of others. Gives back the port, which is another one when `port` is 0. */
-async function listen(server: Server, port: number, host?: string): Promise<number> {
+/** Listens on that address of this computer. Gives back the port, which is another one when `port` is 0. */
+async function listen(server: Server, port: number, host: string): Promise<number> {
   server.listen(port, host);
   try {
     await once(server, "listening");
   } catch (error) {
     const { code, message } = error as NodeJS.ErrnoException;
     if (code === "EADDRINUSE") throw new HiveError(`The dispatcher can't listen on port ${port}, since something else does. Set HIVE_DISPATCHER_PORT to another port.`);
-    if (host === undefined) throw error;
     if (code === "EADDRNOTAVAIL") throw new HiveError(`The dispatcher can't listen on ${host}, which is in ${addressFile()}, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.`);
     throw new HiveError(`The dispatcher can't listen on ${host}: ${message}`);
   }

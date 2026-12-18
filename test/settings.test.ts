@@ -8,25 +8,30 @@ import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { whoPays } from "../src/billing.ts";
-import { API_KEY, KEY, fakeKeychain, setBilling, setEnv } from "./fake-claude.ts";
+import { API_KEY, KEY, fakeKeychain, setAccount, setBilling, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
+const ACCOUNT_SCRIPT = "/home/herdr/mods/hive/account.ts";
 /** What keys.ts answers. With nothing said, there is no key anywhere. */
 const KEYS = (more: object = {}) => ({ code: 0, stdout: `${JSON.stringify({ linear: { set: false }, anthropic: { set: false }, admin: { set: false }, environment: false, ...more })}\n`, stderr: "" });
 
-/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts is asked is kept out of `world`, and it has answered `keys`, or waits for `answerKeys` when that is null. */
-async function open(more: object = {}, keys: object | null = KEYS()) {
+/** What account.ts answers when hive's agents work on the account of `folder`, or on claude's own when that is null. */
+const ON = (folder: string | null, signIn: string | null = null) => ({ code: 0, stdout: `${JSON.stringify({ folder, signIn })}\n`, stderr: "" });
+
+/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts and account.ts are asked is kept out of `world`. They have answered `keys` and `account`, or wait for `answerKeys` and `answerAccount` when that is null. */
+async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null)) {
   newWorld(more);
   fakeHerdr();
   const { Settings } = await import("../herdr/mods/hive/settings.js");
   const opened = context();
   const settings = new Settings(opened);
   opened.open = false;
-  const [asked] = world.asked.splice(1, 1);
-  assert.deepEqual(asked?.slice(0, 2), ["node", ["/home/herdr/mods/hive/keys.ts"]]);
-  const [answerKeys] = world.reads.splice(1, 1);
+  const asked = world.asked.splice(1, 2);
+  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]]]);
+  const [answerKeys, answerAccount] = world.reads.splice(1, 2);
   if (keys !== null) answerKeys(keys);
-  return { settings, opened, answerKeys };
+  if (account !== null) answerAccount(account);
+  return { settings, opened, answerKeys, answerAccount };
 }
 
 const OK = (key: string, name: string) => ({ code: 0, stdout: JSON.stringify({ team: { key, name } }), stderr: "" });
@@ -118,7 +123,7 @@ for (const [was, other, spaces] of CHOICES) {
 
     world.reads.shift()(BILLED(was));
     await Promise.all(opened.spawned);
-    assert.equal(opened.later.notified, 2, "the dialog is drawn again after each of its two reads");
+    assert.equal(opened.later.notified, 3, "the dialog is drawn again after each of its three reads");
     const before = billing(settings);
     assert.deepEqual([before.on, before.dimmed, before.red], [[was], [false, false], []]);
     assert.ok(before.texts.some((text) => /cards and routines on this computer, from their next step on, and not chats/.test(text)));
@@ -166,6 +171,119 @@ for (const [what, [first, ...rest], on] of TROUBLE) {
   });
 }
 
+/** An account that the Usage section shares, with the folders that are signed in to it. */
+const SIGNED_IN = (name: string | null, ...folders: (string | null)[]) => ({ name, folders, limits: null, problem: null });
+const OWN = SIGNED_IN("me@acme.test", null, "again");
+const SECOND = SIGNED_IN("b@acme.test", "b", "b2");
+const UNNAMED = "The account claude is signed in to";
+const SIGN_IN = "CLAUDE_CONFIG_DIR=~/.hive/accounts/gone claude auth login";
+
+/** The dialog's part for the agents' account: each choice by its name, with those that are on, whether all are dimmed, and what is said in red. */
+function accounts(settings: any) {
+  const { texts, ids } = read(settings.draw(THEME));
+  const choices: any[] = [];
+  while (ids.has(`settings-account-${choices.length}`)) choices.push(ids.get(`settings-account-${choices.length}`));
+  return {
+    names: choices.map(({ tip }) => tip),
+    on: choices.filter((choice) => "fill" in choice).map(({ tip }) => tip),
+    dimmed: choices.map(({ alpha }) => alpha === 0.5),
+    red: texts.filter(({ color }) => color === "ansi1").map(({ text }) => text),
+    texts: texts.map(({ text }) => text),
+    /** Clicks on the choice called `name` as it is drawn now. */
+    click: (name: string) => {
+      const cx = context();
+      choices.find(({ tip }) => tip === name).click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+  };
+}
+
+/** Each row is the folder of the agents' account, the accounts that the Usage section shared, the names of the choices, the one that is marked, the one to click, and what account.ts is then given, or null when it isn't run. */
+const PICKS: [folder: string | null, usage: object[], names: string[], on: string, click: string, given: string[] | null][] = [
+  [null, [OWN, SECOND], ["me@acme.test", "b@acme.test"], "me@acme.test", "b@acme.test", ["--folder", "b"]],
+  [null, [OWN, SECOND], ["me@acme.test", "b@acme.test"], "me@acme.test", "me@acme.test", null],
+  ["b", [OWN, SECOND], ["me@acme.test", "b@acme.test"], "b@acme.test", "me@acme.test", ["--default"]],
+  ["b2", [OWN, SECOND], ["me@acme.test", "b@acme.test"], "b@acme.test", "b@acme.test", null],
+  ["again", [OWN, SECOND], ["me@acme.test", "b@acme.test"], "me@acme.test", "me@acme.test", ["--default"]],
+  [null, [SIGNED_IN(null, null), SECOND], [UNNAMED, "b@acme.test"], UNNAMED, "b@acme.test", ["--folder", "b"]],
+  ["new", [OWN], ["me@acme.test", "new"], "new", "new", null], // Made since the accounts were read.
+];
+for (const [folder, usage, names, on, click, given] of PICKS) {
+  test(`with the agents on ${folder ?? "claude's own account"} of ${names.join(" and ")}, ${on} is marked, and a click on ${click} ${given === null ? "does nothing" : `gives account.ts ${given.join(" ")}`}`, async () => {
+    // What another part of the panel was last told may be old, so it isn't marked.
+    const { settings, opened, answerAccount } = await open({ kept: { "hive-usage": usage, "hive-account": { folder: "old", signIn: null } } }, KEYS(), null);
+    world.reads.shift()(BILLED("subscription"));
+    await setImmediate();
+    const waiting = accounts(settings);
+    assert.deepEqual([waiting.on, waiting.dimmed.every(Boolean)], [[], true], "nothing is marked before the read ends");
+    waiting.click(waiting.names[0]);
+    assert.equal(world.asked.length, 1, "a click does nothing before the read ends");
+
+    answerAccount(ON(folder));
+    await Promise.all(opened.spawned);
+    const before = accounts(settings);
+    assert.deepEqual([before.names, before.on, before.dimmed.some(Boolean), before.red], [names, [on], false, []]);
+    assert.deepEqual(world.kept["hive-account"], { folder, signIn: null });
+
+    const { spawned } = before.click(click);
+    assert.deepEqual(world.asked.slice(1), given === null ? [] : [["node", [ACCOUNT_SCRIPT, ...given]]]);
+    if (given === null) return;
+    before.click(click); // It can come before the choices are drawn as dimmed.
+    assert.equal(world.asked.length, 2);
+    assert.deepEqual([accounts(settings).on, accounts(settings).dimmed.every(Boolean)], [[on], true], "the old one is on until the new one is saved");
+    const saved = given[1] ?? null;
+    world.reads.shift()(ON(saved));
+    await Promise.all(spawned);
+    const after = accounts(settings);
+    assert.deepEqual([after.on, after.dimmed.some(Boolean), after.red], [[click], false, []]);
+    assert.deepEqual(world.kept["hive-account"], { folder: saved, signIn: null });
+  });
+}
+
+test("until the Usage section has read the accounts, the dialog says that they are being read, with no choice", async () => {
+  const { settings, opened } = await open();
+  world.reads.shift()(BILLED("subscription"));
+  await Promise.all(opened.spawned);
+  assert.deepEqual(accounts(settings).names, []);
+  assert.ok(accounts(settings).texts.includes("Reading your Claude accounts…"));
+});
+
+/** Each row is what account.ts answers, in turn, to the read as the dialog opens, to a click on the second account, and to the read after that, and then what is marked, what is said in red, and what the sidebar is told. */
+const ACCOUNT_TROUBLE: [what: string, answers: object[], on: string[], red: RegExp[], shared: object | null][] = [
+  ["the read fails", [FAILED("no")], [], [/^no$/], null],
+  ["the save fails", [ON(null), FAILED("no"), ON(null)], ["me@acme.test"], [/^no$/], { folder: null, signIn: null }],
+  ["the save fails, and so does the read after it", [ON(null), FAILED("no"), FAILED("nor this")], [], [/^no$/], null],
+  ["the folder is missing", [ON("gone", SIGN_IN)], [], [/\bgone\b.* missing.*CLAUDE_CONFIG_DIR=~\/\.hive\/accounts\/gone claude auth login$/], { folder: "gone", signIn: SIGN_IN }],
+];
+for (const [what, [first, ...rest], on, red, shared] of ACCOUNT_TROUBLE) {
+  test(`when ${what}, the dialog says so of the agents' account in red, marks ${on[0] ?? "nothing"}, and another can be picked`, async () => {
+    // The folder that is missing may still be in what was read last, and what was shared of the agents' account is old.
+    const { settings, opened } = await open({ kept: { "hive-usage": [OWN, SIGNED_IN("b@acme.test", "gone", "b")], "hive-account": { folder: "b", signIn: null } } }, KEYS(), first);
+    world.reads.shift()(BILLED("subscription"));
+    await Promise.all(opened.spawned);
+    if (rest.length > 0) {
+      const { spawned } = accounts(settings).click("b@acme.test");
+      for (const answer of rest) {
+        world.reads.shift()(answer);
+        await setImmediate(); // The next read starts once this one has failed.
+      }
+      await Promise.all(spawned);
+    }
+    const now = accounts(settings);
+    assert.deepEqual([now.on, now.dimmed, now.red.length], [on, [false, false], red.length]);
+    red.forEach((says, i) => assert.match(now.red[i]!, says));
+    assert.deepEqual(world.kept["hive-account"], shared);
+
+    const { spawned } = now.click("b@acme.test");
+    const folder = what === "the folder is missing" ? "b" : "gone";
+    assert.deepEqual(world.asked.at(-1), ["node", [ACCOUNT_SCRIPT, "--folder", folder]]);
+    world.reads.shift()(ON(folder));
+    await Promise.all(spawned);
+    assert.deepEqual([accounts(settings).on, accounts(settings).red], [["b@acme.test"], []]);
+  });
+}
+
 const SET = (name: string) => [`The ${name} key is set in the macOS keychain.`, "muted"];
 const UNSET = (name: string) => [`No ${name} key is set in the macOS keychain.`, "muted"];
 const UNKNOWN = (name: string, why: string) => [`hive can't tell whether the ${name} key is in the macOS keychain: ${why}`, "ansi1"];
@@ -185,7 +303,7 @@ const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, a
 ];
 for (const [what, space, answer, linear, anthropic, admin] of KEY_LINES) {
   test(`the Linear and the Claude section each say how their key stands when ${what}`, async () => {
-    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null);
+    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null);
     /** The headings, the controls, and what is said of the keys, from the top. */
     const shown = () =>
       read(settings.draw(THEME)).texts
@@ -858,6 +976,47 @@ for (const [what, put, args, says] of REFUSED) {
     assert.match(stderr, says);
     assert.equal(stderr.trim().split("\n").length, 1, "no stack trace");
     assert.ok(!stderr.includes(API_KEY));
+  });
+}
+
+const runAccount = (...args: string[]) => runScript("account.ts", ...args);
+const ACCOUNT_FILE = path.join(HIVE, "account");
+
+test("the account that the panel's script sets is the one that hive's next agent works on, and the default needs no ~/.hive", async (t) => {
+  rmSync(HIVE, { recursive: true, force: true });
+  assert.deepEqual(runAccount("--default"), ON(null));
+  const folders = setAccount(t, null, "second", "--default");
+  for (const [args, name] of [[["--folder", "second"], "second"], [["--folder", "--default"], "--default"], [["--default"], null]] as const) {
+    assert.deepEqual(runAccount(...args), ON(name));
+    assert.deepEqual(runAccount(), ON(name), "it says the same when it only reads");
+    assert.equal(existsSync(ACCOUNT_FILE) ? readFileSync(ACCOUNT_FILE, "utf8") : null, name && `${name}\n`);
+    assert.equal((await whoPays()).folder, name && path.join(folders, name));
+  }
+});
+
+/** Each row is what is wrong, what ~/.hive/account has, or null when it is a folder, what the script is given, and what it says. */
+const ACCOUNT_REFUSED: [what: string, has: string | null, args: string[], says: RegExp][] = [
+  ["the folder to set isn't there", "second", ["--folder", "nope"], /~\/\.hive\/accounts\/nope\b[^]*CLAUDE_CONFIG_DIR=~\/\.hive\/accounts\/nope claude auth login/],
+  ["the name to set is a path", "second", ["--folder", "second/projects"], /can't be the agents' account/],
+  ["the name to set is empty", "second", ["--folder", ""], /can't be the agents' account/],
+  ["the name to set wouldn't be read back", "second", ["--folder", " spaced"], /can't be the agents' account/],
+  ["no name is given", "second", ["--folder"], /--folder <name> or --default/],
+  ["it is given something else", "second", ["second"], /--folder <name> or --default/],
+  ["the file has a path", "/tmp", [], /\.hive\/account has something other than the name of a folder/],
+  ["the file can't be read", null, [], /can't be read from \/.*\.hive\/account: EISDIR/],
+  ["the file can't be saved", null, ["--folder", "second"], /can't be saved in \/.*\.hive\/account: /],
+  ["the file can't be removed", null, ["--default"], /can't be saved in \/.*\.hive\/account: /],
+];
+for (const [what, has, args, says] of ACCOUNT_REFUSED) {
+  test(`when ${what}, the panel's script for the account says so, and the file stays as it was`, (t) => {
+    setAccount(t, has, "second/projects", " spaced");
+    if (has === null) mkdirSync(ACCOUNT_FILE);
+    const { code, stdout, stderr } = runAccount(...args);
+    assert.deepEqual([code, stdout], [1, ""]);
+    assert.match(stderr, says);
+    assert.doesNotMatch(stderr, /^ +at /m, "no stack trace");
+    if (has === null) assert.ok(statSync(ACCOUNT_FILE).isDirectory());
+    else assert.equal(readFileSync(ACCOUNT_FILE, "utf8"), has);
   });
 }
 

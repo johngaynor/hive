@@ -94,5 +94,6 @@ function noSpace(repo: string, all: string): string {
   echo "factory: <factory>" > "${space}/hive.yaml"
   ln -s "${repo}" "${space}/repos/"
 ${listed()}
-To put the repo in a space that you have already, make only the link.`;
+To put the repo in a space that you have already, make only the link.
+The space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.`;
 }

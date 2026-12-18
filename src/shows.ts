@@ -1,4 +1,4 @@
-// What hive web's page shows, as a description of its sections and rows: all the
+// What hive web's page shows, as a description of its sections, rows and cells: all the
 // words, their order, and how each stands. The page draws it with HTML, and the
 // Web tab with Herdr's elements. Neither has a word or an order of its own, so
 // the two can't drift apart.
@@ -19,17 +19,31 @@ export interface Part {
 export type Line = [Part] | [Part, Part];
 
 export interface Row {
-  /** Whether it stands in a box of its own, as a card or a machine does. */
+  /** Whether it stands in a box of its own, as a card does. */
   box: boolean;
   lines: Line[];
   /** The address that it opens, which is always http or https. A row with none opens nothing. */
   link?: string;
 }
 
+/** A figure with no word beside it for what it is of. Its label says that to a screen reader. */
+export interface Figure extends Part {
+  label: string;
+}
+
+/** A machine in the grid. Its memory has a meter that is full to `share` percent, or words in its place. */
+export interface Cell {
+  name: Part;
+  processors: Figure;
+  memory: (Figure & { share: number }) | Part;
+}
+
 export interface Section {
   heading: string;
   /** The folder of a repo, since two can have the same name. */
   folder?: string;
+  /** A grid, two to a row, above the rows. */
+  cells?: Cell[];
   rows: Row[];
 }
 
@@ -59,7 +73,7 @@ export function showsOf(readings: Reading[], now: number): Shows {
 }
 
 function sectionOf(reading: Reading, now: number): Section {
-  if (reading.kind === "machines") return { heading: "Machines", rows: machineRows(reading, now) };
+  if (reading.kind === "machines") return { heading: "Machines", ...machineRows(reading, now) };
   const head = reading.kind === "repo" ? { heading: reading.name, folder: reading.folder } : { heading: reading.kind === "tests" ? "Tests" : "Dispatcher" };
   return { ...head, rows: "problem" in reading ? [line(`Can't be read: ${reading.problem}`, "stuck")] : rowsOf(reading, now) };
 }
@@ -91,29 +105,39 @@ function service(name: string, since: number | null, now: number): Row {
   return line(`${name === "" ? "On" : `${name}on`} for ${age(since, now)}`, "on");
 }
 
-/** This computer and then each worker's machine, with the share of its processors and of its memory in use. */
-function machineRows({ here, workers }: Machines, now: number): Row[] {
-  const own = "problem" in here ? part(`Can't be read: ${here.problem}`, "stuck") : here.reading;
+/** A cell for this computer and then for each worker's machine, and under them what there is to say of those that couldn't be read. */
+function machineRows({ here, workers }: Machines, now: number): Required<Pick<Section, "cells" | "rows">> {
   const others = workers === null || "problem" in workers ? [] : workers.machines;
-  return [
-    loadRow(here.name, own),
-    ...others.map(({ name, reading }) => loadRow(name, reading ?? part("Unreachable", "stuck"))),
-    ...workersNote(workers, now),
-  ];
+  const own: Cell = "problem" in here
+    ? { name: title(short(here.name)), processors: NO_PROCESSORS, memory: { ...part(NONE, "quiet"), label: "Memory unknown", share: 0 } }
+    : loadCell(here.name, here.reading);
+  return {
+    cells: [own, ...others.map(({ name, reading }) => (reading === null ? unreachableCell(name) : loadCell(name, reading)))],
+    rows: [...("problem" in here ? [line(`This computer can't be read: ${here.problem}`, "stuck")] : []), ...workersNote(workers, now)],
+  };
 }
 
 type Load = NonNullable<Extract<Machines["here"], { reading: unknown }>["reading"]>;
 
-/** A machine, with how busy it is, or what there is to say in its place. */
-function loadRow(name: string, load: Load | Part): Row {
-  return { box: true, lines: [[title(name)], "text" in load ? [load] : busyLine(load)] };
-}
+/** What stands for a figure that isn't known. */
+const NONE = "–";
+const NO_PROCESSORS: Figure = { ...title(NONE, "quiet"), label: "Processors unknown" };
 
-/** A figure is high from the same share on as in the panel, which cells.js has: a Mac says by its pressure how high its memory is, and another machine has only how much is in use. */
-function busyLine({ cpu, memory, pressure }: Load): Line {
+/** Without the account that you@mini.local starts with, as in the panel, since a narrow cell would cut off the rest. */
+const short = (name: string): string => name.split("@").at(-1)!;
+
+const unreachableCell = (name: string): Cell => ({ name: title(short(name), "quiet"), processors: NO_PROCESSORS, memory: part("Unreachable", "stuck") });
+
+/** How busy a machine is. A figure is high from the same share on as in the panel, which cells.js has: a Mac says by its pressure how high its memory is, and another machine has only how much is in use. */
+function loadCell(name: string, { cpu, memory, pressure }: Load): Cell {
   const high = pressure === "warning" || pressure === "critical";
   const memoryStands = pressure === null ? tone(memory) : pressure === "critical" ? "stuck" : pressure === "warning" ? "needs" : undefined;
-  return [part(`Processors ${Math.round(cpu)}%`, tone(cpu)), part(`Memory ${Math.round(memory)}%${high ? `, pressure ${pressure}` : ""}`, memoryStands)];
+  const [processorsSay, memorySays] = [cpu, memory].map((share) => `${Math.round(share)}%`) as [string, string];
+  return {
+    name: title(short(name)),
+    processors: { ...title(processorsSay, tone(cpu)), label: `Processors ${processorsSay}` },
+    memory: { ...part(memorySays, memoryStands), label: `Memory ${memorySays}${high ? `, pressure ${pressure}` : ""}`, share: memory },
+  };
 }
 
 /** How a share in use stands, in percent. */

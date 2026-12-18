@@ -72,6 +72,14 @@ const ADD_ALONE = `mutation ($home: String!, $state: String, $title: String!, $t
 const LABELS = `query ($name: String!) {
   issueLabels(first: 250, filter: { name: { eq: $name } }) { nodes { id name parent { name } team { id } } }
 }`;
+/** The labels with the name `name` as LABELS has them, with whether each is a group of labels. */
+const GROUPS = `query ($name: String!) {
+  issueLabels(first: 250, filter: { name: { eq: $name } }) { nodes { id name isGroup parent { name } team { id } } }
+}`;
+/** Makes a label, in the group with the id `group` when that is given, and of the team with the id `team`, or of the whole workspace when that isn't given. */
+const MAKE_LABEL = `mutation ($name: String!, $team: String, $group: String, $isGroup: Boolean) {
+  issueLabelCreate(input: { name: $name, teamId: $team, parentId: $group, isGroup: $isGroup }) { success issueLabel { id } }
+}`;
 /** A relation goes from the issue that blocks to the one it blocks. */
 const BLOCK = `mutation ($issue: String!, $blocker: String!) {
   issueRelationCreate(input: { issueId: $blocker, relatedIssueId: $issue, type: blocks }) { success }
@@ -127,6 +135,24 @@ export const linear: Tracker = {
     const labels = await labelsOf(team.id, label);
     const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD_ALONE, { home: team.id, state, title, text, labels });
     return { issue: nameOf(issueCreate.issue), labelled: labels.length > 0 };
+  },
+  /** A label that the team or the whole workspace has will do. Its group is the team's when both have one, and the label is the workspace's only when its group is, as Linear has a group's labels share its owner. */
+  async makeLabel(place, label) {
+    const team = await teamOf(place);
+    if (team === null) throw new HiveError(`Linear has no team with the key ${place}, or the account that hive's key belongs to can't see it.`);
+    if ((await labelsOf(team.id, label)).length > 0) return "there";
+    const slash = label.indexOf("/");
+    const name = label.slice(slash + 1);
+    if (slash === -1) {
+      await makeOne(`make the label ${label} in the team ${place}`, { name, team: team.id });
+      return "made";
+    }
+    const groupName = label.slice(0, slash);
+    const groups = (await labelsNamed(team.id, groupName, `look for the label group ${groupName}`, GROUPS)).filter((one) => one.isGroup === true && one.parent === null);
+    const found = groups.find((one) => one.team !== null) ?? groups[0];
+    const group = found === undefined ? { id: await makeOne(`make the label group ${groupName} in the team ${place}`, { name: groupName, team: team.id, isGroup: true }), team: team.id } : { id: found.id, team: found.team?.id };
+    await makeOne(`make the label ${label} in the team ${place}`, { name, group: group.id, team: group.team });
+    return found === undefined ? "made-group" : "made";
   },
   async findOpen(place, line) {
     const { issues } = await ask<{ issues: { nodes: Found[] } }>(`look for the open issue that says "${line}"`, canSeeTeam, WITH_LINE, { team: place, line });
@@ -392,7 +418,7 @@ const canSeeThread = (place: string) => `Check that the account the key in ${pla
 /** One page of a team's open issues, the newest first: the first page, or the one after the cursor `after`. */
 const OPEN = `query ($team: String!, $after: String) {
   issues(first: 50, after: $after, orderBy: createdAt, filter: { ${IN_HAND} }) {
-    nodes { id identifier title url createdAt state { name type position } parent { id } inverseRelations(first: 20) { nodes { type issue { id } } } }
+    nodes { id identifier title url createdAt state { name type position } parent { id } labels(first: 20) { nodes { name parent { name } } } inverseRelations(first: 20) { nodes { type issue { id } } } }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -410,12 +436,14 @@ export interface OpenIssue {
   createdAt: string;
   state: { name: string; type: string; position: number };
   parent: { id: string } | null;
+  /** Its labels, each as `Group/name` when it is in a group. Only the first 20 are read. */
+  labels: string[];
   /** The issues that block it, in Linear's order, also those that are closed or in another team. Only the first of its relations are read, so a later one can be missing. */
   blockers: { id: string }[];
 }
 
 /** The same as Linear gives it, with what other issues are to it. */
-type OpenAnswer = Omit<OpenIssue, "blockers"> & { inverseRelations: { nodes: { type: string; issue: { id: string } }[] } };
+type OpenAnswer = Omit<OpenIssue, "blockers" | "labels"> & { labels: { nodes: Label[] }; inverseRelations: { nodes: { type: string; issue: { id: string } }[] } };
 
 /** The open issues of the team with the key `team`, the newest first by when they were created. It reads every page, and fails when any of them can't be read. */
 export async function openIssues(team: string): Promise<OpenIssue[]> {
@@ -423,8 +451,9 @@ export async function openIssues(team: string): Promise<OpenIssue[]> {
   let after: string | undefined; // The first page has no cursor.
   do {
     const { issues } = await ask<{ issues: { nodes: OpenAnswer[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>(`list the open issues of the team ${team}`, canSeeTeam, OPEN, { team, after });
-    found.push(...issues.nodes.map(({ inverseRelations, ...issue }) => ({
+    found.push(...issues.nodes.map(({ inverseRelations, labels, ...issue }) => ({
       ...issue,
+      labels: labels.nodes.map(fullName),
       blockers: inverseRelations.nodes.filter(({ type }) => type === "blocks").map(({ issue: { id } }) => ({ id })),
     })));
     after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
@@ -445,12 +474,28 @@ export async function checkKey(given: string, place: string): Promise<void> {
   await ask("say whose key this is", () => "Try again in a while.", "query { viewer { id } }", {}, { key, place });
 }
 
+/** A label as LABELS gives it, or GROUPS with isGroup. */
+type FoundLabel = Label & { id: string; isGroup?: boolean; team: { id: string } | null };
+
+/** The labels with the name `name`, as `query` finds them, that an issue of the team with the id `team` can have: the team's own and the whole workspace's. `what` says what they are looked for, for when that fails. */
+async function labelsNamed(team: string, name: string, what: string, query = LABELS): Promise<FoundLabel[]> {
+  const { issueLabels } = await ask<{ issueLabels: { nodes: FoundLabel[] } }>(what, canSeeTeam, query, { name });
+  return issueLabels.nodes.filter((one) => one.team === null || one.team.id === team);
+}
+
 /** The id of the label `label`, written as an issue's `labels` are, that an issue of the team with the id `team` can have, or none when there is no such label. It is the team's own or the whole workspace's. */
 async function labelsOf(team: string, label: string): Promise<string[]> {
   const name = label.slice(label.indexOf("/") + 1); // Without its group, if it has one.
-  const { issueLabels } = await ask<{ issueLabels: { nodes: (Label & { id: string; team: { id: string } | null })[] } }>(`look for the label ${label}`, canSeeTeam, LABELS, { name });
-  const found = issueLabels.nodes.find((one) => fullName(one) === label && (one.team === null || one.team.id === team));
+  const found = (await labelsNamed(team, name, `look for the label ${label}`)).find((one) => fullName(one) === label);
   return found === undefined ? [] : [found.id];
+}
+
+/** Makes a label with `variables` as MAKE_LABEL takes them, and gives back its id. `what` says what is made, for when that fails. */
+async function makeOne(what: string, variables: { name: string; team?: string; group?: string; isGroup?: boolean }): Promise<string> {
+  const { issueLabelCreate, place } = await ask<{ issueLabelCreate?: { success: boolean; issueLabel?: { id: string } | null } | null }>(what, canChange, MAKE_LABEL, variables);
+  const id = issueLabelCreate?.success === true ? issueLabelCreate.issueLabel?.id : undefined;
+  if (id === undefined) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(place)}`);
+  return id;
 }
 
 /** Whether a status is the one that says an issue waits for the human, which hive goes to only when it asks. */
@@ -620,7 +665,7 @@ async function findKey(): Promise<{ key: string; place: string }> {
 }
 
 /** Has Linear do what `what` says, and gives back its answer, with the place that the key was found in. When it can't, the error says so, and ends with `hint`. A variable that is undefined isn't sent. `given` is a key to use in place of hive's own. */
-async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | object | undefined>, given?: { key: string; place: string }): Promise<T & { place: string }> {
+async function ask<T extends object>(what: string, hint: (place: string) => string, query: string, variables: Record<string, string | boolean | object | undefined>, given?: { key: string; place: string }): Promise<T & { place: string }> {
   const { key, place } = given ?? (await findKey());
   if (key === "") throw new HiveError(`${KEY} isn't set, and hive found no key in the macOS keychain either, in an item called ${LINEAR_ITEM}. It goes to Linear with one. Create a key ${newKey("either of the two")}`);
   if (!/^[\x21-\x7e]+$/.test(key)) throw new HiveError(`What is in ${place} isn't a key: it has spaces or other characters that no key has. Create a new one ${newKey(place)}`);

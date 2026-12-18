@@ -5,9 +5,10 @@
 // `claude` is signed in to. Every account is in the settings, under Claude, which
 // get what this read through usage.js, and the pick goes back through it, so that
 // the section shows it at once.
-// The section also says how hive's agents are billed, which settings.js shares,
-// so that a choice made in the settings shows at once. limits.ts reads all of
-// it. This only draws it.
+// The section also says how hive's agents are billed, and in Subscription mode to
+// which account, whichever one the bars are of. settings.js shares both, so that
+// a choice made in the settings shows at once. limits.ts reads all of it. This
+// only draws it.
 // With Billing API, it shows the organization's API spend this month beside the
 // billing, with the settings' whole line in the tooltip. It has spend.ts read it
 // as it starts and then every 15 minutes while it shows, and shares the answer through usage.js,
@@ -16,7 +17,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
 import { isWork } from "./layout.js";
-import { billing, money, readable, runSpend, spendLine, tellBilling } from "./settings.js";
+import { agentsAccount, billing, missing, money, readable, runSpend, spendLine, tellAccount, tellBilling } from "./settings.js";
 import { noteOf, row, shown, spend, tellSpend, tellUsage } from "./usage.js";
 
 const MINUTE = 60_000;
@@ -34,10 +35,24 @@ const BILLED = {
   api: { text: "Agents: API", tip: "hive's agents are billed to your Anthropic API key, not to your Claude subscription." },
 };
 const NOT_KNOWN = { text: "Billing not known", tip: "It isn't known how hive's agents are billed. The settings, behind the gear, say why.", bad: true };
+const ACCOUNT_NOT_KNOWN = { text: "Account not known", tip: "It isn't known which account hive's agents work on. The settings, behind the gear, say why.", bad: true };
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each is an account and the billing, as `section` takes them. */
+/** What the section says of how hive's agents are billed with the billing `mode`, or null when it says nothing. In Subscription mode, that has the name of the account they work on, which is `chosen` as account.ts gives it, or null when that isn't known. `accounts` are those that the section read, the first undefined before that. `long` says that the text has a name in it, and is cut to fit. */
+function billedTo(mode, accounts, chosen) {
+  if (mode === undefined) return null;
+  if (mode !== "subscription") return BILLED[mode] ?? NOT_KNOWN;
+  if (accounts[0] === undefined) return BILLED.subscription; // What Herdr kept of the account from its last run may be old.
+  if (chosen === null) return ACCOUNT_NOT_KNOWN;
+  if (chosen.signIn !== null) return { text: `Agents: ${chosen.folder} missing`, tip: missing(chosen), bad: true, long: true };
+  const name = accounts.find(({ folders }) => folders?.includes(chosen.folder))?.name ?? chosen.folder;
+  if (name === null) return BILLED.subscription; // Claude Code gives no email for its own account.
+  return { text: `Agents: ${name}`, tip: `hive's agents are billed to the Claude subscription of ${name}.`, long: true };
+}
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each is an account, the billing and the API spend, as `section` takes them, and the agents' account, as `billedTo` does. */
+const OWN = { folder: null, signIn: null };
 const limit = (used, resets, resetsAt = Infinity) => ({ used, resets, resetsAt });
-const account = (limits, problem = null, name = "you@example.com") => ({ name, limits, problem });
+const account = (limits, problem = null, name = "you@example.com") => ({ name, folders: [null], limits, problem });
 const SAMPLES = [
   [account(null, null, null), null],
   [account({ asOf: Infinity, fiveHour: null, weekly: limit(56, "Mon 6am") }), "api"],
@@ -48,7 +63,8 @@ const SAMPLES = [
 /** Those that a narrow section draws as it does one of the others. The check stops a drawing that takes too long, so they are only drawn wide. */
 const WIDE_SAMPLES = [
   [undefined],
-  [account({ asOf: 0, fiveHour: limit(40, "3pm", 0), weekly: limit(2, "Sun 9am") }), "subscription"],
+  [account({ asOf: 0, fiveHour: limit(40, "3pm", 0), weekly: limit(2, "Sun 9am") }), "subscription", null, { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }],
+  [account(null), "subscription", null, null],
 ];
 
 export class LimitsSection {
@@ -104,11 +120,13 @@ export class LimitsSection {
     if (this.busy || (!first && window()?.visible === false)) return;
     this.busy = true;
     cx.spawn(async (cx) => {
-      let mode = null; // As with the figures, an old one would pass for the one now.
+      // As with the figures, old ones would pass for those now.
+      let mode = null;
+      let chosen = null;
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/limits.ts`]);
         if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
-        ({ billing: mode, accounts: this.accounts } = JSON.parse(stdout));
+        ({ billing: mode, account: chosen, accounts: this.accounts } = JSON.parse(stdout));
       } catch (error) {
         this.accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
       }
@@ -116,6 +134,7 @@ export class LimitsSection {
       if (!this.sized) run("layout.resize", { id: "hive-limits", px: HEIGHT });
       this.sized = true;
       tellBilling(mode);
+      tellAccount(chosen);
       tellUsage(this.accounts);
       cx.notify();
     });
@@ -133,21 +152,21 @@ export class LimitsSection {
     const account = shown(this.accounts);
     // Before the first read, no billing means only that it hasn't been read.
     const mode = billing() ?? (account === undefined ? undefined : null);
-    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode, spend()));
+    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode, spend(), billedTo(mode, this.accounts, agentsAccount())));
   }
 }
 
 /** Folded, only one with no figures and one with both are drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
-  const wide = [...SAMPLES, ...WIDE_SAMPLES].map(([account, mode, spent = null], i) => section(t, false, account, `sample-${i}`, mode, spent));
+  const draw = (narrow, id, [account, mode, spent = null, chosen = OWN]) => section(t, narrow, account, id, mode, spent, billedTo(mode, [account], chosen));
+  const wide = [...SAMPLES, ...WIDE_SAMPLES].map((sample, i) => draw(false, `sample-${i}`, sample));
   // One with both figures and the billing, and one with no figures and a problem.
-  const narrow = [2, 3].map((i) => section(t, true, SAMPLES[i][0], `sample-narrow-${i}`, SAMPLES[i][1], null));
+  const narrow = [2, 3].map((i) => draw(true, `sample-narrow-${i}`, SAMPLES[i]));
   return [...wide, ...narrow];
 }
 
-/** `mode` is how hive's agents are billed, null when that isn't known, and undefined for a section that says nothing of it. `spent` is the API spend as usage.js shares it, which shows only with Billing API, and only as a figure. */
-function section(t, narrow, account, id, mode, spent) {
-  const billed = mode === undefined ? null : BILLED[mode] ?? NOT_KNOWN;
+/** `mode` is how hive's agents are billed, null when that isn't known, and undefined for a section that says nothing of it. `spent` is the API spend as usage.js shares it, which shows only with Billing API, and only as a figure. `billed` is what `billedTo` gives. */
+function section(t, narrow, account, id, mode, spent, billed) {
   const figure = mode === "api" && spent?.spend ? { short: money(spent.spend.cents), line: spendLine(spent).text } : null;
   const { name = null, limits, problem = null } = account ?? {};
   const rows = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
@@ -162,7 +181,8 @@ function section(t, narrow, account, id, mode, spent) {
   return box.px(16).py(6).gap(2)
     .child(h_flex().flex_none().gap(8)
       .child(div().flex_none().child("Usage"))
-      .when(billed !== null, (el) => el.child(div().id(`limits-billing-${id}`).flex_none().text_color(billed.bad ? t.ansi1 : t.muted).tooltip(billed.tip).child(billed.text)))
+      // An account's name shares the row evenly with that of the bars' account, so that neither pushes the other out.
+      .when(billed !== null, (el) => el.child((billed.long ? div().flex_1().min_w(0).truncate() : div().flex_none()).id(`limits-billing-${id}`).text_color(billed.bad ? t.ansi1 : t.muted).tooltip(billed.tip).child(billed.text)))
       .when(figure !== null, (el) => el.child(div().id(`limits-spend-${id}`).flex_none().text_color(t.muted).tooltip(figure.line).child(figure.short)))
       .child(h_flex().flex_1().min_w(0).justify_end().text_color(t.dim)
         .when(name !== null, (el) => el.child(div().id(`limits-name-${id}`).min_w(0).truncate().tooltip(name).child(name))))

@@ -50,18 +50,62 @@ function todoAnswer(query: string, todo: InTodo[], fails: boolean): object | nul
   return fails ? { errors: [{ message: "It is down." }] } : { data: { issues: { nodes: todo.map(todoNode), pageInfo: { hasNextPage: false, endCursor: "end" } } } };
 }
 
-/** Stands in for Linear with the issues in `todo`, each read in full by its name, and moved as `closing` has it. With `fails`, the list of them can't be read. */
-function fakeTodo(t: TestContext, todo: InTodo[], fails = false) {
+/** A label in Linear: its own name, the name of its group, if it is in one, whether it is a group itself, and whether it is the team's rather than the whole workspace's. */
+interface InLinear {
+  id: string;
+  name: string;
+  group?: string;
+  isGroup?: boolean;
+  team?: boolean;
+}
+
+/** The id of the team LAB in Linear. */
+const TEAM = "team-lab";
+/** The labels of a team that has the space's label, and its group, both the team's own. */
+const LABELLED = (): InLinear[] => [{ id: "group-team", name: "Space", isGroup: true, team: true }, { id: "acme-team", name: "acme", group: "Space", team: true }];
+
+/** The labels in Linear, and why it refuses to make one, or null when it makes it, which a test can change between passes. */
+interface Labels {
+  labels: InLinear[];
+  refuses: string | null;
+}
+
+/** The answer to a query for the team LAB, for labels by their name, or to make one, which it adds to `linear`'s labels with the id `made-<name>`. It is null when the query is none of those. */
+function labelAnswer(query: string, variables: Record<string, string | boolean>, linear: Labels): object | null {
+  if (query.includes("teams(")) return { data: { teams: { nodes: [{ id: TEAM, key: "LAB", name: "Lab" }] } } };
+  if (query.includes("issueLabelCreate")) {
+    if (linear.refuses !== null) return { errors: [{ message: linear.refuses }] };
+    const id = `made-${variables.name}`;
+    const group = linear.labels.find((one) => one.id === variables.group)?.name;
+    linear.labels.push({ id, name: variables.name as string, group, isGroup: variables.isGroup === true, team: variables.team !== undefined });
+    return { data: { issueLabelCreate: { success: true, issueLabel: { id } } } };
+  }
+  if (!query.includes("issueLabels(")) return null;
+  const nodes = linear.labels
+    .filter(({ name }) => name === variables.name)
+    .map(({ id, name, group, isGroup = false, team = false }) => ({ id, name, isGroup, parent: group === undefined ? null : { name: group }, team: team ? { id: TEAM } : null }));
+  return { data: { issueLabels: { nodes } } };
+}
+
+/** Stands in for Linear with the issues in `todo`, each read in full by its name, and moved as `closing` has it. With `fails`, the list of them can't be read. `linear` has the team's labels, which have the space's by default. */
+function fakeTodo(t: TestContext, todo: InTodo[], fails = false, linear: Labels = { labels: LABELLED(), refuses: null }) {
   const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
     const listed = todoAnswer(query, todo, fails);
     if (listed !== null) return listed;
+    const labelled = labelAnswer(query, variables, linear);
+    if (labelled !== null) return labelled;
     const statuses = statusAnswer(query, variables, () => "started");
     if (statuses !== null) return statuses;
     const told = todo.find(({ told }) => `LAB-${told.number}` === variables.id)?.told ?? todo[0]!.told;
     return closing(told)(query, variables);
   });
   const asked = () => requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> });
-  return { asked, changes: () => asked().filter(({ query }) => query.startsWith("mutation")).map(({ variables }) => variables) };
+  const mutations = () => asked().filter(({ query }) => query.startsWith("mutation"));
+  return {
+    asked,
+    changes: () => mutations().filter(({ query }) => !query.includes("issueLabelCreate")).map(({ variables }) => variables),
+    made: () => mutations().filter(({ query }) => query.includes("issueLabelCreate")).map(({ variables }) => variables),
+  };
 }
 
 /** A repo whose origin has `yaml` as its hive.yaml, or none, and a watch on it. The repo is in a space, unless `space` is false. `said` is what the watch says of issues. */
@@ -325,3 +369,61 @@ for (const [what, todo, fails, name, line] of ONCE) {
     assert.equal(didFor(checkout, name).length, 1, didFor(checkout, name).join("\n"));
   });
 }
+
+/** The group Space, as the whole workspace's. */
+const WORKSPACE_GROUP: InLinear = { id: "group-all", name: "Space", isGroup: true };
+/** The line that the watch says when it made the space's label, and its group too when `group` is so. */
+const MADE = (group = false) => `hive made the label Space/acme in the team LAB${group ? ", and its group Space" : ""}, since an issue in Todo needs it to start.`;
+
+/** Each row is the labels that Linear has, what each label that the watch makes is given, in order, and what it says of that, if anything. */
+const SPACE_LABELS: [what: string, labels: InLinear[], made: object[], line: string | null][] = [
+  ["the label is there, as the team's", LABELLED(), [], null],
+  ["the label is there, as the workspace's", [WORKSPACE_GROUP, { id: "acme-all", name: "acme", group: "Space" }], [], null],
+  ["only the group is there, as the team's", [{ id: "group-team", name: "Space", isGroup: true, team: true }], [{ name: "acme", group: "group-team", team: TEAM }], MADE()],
+  ["only the group is there, as the workspace's", [WORKSPACE_GROUP], [{ name: "acme", group: "group-all" }], MADE()],
+  [
+    "neither is there, but for a label of that name in another group and one called Space that isn't a group",
+    [{ id: "acme-flow", name: "acme", group: "Flow", team: true }, { id: "plain", name: "Space", team: true }],
+    [{ name: "Space", team: TEAM, isGroup: true }, { name: "acme", group: "made-Space", team: TEAM }],
+    MADE(true),
+  ],
+];
+
+for (const [what, labels, made, line] of SPACE_LABELS) {
+  test(`when ${what}, the watch makes what is missing of the space's label, says so once over two passes, and starts the issue in Todo`, async (t) => {
+    const { checkout, watch, said } = todoRepo(t);
+    const linear = fakeTodo(t, [{ told: FREE }], false, { labels: structuredClone(labels), refuses: null });
+    await pass(watch);
+    await idle(watch);
+    await pass(watch);
+    await idle(watch);
+    assert.deepEqual(linear.made(), made);
+    assert.deepEqual(said, [...(line === null ? [] : [line]), STARTED(checkout), "LAB-5 is now In Progress."]);
+    const did = line === null ? [] : [`LAB: Made the label Space/acme${made.length === 2 ? " and its group Space" : ""}`];
+    assert.deepEqual(didFor(checkout, "LAB"), did);
+  });
+}
+
+test("while Linear refuses to make the space's label, the watch reads no issue in Todo, says each reason once, and starts them on the first pass after the label is made", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const linear: Labels = { labels: [], refuses: "It may not." };
+  const { asked } = fakeTodo(t, [{ told: FREE }], false, linear);
+  for (const [i, why] of ["It may not.", "It is down."].entries()) {
+    linear.refuses = why;
+    await pass(watch);
+    await pass(watch);
+    assert.equal(said.length, i + 1, said.join("\n"));
+    assert.ok(said[i]!.startsWith("hive starts none of the issues in Todo of the team LAB, since it couldn't make the label Space/acme there:\n"), said[i]);
+    assert.ok(said[i]!.includes(why), said[i]);
+    const did = didFor(checkout, "LAB");
+    assert.equal(did.length, i + 1, did.join("\n"));
+    assert.ok(did[i]!.startsWith("LAB: None of its issues in Todo is started, since the label Space/acme couldn't be made: ") && did[i]!.includes(why), did.join("\n"));
+  }
+  assert.ok(!asked().some(({ query }) => query.includes('"unstarted"')), "Linear isn't asked for the list");
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
+
+  linear.refuses = null;
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(said.slice(2), [MADE(true), STARTED(checkout), "LAB-5 is now In Progress."]);
+});

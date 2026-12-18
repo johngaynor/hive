@@ -48,6 +48,20 @@
   .on { color: var(--on); }
   .needs { color: var(--needs); }
   .stuck { color: var(--stuck); }
+  /* The machines, two to a row however narrow the page is. */
+  .cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+  .cells li { margin-top: 0; }
+  .cells .head > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cells .head > :last-child { flex: none; }
+  .cells li > :last-child { margin-top: 6px; font-size: 0.875rem; }
+  .cells + p { margin-top: 10px; }
+  .meter { display: flex; align-items: center; gap: 8px; }
+  .meter > :last-child { flex: none; }
+  .track { flex: 1; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); }
+  .fill { display: block; height: 100%; border-radius: inherit; background: var(--on); }
+  .fill.quiet { background: var(--quiet); }
+  .fill.needs { background: var(--needs); }
+  .fill.stuck { background: var(--stuck); }
 </style>
 </head>
 <body>
