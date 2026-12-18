@@ -740,17 +740,21 @@ for (const [what, differs] of CLOSED) {
 
 const BEGUN: Told = { number: 12, title: "Keep the filters" };
 
-/** Each row is an issue that no one is at work on, and what differs in it. The issue is moved to the first of the team's started states by position, which the fake has second. */
-const UNSTARTED: [what: string, differs: Partial<Told>][] = [
+/** A team whose first started status is Needs Human, where an issue goes only when its card asks. */
+const NEEDS_HUMAN_FIRST = { ...STATES, started: [...STATES.started!, { id: "needs", name: "Needs Human", position: 0.5 }] };
+
+/** Each row is an issue that no one is at work on, what differs in it, and its team's states. The issue is moved to the first of the team's started states by position, which the fake has second, other than Needs Human. */
+const UNSTARTED: [what: string, differs: Partial<Told>, states?: typeof STATES][] = [
   ["in triage", { state: "triage" }],
   ["in the backlog", { state: "backlog" }],
   ["to do", { state: "unstarted" }],
   ["a sub-issue", { state: "backlog", parent: { number: 10, title: "Export orders" } }],
+  ["to do, in a team whose Needs Human comes first,", { state: "unstarted" }, NEEDS_HUMAN_FIRST],
 ];
 
-for (const [what, differs] of UNSTARTED) {
+for (const [what, differs, states] of UNSTARTED) {
   test(`beginning a card of a Linear issue that is ${what} moves it to the team's In Progress`, async (t) => {
-    const { changes } = closingLinear(t, { ...BEGUN, ...differs });
+    const { changes } = closingLinear(t, { ...BEGUN, ...differs }, undefined, states);
     const { begin } = await readCard("LAB-12");
     assert.deepEqual(changes(), [], "reading moves nothing");
     assert.equal(await begin!(), "LAB-12 is now In Progress.");

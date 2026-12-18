@@ -44,7 +44,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.equal(claude.calls().length, 1, "no session starts");
 });
 
-test("a Linear issue with the label starts at research, and goes on from there with Linear not asked again", (t) => {
+test("a Linear issue with the label starts at research, and goes on from there with the issue not read again", (t) => {
   const claude = fakeClaude(t, [asks, answered("main", { status: "done", handoff: "The research.", next: "plan" }), asks]);
   const { checkout } = clonedRepo(t);
   const folder = path.join(`${checkout}-worktrees`, "lab-12-how-do-exports-work");
@@ -60,7 +60,7 @@ test("a Linear issue with the label starts at research, and goes on from there w
   assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/lab-12-how-do-exports-work.\nRunning research, with foreman.`), stdout);
   assert.equal(readRun(folder)!.start, "research");
 
-  // With no key, hive would fail if it asked Linear.
+  // With no key, the card would fail if it read the issue again. Its questions can't go to the issue then, which it only says, as it does above, where this Linear gives no comment.
   setEnv(t, "NODE_OPTIONS", undefined);
   setEnv(t, "LINEAR_API_KEY", undefined);
   const approved = hive(folder, "answer", "Do 1");

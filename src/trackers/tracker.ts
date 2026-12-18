@@ -30,6 +30,16 @@ export interface Tracker {
   close(issue: Issue): Promise<void>;
   /** Moves `issue` to the status for work in hand, and gives back that status's name. A tracker with no such status leaves this out. */
   start?(issue: Issue): Promise<string>;
+  /**
+   * Posts a card's question on `issue` as a comment, and then moves the issue to
+   * the status that says it waits for the human. Gives back the comment's id,
+   * whether the team has no such status, and why the move failed, if it did.
+   * Throws a HiveError that says why when the comment can't be posted, and moves
+   * nothing then. A tracker with no such status leaves this out.
+   */
+  ask?(issue: Issue, text: string): Promise<{ comment: string; missing: boolean; unmoved?: unknown }>;
+  /** Resolves the thread of the question that `ask` posted as `comment`, and moves `issue` back to the status for work in hand, as start does. Gives back why each failed, if it did, and never throws. */
+  settle?(issue: Issue, comment: string): Promise<{ unresolved?: unknown; unmoved?: unknown }>;
   /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
   todo?(place: string): Promise<Todo[]>;
   /**

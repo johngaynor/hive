@@ -221,15 +221,15 @@ export const STATES: Record<string, { id: string; name: string; position: number
 };
 
 /** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. */
-export function closing(told: Told): (query: string, variables?: Record<string, string>) => object {
+export function closing(told: Told, states = STATES): (query: string, variables?: Record<string, string>) => object {
   return (query, variables) => ({
-    data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: STATES[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
+    data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
   });
 }
 
-/** Stands in for Linear as `closing` has it, and tells of `parent` too when it is asked for that by its name. `changes` is what each change it was asked for was given. */
-export function closingLinear(t: TestContext, told: Told, parent = told): { requests: object[]; changes: () => object[] } {
-  const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => closing(variables.id === `LAB-${parent.number}` ? parent : told)(query, variables));
+/** Stands in for Linear as `closing` has it, with the team's `states`, and tells of `parent` too when it is asked for that by its name. `changes` is what each change it was asked for was given. */
+export function closingLinear(t: TestContext, told: Told, parent = told, states = STATES): { requests: object[]; changes: () => object[] } {
+  const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => closing(variables.id === `LAB-${parent.number}` ? parent : told, states)(query, variables));
   return { requests, changes: () => changesIn(requests) };
 }
 

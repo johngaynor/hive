@@ -1,6 +1,7 @@
 // Takes a card through a factory, from wherever it has got to, to wherever the
 // steps' hand-offs and the human's answers lead.
 
+import { askOnIssue } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { HiveError } from "./error.ts";
 import { END } from "./factory.ts";
@@ -84,12 +85,21 @@ export function sentFor({ handoffs }: Run): Note | undefined {
 export async function runCard(
   factory: Factory,
   run: Run,
-  on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void } = {},
+  on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void; asked?: (line: string) => void } = {},
 ): Promise<Stop> {
   const hold = holdOf(run.folder);
   for (;;) {
     const { next, gate, slices } = position(factory, run);
-    if (gate !== undefined) return "gate";
+    if (gate !== undefined) {
+      const last = run.handoffs.at(-1)!;
+      // A gate that was asked about already, as before a resume, isn't asked about again.
+      if (last.question?.answers !== last.answers.length) {
+        const lines = await askOnIssue(run, gate);
+        saveRun(run);
+        for (const line of lines) on.asked?.(line);
+      }
+      return "gate";
+    }
     if (next === END) return slices === undefined ? "end" : "sliced";
     if (ranTooOften(run, next)) return "looping";
     if (hold.isOn()) return "stopped";
