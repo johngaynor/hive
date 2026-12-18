@@ -19,6 +19,7 @@ const noSpace = (checkout: string) => [
   `\n  echo "factory: <factory>" > "${SPACES}/<name>/hive.yaml"\n`,
   `\n  ln -s "${checkout}" "${SPACES}/<name>/repos/"\n`,
   "\nThe factories there are: default\n",
+  "\nThe space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.",
 ];
 
 /** What hive says of the hive.yaml of the space acme, with what is wrong with it. */

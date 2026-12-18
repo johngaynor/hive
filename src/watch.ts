@@ -1434,10 +1434,14 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  * it. It says nothing of one with another space's label, and says once why it
  * doesn't start one with no Space label at all. Each is
  * started in the factory that the repo's space names by then, and none is when
- * that can't be told. It goes by what a list of them says first, and says
+ * that can't be told. Before it reads the list, it has the tracker make the
+ * space's label, and its group, where the team has neither, as makeLabel does,
+ * and says once what it made. When that fails, it reads no list and starts none.
+ * It goes by what a list of them says first, and says
  * nothing of one that it leaves alone by that, since every pass finds it again.
- * What it says of one that can't be started, of a factory that can't be told and
- * of a list that can't be read, it says once, until that changes. An issue may
+ * What it says of one that can't be started, of a factory that can't be told, of
+ * a label that can't be made and of a list that can't be read, it says once,
+ * until that changes. An issue may
  * have been made just now, by something that is starting it itself, such as a
  * routine: the one that comes first starts it, and the watch says nothing when
  * that is the other. It comes after the cards are looked at, so that what a
@@ -1460,6 +1464,21 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
     const why = wrongWith(error);
     tell(watch, place, `None of its issues in Todo is started: ${firstLine(why)}`, `hive starts none of the issues in Todo of the team ${place}:\n${why}`, true);
     return;
+  }
+  if (tracker.makeLabel !== undefined) {
+    let made: "there" | "made" | "made-group";
+    try {
+      made = await tracker.makeLabel(place, label);
+    } catch (error) {
+      if (await halted()) return;
+      const why = wrongWith(error);
+      tell(watch, place, `None of its issues in Todo is started, since the label ${label} couldn't be made: ${firstLine(why)}`, `hive starts none of the issues in Todo of the team ${place}, since it couldn't make the label ${label} there:\n${why}`, true);
+      return;
+    }
+    // Once it is made, the next pass finds it there, so this is said once.
+    const group = label.slice(0, label.indexOf("/"));
+    if (made === "made") tell(watch, place, `Made the label ${label}`, `hive made the label ${label} in the team ${place}, since an issue in Todo needs it to start.`);
+    if (made === "made-group") tell(watch, place, `Made the label ${label} and its group ${group}`, `hive made the label ${label} in the team ${place}, and its group ${group}, since an issue in Todo needs it to start.`);
   }
   let todo: Todo[];
   try {
