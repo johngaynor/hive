@@ -29,7 +29,7 @@
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
+import { cardsFrom, hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
 import { NotACard, closeIssue, closedBefore, headOf, readCard, replyToQuestion, settleQuestion, sourceOf, statusTypesOf } from "./card.ts";
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { HIVE, codeIn, hasChanged } from "./code.ts";
@@ -50,7 +50,7 @@ import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, sentFor } fr
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
-import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, readSeen, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, Updated } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName, Todo } from "./trackers/tracker.ts";
@@ -1141,6 +1141,23 @@ interface Cause {
 }
 
 /**
+ * Whether the cancelled issue called `name` still blocks what waits for it,
+ * since the repo has a card of it that was stopped from Linear, or that no pass
+ * has stopped yet. One that the human stopped doesn't count. Nor does one that
+ * has merged, whose worktree is still there while what it blocked is started.
+ * One that can't be read does, for as long as its worktree is there.
+ */
+function stillBlocks({ repo }: Watch, name: string): boolean {
+  return cardsFrom(repo, name).some((folder) => {
+    try {
+      return holdOf(folder).by() !== "you" && readSeen(folder)?.pull !== "merged";
+    } catch {
+      return isWorktree(folder);
+    }
+  });
+}
+
+/**
  * Starts the card of an issue that nothing should block any more, in the
  * factory in the folder `factory`, and doesn't wait for it. Says what became of
  * it, also when it can't be started. Gives back whether it has a card then, or
@@ -1152,7 +1169,7 @@ interface Cause {
 async function startIssue(watch: Watch, factory: string, issue: IssueName & { parked?: string | null }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
   const { since, after, free, once } = cause;
   try {
-    const card = await readCard(issue.link);
+    const card = await readCard(issue.link, ({ name }) => stillBlocks(watch, name));
     if (await halted()) return "halted";
     // Nothing may be waited for from here until the card has its run. Another card that merged may have blocked the issue too, and start it meanwhile.
     if (hasCard(watch.repo, issue.name)) {
@@ -1206,14 +1223,14 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
 /**
  * Starts each issue that is in Todo in the place that the repo's hive.yaml names
  * in `issues`, when its tracker has a Todo, and nothing blocks it, its parent,
- * or a card in the repo. It goes by what a list of them says first, and says
- * nothing of one that it leaves alone by that, since every pass finds it again.
- * What it says of one that can't be started, and of a list that can't be read,
- * it says once, until that changes. An issue may have been made just now, by
- * something that is starting it itself, such as a routine: the one that comes
- * first starts it, and the watch says nothing when that is the other. It comes
- * after the cards are looked at, so that what a merge started has a card by
- * then.
+ * or a card in the repo. A cancelled blocker blocks as stillBlocks says. It goes
+ * by what a list of them says first, and says nothing of one that it leaves
+ * alone by that, since every pass finds it again. What it says of one that can't
+ * be started, and of a list that can't be read, it says once, until that
+ * changes. An issue may have been made just now, by something that is starting
+ * it itself, such as a routine: the one that comes first starts it, and the
+ * watch says nothing when that is the other. It comes after the cards are looked
+ * at, so that what a merge started has a card by then.
  */
 async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
   const halted = async () => watch.ending || (stop !== undefined && (await isStopped(stop)));
@@ -1236,9 +1253,10 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
   }
   // Only now, so that what was said of each issue in Todo holds until its team can be read again.
   for (const name of watch.todoSaid.keys()) if (!todo.some((issue) => issue.name === name)) watch.todoSaid.delete(name);
+  const isBlocked = ({ blocked, canceled }: Pick<Todo, "blocked" | "canceled">) => blocked || canceled.some((name) => stillBlocks(watch, name));
   const free = todo.filter(
-    ({ name, blocked, subIssues, parent }) =>
-      !blocked && !subIssues && !parent?.blocked && !hasCard(watch.repo, name) && (parent === null || !hasCard(watch.repo, parent.name)),
+    (issue) =>
+      !issue.subIssues && !isBlocked(issue) && !hasCard(watch.repo, issue.name) && (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))),
   );
   for (const issue of free) {
     if ((await startIssue(watch, path.join(HIVE, "factories/default"), issue, FROM_TODO, halted, stop)) === "halted") return;
