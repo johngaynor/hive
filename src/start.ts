@@ -3,6 +3,7 @@
 // issue, are the caller's to see to.
 
 import path from "node:path";
+import { hasCard } from "./breakdown.ts";
 import type { Card } from "./card.ts";
 import { HiveError } from "./error.ts";
 import { firstStep, readFactory } from "./factory.ts";
@@ -19,6 +20,19 @@ export interface Started {
   free: () => void;
 }
 
+/** Another hive is starting the card. */
+class BeingStarted extends HiveError {}
+
+/** Whether `error`, which kept the card of the issue called `name` from being started in `repo`, came only since another hive started it first, or is starting it. */
+export function isStartedElsewhere(error: unknown, repo: string, name: string): boolean {
+  if (error instanceof BeingStarted) return true;
+  try {
+    return hasCard(repo, name); // That start may have ended since the caller looked.
+  } catch {
+    return false; // Such as a git that can't be run. The first error is what there is to say.
+  }
+}
+
 /**
  * Starts the card in the repo that `checkout` is of, to go through the factory
  * in the folder `factory`. When it can't, it throws a HiveError and leaves
@@ -31,7 +45,7 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   const start = firstStep(readFactory(factory), labels); // When the factory can't be read, nothing is made.
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
   const started = lockStart(checkout, cardName(card));
-  if (started === null) throw new HiveError("This card is being started already, in another terminal.");
+  if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card);
     const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, ...(byWatch ? { byWatch } : {}), handoffs: [] };
