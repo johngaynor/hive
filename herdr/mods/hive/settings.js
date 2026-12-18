@@ -8,6 +8,9 @@
 // Claude's sets how hive's agents are billed, which is one choice for this
 // computer, whatever space you are in. ~/.hive/billing has it, and billing.ts
 // reads and writes that. What the dialog marks is always what billing.ts said last.
+// Below that is the account that they work on in Subscription mode, which is one
+// choice for this computer too. ~/.hive/account has it, and account.ts reads and
+// writes that. The choices are the accounts that the Usage section last read.
 // Claude's also shows the usage of every account, with its figures or why it has
 // none, as the Usage section on the left last read it and shared it through
 // usage.js. Until that section's first read in this run of Herdr, it says that
@@ -99,12 +102,32 @@ export function tellBilling(mode) {
   if (mode !== billing()) setShared(BILLING, mode); // It has every part of Herdr drawn again.
 }
 
+const ACCOUNT = "hive-account";
+/** What the dialog calls the account that claude is signed in to when Claude Code gives no email for it. */
+const UNNAMED = "The account claude is signed in to";
+
+/** The account that hive's agents work on in Subscription mode, shared as the billing is, and as account.ts gives it: `folder` is the name of its folder in ~/.hive/accounts, or null for the one that claude is signed in to, and `signIn` the command that signs in to it when that folder is missing, or null. It is null when that isn't known. */
+export function agentsAccount() {
+  return shared(ACCOUNT) ?? null;
+}
+
+export function tellAccount(account) {
+  if (JSON.stringify(account) !== JSON.stringify(agentsAccount())) setShared(ACCOUNT, account); // It has every part of Herdr drawn again.
+}
+
+/** What is said of an agents' account whose folder is missing. The Usage section says it too. */
+export function missing({ folder, signIn }) {
+  return `The folder of the agents' account, ${folder}, is missing, so no agent of hive's starts in Subscription mode. Pick another account in the settings, under Claude, or sign in to it again with: ${signIn}`;
+}
+
 /** The billing before it is first read. `mode` is the one that is on, or null while that isn't known. */
 const UNREAD = { mode: null, busy: true, say: { text: "Reading how hive's agents are billed…", bad: false } };
+/** The same of the agents' account. `on` is as agentsAccount has it. */
+const UNREAD_ACCOUNT = { on: null, busy: true, say: { text: "Reading which account hive's agents work on…", bad: false } };
 
-/** Accounts as the Usage section shares them, for STATES. */
+/** Accounts as the Usage section shares them, for STATES. The folder of each is called as it is. */
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
-const account = (name, limits, problem = null) => ({ name, limits, problem });
+const account = (name, limits, problem = null) => ({ name, folders: [name], limits, problem });
 const ONE = [account("you@example.com", { asOf: Infinity, fiveHour: limit(40, "3pm"), weekly: limit(56, "Mon 6am") })];
 const SEVERAL = [
   ...ONE,
@@ -114,13 +137,13 @@ const SEVERAL = [
   account(null, null, "claude isn't installed, or isn't on your PATH"),
 ];
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, some have one of the agents' account, which is else the one that claude is signed in to, as Settings has it, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. */
 const STATES = [
-  { space: null, say: null, billing: UNREAD, keys: null, layout: "work", usage: null },
-  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, admin: { set: false }, environment: false }, usage: SEVERAL, picked: SEVERAL[1].name },
-  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, admin: { set: true }, environment: true }, usage: ONE, spend: { reading: true } },
+  { space: null, say: null, billing: UNREAD, account: UNREAD_ACCOUNT, keys: null, layout: "work", usage: null },
+  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, admin: { set: false }, environment: false }, account: { on: { folder: SEVERAL[1].name, signIn: null }, busy: true, say: { text: "Setting it to out…", bad: false } }, usage: SEVERAL, picked: SEVERAL[1].name },
+  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, admin: { set: true }, environment: true }, account: { on: { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }, busy: false, say: null }, usage: ONE, spend: { reading: true } },
   { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: true }, removals: { linear: removing("linear"), anthropic: refused("anthropic", "security: SecKeychainItemDelete: User interaction is not allowed."), admin: removing("admin") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } } },
-  { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
+  { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, account: { on: null, busy: false, say: { text: "/Users/you/.hive/account has something other than the name of a folder in it, so hive can't tell which account its agents run on.", bad: true } }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
   { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
   { space: "api", say: null, credits: { busy: true }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z", used: 1234 }, credit: { dollars: 200, day: 15 } } },
   { space: "api", say: null, credits: { busy: false, credit: { text: "The monthly credit has to be a positive number of dollars, such as 200.", bad: true }, day: { text: "The credit day has to be a whole number from 1 to 31.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { spend: { cents: 41280, refreshedAt: null, used: 19950 }, credit: { dollars: 199.5, day: 31 } } },
@@ -137,6 +160,7 @@ export class Settings {
   say = null;
   busy = false;
   billing = UNREAD;
+  account = UNREAD_ACCOUNT;
   /** What keys.ts said, or null before that. */
   keys = null;
   /** The same as `say`, for the box of each key, by the key's name in KEYS. */
@@ -174,19 +198,20 @@ export class Settings {
     }
     this.askBilling(cx);
     this.askKeys(cx);
+    this.askAccount(cx);
   }
 
   draw(t) {
     const of = (say, box) => (say?.of === box.value() ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.entries(this.keyBoxes).map(([key, box]) => [key, of(this.keySays[key], box)])) };
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box)])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits };
-    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), remove: (key, cx) => this.remove(key, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx) };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, account: this.account, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits };
+    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), remove: (key, cx) => this.remove(key, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx) };
     return page(t, this.box, this.keyBoxes, this.creditBoxes, state, does);
   }
 
   samples(t) {
-    const does = { close() {}, save() {}, saveKey() {}, bill() {}, remove() {}, lay() {}, pickAccount() {}, setCredit() {} };
+    const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, remove() {}, lay() {}, pickAccount() {}, setCredit() {} };
     return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, this.creditBoxes, state, does)));
   }
 
@@ -262,6 +287,33 @@ export class Settings {
       }
       this.billing = { mode: on, busy: false, say };
       tellBilling(on);
+      cx.notify();
+    });
+  }
+
+  /** Has hive's agents work on the account of `choice`, one that accountChoices gives. The old one stays marked until the new one is saved. */
+  workOn({ name, folder }, cx) {
+    const { on, busy } = this.account;
+    if (busy || (on !== null && on.signIn === null && on.folder === folder)) return; // A click can come before the choices are drawn as dimmed.
+    this.account = { on, busy: true, say: { text: `Setting it to ${name}…`, bad: false } };
+    cx.notify();
+    this.askAccount(cx, folder);
+  }
+
+  /** Has account.ts set `folder`, when it isn't undefined, and marks what it then says is on. */
+  askAccount(cx, folder) {
+    cx.spawn(async (cx) => {
+      let on = null;
+      let say = null;
+      try {
+        on = await runAccount(folder);
+      } catch (error) {
+        say = { text: error.message, bad: true };
+        // One that couldn't be set says nothing of which is on.
+        if (folder !== undefined) on = await runAccount().catch(() => null);
+      }
+      this.account = { on, busy: false, say };
+      tellAccount(on);
       cx.notify();
     });
   }
@@ -412,6 +464,28 @@ async function runBilling(mode) {
   return stdout.trim();
 }
 
+/** The account that account.ts says is on, as agentsAccount has it, once it has set that of `folder`, null for claude's own, when it isn't undefined. It throws an Error that says why when it couldn't. */
+async function runAccount(folder) {
+  const set = folder === undefined ? [] : folder === null ? ["--default"] : ["--folder", folder];
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/account.ts`, ...set]);
+  if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);
+  return JSON.parse(stdout);
+}
+
+/** The accounts to choose from for hive's agents, of those that the Usage section read: what each is called, the folder that a pick of it sets, and whether it is the one that is on. `on` is as agentsAccount has it. */
+function accountChoices(accounts, on) {
+  const here = on !== null && on.signIn === null; // One whose folder is missing isn't marked, and its folder isn't set again.
+  const choices = accounts.filter(({ folders }) => folders !== undefined).map(({ name, folders }) => {
+    const marked = here && folders.includes(on.folder);
+    // claude's own sign-in goes first. Else the folder that is on stays, when several are signed in to the account.
+    const folder = folders.includes(null) ? null : marked ? on.folder : folders.find((folder) => folder !== on?.folder) ?? folders[0];
+    return { name: name ?? UNNAMED, folder, marked };
+  });
+  // The one that is on can be missing from what was read, such as when its folder is newer.
+  if (here && !choices.some(({ marked }) => marked)) choices.push({ name: on.folder ?? UNNAMED, folder: on.folder, marked: true });
+  return choices;
+}
+
 /** What keys.ts prints: which keys there are, or nothing once it has done what it was given. It throws an Error that says why when it couldn't. */
 async function runKeys(...args) {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/keys.ts`, ...args], { timeout: KEYS_MS });
@@ -510,7 +584,7 @@ export function money(cents, short = false) {
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
 
-function page(t, box, keyBoxes, creditBoxes, { space, say, busy, saves = { busy: false }, billing, keys, removals, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false } }, { close, save, saveKey, bill, remove, lay, pickAccount, setCredit }) {
+function page(t, box, keyBoxes, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, keys, removals, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false } }, { close, save, saveKey, bill, workOn, remove, lay, pickAccount, setCredit }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -548,8 +622,16 @@ function page(t, box, keyBoxes, creditBoxes, { space, say, busy, saves = { busy:
       .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on, and not chats."))
       .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(MODES).map(([mode, label]) => choice(t, `settings-billing-${mode}`, label, mode === billing.mode, billing.busy, (cx) => bill(mode, cx)))))
       .when(billing.say !== null, (el) => el.child(said(t, billing.say)))
+      .child(div().pt(4).text_color(t.foreground).child("Agents' account"))
+      .child(div().text_color(t.muted).child("The Claude account that hive's agents work on when Billing is Subscription, from the next one that starts. It doesn't change what claude itself is signed in to, or which account the Usage section shows."))
+      .child(usage === null
+        ? said(t, { text: "Reading your Claude accounts…", bad: false })
+        : v_flex().flex_none().gap(6).items_start().children(accountChoices(usage, account.on).map((one, i) =>
+          choice(t, `settings-account-${i}`, one.name, one.marked, account.busy, (cx) => workOn(one, cx)).max_w_full().truncate().tooltip(one.name))))
+      .when(account.say !== null, (el) => el.child(said(t, account.say)))
+      .when((account.on?.signIn ?? null) !== null, (el) => el.child(said(t, { text: missing(account.on), bad: true })))
       .child(div().pt(4).text_color(t.foreground).child("Usage"))
-      .child(div().text_color(t.muted).child("How much of each Claude account's limits is used, as the Usage section last read it."))
+      .child(div().text_color(t.muted).child("How much of each Claude account's limits is used, as the Usage section last read it. With more than one, a click on an account has that section show it, and changes nothing for hive's agents."))
       .children(usage === null
         ? [said(t, { text: "Reading the usage of your Claude accounts…", bad: false })]
         : usage.map((account, i) => usageRow(t, account, i, on, pickAccount)))

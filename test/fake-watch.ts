@@ -83,6 +83,31 @@ export function commitFiles(folder: string, ...files: string[]): string {
   return git(folder, "rev-parse", "HEAD");
 }
 
+/** Has the review step of the card in `folder` pass `commit`, which is the newest there unless it is given, just before the card's last step. With null, its hand-off has no commit, as from an older hive. It saves the run. */
+export function reviewAt(folder: string, commit: string | null = git(folder, "rev-parse", "HEAD")): void {
+  const run = readRun(folder)!;
+  run.handoffs.splice(-1, 0, handoff("review", "pr", { session: "review", ...(commit === null ? {} : { commit }) }));
+  saveRun(run);
+}
+
+/** Merges `from`, which is origin's main as it is now unless it is given, into the branch of `folder`, as git does by itself, and gives back the commit. `edit` changes the files before that is made, also when git finds a conflict. */
+export function mergeIn(folder: string, { from = "origin/main", edit }: { from?: string; edit?: () => void } = {}): string {
+  git(folder, "fetch", "--quiet", "origin", "main:refs/remotes/origin/main");
+  const merge = (...args: string[]) => git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "merge", "--quiet", "--no-ff", "--no-edit", ...args, from);
+  if (edit === undefined) merge();
+  else {
+    try {
+      merge("--no-commit");
+    } catch {
+      // It has a conflict, which `edit` settles.
+    }
+    edit();
+    commitAll(folder);
+  }
+  assert.equal(git(folder, "rev-list", "--parents", "--max-count=1", "HEAD").split(" ").length, 3, "it made a merge");
+  return git(folder, "rev-parse", "HEAD");
+}
+
 export const LISTED = "automerge: true\nautomerge-except: [infra.d/, .claude/, .github/workflows/]\n";
 
 /** What the watches did that is about the card, the issue, the machine or the repo called `name`. */

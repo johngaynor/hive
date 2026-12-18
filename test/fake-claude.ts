@@ -243,9 +243,17 @@ export function statusAnswer(query: string, variables: unknown, typeOf: (name: s
 /** The type of the status that an issue has in Linear. */
 const typeOfTold = ({ closed, state }: Told) => state ?? (closed ? "completed" : "started");
 
-/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. Nothing is to be archived. */
+/** What Linear answers to a query for the team LAB, or for labels by their name, of which the workspace has one in the group Space, so that the watch finds the label of any space there. It is null when the query is neither. */
+export function spaceLabelAnswer(query: string, variables?: Record<string, string>): object | null {
+  if (query.includes("teams(")) return { data: { teams: { nodes: [{ id: "team-lab", key: "LAB", name: "Lab" }] } } };
+  if (!query.includes("issueLabels(")) return null;
+  const name = variables?.name ?? "";
+  return { data: { issueLabels: { nodes: [{ id: `label-${name}`, name, isGroup: false, parent: { name: "Space" }, team: null }] } } };
+}
+
+/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. Nothing is to be archived. The team has the label of any space, as spaceLabelAnswer has it. */
 export function closing(told: Told, states = STATES): (query: string, variables?: Record<string, string>) => object {
-  return (query, variables) => statusAnswer(query, variables, (name) => (name === `LAB-${told.number}` ? typeOfTold(told) : undefined)) ?? ({
+  return (query, variables) => statusAnswer(query, variables, (name) => (name === `LAB-${told.number}` ? typeOfTold(told) : undefined)) ?? spaceLabelAnswer(query, variables) ?? ({
     data: query.includes("completedAt") ? { issues: all([]) } : query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
   });
 }

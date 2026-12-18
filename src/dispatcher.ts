@@ -84,7 +84,7 @@ export class AlreadyRuns extends HiveError {}
 
 /** What is told of a dispatcher while it runs. */
 export interface Told {
-  /** It can take runs, from other computers only on `address`, unless that is null for every network. */
+  /** It can take runs, from other computers only on `address`, or from none when that is null, since it listens on HOST alone then. */
   listening?: (port: number, address: string | null) => void;
   /** How a worker stands now, or what became of it. A worker may have written some of it. */
   says?: (text: string) => void;
@@ -174,7 +174,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
       const desk = openDesk(queue, on, record, hold, lease, alone);
-      const hosts = address === null ? [undefined] : [...new Set([address, HOST])];
+      const hosts = [...new Set([address ?? HOST, HOST])]; // With no address named, no other computer reaches it.
       const servers = hosts.map((host) => ({ host, server: serve(token, desk) }));
       const close = () => {
         for (const { server } of servers) server.close();
@@ -225,15 +225,14 @@ function ownToken(): string {
   return token;
 }
 
-/** Listens on that address of this computer, or on every network that it is on when there is none, for the workers of others. Gives back the port, which is another one when `port` is 0. */
-async function listen(server: Server, port: number, host?: string): Promise<number> {
+/** Listens on that address of this computer. Gives back the port, which is another one when `port` is 0. */
+async function listen(server: Server, port: number, host: string): Promise<number> {
   server.listen(port, host);
   try {
     await once(server, "listening");
   } catch (error) {
     const { code, message } = error as NodeJS.ErrnoException;
     if (code === "EADDRINUSE") throw new HiveError(`The dispatcher can't listen on port ${port}, since something else does. Set HIVE_DISPATCHER_PORT to another port.`);
-    if (host === undefined) throw error;
     if (code === "EADDRNOTAVAIL") throw new HiveError(`The dispatcher can't listen on ${host}, which is in ${addressFile()}, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.`);
     throw new HiveError(`The dispatcher can't listen on ${host}: ${message}`);
   }
