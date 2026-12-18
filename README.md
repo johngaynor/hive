@@ -349,7 +349,7 @@ automerge-except:
   - db/migrations/
 ```
 
-Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. For this list too, only the file on the default branch on GitHub counts.
+Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. Capitals make no difference, and neither do letters that a Mac's disk takes for the same, so `.claude/` covers `.Claude/settings.json` too. For this list too, only the file on the default branch on GitHub counts.
 
 - **Some pull requests wait for you, whether a check is required or not:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed. Where no check is required, it merges none either that GitHub says is blocked, such as by a review that it needs, or behind its base.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.

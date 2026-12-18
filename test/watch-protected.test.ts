@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync, symlinkSync } from "node:fs";
+import { rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { git } from "../src/store.ts";
@@ -8,6 +8,13 @@ import { commitAll, ghPull } from "./fake-claude.ts";
 import { BRANCH, LISTED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, opened, turnOn, watched } from "./fake-watch.ts";
 
 const NO_LIST = "automerge: true\n";
+
+/** Commits a HIVE.yaml beside hive.yaml. On a disk that ignores case both are one file, so it has the same text, and `git add` would take it for hive.yaml. */
+function addInCapitals(folder: string): void {
+  writeFileSync(path.join(folder, "HIVE.yaml"), LISTED);
+  git(folder, "update-index", "--add", "HIVE.yaml");
+  commitAll(folder);
+}
 
 /** Each row is what a card's pull request does to the repo's files, which are a hive.yaml and a script to start with, and the protected file among them, or null with none. The hive.yaml is LISTED unless the row gives another. */
 const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean, hiveFile?: string][] = [
@@ -20,7 +27,13 @@ const TOUCHES: [what: string, change: (folder: string) => void, file: string | n
   ["adds a workflow after 200 other files", (folder) => commitFiles(folder, ...Array.from({ length: 200 }, (_, i) => `.a/${i}.txt`), ".github/workflows/a b.yml"), ".github/workflows/a b.yml"],
   ["adds to a folder that the list names, with auto-merge on", (folder) => commitFiles(folder, "infra.d/a.md"), "infra.d/a.md", true],
   ["makes a folder that the list names a link", (folder) => (symlinkSync("scripts", path.join(folder, "infra.d")), commitAll(folder)), "infra.d"],
-  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md", "infra.d-old/a.md", "infraxd/a.md", "a/infra.d/b.md"), null],
+  ["changes only files with names that are like those", (folder) => commitFiles(folder, "docs/hive.yaml", "docs/.claude/a.md", ".claude.md", ".github/workflows.md", "infra.d-old/a.md", "infraxd/a.md", "a/infra.d/b.md", ".claudette/x"), null],
+  ["adds to .claude in other capitals", (folder) => commitFiles(folder, ".Claude/settings.json"), ".Claude/settings.json"],
+  ["adds hive.yaml in other capitals", addInCapitals, "HIVE.yaml"],
+  ["adds a workflow in other capitals", (folder) => commitFiles(folder, ".GitHub/Workflows/x.yml"), ".GitHub/Workflows/x.yml"],
+  ["adds a workflow with a long s", (folder) => commitFiles(folder, ".github/workflow\u017f/x.yml"), ".github/workflow\u017f/x.yml"],
+  ["adds to a listed folder with a capital sharp s for its ss", (folder) => commitFiles(folder, "cla\u1e9e/a.md"), "cla\u1e9e/a.md", false, "automerge: true\nautomerge-except: [class/]\n"],
+  ["adds to a listed folder whose accent is a character of its own in the list", (folder) => commitFiles(folder, "caf\u00e9/a.md"), "caf\u00e9/a.md", false, "automerge: true\nautomerge-except: [cafe\u0301/]\n"],
   ["changes hive.yaml, with no list", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", false, NO_LIST],
   ["adds to .claude and a workflow, with no list", (folder) => commitFiles(folder, ".claude/hooks/a.sh", ".github/workflows/a.yml"), null, false, NO_LIST],
 ];
