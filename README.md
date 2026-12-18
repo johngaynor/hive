@@ -1209,7 +1209,7 @@ To put another repo in it, make one more link in its `repos`.
 - **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
 - **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
-- **None of those three starts a card either when the space's `hive.yaml` is missing,** isn't YAML, or names no factory that hive has. `hive run <card>` then says what to do, and exits with 1. `hive do` still does its routine, and [keeps the issue that it made](#where-a-routines-card-goes). The watch says it once, starts no issue from Todo, and goes on with the rest. Once it is put right, the next pass starts them. A start that brings its own factory, such as `hive run <folder> <card>`, doesn't read that file.
+- **None of them starts a card either when the space's `hive.yaml` is missing,** isn't YAML, or names no factory that hive has. `hive run <card>` then makes nothing, says what to do, and exits with 1. `hive do` still does its routine, and [keeps the issue that it made](#where-a-routines-card-goes). The watch says it once, starts no issue from Todo, and goes on with the rest. Once it is put right, the next pass starts them. A start that brings its own factory, such as `hive run <folder> <card>`, doesn't read that file.
 
 ### What a repo needs
 
