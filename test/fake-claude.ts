@@ -163,7 +163,7 @@ export function linearIssue({ number, title, text = "", closed = false, state, t
     url: `https://linear.app/acme/issue/LAB-${number}`,
     description: text,
     trashed: null,
-    state: stateOf(state ?? (closed ? "completed" : "started")),
+    state: stateOf(typeOfTold({ number, title, closed, ...(state === undefined ? {} : { state }) })),
     inverseRelations: all(relations),
     relations: all([]),
     parent: parent === undefined ? null : linearIssue(parent),
@@ -220,9 +220,26 @@ export const STATES: Record<string, { id: string; name: string; position: number
   started: [{ id: "review", name: "In Review", position: 2.5 }, { id: "progress", name: "In Progress", position: 1.5 }],
 };
 
+/** Whether the query is the one that each pass of a watch sends for the statuses of its cards' issues. */
+export const readsStatuses = (query: string) => query.includes("$filter: IssueFilter!");
+
+/** The requests that Linear got but for those, which each pass sends while a card from Linear hasn't merged. */
+export const besidesStatuses = (requests: object[]) => (requests as { init: RequestInit }[]).filter(({ init }) => !readsStatuses((JSON.parse(init.body as string) as { query: string }).query));
+
+/** What Linear answers to that query, or null when it isn't that. `typeOf` gives the type of an issue's status by the issue's name, or undefined when Linear has no such issue. */
+export function statusAnswer(query: string, variables: unknown, typeOf: (name: string) => string | undefined): object | null {
+  if (!readsStatuses(query)) return null;
+  const { filter } = variables as { filter: { or: { team: { key: { eq: string } }; number: { in: number[] } }[] } };
+  const names = filter.or.flatMap(({ team, number }) => number.in.map((one) => `${team.key.eq}-${one}`));
+  return { data: { issues: all(names.flatMap((name) => (typeOf(name) === undefined ? [] : [{ url: `https://linear.app/acme/issue/${name}/its-title`, state: { type: typeOf(name) } }]))) } };
+}
+
+/** The type of the status that an issue has in Linear. */
+const typeOfTold = ({ closed, state }: Told) => state ?? (closed ? "completed" : "started");
+
 /** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. */
 export function closing(told: Told, states = STATES): (query: string, variables?: Record<string, string>) => object {
-  return (query, variables) => ({
+  return (query, variables) => statusAnswer(query, variables, (name) => (name === `LAB-${told.number}` ? typeOfTold(told) : undefined)) ?? ({
     data: query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
   });
 }
@@ -265,6 +282,11 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
     if (fails?.test(`${query} ${JSON.stringify(variables)}`)) return { errors: [{ message: "It is down." }] };
     const known = [...issues, ...made];
     const named = (id = "") => known.find((issue) => issue.number === Number(/\d+$/.exec(id)?.[0]));
+    const statuses = statusAnswer(query, variables, (name) => {
+      const issue = named(name);
+      return issue && typeOfTold(now(issue));
+    });
+    if (statuses !== null) return statuses;
     if (query.includes("issueCreate")) {
       const { title, text, parent } = variables as { title: string; text: string; parent: string };
       const sub = { number: newest + made.length + 1, title, text, state: "unstarted", parent: named(parent)!, blockers: [] };

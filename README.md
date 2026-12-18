@@ -206,7 +206,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
 - **It starts itself again after a change to hive's own code.** That is only so for a watch on hive's own repo, run from the repo's main folder, once that folder has the commit. It says so, and goes on at once in the same terminal with the new code. The steps that it was running go on meanwhile, each to its end with the code that it began with, and the new watch sees those cards through from there. Only a card that it is [breaking down](#breaking-a-card-down) at that moment is finished first. When the new code can't start, such as when it needs a package that isn't installed, the watch ends with the reason, and is yours to start again.
 - **You can stop it at any time,** with Ctrl-C. Each step that a watch started stops too, also one from before the watch started itself again, and the watch ends once they have. The next `hive watch` runs those steps again and sees their cards through. That holds for a card that it sent back, and for one that [a merge started](#what-a-merge-starts), whatever step it was at. A card that your own `hive run`, `hive answer` or `hive resume` is running goes on when you stop the watch. In the fraction of a second in which the watch is only just coming up, also as it starts itself again, Ctrl-C ends it at once, and steps that were running from before go on. Start the watch and stop it again to stop those. A card that you started with `hive run` and stopped before a step was done waits for your `hive resume`.
-- **You can stop one card and keep the watch,** with `hive stop` in the card's worktree, also while the card only waits on its pull request. The watch then lists the card under what needs you, as stopped by you, with the link of its pull request, and never sends it back to a step or has GitHub merge it, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away.
+- **You can stop one card and keep the watch,** with `hive stop` in the card's worktree, also while the card only waits on its pull request. The watch then lists the card under what needs you, as stopped by you, with the link of its pull request, and never sends it back to a step or has GitHub merge it, also after you start the watch again. `hive resume` or `hive answer` there goes on with the card, and the watch sees to it again after that. If you merge its pull request meanwhile, the watch still clears the card away. You can also stop a card from your phone, [by moving its Linear issue to Canceled](#stopping-a-card-from-linear).
 - **A repo has one watch at a time.** A second `hive watch` says that one is running already, and stops.
 - **What goes wrong with one card doesn't stop it for the others.** It lists that card for you, with what went wrong.
 - **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
@@ -291,6 +291,21 @@ When a card from a Linear issue stops to ask you something, or at a gate in its 
 
 This is for Linear only. A card from a GitHub issue, or from text, asks only in Herdr and its worktree. Without a watch, a reply in the thread waits for the next one: answer in Herdr or with `hive answer` to go on at once.
 
+#### Stopping a card from Linear
+
+While `hive watch` runs, move a card's Linear issue to Canceled to stop the card, such as in Linear's app on your phone. Any status of the type Canceled counts, whatever its name. A move to Duplicate, to the backlog or to triage stops nothing.
+
+- **It does what `hive stop` does, within about a minute.** It interrupts what runs the card, also when your own `hive run` started it, and no watch runs the card again until you go on with it. It turns [auto-merge](#merging-without-you) off on the open pull request. The worktree, the branch and the pull request stay.
+- **It stops a card wherever it has got to,** also one that asks you something or whose step failed, which `hive stop` refuses. A card whose pull request has merged is cleared away as ever.
+- **A move made while no watch runs counts too.** The first pass of the next watch stops the card.
+- **The watch lists the card as stopped from Linear,** and the Watch tab notes `Stopped from Linear` once. When what runs the card hasn't ended after 20 seconds, the note says so, and how to stop it. The card takes no further step all the same.
+- **Go on with it** with `hive resume` or `hive answer` in its worktree, or in Herdr. The same cancellation doesn't stop it again. Once the issue has left Canceled, another move there does.
+- **A card that you have stopped already stays as it is,** as stopped by you.
+- **A card whose worktree is on no branch is stopped too,** but the watch doesn't look at its pull request, so auto-merge there is turned off only once the worktree is back on its branch.
+- **When the statuses can't be read,** the watch says why once, sees to the cards as it would without, and tries again on the next pass. It reads those of all cards that haven't merged with one query each pass. An issue that Linear doesn't list, such as one that has moved to another team since, stops nothing.
+
+This is for Linear only. Stop a card from a GitHub issue, or from text, with `hive stop` or in Herdr.
+
 ### Merging without you
 
 A repo can have its cards' pull requests merge by themselves, with this in `hive.yaml` at its root:
@@ -324,7 +339,7 @@ Each entry is the path of a file or a folder from the repo's root, and a folder 
 - **Some pull requests still wait for you:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
 - **It stays as it is when the watch updates a branch** [for a failed check](#watching-the-cards), since the files that the pull request changes are the same after that. Where it is on, GitHub merges the pull request once the new checks pass.
-- **It is off for a card that you stopped.** `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true`.
+- **It is off for a card that you stopped,** here or [from Linear](#stopping-a-card-from-linear). `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true`.
 - **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
 - **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, or when the pull request needs a review or is behind its base.
 - **Taking the key out turns nothing off.** A pull request that has auto-merge on already keeps it, until you turn it off on GitHub.
@@ -422,6 +437,7 @@ Under it is what the watch did, the newest first, each with its time, or the day
 - **A card it sent back,** and what for, which is a conflict or the checks that failed, with why its branch couldn't be updated first, if that was so.
 - **A pull request whose branch it updated,** and for which failed checks.
 - **A step it ran that handed off,** and whether it is done, failed or asks you something. Steps that `hive run`, `hive answer` or `hive resume` ran aren't listed.
+- **A card it stopped** [since its Linear issue was moved to Canceled](#stopping-a-card-from-linear), as `Stopped from Linear`, or why it couldn't, and why the statuses of the issues couldn't be read.
 - **A card it broke down,** and into how many sub-issues, or why it couldn't.
 - **A sub-issue of such a card that nothing blocks,** and that it started it, or why not.
 - **A pull request that merged,** once its card's worktree and branch are gone.

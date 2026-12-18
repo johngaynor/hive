@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { Handoff } from "../src/step.ts";
 import { git, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { copyOfDefault, didOf, ghPull, linearWith } from "./fake-claude.ts";
+import { besidesStatuses, copyOfDefault, didOf, ghPull, linearWith } from "./fake-claude.ts";
 import { AFTER, BRANCH, CLOSES_PARENT, CONFLICT, FIRST, LOGIN, NEXT, asks, chain, family, folderOf, handoff, idle, opened, readsBlocked, sentBack, startsIn, watched } from "./fake-watch.ts";
 
 test("a watch that is stopped between closing a parent and starting what that blocked leaves it to the next one", async (t) => {
@@ -32,14 +32,14 @@ test("a merge whose worktree is kept starts what it blocked only once", async (t
   writeFileSync(path.join(folder, "notes.txt"), "Mine");
   await pass(watch);
   await go();
-  const before = [said.length, calls().length, requests.length];
+  const before = [said.length, calls().length, besidesStatuses(requests).length];
   assert.deepEqual(before.slice(0, 2), [3, 1]);
   await pass(watch);
   const next = newWatch(checkout);
   next.on.chained = (text) => said.push(text);
   await pass(next);
   await idle(next);
-  assert.deepEqual([said.length, calls().length, requests.length], before);
+  assert.deepEqual([said.length, calls().length, besidesStatuses(requests).length], before);
 });
 
 test("a watch that is stopped as it looks starts nothing, and the next one does", async (t) => {
