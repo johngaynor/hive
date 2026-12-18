@@ -31,7 +31,7 @@ import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from
 import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
-import { holdRun, startCard } from "./start.ts";
+import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
 import type { Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -320,7 +320,7 @@ async function giveCard({ place, ...card }: ReportCard, file: string): Promise<v
   if (why !== null) noteCard(file, { ...became, why });
 }
 
-/** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When that can't be, it says how to start it, and gives back why, or else null. */
+/** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When something else started it first, such as a watch that found the issue in Todo, it says so and leaves the card to that. When it can't be started, it says how to start it, and gives back why, or else null. */
 async function startMade({ issue, labelled, readsLabels }: NewIssue, label: string): Promise<string | null> {
   const from = checkout();
   let folder = "";
@@ -330,6 +330,10 @@ async function startMade({ issue, labelled, readsLabels }: NewIssue, label: stri
       folder = run.folder;
     });
   } catch (error) {
+    if (isStartedElsewhere(error, from, issue.name)) {
+      say("Something else, such as hive watch, has started the card already, so hive do leaves it to that.");
+      return null;
+    }
     const how =
       !readsLabels ? `, at the factory's first step and not at the one that the label ${label} leads to, since hive run reads no labels of this issue`
       : labelled ? ""

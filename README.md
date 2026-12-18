@@ -270,9 +270,9 @@ It starts each one as `hive run` would, with hive's own `factories/default`, and
 - **is blocked by an open issue,** or is part of an issue that is. It starts on the first pass after its last blocker is closed, whoever closed it.
 - **has sub-issues of its own.**
 - **has a card already,** or is part of an issue that has one. That one is being broken down, and its breakdown starts its sub-issues.
-- **was made less than 2 minutes ago,** so that whatever made it, such as a routine, can start it first.
+- **is being started by something else at that moment,** such as by the routine that made it.
 
-None starts twice. When the team's issues can't be read, or one can't be started once it is read in full, the watch says why once, and again only when the reason changes.
+None starts twice. A new issue gets no time of grace, so when another issue has to come first, mark it as blocked by that one before you move it to Todo. When the team's issues can't be read, or one can't be started once it is read in full, the watch says why once, and again only when the reason changes.
 
 This is for Linear only. With `issues: github`, or no `issues` at all, the watch reads no issues in Todo, since a GitHub issue has only open and closed.
 
@@ -519,7 +519,9 @@ The prompt also has the chat check the team's open issues, before it proposes a 
 
 When the chat proposes several cards together, it gives the order between them in the same way: the proposal says which card blocks which, or that none of them waits for another. It sets each of these relations once both of its cards exist, and names it in its reply with the others. If you say yes to only some of the cards, the reply also says which relations it left out.
 
-The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the watch starts it within a few minutes, and the chat doesn't run `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. It also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there.
+A card that another one blocks is never in Todo without that relation, since the watch could start it at once. The chat makes the blocker first, and then the card with the relation set from the start. Where it can't do that, it makes the card in the backlog, sets the relation, and then moves the card to Todo.
+
+The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the watch starts it on its next pass, within about a minute, and the chat doesn't run `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. It also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there. It makes that card in the backlog, so that the watch doesn't start it first.
 
 All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations are right.
 
@@ -1012,6 +1014,7 @@ In a chat, `hive do` has ended by then, so all that this section says it prints 
 - **A Linear issue is made in the team's first status of the type unstarted,** by the team's own order, such as Todo, as a [sub-issue](#breaking-a-card-down) is, or in its default status when it has none. It then moves on to In Progress as the card starts.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
+- **When `hive watch` finds the new issue in Todo and starts it first,** `hive do` says `Something else, such as hive watch, has started the card already, so hive do leaves it to that.`, and exits with 0. The watch goes by the issue's own labels, so an issue that didn't get the routine's label then starts at the factory's first step.
 - **When the card can't be started,** `hive do` says why and how to start it, and exits with 1. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
 
 When the issue that an earlier run of the routine made is still open, hive adds the card's text to it as a comment, and makes no second issue. It then prints only this:
