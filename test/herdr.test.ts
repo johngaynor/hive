@@ -505,6 +505,17 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(read(nowhere), { repo: null, cards: [], watch: null, start: null, routines: { running: [], ended: [] }, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
 });
 
+test("the panel has the repo's cards also when it can't be told whether there is a dispatcher, and then why", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  const file = dispatcherFile("lock");
+  mkdirSync(file, { recursive: true }); // No file, so it can't be read.
+  t.after(() => rmSync(path.dirname(file), { recursive: true }));
+  const { cards, dispatcher } = printed<ReturnType<typeof cardsOf>>(checkout);
+  assert.deepEqual(cards.map(({ title }) => title), ["A card"]);
+  assert.deepEqual(dispatcher, { problem: "EISDIR: illegal operation on a directory, read" });
+});
+
 test("the panel says whether this computer has a dispatcher, and how to start one", (t) => {
   const file = dispatcherFile("lock");
   mkdirSync(path.dirname(file), { recursive: true });
