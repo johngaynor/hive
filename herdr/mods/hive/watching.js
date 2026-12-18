@@ -2,9 +2,9 @@
 // icons say when hovered, and what the Watch and Dispatcher tabs say of what
 // runs. It imports nothing of Herdr's, so that the tests can run it.
 
-/** One row, with room above and below it for the button. Folded, two icons of 16, one above the other, with 8 between them and 10 above and below. It is the same in every state. */
+/** One row, with room above and below it for the button. Folded, three icons of 16, one above the other, with 8 between them and 10 above and below. It is the same in every state. */
 export function heightOf(narrow) {
-  return narrow ? 60 : 36;
+  return narrow ? 84 : 36;
 }
 
 /** How long Start reads as starting at most, in that section and those tabs. The panel sees what was started within five seconds. */
@@ -103,6 +103,14 @@ export function dispatcherTip(at, name) {
   if (at.problem) return at.problem;
   if (at.running) return `Since ${startOf(at)}`;
   return `hive test runs the tests at once on ${name ?? "this Mac"} until it runs.${at.cant ? ` ${at.cant}` : ""}`;
+}
+
+/** What hovering the icon of hive web says after how it stands: its port and since when it runs, or that the page for a phone isn't up, or why that isn't known. Empty before the first look. */
+export function webTip(at) {
+  if (at === null) return "";
+  if (at.problem) return at.problem;
+  if (at.running) return `Port ${at.running.port}, since ${startOf(at)}`;
+  return "The page for your phone isn't up until it runs.";
 }
 
 /** When what runs was started, such as 14:02, and whether that was outside Herdr. */
