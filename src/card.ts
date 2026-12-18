@@ -154,6 +154,22 @@ export async function settleQuestion(run: Run): Promise<string[]> {
 }
 
 /**
+ * The first reply that the owner of hive's key wrote in the thread of the
+ * question that the run waits at, or null when there is none, or when the
+ * question wasn't posted, or is answered already. Nothing is sent then. The
+ * issue isn't read, so that a watch asks for no more than the thread each pass:
+ * only a tracker with `ask` posts a question, and the one that has `replyTo` too
+ * is that one. Throws a HiveError that says why when the thread can't be read.
+ */
+export async function replyToQuestion(run: Run): Promise<string | null> {
+  const last = run.handoffs.at(-1);
+  const question = last?.question;
+  if (question === undefined || question.settled || question.answers !== last!.answers.length) return null;
+  const tracker = TRACKERS.find((one) => one.ask !== undefined && one.replyTo !== undefined);
+  return tracker === undefined ? null : tracker.replyTo!(question.comment);
+}
+
+/**
  * The issue that a card came from, when that is in a tracker that can do `can`,
  * and how to read it. Which tracker that is goes by the link alone, so that no
  * other card sends a request, and nothing is read until `found` is called.

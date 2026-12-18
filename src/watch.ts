@@ -6,7 +6,9 @@
 // starts the issues that any of them was the last blocker of, clears the merged
 // card away, makes the sub-issues of a card that a step it ran breaks down and
 // starts those that nothing blocks, starts each issue in Todo of the Linear team
-// that the repo's hive.yaml names, when nothing blocks it, and says how each card stands. It also keeps
+// that the repo's hive.yaml names, when nothing blocks it, answers a card that
+// asks with the first reply in its question's thread on its Linear issue by the
+// owner of hive's key, and says how each card stands. It also keeps
 // the default branch in the repo's main folder up to date, and says when another
 // machine can't run the tests. It merges no pull request itself, but has GitHub
 // do it once the checks pass, when the repo's hive.yaml asks for that and the
@@ -27,7 +29,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
-import { NotACard, closeIssue, closedBefore, headOf, readCard } from "./card.ts";
+import { NotACard, closeIssue, closedBefore, headOf, readCard, replyToQuestion, settleQuestion } from "./card.ts";
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { HIVE, codeIn, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
@@ -43,7 +45,7 @@ import { linesOf, noteDid, stepsLogged } from "./log.ts";
 import { filesChanged, hasOrigin, latestOf, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
-import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "./run.ts";
+import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, sentFor } from "./run.ts";
 import { standsHere } from "./stands.ts";
 import { startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
@@ -89,6 +91,8 @@ export interface Watch {
   foundParents: Map<string, Closing["closed"]>;
   /** What was said last of each issue in Todo that couldn't be started, and of the team when its issues there couldn't be read, by its name, so that it isn't said again on every pass. */
   todoSaid: Map<string, string>;
+  /** Why the replies to the question of each card that waits at one couldn't be read last, by its folder, so that it isn't said again on every pass. It goes once they can be. */
+  repliesSaid: Map<string, string>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
@@ -110,7 +114,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), repliesSaid: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
@@ -363,17 +367,21 @@ function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
   };
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
   const killed = linesOf(run, stepsLogged(card.folder)).at(-1)?.event === "killed" ? `hive was killed during ${next}` : null;
-  return { waits: waits(), held, breaks: !held && gate === undefined && slices !== undefined, next, last, killed, failed };
+  return { waits: waits(), held, gate, breaks: !held && gate === undefined && slices !== undefined, next, last, killed, failed };
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. Once `stop` has come, it leaves a card that was stopped partway to the next watch, since this one starts no more steps. */
 async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, asks: () => Asks, stop?: AbortSignal): Promise<Status> {
   const { inHand, needsYou, stuck } = standsOf(card);
-  const { waits, held, breaks, next, last, killed, failed } = stopOf(watch, card, run);
+  const { waits, held, gate, breaks, next, last, killed, failed } = stopOf(watch, card, run);
   const why = watch.stuck.get(card.folder);
   // When a watch started it or sent it back, it sees it through, from wherever a watch that was stopped left it.
   const ofWatch = run.byWatch === true || sentFor(run) !== undefined;
   if (breaks && ofWatch && why === undefined && !stop?.aborted) return inHand(sendBack(watch, card, run, stop));
+  if (!held && gate !== undefined && !watch.ending && !stop?.aborted) {
+    const reply = await readReply(watch, run, stop);
+    if (reply !== null) return inHand(await answerFrom(watch, card, run, reply, stop));
+  }
   if (waits !== null) {
     if (!held || pull === null) return waits;
     const mayMerge = await keepUnmerged(card, pull);
@@ -622,6 +630,55 @@ function sendBack(watch: Watch, card: Worktree, run: Run, stop?: AbortSignal, ba
   }
   carryOn(watch, run, free, stop);
   return `${running(card)}${back?.also ?? ""}`;
+}
+
+/**
+ * The first reply by the owner of hive's key in the thread of the question that
+ * the card waits at, or null. It goes by what the thread holds, so a reply that
+ * came while no watch ran counts too. When the thread can't be read, it says why
+ * once, until that changes, and the next pass asks again. Nothing is said when
+ * the watch was stopped meanwhile, which may be all that was wrong.
+ */
+async function readReply(watch: Watch, run: Run, stop?: AbortSignal): Promise<string | null> {
+  try {
+    const reply = await replyToQuestion(run);
+    watch.repliesSaid.delete(run.folder);
+    return reply;
+  } catch (error) {
+    if (stop !== undefined && (await isStopped(stop))) return null;
+    const name = issueOf(run);
+    const why = wrongWith(error);
+    const line = `hive couldn't read the replies to the question on ${name}, so it waits for your answer in Herdr or with hive answer, and tries again on the next pass:\n${why}`;
+    if (watch.repliesSaid.get(run.folder) === line) return null;
+    watch.repliesSaid.set(run.folder, line);
+    watch.on.chained?.(line);
+    noteDid(watch.repo, { name, text: `Its replies in Linear couldn't be read: ${firstLine(why)}` });
+    return null;
+  }
+}
+
+/**
+ * Answers the question that the card waits at with `reply`, as hive answer
+ * does: it records the answer, resolves the question's thread and moves the
+ * issue back to In Progress, and runs the step again in the card's own hive.
+ * Gives back how the card stands then, and doesn't wait for it.
+ */
+async function answerFrom(watch: Watch, card: Worktree, run: Run, reply: string, stop?: AbortSignal): Promise<string> {
+  const free = takeRun(card, run);
+  if (typeof free === "string") return free;
+  let lines: string[];
+  try {
+    answerGate(readFactory(run.factory), run, reply);
+    lines = await settleQuestion(run);
+    saveRun(run);
+  } catch (error) {
+    free();
+    throw error;
+  }
+  noteDid(watch.repo, { name: issueOf(run), text: "Answered in Linear" });
+  for (const line of lines) watch.on.chained?.(line);
+  carryOn(watch, run, free, stop);
+  return running(card);
 }
 
 /** A card's hold, which has to be asked for while its worktree is there. */
