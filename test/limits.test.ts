@@ -148,9 +148,9 @@ for (const [what, put, billing] of FILES) {
 }
 
 /** The section, which waits for its first read, with the `cx` that it was made with. */
-async function open() {
+async function open(kept: object = {}) {
   fakeHerdr();
-  newWorld();
+  newWorld({ kept });
   const { LimitsSection }: any = await import("../herdr/mods/hive/limits.js"); // TypeScript takes it for limits.ts, which is beside it.
   const start = context();
   return { section: new LimitsSection(start), start };
@@ -233,6 +233,72 @@ test("a click in the settings changes what the section says at once, and so does
     assert.deepEqual(billed(section).map(({ text }) => text), [says]);
   }
 });
+
+/** The settings dialog, once it has read the billing and the keys. */
+async function dialog() {
+  const { Settings } = await import("../herdr/mods/hive/settings.js");
+  const cx = context();
+  const settings = new Settings(cx);
+  world.reads.shift()({ code: 0, stdout: "subscription\n", stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false }), stderr: "" });
+  await Promise.all(cx.spawned);
+  return settings;
+}
+
+/** The names and figures that the section draws wide, and what its narrow tooltip says. */
+function shows(section: any) {
+  const wide = drawn(section.draw(THEME, false)).texts.map(({ text }) => text).filter((text) => /%$|@/.test(text));
+  return { wide, tip: drawn(section.draw(THEME, true)).ids.get("limits-0").tip as string };
+}
+
+/** Of each account's row in the dialog's Usage part, whether it can be clicked and whether it is marked. */
+function rows(settings: any) {
+  const { ids } = drawn(settings.draw(THEME));
+  const found: [clickable: boolean, marked: boolean][] = [];
+  for (let i = 0; ids.has(`settings-usage-${i}`); i++) {
+    const row = ids.get(`settings-usage-${i}`);
+    found.push(["click" in row, row.fill === "selected"]); // Any name that isn't there reads as a method of the kit's.
+  }
+  return found;
+}
+
+const PICK = "hive-usage-pick";
+
+test("a click on the second account in the settings has the section show it at once, and keeps the pick", async () => {
+  const { section, start } = await open();
+  world.reads.shift()(printed("subscription", { "me@acme.test": 20, "b@acme.test": 40 }));
+  await Promise.all(start.spawned);
+  const settings = await dialog();
+  assert.deepEqual(rows(settings), [[true, true], [true, false]]);
+
+  const click = context();
+  drawn(settings.draw(THEME)).ids.get("settings-usage-1").click({}, click);
+  const { wide, tip } = shows(section);
+  assert.deepEqual(wide, ["b@acme.test", "40%", "40%"]);
+  assert.match(tip, /b@acme\.test.*5-hour: 40%.*Weekly: 40%/);
+  assert.doesNotMatch(tip, /me@acme\.test|20%/);
+  assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: subscription"], "the billing line stays");
+  assert.equal(world.kept[PICK], "b@acme.test");
+  assert.deepEqual(rows(settings), [[true, false], [true, true]]);
+  assert.equal(world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/limits.ts")).length, 1, "the section hasn't read again");
+});
+
+/** Each row is the pick that Herdr kept from its last run, the accounts read, which one the section shows and with what figure, and of each dialog row whether it can be clicked and is marked. */
+const KEPT: [pick: string | undefined, accounts: Record<string, number>, shown: string[], rows: [boolean, boolean][]][] = [
+  [undefined, { "me@acme.test": 20, "b@acme.test": 40 }, ["me@acme.test", "20%", "20%"], [[true, true], [true, false]]],
+  ["b@acme.test", { "me@acme.test": 20, "b@acme.test": 40 }, ["b@acme.test", "40%", "40%"], [[true, false], [true, true]]],
+  ["gone@acme.test", { "me@acme.test": 20, "b@acme.test": 40 }, ["me@acme.test", "20%", "20%"], [[true, true], [true, false]]],
+  ["b@acme.test", { "me@acme.test": 20 }, ["me@acme.test", "20%", "20%"], [[false, false]]], // With one account, there is nothing to pick.
+];
+for (const [pick, accounts, shown, marked] of KEPT) {
+  test(`with ${pick ?? "no"} pick kept and ${Object.keys(accounts).length} accounts, the section shows ${shown[0]} as Herdr starts`, async () => {
+    const { section, start } = await open(pick === undefined ? {} : { [PICK]: pick });
+    world.reads.shift()(printed("subscription", accounts));
+    await Promise.all(start.spawned);
+    assert.deepEqual(shows(section).wide, shown);
+    assert.deepEqual(rows(await dialog()), marked);
+  });
+}
 
 /** Each row is how much of a limit is used, or null for one with no figure, and the colour of its bar. */
 const BARS: [used: number | null, color: string][] = [
