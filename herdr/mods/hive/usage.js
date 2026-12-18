@@ -22,6 +22,17 @@ export function tellUsage(accounts) {
   if (JSON.stringify(accounts) !== JSON.stringify(usage())) setShared(USAGE, accounts); // It has every part of Herdr drawn again.
 }
 
+const SPEND = "hive-spend";
+
+/** What spend.ts last said of the organization's API spend this month, as `{ spend }` or `{ problem }`, or null when there is no Admin key, or before the settings first read it. */
+export function spend() {
+  return shared(SPEND) ?? null;
+}
+
+export function tellSpend(answer) {
+  if (JSON.stringify(answer) !== JSON.stringify(spend())) setShared(SPEND, answer); // It has every part of Herdr drawn again.
+}
+
 /** The name of the account that was picked in the settings, or null when none was. Unlike the usage, it is kept from Herdr's last run. */
 export function picked() {
   return shared(PICK) ?? null;

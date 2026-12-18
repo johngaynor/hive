@@ -12,7 +12,7 @@ import { API_KEY, KEY, fakeKeychain, setBilling, setEnv } from "./fake-claude.ts
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
 /** What keys.ts answers. With nothing said, there is no key anywhere. */
-const KEYS = (more: object = {}) => ({ code: 0, stdout: `${JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false, ...more })}\n`, stderr: "" });
+const KEYS = (more: object = {}) => ({ code: 0, stdout: `${JSON.stringify({ linear: { set: false }, anthropic: { set: false }, admin: { set: false }, environment: false, ...more })}\n`, stderr: "" });
 
 /** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts is asked is kept out of `world`, and it has answered `keys`, or waits for `answerKeys` when that is null. */
 async function open(more: object = {}, keys: object | null = KEYS()) {
@@ -174,15 +174,16 @@ const FIRST = ["LINEAR_API_KEY is set in the environment that Herdr runs program
 /** What is said of a key, each with its colour, and the button, from the top. */
 type Lines = (string | string[])[];
 
-/** Each row is whether a space is open, what keys.ts answers, and what is then shown of Linear's key and of Anthropic's. */
-const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, anthropic: Lines][] = [
-  ["only Linear's is set", true, KEYS({ linear: { set: true } }), [SET("Linear"), "Remove"], [UNSET("Anthropic")]],
-  ["only Anthropic's is set, with no space open", false, KEYS({ anthropic: { set: true } }), [UNSET("Linear")], [SET("Anthropic"), "Remove"]],
-  ["LINEAR_API_KEY is set too, with no space open", false, KEYS({ linear: { set: true }, environment: true }), [SET("Linear"), "Remove", FIRST], [UNSET("Anthropic")]],
-  ["only Linear's can't be read, and LINEAR_API_KEY is set", true, KEYS({ linear: { problem: "It is locked." }, environment: true }), [UNKNOWN("Linear", "It is locked."), FIRST], [UNSET("Anthropic")]],
-  ["keys.ts fails", true, FAILED("no"), [UNKNOWN("Linear", "no")], [UNKNOWN("Anthropic", "no")]],
+/** Each row is whether a space is open, what keys.ts answers, and what is then shown of Linear's key, of Anthropic's and of the Admin key. */
+const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, anthropic: Lines, admin: Lines][] = [
+  ["only Linear's is set", true, KEYS({ linear: { set: true } }), [SET("Linear"), "Remove"], [UNSET("Anthropic")], [UNSET("Admin")]],
+  ["only Anthropic's is set, with no space open", false, KEYS({ anthropic: { set: true } }), [UNSET("Linear")], [SET("Anthropic"), "Remove"], [UNSET("Admin")]],
+  ["only the Admin key is set", true, KEYS({ admin: { set: true } }), [UNSET("Linear")], [UNSET("Anthropic")], [SET("Admin"), "Remove"]],
+  ["LINEAR_API_KEY is set too, with no space open", false, KEYS({ linear: { set: true }, environment: true }), [SET("Linear"), "Remove", FIRST], [UNSET("Anthropic")], [UNSET("Admin")]],
+  ["only Linear's can't be read, and LINEAR_API_KEY is set", true, KEYS({ linear: { problem: "It is locked." }, environment: true }), [UNKNOWN("Linear", "It is locked."), FIRST], [UNSET("Anthropic")], [UNSET("Admin")]],
+  ["keys.ts fails", true, FAILED("no"), [UNKNOWN("Linear", "no")], [UNKNOWN("Anthropic", "no")], [UNKNOWN("Admin", "no")]],
 ];
-for (const [what, space, answer, linear, anthropic] of KEY_LINES) {
+for (const [what, space, answer, linear, anthropic, admin] of KEY_LINES) {
   test(`the Linear and the Claude section each say how their key stands when ${what}`, async () => {
     const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null);
     /** The headings, the controls, and what is said of the keys, from the top. */
@@ -190,13 +191,13 @@ for (const [what, space, answer, linear, anthropic] of KEY_LINES) {
       read(settings.draw(THEME)).texts
         .filter(({ text }) => ["Linear", "Linear team", "Set", "Claude", "Billing", "Subscription", "API", "Remove"].includes(text) || /the macOS keychain|LINEAR_API_KEY/.test(text))
         .map(({ text, color }) => (/ /.test(text) && text !== "Linear team" ? [text, color] : text));
-    const laidOut = (linear: Lines, anthropic: Lines) => ["Linear", "Linear team", ...(space ? ["Set"] : []), ...linear, "Claude", "Billing", "Subscription", "API", ...anthropic];
+    const laidOut = (linear: Lines, anthropic: Lines, admin: Lines) => ["Linear", "Linear team", ...(space ? ["Set"] : []), ...linear, "Claude", "Billing", "Subscription", "API", ...anthropic, ...admin];
     const reading = (name: string) => [[`Looking for the ${name} key in the macOS keychain…`, "muted"]];
-    assert.deepEqual(shown(), laidOut(reading("Linear"), reading("Anthropic")));
+    assert.deepEqual(shown(), laidOut(reading("Linear"), reading("Anthropic"), reading("Admin")));
 
     answerKeys(answer);
     await setImmediate(); // The billing isn't read yet, which the keys don't wait for.
-    assert.deepEqual(shown(), laidOut(linear, anthropic));
+    assert.deepEqual(shown(), laidOut(linear, anthropic, admin));
     assert.equal(opened.later.notified, 1);
   });
 }
@@ -244,14 +245,19 @@ for (const [what, shared, shown] of USAGES) {
 const SAVED = {
   linear: { name: "Linear", item: "hive-linear", pasted: "lin_api_pasted", file: "/home/.hive/keys/linear", button: "settings-key-save", saving: "Checking the key with Linear…" },
   anthropic: { name: "Anthropic", item: "hive-anthropic", pasted: "sk-ant-pasted", file: "/home/.hive/keys/anthropic", button: "settings-anthropic-key-save", saving: "Saving the key…" },
+  admin: { name: "Admin", item: "hive-anthropic-admin", pasted: "sk-ant-admin-pasted", file: "/home/.hive/keys/admin", button: "settings-admin-key-save", saving: "Saving the key…" },
 };
 type Key = keyof typeof SAVED;
-const BOTH: Key[] = ["linear", "anthropic"];
+const ALL: Key[] = ["linear", "anthropic", "admin"];
 const otherThan = (key: Key): Key => (key === "linear" ? "anthropic" : "linear");
 const KEYS_SCRIPT = "/home/herdr/mods/hive/keys.ts";
+const SPEND_SCRIPT = "/home/herdr/mods/hive/spend.ts";
 const READY = (key: Key) => ({ code: 0, stdout: `${SAVED[key].file}\n`, stderr: "" });
 /** The button beside a key that is set. */
 const REMOVE = ["Remove", "foreground"];
+/** What is said while spend.ts reads the spend, which it does once the Admin key is set. */
+const READING_SPEND = ["Reading the API spend this month…", "muted"];
+const readingIf = (key: Key) => (key === "admin" ? [READING_SPEND] : []);
 
 /** Opens the dialog with a key pasted in the box of `key`, and no key in the keychain so far. */
 async function openWithKey(key: Key) {
@@ -263,9 +269,9 @@ async function openWithKey(key: Key) {
   /** What is shown below the box of a key, in its section, and whether its Save is dimmed. */
   const shows = (of = key) => {
     const { texts, ids } = read(settings.draw(THEME));
-    const claude = texts.findIndex(({ text }) => text === "Claude");
-    const layout = texts.findIndex(({ text }) => text === "Layout"); // The section after Claude's.
-    const section = of === "linear" ? texts.slice(0, claude) : texts.slice(claude, layout);
+    const at = (heading: string) => texts.findIndex(({ text }) => text === heading);
+    // Each key's part ends where the next begins. Layout is the section after Claude's.
+    const section = texts.slice(...({ linear: [0, at("Claude")], anthropic: [at("Anthropic key"), at("Admin key")], admin: [at("Admin key"), at("Layout")] } as const)[of]);
     const said = section.slice(section.findIndex(({ text }) => text === "Save") + 1);
     return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get(SAVED[of].button).alpha === 0.5 };
   };
@@ -277,7 +283,7 @@ const SAVES: [how: string, save: (settings: any, key: Key, cx: object) => void][
   ["Enter", (settings, key, cx) => settings.keyBoxes[key].handlers.submit({}, cx)],
   ["a click on Save", (settings, key, cx) => read(settings.draw(THEME)).ids.get(SAVED[key].button).click({}, cx)],
 ];
-for (const key of BOTH) for (const [how, save] of SAVES) {
+for (const key of ALL) for (const [how, save] of SAVES) {
   const { name, pasted, file, saving } = SAVED[key];
   const other = otherThan(key);
   test(`${how} saves the pasted ${name} key through a file, and the box is then empty and the dialog says that a key is set`, async () => {
@@ -287,7 +293,7 @@ for (const key of BOTH) for (const [how, save] of SAVES) {
     const cx = context();
     save(settings, key, cx);
     cx.open = false;
-    for (const again of BOTH) save(settings, again, context()); // It can come before the buttons are drawn as dimmed.
+    for (const again of ALL) save(settings, again, context()); // It can come before the buttons are drawn as dimmed.
     assert.deepEqual(world.asked, [["node", [KEYS_SCRIPT, "--ready", key]]], "only one key is saved at a time");
     assert.deepEqual(shows(), { said: [[saving, "muted"], UNSET(name)], dimmed: true });
     const untouched = [UNSET(SAVED[other].name)];
@@ -306,9 +312,9 @@ for (const key of BOTH) for (const [how, save] of SAVES) {
     world.reads.shift()(KEYS({ [key]: { set: true } }));
     await Promise.all(cx.spawned);
     assert.deepEqual([settings.keyBoxes[key].value(), settings.keyBoxes[other].value()], ["", SAVED[other].pasted]);
-    assert.deepEqual(shows(), { said: [SET(name), REMOVE], dimmed: false });
+    assert.deepEqual(shows(), { said: [SET(name), REMOVE, ...readingIf(key)], dimmed: false });
     assert.deepEqual(shows(other), { said: untouched, dimmed: false });
-    assert.equal(world.asked.length, 3);
+    assert.deepEqual(world.asked.slice(3).map((asked: unknown[]) => asked.slice(0, 2)), key === "admin" ? [["node", [SPEND_SCRIPT]]] : [], "the spend is read once an Admin key is saved");
     assert.ok(!JSON.stringify(world.asked).includes(pasted), "the key is in no command's arguments");
   });
 }
@@ -320,6 +326,7 @@ const UNSAVED: [what: string, key: Key, unwritable: string | null, ends: object[
   ["the file can't be written, and Herdr quotes it", "linear", `can't write ${SAVED.linear.pasted}`, [READY("linear"), {}], "hive couldn't write the key to the file /home/.hive/keys/linear, which its script reads it from.", true],
   ["the folder for the file can't be made", "linear", null, [{ code: 1, stdout: "", stderr: "Error: EACCES: permission denied\n" }], "EACCES: permission denied", false],
   ["what is in Anthropic's box isn't a key", "anthropic", null, [READY("anthropic"), { code: 1, stdout: "", stderr: "Error: What is in the box isn't a key.\n" }, {}], "What is in the box isn't a key.", true],
+  ["what is in the Admin key's box isn't a key", "admin", null, [READY("admin"), { code: 1, stdout: "", stderr: "Error: What is in the box isn't a key.\n" }, {}], "What is in the box isn't a key.", true],
 ];
 for (const [what, key, unwritable, ends, said, deleted] of UNSAVED) {
   const { name, pasted, file } = SAVED[key];
@@ -337,13 +344,13 @@ for (const [what, key, unwritable, ends, said, deleted] of UNSAVED) {
     assert.deepEqual(world.asked.filter(([command]: [string]) => command === "rm"), deleted ? [["rm", ["-f", file]]] : []);
     world.reads.shift()(KEYS({ [key]: { set: true } }));
     await Promise.all(cx.spawned);
-    assert.deepEqual(shows(), { said: [[said, "ansi1"], SET(name), REMOVE], dimmed: false });
+    assert.deepEqual(shows(), { said: [[said, "ansi1"], SET(name), REMOVE, ...readingIf(key)], dimmed: false });
     assert.equal(settings.keyBoxes[key].value(), pasted);
     assert.ok(!JSON.stringify([world.asked, read(settings.draw(THEME)).texts]).includes(pasted));
   });
 }
 
-for (const key of BOTH) {
+for (const key of ALL) {
   test(`saving an empty box for the ${SAVED[key].name} key says so, and runs nothing`, async () => {
     const { settings, shows } = await openWithKey(key);
     settings.keyBoxes[key].set_value(" ");
@@ -358,7 +365,8 @@ function removal(settings: any) {
   const { texts, ids } = read(settings.draw(THEME));
   return {
     said: texts.filter(({ text }) => /the macOS keychain|^Removing/.test(text)).map(({ text, color }) => [text, color]),
-    opacity: Object.fromEntries(["linear", "anthropic"].flatMap((key) => (ids.has(`settings-remove-${key}`) ? [[key, ids.get(`settings-remove-${key}`).alpha]] : []))),
+    spend: texts.filter(({ text }) => /API spend/.test(text)).map(({ text, color }) => [text, color]),
+    opacity: Object.fromEntries(ALL.flatMap((key) => (ids.has(`settings-remove-${key}`) ? [[key, ids.get(`settings-remove-${key}`).alpha]] : []))),
     click: (key: string) => {
       const cx = context();
       ids.get(`settings-remove-${key}`).click({}, cx);
@@ -369,42 +377,106 @@ function removal(settings: any) {
 }
 
 const BOTH_SET = KEYS({ linear: { set: true }, anthropic: { set: true } });
+const ALL_SET = KEYS({ linear: { set: true }, anthropic: { set: true }, admin: { set: true } });
 const DONE = { code: 0, stdout: "", stderr: "" };
+/** What spend.ts answers when the organization has spent `cents` this month, by figures from `refreshedAt`. */
+const SPENT = (cents: number, refreshedAt: string | null) => ({ code: 0, stdout: `${JSON.stringify({ spend: { cents, refreshedAt } })}\n`, stderr: "" });
+const LINE = ["API spend this month: about $0.00", "muted"];
 
-for (const [key, item, removing, left] of [
-  ["linear", "hive-linear", [SET("Linear"), ["Removing the Linear key…", "muted"], SET("Anthropic")], [UNSET("Linear"), SET("Anthropic")]],
-  ["anthropic", "hive-anthropic", [SET("Linear"), SET("Anthropic"), ["Removing the Anthropic key…", "muted"]], [SET("Linear"), UNSET("Anthropic")]],
-] as const) {
-  test(`Remove beside the ${key} key has ${item} removed, and the dialog then says that it isn't set, and that the other still is`, async () => {
-    const { settings, opened } = await open({}, BOTH_SET);
+/** Each row is the key to remove, its item, what is said while it is removed, and after. */
+const REMOVES: [key: Key, item: string, removing: string[][], left: string[][]][] = [
+  ["linear", "hive-linear", [SET("Linear"), ["Removing the Linear key…", "muted"], SET("Anthropic"), SET("Admin")], [UNSET("Linear"), SET("Anthropic"), SET("Admin")]],
+  ["anthropic", "hive-anthropic", [SET("Linear"), SET("Anthropic"), ["Removing the Anthropic key…", "muted"], SET("Admin")], [SET("Linear"), UNSET("Anthropic"), SET("Admin")]],
+  ["admin", "hive-anthropic-admin", [SET("Linear"), SET("Anthropic"), SET("Admin"), ["Removing the Admin key…", "muted"]], [SET("Linear"), SET("Anthropic"), UNSET("Admin")]],
+];
+for (const [key, item, removing, left] of REMOVES) {
+  test(`Remove beside the ${key} key has ${item} removed, and the dialog then says that it isn't set, and that the others still are`, async () => {
+    const { settings, opened } = await open({}, ALL_SET);
     world.reads.shift()(BILLED("subscription"));
     await Promise.all(opened.spawned);
+    world.reads.shift()(SPENT(0, null)); // The Admin key is set, so the spend is read.
+    await Promise.all(opened.spawned);
     world.asked = [];
-    const other = key === "linear" ? "anthropic" : "linear";
+    const others = ALL.filter((one) => one !== key);
 
     const before = removal(settings);
-    assert.deepEqual(before.opacity, { linear: 1, anthropic: 1 });
+    assert.deepEqual([before.opacity, before.spend], [{ linear: 1, anthropic: 1, admin: 1 }, [LINE]]);
     const { spawned, notified, later } = before.click(key);
     before.click(key); // It can come before the button is drawn as dimmed.
     assert.deepEqual(world.asked.map((asked: unknown[]) => asked.slice(0, 2)), [["node", [KEYS_SCRIPT, "remove", item]]]);
     assert.equal(notified, 1);
     assert.deepEqual(removal(settings).said, removing, "it is set until it is removed");
-    assert.deepEqual(removal(settings).opacity, { [key]: 0.5, [other]: 1 });
+    assert.deepEqual(removal(settings).opacity, { ...Object.fromEntries(others.map((one) => [one, 1])), [key]: 0.5 });
 
     world.reads.shift()(DONE);
     await Promise.all(spawned);
-    assert.deepEqual(removal(settings).said, left);
-    assert.deepEqual(removal(settings).opacity, { [other]: 1 });
+    const after = removal(settings);
+    assert.deepEqual(after.said, left);
+    assert.deepEqual(after.opacity, Object.fromEntries(others.map((one) => [one, 1])));
+    assert.deepEqual(after.spend, key === "admin" ? [] : [LINE], "the spend goes with the Admin key");
+    assert.equal(world.asked.length, 1, "nothing more is run");
     assert.equal(later.notified, 1);
   });
 }
+
+/** The time `hours` ago, as Anthropic gives it. */
+const AGO = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const ADMIN_REFUSED = "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here.";
+const CANT = (why: string) => [`hive can't show the API spend this month: ${why}`, "ansi1"];
+
+const [FOUR_HOURS, MINUTES] = [AGO(4.5), AGO(0.34)];
+const UNREAD_SPEND = "spend.ts gave an answer that can't be read.";
+
+/** Each row is what spend.ts answers, what is then said of the spend under the Admin key, and what the dialog shares of it. */
+const SPENDS: [what: string, answer: object, said: string[][], shared: object | null][] = [
+  ["a total from 4 hours ago", SPENT(123456, FOUR_HOURS), [["API spend this month: about $1,234.56, as of 4h ago", "muted"]], { spend: { cents: 123456, refreshedAt: FOUR_HOURS } }],
+  ["a total from 20 minutes ago", SPENT(1250, MINUTES), [["API spend this month: about $12.50, as of under 1h ago", "muted"]], { spend: { cents: 1250, refreshedAt: MINUTES } }],
+  ["no figures for the month yet", SPENT(0, null), [LINE], { spend: { cents: 0, refreshedAt: null } }],
+  ["Anthropic refuses the key", { code: 0, stdout: `${JSON.stringify({ problem: ADMIN_REFUSED })}\n`, stderr: "" }, [CANT(ADMIN_REFUSED)], { problem: ADMIN_REFUSED }],
+  ["spend.ts fails", FAILED("Error: boom"), [CANT("boom")], { problem: "boom" }],
+  ["spend.ts prints what isn't JSON", { code: 0, stdout: "{", stderr: "" }, [CANT(UNREAD_SPEND)], { problem: UNREAD_SPEND }],
+  ["spend.ts prints a total that isn't a number", { code: 0, stdout: JSON.stringify({ spend: { cents: "lots", refreshedAt: null } }), stderr: "" }, [CANT(UNREAD_SPEND)], { problem: UNREAD_SPEND }],
+  ["the key has gone meanwhile", { code: 0, stdout: `${JSON.stringify({ spend: null })}\n`, stderr: "" }, [], null],
+];
+for (const [what, answer, said, shared] of SPENDS) {
+  test(`with an Admin key, the Claude section shows the API spend this month under it once spend.ts has read it, when ${what}`, async () => {
+    const { settings, opened } = await open({}, KEYS({ admin: { set: true } }));
+    world.reads.shift()(BILLED("api"));
+    await Promise.all(opened.spawned);
+    /** What is said of the spend, between the Admin key's part and the Layout section. */
+    const spent = () => {
+      const { texts } = read(settings.draw(THEME));
+      const part = texts.slice(texts.findIndex(({ text }) => text === "Admin key"), texts.findIndex(({ text }) => text === "Layout"));
+      return part.slice(part.findIndex(({ text }) => text === "Remove") + 1).map(({ text, color }) => [text, color]);
+    };
+    assert.deepEqual(world.asked.at(-1), ["node", [SPEND_SCRIPT], { timeout: 70_000 }]);
+    assert.deepEqual(spent(), [READING_SPEND]);
+
+    const notified = opened.later.notified;
+    world.reads.shift()(answer);
+    await Promise.all(opened.spawned);
+    assert.deepEqual(spent(), said);
+    assert.deepEqual(world.kept["hive-spend"] ?? null, shared, "what slice 3's Usage section is to show");
+    assert.equal(opened.later.notified, notified + 1, "the dialog is drawn again once spend.ts has answered");
+  });
+}
+
+test("with no Admin key, the dialog runs no spend.ts and shows no spend, and shares none", async () => {
+  const { settings, opened } = await open();
+  world.reads.shift()(BILLED("api"));
+  await Promise.all(opened.spawned);
+  assert.deepEqual(world.asked.map((asked: unknown[]) => asked[1]), [[SCRIPT]], "only billing.ts, after keys.ts");
+  assert.deepEqual(world.reads, []);
+  assert.ok(!read(settings.draw(THEME)).texts.some(({ text }) => /API spend/.test(text)));
+  assert.equal(world.kept["hive-spend"] ?? null, null);
+});
 
 const REFUSAL = ["hive can't remove the Linear key from the macOS keychain: It is locked.", "ansi1"];
 
 /** Each row is what keys.ts answers to the read after a removal that failed, what is then said, and the buttons there are. */
 const AFTER_REFUSAL: [what: string, answer: object, said: string[][], opacity: object][] = [
-  ["the key is still set", BOTH_SET, [SET("Linear"), REFUSAL, SET("Anthropic")], { linear: 1, anthropic: 1 }],
-  ["the read after it fails too", FAILED("no"), [UNKNOWN("Linear", "no"), REFUSAL, SET("Anthropic")], { anthropic: 1 }],
+  ["the key is still set", BOTH_SET, [SET("Linear"), REFUSAL, SET("Anthropic"), UNSET("Admin")], { linear: 1, anthropic: 1 }],
+  ["the read after it fails too", FAILED("no"), [UNKNOWN("Linear", "no"), REFUSAL, SET("Anthropic"), UNSET("Admin")], { anthropic: 1 }],
 ];
 for (const [what, answer, said, opacity] of AFTER_REFUSAL) {
   test(`when a key can't be removed and ${what}, the dialog says why, and how the key now stands`, async () => {
@@ -443,14 +515,15 @@ const MISSING = "echo 'security: The specified item could not be found in the ke
 const LOCKED = `echo '${API_KEY}'; echo 'security: User interaction is not allowed.' >&2; exit 36`;
 const NO_SECURITY = { problem: "there is no security command, which only macOS has" };
 
-/** Each row is what `security` does for Linear's item and for Anthropic's, or null when there is none, what LINEAR_API_KEY is, and what keys.ts prints. */
-const KEYCHAINS: [what: string, security: [linear: string, anthropic: string] | null, set: string | undefined, prints: object][] = [
-  ["only Linear's key is there", [THERE, MISSING], undefined, { linear: { set: true }, anthropic: { set: false }, environment: false }],
-  ["only Anthropic's key is there, and LINEAR_API_KEY is blank", [MISSING, THERE], " ", { linear: { set: false }, anthropic: { set: true }, environment: false }],
-  ["neither key is there, and LINEAR_API_KEY is set", [MISSING, MISSING], KEY, { linear: { set: false }, anthropic: { set: false }, environment: true }],
-  ["only Linear's item can't be read", [LOCKED, THERE], undefined, { linear: { problem: "security: User interaction is not allowed." }, anthropic: { set: true }, environment: false }],
-  ["security fails and says nothing", ["exit 1", MISSING], undefined, { linear: { problem: "security ended with 1" }, anthropic: { set: false }, environment: false }],
-  ["there is no security, and LINEAR_API_KEY is set", null, KEY, { linear: NO_SECURITY, anthropic: NO_SECURITY, environment: true }],
+/** Each row is what `security` does for Linear's item, for Anthropic's and for the Admin key's, or null when there is none, what LINEAR_API_KEY is, and what keys.ts prints. */
+const KEYCHAINS: [what: string, security: [linear: string, anthropic: string, admin: string] | null, set: string | undefined, prints: object][] = [
+  ["only Linear's key is there", [THERE, MISSING, MISSING], undefined, { linear: { set: true }, anthropic: { set: false }, admin: { set: false }, environment: false }],
+  ["only Anthropic's key is there, and LINEAR_API_KEY is blank", [MISSING, THERE, MISSING], " ", { linear: { set: false }, anthropic: { set: true }, admin: { set: false }, environment: false }],
+  ["only the Admin key is there", [MISSING, MISSING, THERE], undefined, { linear: { set: false }, anthropic: { set: false }, admin: { set: true }, environment: false }],
+  ["no key is there, and LINEAR_API_KEY is set", [MISSING, MISSING, MISSING], KEY, { linear: { set: false }, anthropic: { set: false }, admin: { set: false }, environment: true }],
+  ["only Linear's item can't be read", [LOCKED, THERE, THERE], undefined, { linear: { problem: "security: User interaction is not allowed." }, anthropic: { set: true }, admin: { set: true }, environment: false }],
+  ["security fails and says nothing", ["exit 1", MISSING, MISSING], undefined, { linear: { problem: "security ended with 1" }, anthropic: { set: false }, admin: { set: false }, environment: false }],
+  ["there is no security, and LINEAR_API_KEY is set", null, KEY, { linear: NO_SECURITY, anthropic: NO_SECURITY, admin: NO_SECURITY, environment: true }],
 ];
 for (const [what, security, set, prints] of KEYCHAINS) {
   test(`keys.ts says which keys there are, and none of any key, when ${what}`, (t) => {
@@ -459,7 +532,7 @@ for (const [what, security, set, prints] of KEYCHAINS) {
     setEnv(t, "PATH", folder); // Nothing else is on it, so that the real one can't be asked.
     setEnv(t, "LINEAR_API_KEY", set);
     if (security !== null) {
-      const items = ["hive-linear", "hive-anthropic"].map((item, i) => `"find-generic-password -s ${item}") ${security[i]};;`);
+      const items = ["hive-linear", "hive-anthropic", "hive-anthropic-admin"].map((item, i) => `"find-generic-password -s ${item}") ${security[i]};;`);
       writeFileSync(path.join(folder, "security"), `#!/bin/sh\ncase "$*" in\n${items.join("\n")}\n*) echo "It was asked $*" >&2; exit 2;;\nesac\n`, { mode: 0o755 });
     }
     const { code, stdout, stderr } = runScript("keys.ts");
@@ -563,25 +636,27 @@ const BEFORE: [what: string, key: Key, accounts: string[]][] = [
   ["keys under two other account names and this one", "linear", ["someone", "another", ME]],
   ["no key", "anthropic", []],
   ["keys under two other account names and this one", "anthropic", ["someone", "another", ME]],
+  ["no key", "admin", []],
+  ["keys under two other account names and this one", "admin", ["someone", "another", ME]],
 ];
 for (const [what, key, accounts] of BEFORE) {
   const { name, item, pasted } = SAVED[key];
-  test(`keys.ts keeps a good key for ${name} when its item in the keychain has ${what}, in its place, and leaves the other item, though LINEAR_API_KEY is set`, async (t) => {
-    const other: Item = [SAVED[otherThan(key)].item, "someone", "the-other-key"];
-    const keychain = holding(t, [other, ...accounts.map((account): Item => [item, account, `old-of-${account}`])]);
+  test(`keys.ts keeps a good key for ${name} when its item in the keychain has ${what}, in its place, and leaves the other items, though LINEAR_API_KEY is set`, async (t) => {
+    const others = ALL.filter((one) => one !== key).map((one): Item => [SAVED[one].item, "someone", `the-${one}-key`]);
+    const keychain = holding(t, [...others, ...accounts.map((account): Item => [item, account, `old-of-${account}`])]);
     const got = linearSays(t, 200, OWNER);
     assert.deepEqual(saveKey(key, `${pasted}\n`, keychain.asked), { code: 0, stdout: "", stderr: "" });
-    assert.deepEqual(keychain.items(), [other, [item, ME, pasted]]);
+    assert.deepEqual(keychain.items(), [...others, [item, ME, pasted]]);
     assert.deepEqual(got(), key === "linear" ? [pasted] : [], "only Linear's key is checked with Linear");
     setBilling(t, "api");
-    assert.equal(await keyToBill(), key === "anthropic" ? pasted : "the-other-key", "what the next step is billed to");
+    assert.equal(await keyToBill(), key === "anthropic" ? pasted : "the-anthropic-key", "what the next step is billed to, which is never the Admin key");
   });
 }
 
 /** What `security` does when it can't add, and quotes the command that it was given, with the key in it. */
 const QUOTES = `if (args[0] === "-i") { console.log(stdin, Buffer.from(stdin.trim().split(" ").at(-1), "hex").toString()); console.error(stdin); process.exit(1); }`;
 const REFUSES = { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] };
-const [PASTED, FOR_ANTHROPIC] = [SAVED.linear.pasted, SAVED.anthropic.pasted];
+const [PASTED, FOR_ANTHROPIC, FOR_ADMIN] = [SAVED.linear.pasted, SAVED.anthropic.pasted, SAVED.admin.pasted];
 /** Each row is why a key isn't kept, which key, the text in the file, or null for no file, how Linear answers, what is said, and what is wrong with the keychain, which is else not even asked. */
 const NOT_KEPT: [what: string, key: Key, text: string | null, status: number, body: object, says: RegExp, spoil?: string][] = [
   ["Linear refuses it", "linear", PASTED, 400, REFUSES, /^Error: Linear refused the key in the box\. Create a new one in Linear's settings, under Security & access, and put it in the box\.$/],
@@ -597,6 +672,9 @@ const NOT_KEPT: [what: string, key: Key, text: string | null, status: number, bo
   ["it has a space", "anthropic", `${FOR_ANTHROPIC} ${FOR_ANTHROPIC}`, 200, OWNER, /^Error: What is in the box isn't a key.* in the Claude Console/],
   ["it has a character that no key has", "anthropic", `${FOR_ANTHROPIC}é`, 200, OWNER, /^Error: What is in the box isn't a key.* in the Claude Console/],
   ["the keychain doesn't take it", "anthropic", FOR_ANTHROPIC, 200, OWNER, /^Error: The key isn't kept, since the macOS keychain didn't take it\./, QUOTES],
+  ["it is empty", "admin", " \n", 200, OWNER, /^Error: There is no key in the box\. Create one in the Claude Console, under Admin keys, and put it in the box\.$/],
+  ["it has a space", "admin", `${FOR_ADMIN} ${FOR_ADMIN}`, 200, OWNER, /^Error: What is in the box isn't a key.* in the Claude Console, under Admin keys/],
+  ["the keychain doesn't take it", "admin", FOR_ADMIN, 200, OWNER, /^Error: The key isn't kept, since the macOS keychain didn't take it\./, QUOTES],
 ];
 for (const [what, key, text, status, body, says, spoil] of NOT_KEPT) {
   const { name, item } = SAVED[key];
@@ -659,18 +737,19 @@ done
 }
 
 /** Each row is the item to remove, the entries there are, those that are left, what is said, and which keys there are then. */
-const REMOVALS: [what: string, item: string, entries: string[], left: string[], stderr: string, linear: boolean, anthropic: boolean][] = [
-  ["Linear's key, under two accounts", "hive-linear", ["hive-linear a", "hive-linear b", "hive-anthropic a"], ["hive-anthropic a"], "", false, true],
-  ["Anthropic's key, under two accounts", "hive-anthropic", ["hive-anthropic a", "hive-anthropic b", "hive-linear a"], ["hive-linear a"], "", true, false],
-  ["a key that has gone meanwhile", "hive-linear", ["hive-anthropic a"], ["hive-anthropic a"], "", false, true],
-  ["a key whose second entry can't be deleted", "hive-linear", ["hive-linear a", "hive-linear locked"], ["hive-linear locked"], "security: User interaction is not allowed.\n", true, false],
+const REMOVALS: [what: string, item: string, entries: string[], left: string[], stderr: string, linear: boolean, anthropic: boolean, admin: boolean][] = [
+  ["Linear's key, under two accounts", "hive-linear", ["hive-linear a", "hive-linear b", "hive-anthropic a"], ["hive-anthropic a"], "", false, true, false],
+  ["Anthropic's key, under two accounts", "hive-anthropic", ["hive-anthropic a", "hive-anthropic b", "hive-linear a", "hive-anthropic-admin a"], ["hive-anthropic-admin a", "hive-linear a"], "", true, false, true],
+  ["the Admin key, under two accounts", "hive-anthropic-admin", ["hive-anthropic-admin a", "hive-anthropic-admin b", "hive-anthropic a", "hive-linear a"], ["hive-anthropic a", "hive-linear a"], "", true, true, false],
+  ["a key that has gone meanwhile", "hive-linear", ["hive-anthropic a"], ["hive-anthropic a"], "", false, true, false],
+  ["a key whose second entry can't be deleted", "hive-linear", ["hive-linear a", "hive-linear locked"], ["hive-linear locked"], "security: User interaction is not allowed.\n", true, false, false],
 ];
-for (const [what, item, entries, left, stderr, linear, anthropic] of REMOVALS) {
+for (const [what, item, entries, left, stderr, linear, anthropic, admin] of REMOVALS) {
   test(`keys.ts removes ${what}, or says why not, and passes on nothing of what was deleted`, (t) => {
     const keychain = keychainOf(t, entries);
     assert.deepEqual(runScript("keys.ts", "remove", item), { code: stderr === "" ? 0 : 1, stdout: "", stderr });
     assert.deepEqual(keychain.left(), left);
-    assert.deepEqual(JSON.parse(runScript("keys.ts").stdout), { linear: { set: linear }, anthropic: { set: anthropic }, environment: false });
+    assert.deepEqual(JSON.parse(runScript("keys.ts").stdout), { linear: { set: linear }, anthropic: { set: anthropic }, admin: { set: admin }, environment: false });
   });
 }
 
@@ -679,7 +758,7 @@ for (const args of [["remove", API_KEY], ["remove"], [API_KEY]]) {
     const keychain = keychainOf(t, ["hive-linear a"]);
     const { code, stdout, stderr } = runScript("keys.ts", ...args);
     assert.deepEqual([code, stdout, keychain.asked()], [1, "", ""]);
-    assert.match(stderr, /^keys\.ts can only .*hive-linear or hive-anthropic.*\n$/);
+    assert.match(stderr, /^keys\.ts can only .*hive-linear, hive-anthropic or hive-anthropic-admin\.\n$/);
     assert.ok(!stderr.includes(API_KEY));
   });
 }
