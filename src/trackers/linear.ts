@@ -48,11 +48,13 @@ const NEXT_PAGE = `query ($id: String!, $after: String!) {
   }
 }
 ${FRAGMENTS}`;
+/** The types of the statuses that park an issue: one there waits for the user, whatever blocks it, and a merge doesn't start it. */
+const PARKS = ["backlog", "triage"];
 /** One page of what an issue is to others, those of the type `blocks` being the ones it blocks: the first page, or the one after the cursor `after`. It is asked apart from the issue, since Linear caps what one question may cost. */
 const DEPENDENTS = `query ($id: String!, $after: String) {
   issue(id: $id) {
     relations(first: 50, after: $after, includeArchived: true) {
-      nodes { type relatedIssue { ...name team { id } } }
+      nodes { type relatedIssue { ...name team { id } state { name type } } }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -188,7 +190,9 @@ export const linear: Tracker = {
       found.push(...issue.relations.nodes);
       after = issue.relations.pageInfo.hasNextPage ? issue.relations.pageInfo.endCursor : undefined;
     } while (after !== undefined);
-    return found.filter(({ type }) => type === "blocks").map(({ relatedIssue }) => ({ ...nameOf(relatedIssue), home: relatedIssue.team.id }));
+    return found
+      .filter(({ type }) => type === "blocks")
+      .map(({ relatedIssue }) => ({ ...nameOf(relatedIssue), home: relatedIssue.team.id, parked: PARKS.includes(relatedIssue.state.type) ? relatedIssue.state.name : null }));
   },
   async todo(team) {
     const found: Todo[] = [];
@@ -386,7 +390,7 @@ interface Page extends List<Blocked> {
 }
 
 /** One page of what an issue is to others, and where the next one goes on from. */
-interface Dependents extends List<{ type: string; relatedIssue: Name & { team: { id: string } } }> {
+interface Dependents extends List<{ type: string; relatedIssue: Name & { team: { id: string }; state: { name: string; type: string } } }> {
   pageInfo: { hasNextPage: boolean; endCursor: string };
 }
 

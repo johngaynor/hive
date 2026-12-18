@@ -165,7 +165,7 @@ export const ENDS_PARENT =/"issue":"id-10"/;
 
 /** The issue that the merged card came from, and one that waits for it. */
 export const FIRST: Told = { number: 12, title: "A card" };
-export const NEXT: Told = { number: 13, title: "Next card", state: "backlog", blockers: [FIRST] };
+export const NEXT: Told = { number: 13, title: "Next card", state: "unstarted", blockers: [FIRST] };
 export const ORDERS: Told = { number: 10, title: "Export orders" };
 export const LOGIN: Told = { number: 9, title: "Log in" };
 export const mergedOf = ({ name }: Chained) => `${name(12)}: Merged, #1. Its worktree and branch are gone.`;

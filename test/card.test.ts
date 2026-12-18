@@ -633,8 +633,8 @@ for (const [tracker, name, link, tell, change] of CLOSERS) {
   });
 }
 
-/** Each tracker: what it calls an issue, the issue's link, what it calls the place that one is in, how it is made to tell of the issue `told` and then of each page of what that blocks, and what each query for a page has in it. What `tell` gives back is each query that it got, with its variables. */
-const PAGED: [tracker: string, name: (number: number) => string, link: (number: number, home?: string) => string, place: string, tell: (t: TestContext, told: Told, pages: Told[][]) => () => Record<string, string>[], has: RegExp[]][] = [
+/** Each tracker: what it calls an issue, the issue's link, what it calls the place that one is in, how it is made to tell of the issue `told` and then of each page of what that blocks, what each query for a page has in it, and what it says parks an issue in the backlog. What `tell` gives back is each query that it got, with its variables. */
+const PAGED: [tracker: string, name: (number: number) => string, link: (number: number, home?: string) => string, place: string, tell: (t: TestContext, told: Told, pages: Told[][]) => () => Record<string, string>[], has: RegExp[], backlog: string | null][] = [
   [
     "GitHub",
     (number) => `#${number}`,
@@ -646,6 +646,7 @@ const PAGED: [tracker: string, name: (number: number) => string, link: (number: 
       return () => gh.calls().map(({ args }) => givenIn(args));
     },
     [/\bblocking\(first: 50, after: \$after\)/, /nodes \{ \.\.\.name repository \{ id \} \}/],
+    null,
   ],
   [
     "Linear",
@@ -662,18 +663,21 @@ const PAGED: [tracker: string, name: (number: number) => string, link: (number: 
       });
       return () => requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object }).map(({ query, variables }) => ({ query, ...variables }));
     },
-    [/\brelations\(first: 50, after: \$after, includeArchived: true\)/, /relatedIssue \{ \.\.\.name team \{ id \} \}/],
+    [/\brelations\(first: 50, after: \$after, includeArchived: true\)/, /relatedIssue \{ \.\.\.name team \{ id \} state \{ name type \} \}/],
+    "Backlog",
   ],
 ];
 
-for (const [tracker, name, link, place, tell, has] of PAGED) {
-  test(`what a ${tracker} issue blocks is read from every page, also the closed, and with which is in another ${place}`, async (t) => {
+for (const [tracker, name, link, place, tell, has, backlog] of PAGED) {
+  test(`what a ${tracker} issue blocks is read from every page, also the closed, with which is in another ${place}, and which its status parks`, async (t) => {
     const blocked = (number: number, more: Partial<Told> = {}): Told => ({ number, title: `Issue ${number}`, ...more });
-    const asked = tell(t, { number: 12, title: "Keep the filters", closed: true }, [[blocked(13)], [blocked(15, { team: "other" })], [blocked(17, { closed: true })]]);
+    const blocks = [[blocked(13)], [blocked(15, { team: "other" }), blocked(18, { state: "backlog" }), blocked(19, { state: "triage" }), blocked(20, { state: "unstarted" })], [blocked(17, { closed: true })]];
+    const asked = tell(t, { number: 12, title: "Keep the filters", closed: true }, blocks);
     const { dependents } = (await closeIssue(`${name(12)} Keep the filters\n\nLink: ${link(12)}`))!;
     assert.equal(asked().length, 1, "they are read only when asked for");
-    const issue = (number: number, elsewhere: string | null = null) => ({ id: `id-${number}`, name: name(number), title: `Issue ${number}`, link: link(number, elsewhere === null ? undefined : "other"), elsewhere });
-    assert.deepEqual(await dependents?.(), [issue(13), issue(15, place), issue(17)]);
+    const issue = (number: number, elsewhere: string | null = null, parked: string | null = null) => ({ id: `id-${number}`, name: name(number), title: `Issue ${number}`, link: link(number, elsewhere === null ? undefined : "other"), elsewhere, parked });
+    const triage = backlog === null ? null : "Triage";
+    assert.deepEqual(await dependents?.(), [issue(13), issue(15, place), issue(18, null, backlog), issue(19, null, triage), issue(20), issue(17)]);
     const pages = asked().slice(1);
     assert.deepEqual(pages.map(({ query, ...variables }) => variables), [{ id: "id-12" }, { id: "id-12", after: "cursor-1" }, { id: "id-12", after: "cursor-2" }]);
     for (const { query } of pages) {

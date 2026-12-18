@@ -11,9 +11,7 @@ import type { Chained } from "./fake-watch.ts";
 
 /** Each row is the issues that a merged one blocked, all of which are free now, whether it was closed by the time the watch looked, and their tracker, when that isn't Linear. */
 const FREED: [what: string, issues: Told[], closed?: boolean, tracker?: Chained][] = [
-  ["an issue in triage", [{ ...NEXT, state: "triage" }]],
-  ["an issue in the backlog", [NEXT]],
-  ["an issue that is to do", [{ ...NEXT, state: "unstarted" }]],
+  ["an issue that is to do", [NEXT]],
   ["an issue that is in progress", [{ ...NEXT, state: "started" }]],
   ["an issue that a closed one blocked too", [{ ...NEXT, blockers: [{ ...LOGIN, closed: true }, FIRST] }]],
   ["a sub-issue", [{ ...NEXT, parent: ORDERS }]],

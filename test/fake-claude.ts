@@ -142,7 +142,15 @@ export function ghIssue(told: Told, blocked: Told[] = []): string {
 export const KEY = "lin_api_secret";
 
 /** An open issue that others name. */
-export const OTHER = { id: "id-999", identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { type: "unstarted" } };
+export const OTHER = { id: "id-999", identifier: "LAB-999", title: "Another issue", url: "https://linear.app/acme/issue/LAB-999", trashed: null, state: { name: "Todo", type: "unstarted" } };
+
+/** What the statuses of each type are called, as a team has them by default. */
+const STATUS_NAMES: Record<string, string> = { triage: "Triage", backlog: "Backlog", unstarted: "Todo", started: "In Progress", completed: "Done" };
+
+/** A status of the type `type`, with its name. */
+function stateOf(type: string): { name: string; type: string } {
+  return { name: STATUS_NAMES[type] ?? type, type };
+}
 
 /** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. It blocks nothing. */
 export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [] }: Told): object {
@@ -155,7 +163,7 @@ export function linearIssue({ number, title, text = "", closed = false, state, t
     url: `https://linear.app/acme/issue/LAB-${number}`,
     description: text,
     trashed: null,
-    state: { type: state ?? (closed ? "completed" : "started") },
+    state: stateOf(state ?? (closed ? "completed" : "started")),
     inverseRelations: all(relations),
     relations: all([]),
     parent: parent === undefined ? null : linearIssue(parent),
@@ -235,7 +243,7 @@ function changesIn(requests: { init: RequestInit }[]): object[] {
  * Stands in for Linear with all of `issues`, each asked for by its name or its
  * id. An issue blocks those that name it in their `blockers`, and once it is
  * closed, it is closed wherever it is named. A sub-issue that it is asked to
- * make gets the next number after theirs, is in the backlog, and can be asked
+ * make gets the next number after theirs, is in Todo, as hive makes it, and can be asked
  * for from then on. The queries that `fails` finds, each with its variables
  * after it as JSON, get an error. `requests` and `changes` are as in
  * closingLinear.
@@ -259,7 +267,7 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
     const named = (id = "") => known.find((issue) => issue.number === Number(/\d+$/.exec(id)?.[0]));
     if (query.includes("issueCreate")) {
       const { title, text, parent } = variables as { title: string; text: string; parent: string };
-      const sub = { number: newest + made.length + 1, title, text, state: "backlog", parent: named(parent)!, blockers: [] };
+      const sub = { number: newest + made.length + 1, title, text, state: "unstarted", parent: named(parent)!, blockers: [] };
       made.push(sub);
       return { data: { issueCreate: { issue: linearIssue(sub) } } };
     }
