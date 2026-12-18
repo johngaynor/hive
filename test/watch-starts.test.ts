@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { git, readRun, saveRun } from "../src/store.ts";
+import { git, holdOf, readRun, saveRun } from "../src/store.ts";
 import { pass } from "../src/watch.ts";
 import { cardName, makeWorktree } from "../src/worktree.ts";
 import { didOf, ghPull, newRun } from "./fake-claude.ts";
@@ -9,15 +9,16 @@ import type { Told } from "./fake-claude.ts";
 import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, NEXT, ORDERS, chain, folderOf, mergedOf, opened } from "./fake-watch.ts";
 import type { Chained } from "./fake-watch.ts";
 
-/** Each row is the issues that a merged one blocked, all of which are free now, whether it was closed by the time the watch looked, and their tracker, when that isn't Linear. */
-const FREED: [what: string, issues: Told[], closed?: boolean, tracker?: Chained][] = [
+/** Each row is the issues that a merged one blocked, all of which are free now, whether it was closed by the time the watch looked, or cancelled, which had its card held from Linear, and their tracker, when that isn't Linear. */
+const FREED: [what: string, issues: Told[], closed?: boolean | "canceled", tracker?: Chained][] = [
   ["an issue that is to do", [NEXT]],
   ["an issue that is in progress", [{ ...NEXT, state: "started" }]],
   ["an issue that a closed one blocked too", [{ ...NEXT, blockers: [{ ...LOGIN, closed: true }, FIRST] }]],
   ["a sub-issue", [{ ...NEXT, parent: ORDERS }]],
   ["two issues", [NEXT, { ...NEXT, number: 14 }]],
   ["an issue whose blocker was closed already", [NEXT], true],
-  ["an open GitHub issue", [NEXT], false, GITHUB],
+  ["an issue whose blocker was stopped from Linear", [{ ...NEXT, blockers: [{ ...FIRST, state: "canceled" }] }], "canceled"],
+  ["an open GitHub issue",[NEXT], false, GITHUB],
   ["a GitHub sub-issue", [{ ...NEXT, parent: ORDERS }], false, GITHUB],
   ["two GitHub issues", [NEXT, { ...NEXT, number: 14 }], false, GITHUB],
   ["a GitHub issue whose blocker was closed already", [NEXT], true, GITHUB],
@@ -25,7 +26,8 @@ const FREED: [what: string, issues: Told[], closed?: boolean, tracker?: Chained]
 
 for (const [what, issues, closed = false, tracker = LINEAR] of FREED) {
   test(`a merge starts ${what}`, async (t) => {
-    const { checkout, folder, factory, watch, said, calls, changes, go } = chain(t, issues, { first: { ...FIRST, closed }, tracker });
+    const { checkout, folder, factory, watch, said, calls, changes, go } = chain(t, issues, { first: { ...FIRST, ...(closed === "canceled" ? { state: closed } : { closed }) }, tracker });
+    if (closed === "canceled") holdOf(folder).put("Linear");
     const { name, begins } = tracker;
     const cardOf = (number: number) => cardName(`${name(number)} Next card`);
     const stands = await pass(watch);

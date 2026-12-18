@@ -4,12 +4,13 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { HIVE } from "../src/code.ts";
-import { lockStart, readRun } from "../src/store.ts";
+import { holdOf, lockStart, readRun, saveRun } from "../src/store.ts";
+import type { StoppedBy } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, statusAnswer } from "./fake-claude.ts";
+import { all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, newRun, statusAnswer } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
-import { NEXT, asks, chain, didFor, folderOf, idle } from "./fake-watch.ts";
+import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "./fake-watch.ts";
 
 /** An issue in Todo: what reading it in full tells, how many minutes ago it was made, and what the list of the team's issues in Todo tells of it, when that differs. */
 interface InTodo {
@@ -26,7 +27,8 @@ const STARTED = (checkout: string) => `LAB-5 has started, since it is in Todo an
 
 /** An issue in Todo as the list of a team's issues there gives it. */
 function todoNode({ told, minutes = 10, light = told }: InTodo): object {
-  const relations = ({ blockers = [] }: Told) => all(blockers.map(({ closed }) => ({ type: "blocks", issue: { trashed: null, state: { type: closed ? "completed" : "started" } } })));
+  const relations = ({ blockers = [] }: Told) =>
+    all(blockers.map(({ number, closed, state }) => ({ type: "blocks", issue: { identifier: `LAB-${number}`, trashed: null, state: { type: state ?? (closed ? "completed" : "started") } } })));
   return {
     id: `id-${told.number}`,
     identifier: `LAB-${told.number}`,
@@ -70,8 +72,18 @@ function todoRepo(t: TestContext, yaml: string | null = "issues: LAB\n") {
   return { checkout, watch, said };
 }
 
-/** Each row is an issue in Todo, what is there of it in the repo before the pass, and whether the pass starts it. */
-const ROWS: [what: string, todo: InTodo, cards: string[], starts: boolean][] = [
+const CANCELED: Told = { ...blocker(), state: "canceled" };
+
+/** Has a card of the blocker in the repo, which waits at a question and is held by `by`, or isn't held when that is null. Linear's list of statuses doesn't have it as cancelled, as when a pass hasn't stopped it yet. */
+function blockerCard(checkout: string, by: StoppedBy | null): void {
+  const card = "LAB-3 Blocker\n\nLink: https://linear.app/acme/issue/LAB-3";
+  const { folder } = makeWorktree(checkout, card);
+  saveRun({ ...newRun(card, folder), handoffs: [handoff("plan", null, { needsHuman: true })] });
+  if (by !== null) holdOf(folder).put(by);
+}
+
+/** Each row is an issue in Todo, what is there of it in the repo before the pass, whether the pass starts it, and who holds the card of its blocker, or null for no one, when that has a card. */
+const ROWS: [what: string, todo: InTodo, cards: string[], starts: boolean, held?: StoppedBy | null][] = [
   ["one that nothing blocks", { told: FREE }, [], true],
   ["one with an open blocker", { told: { ...FREE, blockers: [blocker()] } }, [], false],
   ["one whose parent has an open blocker", { told: { ...FREE, parent: { ...PARENT, blockers: [blocker()] } } }, [], false],
@@ -79,13 +91,19 @@ const ROWS: [what: string, todo: InTodo, cards: string[], starts: boolean][] = [
   ["one with a card", { told: FREE }, ["LAB-5 Free card"], false],
   ["one whose parent has a card", { told: { ...FREE, parent: PARENT } }, ["LAB-4 Parent"], false],
   ["one made just now", { told: FREE, minutes: 0 }, [], true],
+  ["one whose cancelled blocker has a card held from Linear", { told: { ...FREE, blockers: [CANCELED] } }, [], false, "Linear"],
+  ["one whose parent's cancelled blocker has a card held from Linear", { told: { ...FREE, parent: { ...PARENT, blockers: [CANCELED] } } }, [], false, "Linear"],
+  ["one whose cancelled blocker has a card that isn't held yet", { told: { ...FREE, blockers: [CANCELED] } }, [], false, null],
+  ["one whose cancelled blocker has a card that the human stopped", { told: { ...FREE, blockers: [CANCELED] } }, [], true, "you"],
+  ["one whose cancelled blocker has no card", { told: { ...FREE, blockers: [CANCELED] } }, [], true],
 ];
 
-for (const [what, todo, cards, starts] of ROWS) {
+for (const [what, todo, cards, starts, held] of ROWS) {
   test(`a pass ${starts ? "starts" : "leaves, and says nothing of,"} ${what} in Todo`, async (t) => {
     const { checkout, watch, said } = todoRepo(t);
     const { asked, changes } = fakeTodo(t, [todo]);
     for (const card of cards) makeWorktree(checkout, card);
+    if (held !== undefined) blockerCard(checkout, held);
     const before = worktreesOf(checkout).worktrees.length;
     await pass(watch);
     await idle(watch);
@@ -100,6 +118,8 @@ for (const [what, todo, cards, starts] of ROWS) {
       assert.equal(worktreesOf(checkout).worktrees.length, before);
       assert.deepEqual(didFor(checkout, "LAB-5"), []);
       assert.ok(asked().every(({ variables }) => variables.id === undefined), "it isn't read in full");
+      const list = asked().find(({ query }) => query.includes('"unstarted"'))!.query;
+      assert.deepEqual(list.match(/inverseRelations\([^)]*\)/g), Array(2).fill("inverseRelations(first: 20, includeArchived: true)"), "Linear archives what was cancelled");
     }
   });
 }
