@@ -11,7 +11,7 @@ import { startWith } from "../herdr/mods/hive/starting.js";
 import { git, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, newRun, setEnv, until } from "./fake-claude.ts";
+import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, modeOf, newRun, setEnv, until } from "./fake-claude.ts";
 import { FACTORY, asks, hive, twoSlices, workingClaude } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -55,6 +55,7 @@ for (const [args, handoffs] of FROM_CHAT) {
     assert.equal(statuses.has("Stuck"), false, [...statuses].join(", "));
     assert.deepEqual(readRun(folder)!.handoffs.slice(handoffs?.length ?? 0).map(({ text }) => text), ["Text or a number?"]);
     assert.match(readFileSync(outputOf(folder), "utf8"), /\n## plan\n\nText or a number\?\n[^]*answer yes\n/);
+    assert.equal(modeOf(outputOf(folder)), 0o600);
     assert.deepEqual(leftOutputs(checkout), []);
   });
 }

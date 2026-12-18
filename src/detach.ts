@@ -22,7 +22,7 @@ import { closeSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
-import { outputOf, runHanded, sharedFile } from "./store.ts";
+import { openOwn, outputOf, runHanded, sharedFile } from "./store.ts";
 import type { Run } from "./store.ts";
 
 /** Set in the environment of a chat by claudeWith, in herdr/mods/hive/chats.js. */
@@ -71,7 +71,7 @@ function hiveApart(args: string[], to: number, cwd: string, more: NodeJS.Process
 export async function startApart(folder: string, args: string[]): Promise<Apart> {
   // A file, since a pipe would break once this hive has ended. The card may have no worktree yet to keep it with.
   const file = sharedFile(folder, `hive-output-${process.pid}.txt`);
-  const to = openSync(file, "w");
+  const to = openOwn(file, "w");
   const from = openSync(file, "r"); // It is moved meanwhile, and goes with the worktree.
   const hive = hiveApart([process.argv[1]!, ...args], to, folder, { [OUTPUT]: file });
   closeSync(to);
@@ -136,7 +136,7 @@ export interface Carrying {
 
 /** Starts a hive for the card in `folder`, whose run this process has locked. It begins once it is handed that. What it prints is kept with the worktree, in place of what an earlier hive printed. */
 export async function startCarrying(folder: string): Promise<Carrying> {
-  const to = openSync(outputOf(folder), "w");
+  const to = openOwn(outputOf(folder), "w");
   const hive = hiveApart([path.join(import.meta.dirname, "cli.ts"), CARRY_ON], to, folder);
   closeSync(to);
   const over = new AbortController();

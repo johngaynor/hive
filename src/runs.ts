@@ -3,13 +3,13 @@
 // own folder, where the agent can't change it. The report counts from that.
 // Several runs can go on at once, each in a hive of its own.
 
-import { closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import type { Tested } from "./log.ts";
 import { ownNameOrOwn } from "./reach.ts";
-import { fileOf, lockKeeping, save } from "./store.ts";
+import { fileOf, lockKeeping, openOwn, save, writeOwn } from "./store.ts";
 
 /** Where the agent finds the output of its runs in the routine's checkout, since it can't read outside that. */
 export const RUNS_FOLDER = ".hive-runs";
@@ -46,7 +46,7 @@ interface Runs {
  */
 export async function keepRun(checkout: string, folder: string, work: (out: number) => Promise<Tested>): Promise<{ tested: Tested; run: Ended | null }> {
   const output = fileOf(checkout, `hive-routine-output-${process.pid}.txt`);
-  const out = openSync(output, "w"); // One file for all of it, so that it stays in order, and a process that is left over holds up nothing.
+  const out = openOwn(output, "w"); // One file for all of it, so that it stays in order, and a process that is left over holds up nothing.
   try {
     const tested = await work(out);
     if (tested.stopped) return { tested, run: null };
@@ -93,14 +93,15 @@ function give(checkout: string, folder: string, runs: Ended[]): void {
   const names = [RUNS_LIST, ...runs.map(({ n }) => outputOf(n))];
   // The tests may have changed it, when they ran in the checkout.
   if (!lstatSync(given, { throwIfNoEntry: false })?.isDirectory()) rmSync(given, { force: true });
-  mkdirSync(given, { recursive: true });
+  mkdirSync(given, { recursive: true, mode: 0o700 });
+  chmodSync(given, 0o700); // Or one that the tests made would keep the mode it has.
   for (const entry of readdirSync(given, { withFileTypes: true })) {
     if (!entry.isFile() || !names.includes(entry.name)) rmSync(path.join(given, entry.name), { recursive: true, force: true });
   }
   for (const name of names) {
     const part = path.join(given, `${name}.new`);
-    if (name === RUNS_LIST) writeFileSync(part, runs.map((run) => `${lineOf(run)}\n`).join(""));
-    else copyFileSync(path.join(folder, name), part);
+    if (name === RUNS_LIST) writeOwn(part, runs.map((run) => `${lineOf(run)}\n`).join(""));
+    else copyFileSync(path.join(folder, name), part); // The copy has the mode of the file, which only the user can read.
     renameSync(part, path.join(given, name));
   }
 }
