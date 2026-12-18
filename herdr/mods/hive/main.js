@@ -38,7 +38,7 @@ import { closeIdle } from "./tabs.js";
 import { TestsSection, samples as testsSamples } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
 import { WatchView, samples as watchesSamples } from "./watches.js";
-import { GAP, PIXEL, ROWS, SIDE, TOP, WORD, pixelsOf } from "./wordmark.js";
+import { GAP, SIDE, TOP, WORD, pixelsOf, rectanglesOf } from "./wordmark.js";
 
 const READ_MS = 5000;
 /** Below this width the sidebar is folded, and there is no room for any words. */
@@ -65,6 +65,8 @@ const SECTIONS = {
 
 /** The orange of hive.svg's middle, for the version under it. */
 const ORANGE = "#ffaf00";
+/** The colour of the word's shadow in hive.svg, for the version's. */
+const SHADE = "#af8700";
 
 /** Where the repo may be, the likeliest first. */
 function folders(space) {
@@ -183,10 +185,9 @@ function word(width) {
     .child(image("mods/hive/hive.svg").w(width).h(width * WORD.height / WORD.width));
 }
 
-/** The version, as `pixelsOf` gives it, which ends where the word of this width does. */
+/** The version, as `pixelsOf` gives it, with its shadow, which ends where the word of this width does. */
 function number(pixels, width) {
-  const size = PIXEL * width / WORD.width;
-  const left = width - pixels.width * size;
-  return div().id("version").relative().flex_none().mt(GAP).w(width).h(ROWS * size)
-    .children(pixels.runs.map((run) => div().absolute().left(left + run.left * size).top(run.top * size).w(run.width * size).h(size).bg(ORANGE)));
+  const { height, rectangles } = rectanglesOf(pixels, width);
+  return div().id("version").relative().flex_none().mt(GAP).w(width).h(height)
+    .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.shadow ? SHADE : ORANGE)));
 }
