@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { git, readRun } from "../src/store.ts";
 import { worktreesOf } from "../src/worktree.ts";
-import { KEY, answered, clonedRepo, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, setEnv, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
@@ -46,7 +46,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
 
 test("with no factory given, a card goes through the one that the repo's space names at that moment, also from a worktree", (t) => {
   const claude = fakeClaude(t, [asks]);
-  const { checkout } = clonedRepo(t);
+  const { checkout } = clonedRepo(t, { space: false });
   const space = inSpace(t, checkout);
   const [one, two] = ["one", "two"].map((name) => path.join(`${checkout}-worktrees`, name)) as [string, string];
   for (const [from, card, folder] of [[checkout, "One", one], [one, "Two", two]] as const) {
@@ -61,6 +61,16 @@ test("with no factory given, a card goes through the one that the repo's space n
   assert.equal(status, 1);
   assert.match(stderr, /names the factory another, which hive doesn't have/);
   assert.equal(claude.calls().length, 2, "no session starts");
+});
+
+test("a card goes through the factory that is given, also when the repo's space names none that hive has", (t) => {
+  fakeClaude(t, [asks]);
+  const { checkout } = clonedRepo(t, { space: false });
+  inSpace(t, checkout, { file: "factory: another\n" });
+  const factory = copyOfDefault(t);
+  const { status, stderr } = hive(checkout, "run", factory, "A card");
+  assert.equal(status, 0, stderr);
+  assert.equal(readRun(`${checkout}-worktrees/a-card`)!.factory, factory);
 });
 
 test("a Linear issue with the label starts at research, and goes on from there with the issue not read again", (t) => {

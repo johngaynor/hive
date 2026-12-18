@@ -25,7 +25,7 @@ Put your repo in [a space](#spaces), which names the factory that its cards go t
 hive run "Add a --json flag"
 ```
 
-To try another factory out, give its folder before the card, as in `hive run <folder> "Add a --json flag"`. The card then goes through that one, and the repo needs no space.
+To try another factory out, give its folder before the card, as in `hive run <folder> "Add a --json flag"`. The card then goes through that one, whichever the space names. The repo has to be in a space all the same.
 
 The card gets a worktree and a branch of its own, named after its first line.
 This one gets the folder `<repo>-worktrees/add-a-json-flag`, beside the repo, and the branch `card/add-a-json-flag`.
@@ -162,7 +162,7 @@ hive prints which sub-issues it started, and what each of the others waits for:
 
 - **One that another sub-issue blocks** [starts once that has merged](#what-a-merge-starts), while `hive watch` runs.
 - **One that waits only since the card's own issue is blocked** is yours to start with `hive run` once that no longer is, since no merge starts it. hive says so.
-- **One that it can't start** is yours too. hive says why, with the link, starts the others, and doesn't try that one again.
+- **One that it can't start,** such as when the repo is in no [space](#spaces) any more, is yours too. hive says why, with the link, starts the others, and doesn't try that one again.
 - **One that you made yourself** under the card's issue is only listed.
 
 Some things hold however the card was broken down:
@@ -259,7 +259,7 @@ The watch says which issues it started, and why it left any other alone. It leav
 Some of it is still yours:
 
 - **Only a merge that the watch sees starts anything.** A blocker that you close by hand, or cancel, starts nothing, unless what it blocked is in [Todo](#what-todo-starts).
-- **It tries once.** When it can't read what an issue blocked, or can't start one of them, it says why, and you start that with `hive run`.
+- **It tries once.** When it can't read what an issue blocked, or can't start one of them, such as when the repo is in no [space](#spaces) any more, it says why, and you start that with `hive run`.
 - **A card that it started may need you,** as any other does, such as when a step asks you something or fails. If the watch is stopped while it runs the card, the next watch goes on with it.
 - **A card that it started may be [broken down](#breaking-a-card-down).** The watch then makes the sub-issues, starts those that nothing blocks, removes the card's worktree and branch, and prints the sub-issues with their links. Merges start the others. If the watch is stopped before all that is done, the next watch does the rest, and starts none twice.
 
@@ -1186,11 +1186,13 @@ ln -s ~/code/api ~/.hive/spaces/acme/repos/
 
 To put another repo in it, make one more link in its `repos`.
 
-- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. For now nothing else does: the cards that hive starts by itself, and the Dashboard's Start, go as their own sections here say.
+- **No card starts in a repo that is in no space, or in more than one,** however it is started: with `hive run`, with or without a factory, as a sub-issue, by a merge, from Todo, by a routine or with the Dashboard's Start. hive then makes no worktree and no branch, and says what to do. `hive run` exits with 1.
+- **A card that is under way needs no space.** When its repo is taken out of its space, `hive resume`, `hive answer` and `hive stop` work as before, and so does the watch that carries the card on or sends it back. Only what the card would start, such as its sub-issues, then doesn't start.
+- **`hive run <card>` goes through the space's factory,** from the repo's main folder and from any of its worktrees. For now nothing else does: the cards that hive starts by itself, and the Dashboard's Start, go through the factory that their own sections here name.
 - **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
 - **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
-- **No card starts when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run` then makes nothing, says what to do, and exits with 1.
+- **`hive run <card>` starts nothing either when the space's `hive.yaml` is missing,** isn't YAML, or names no factory that hive has. It says what to do, and exits with 1. A start that brings its own factory, such as `hive run <folder> <card>`, doesn't read that file.
 
 ### What a repo needs
 
