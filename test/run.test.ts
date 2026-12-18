@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
+import { chmodSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { END, readFactory } from "../src/factory.ts";
 import { MOST_TIMES, answerGate, approves, position, runCard } from "../src/run.ts";
 import type { Handoff } from "../src/step.ts";
-import { readRun } from "../src/store.ts";
+import { fileOf, readRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import type { Factory } from "../src/factory.ts";
-import { answered, fakeClaude, newRun } from "./fake-claude.ts";
+import { answered, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -47,6 +48,16 @@ test("a card goes from its plan to its pull request, and stops only where a step
   told(1, "## 1. plan (asked the human)\n\nText or a number?\n\n**The human answered:** A number.", "It stopped to ask the human, who has answered.");
   told(5, "## 3. build\n\nBuilt.", "## 4. review\n\nNo test.", "This step has run once on this card already.");
   told(7, "## 7. pr (could not be done)\n\nNot signed in.");
+});
+
+test("only the user can read or write the run, also when a hive that was killed left a part of one that all can read", async (t) => {
+  const { folder } = fakeClaude(t, [asks]);
+  const file = fileOf(folder);
+  writeFileSync(`${file}.new`, "{");
+  chmodSync(`${file}.new`, 0o644);
+  assert.equal(await runCard(factory, newRun("A card", folder)), "gate");
+  assert.equal(modeOf(file), 0o600);
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ text }) => text), ["Text or a number?"]);
 });
 
 test("a gate in the spec asks after its step every time, and only approving goes on", async (t) => {

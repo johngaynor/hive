@@ -4,7 +4,7 @@
 // often as its prompt says, and hive counts those runs. Nothing here knows any
 // one routine.
 
-import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { TESTS, runSession } from "./claude.ts";
@@ -19,7 +19,7 @@ import { RUNS_FOLDER, RUNS_LIST, count, lineOf, outputOf, readRuns } from "./run
 import type { Ended } from "./runs.ts";
 import { routinePrompt } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { ignoreFolder, lockRoutine, noteRoutine, routineIn, sharedFile, testersIn } from "./store.ts";
+import { ignoreFolder, lockRoutine, noteRoutine, routineIn, sharedFile, testersIn, writeOwn } from "./store.ts";
 import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "./worktree.ts";
 
 const ROUTINES = path.join(import.meta.dirname, "../routines");
@@ -106,7 +106,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     ignoreFolder(made, RUNS_FOLDER); // So that each run is logged as on the same code as the first.
     await hearInterrupt(); // One that came meanwhile is heard only now.
     if (stop.signal.aborted) return null;
-    mkdirSync(kept, { recursive: true });
+    mkdirSync(kept, { recursive: true, mode: 0o700 });
     const answer = await ask(routine, made, commit, settings, stop.signal, on);
     if (stop.signal.aborted) return null;
     const { ended, problem } = readRuns(made);
@@ -259,7 +259,7 @@ function saveReport(folder: string, commit: string, runs: Ended[], answer: Answe
   const problem = "problem" in answer ? `The agent gave no report: ${answer.problem}` : null;
   const text = `${countsOf(commit, runs)}\n${"text" in answer ? answer.text : problem}\n`;
   const file = path.join(folder, REPORT);
-  writeFileSync(file, text);
+  writeOwn(file, text);
   const report = { text, file, runs: runs.length, problem };
   if ("problem" in answer || answer.card === undefined) return report;
   const { card } = answer;

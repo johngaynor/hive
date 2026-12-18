@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { SessionError } from "../src/claude.ts";
@@ -8,7 +8,7 @@ import type { Entry } from "../src/log.ts";
 import { runCard } from "../src/run.ts";
 import { git, readRun } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { answered, clonedRepo, event, fakeClaude, newRun } from "./fake-claude.ts";
+import { answered, clonedRepo, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -53,6 +53,32 @@ test("every step is logged as it starts and as it ends, with its own cost, and t
     ],
   );
 });
+
+/** Each row is the log before a step, which an older hive has written so that all can read it. */
+const BEFORE: [what: string, text: string | null][] = [
+  ["that hive makes", null],
+  ["that was there before", '{"time":"2026-12-13T10:00:00.000Z","card":"b-card","step":"plan","event":"started"}\n'],
+];
+
+for (const [what, text] of BEFORE) {
+  test(`only the user can read or write a log ${what}, and what git wrote keeps its permissions`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("code.txt");
+    const { folder } = makeWorktree(checkout, "A card");
+    const log = path.join(checkout, ".git/hive-log.jsonl");
+    if (text !== null) {
+      writeFileSync(log, text);
+      chmodSync(log, 0o644);
+    }
+    const others = [".git", ".git/HEAD", ".git/config"].map((name) => path.join(checkout, name)).concat(folder, path.join(folder, "code.txt"));
+    const before = others.map(modeOf);
+    fakeClaude(t, [answered("main", { status: "needs-human", handoff: "Which?" })]);
+    assert.equal(await runCard(factory, newRun("A card", folder)), "gate");
+    assert.equal(modeOf(log), 0o600);
+    assert.ok(readFileSync(log, "utf8").startsWith(text ?? '{"time"'));
+    assert.deepEqual(others.map(modeOf), before);
+  });
+}
 
 /** Each row is what is wrong with the log by the time that a step ends. */
 const SPOILED: [what: string, spoil: (log: string) => void][] = [

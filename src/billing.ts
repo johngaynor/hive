@@ -4,12 +4,12 @@
 // given the key that is there, and no message holds it.
 
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { HiveError } from "./error.ts";
-import { save } from "./store.ts";
+import { hiveFolder, save } from "./store.ts";
 
 /** Who pays, as the file says it. */
 export type Billing = "api" | "subscription";
@@ -61,7 +61,7 @@ export function readBilling(): Billing {
 export function saveBilling(mode: Billing): void {
   const file = billingFile();
   try {
-    mkdirSync(path.dirname(file), { recursive: true });
+    hiveFolder();
     save(file, `${mode}\n`);
   } catch (error) {
     throw new HiveError(`Who pays for hive's agents can't be saved in ${file}: ${(error as Error).message}`);
