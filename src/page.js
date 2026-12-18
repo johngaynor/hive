@@ -31,8 +31,26 @@ export function shown(last, failed, now) {
   return piece("div", isOld ? "faded" : "", piece("p", isOld ? "note old" : "note", note), ...last.page.sections.map(sectionPiece));
 }
 
-function sectionPiece({ heading, folder, rows }) {
-  return piece("section", "", piece("h2", "", heading), ...(folder === undefined ? [] : [piece("p", "quiet folder", folder)]), ...rowPieces(rows));
+function sectionPiece({ heading, folder, cells = [], rows }) {
+  const grid = cells.length === 0 ? [] : [piece("ul", "cells", ...cells.map(cellPiece))];
+  return piece("section", "", piece("h2", "", heading), ...(folder === undefined ? [] : [piece("p", "quiet folder", folder)]), ...grid, ...rowPieces(rows));
+}
+
+/** A machine: its name and how busy its processors are, and under that a meter for its memory, or the words in its place. */
+function cellPiece({ name, processors, memory }) {
+  return piece("li", "", piece("p", "head", partPiece("span", name), labelled(processors.label, partPiece("span", processors))),
+    memory.share === undefined ? partPiece("p", memory) : labelled(memory.label, piece("p", "meter", trackPiece(memory), partPiece("span", memory))));
+}
+
+/** The bar of a meter, full to `share` percent, in the colour of its figure. */
+function trackPiece({ share, stands }) {
+  const fill = piece("span", STANDS.includes(stands) ? `fill ${stands}` : "fill");
+  return piece("span", "track", { ...fill, attributes: { style: `width: ${Number(share)}%` } });
+}
+
+/** The piece, which a screen reader reads as `label` in place of its own words. */
+function labelled(label, one) {
+  return { ...one, attributes: { role: "img", "aria-label": label } };
 }
 
 /** The rows, where those in a box that follow each other are one list. A row in a box that has a link is all a link. */
