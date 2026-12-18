@@ -11,19 +11,22 @@ import { text } from "node:stream/consumers";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { levelOf, memoryLevel } from "../herdr/mods/hive/cells.js";
 import type { Reading as Load } from "../herdr/mods/hive/reading.ts";
-import type { Row } from "../herdr/mods/hive/tests.ts";
 import { webNow } from "../herdr/mods/hive/web.ts";
+import type { Web } from "../herdr/mods/hive/web.ts";
 import { EVERY, GIVE_UP, shown, start } from "../src/page.js";
-import { DISPATCHING, HOST, OWN, dispatcherFile, dispatcherOf } from "../src/reach.ts";
-import { git, lock, lockRun, lockWatch, saveRun, watchOf } from "../src/store.ts";
+import { DISPATCHING, HOST, OWN, dispatcherFile } from "../src/reach.ts";
+import { showsOf } from "../src/shows.ts";
+import type { Row, Section, Shows, Stands } from "../src/shows.ts";
+import { fileOf, git, lock, lockRun, lockWatch, saveRun } from "../src/store.ts";
 import { WEB_PORT, keeping, latest, runningWeb } from "../src/web.ts";
+import type { Reading } from "../src/web.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, LIMIT, answerAt, otherComputer, ownAddresses, portOf, startDispatcher, startTest, startWorker, tokenOf } from "./dispatching.ts";
 import { clonedHive, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
+import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 import { remember } from "./leftovers.ts";
 
 process.env.HIVE_WEB_PORT = "0"; // Any that is free, since whoever runs the tests may have a hive web on the usual one.
@@ -51,36 +54,30 @@ async function asked(port: number, route: string, { method = "GET", host = `${HO
   return { status: answer.statusCode, headers: answer.headers, body: await text(answer) };
 }
 
-interface Reading {
-  kind: string;
-  folder?: string;
-  problem?: string;
-  running?: number | null;
-  watch?: number | null;
-  waiting?: number;
-  rows?: Row[];
-}
-const allOf = async (port: number) => (JSON.parse((await asked(port, "/state")).body) as { readings: Reading[] }).readings;
+const allOf = async (port: number) => (JSON.parse((await asked(port, "/page.json")).body) as Shows).sections;
 /** All but the machines, which machinesOf gives. */
-const readingsOf = async (port: number) => (await allOf(port)).filter(({ kind }) => kind !== "machines");
-
-interface Machines extends Reading {
-  here: { name: string; reading?: Load; problem?: string };
-  workers: { at: number; machines: { name: string; reading: Load | null }[] } | { problem: string } | null;
-}
-const machinesOf = async (port: number) => (await allOf(port)).find(({ kind }) => kind === "machines") as Machines;
+const sectionsOf = async (port: number) => (await allOf(port)).filter(({ heading }) => heading !== "Machines");
+const machinesOf = async (port: number) => (await allOf(port)).filter(({ heading }) => heading === "Machines");
 
 interface Piece {
   tag: string;
   className: string;
   children: (Piece | string)[];
 }
+const PAGE = readFileSync(path.join(import.meta.dirname, "../src/page.html"), "utf8");
+
 /** The words of the page, with a line for each piece that has some. */
 const wordsOf = (piece: Piece | string): string => (typeof piece === "string" ? piece : piece.children.map(wordsOf).join("\n"));
-const pageOf = (readings: unknown[], now = Date.now()) => wordsOf(shown({ readings, at: now }, false, now) as Piece);
+/** The words of the page when it has these sections. */
+const pageOf = (sections: Section[], now = Date.now()) => wordsOf(shown({ page: { note: "Last read just now", sections }, at: now }, false, now) as Piece);
+/** The sections that hive web gives for these machines at `now`. */
+const ofMachines = (here: object, workers: unknown, now: number) => showsOf([{ kind: "machines", here: { name: OWN, ...here }, workers } as Reading], now).sections;
+
+/** A row of one line, in no box. */
+const line = (text: string, stands?: Stands): Row => ({ box: false, lines: [[{ text, ...(stands && { stands }) }]] });
 
 /** What hive web has of the tests with no dispatcher, while none run here, and how the page says it. */
-const NO_TESTS = { kind: "tests", waiting: 0, rows: [{ name: OWN, state: "idle", text: "idle", more: null, since: null, tests: null }], dispatcher: false };
+const NO_TESTS: Section = { heading: "Tests", rows: [line("No run waits"), { box: true, lines: [[{ text: "Idle", stands: "quiet", title: true }], [{ text: OWN, title: true }]] }] };
 const SAYS_NO_TESTS = `Tests\nNo run waits\nIdle\n${OWN}\n`;
 
 /** Where the lock of this computer's dispatcher goes, in a folder that goes after the test. */
@@ -103,7 +100,7 @@ test("hive web answers on 127.0.0.1 alone", async (t) => {
   const all = await ownAddresses();
   for (const host of [HOST, "::1"]) assert.ok(all.includes(host), host);
   const { port } = await startWeb(checkout);
-  const answers = await Promise.all(all.map(async (host) => [host, await answerAt(host, port)]));
+  const answers = await Promise.all(all.map(async (host) => [host, await answerAt(host, port, "/page.json")]));
   assert.deepEqual(answers, all.map((host) => [host, host === HOST ? 200 : "ECONNREFUSED"]));
 });
 
@@ -119,7 +116,7 @@ for (const [what, given, cwd, repos] of FOLDERS) {
     const [a, b] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
     const card = cardAt(a, "A card");
     const { port, said } = await startWeb(cwd(a, card), given(a, card, b));
-    assert.deepEqual((await readingsOf(port)).map(({ kind, folder }) => folder ?? kind), ["dispatcher", "tests", ...repos(a, b)]);
+    assert.deepEqual((await allOf(port)).map(({ heading, folder }) => folder ?? heading), ["Dispatcher", "Machines", "Tests", ...repos(a, b)]);
     for (const repo of repos(a, b)) assert.ok(said().includes(`\n  ${repo}\n`), said());
   });
 }
@@ -155,7 +152,7 @@ test("hive web starts itself again with new code, on the same port and with the 
   await until("it has started again", () => addressesIn(said()).length === 2 || web.exitCode !== null);
   assert.ok(said().includes("\nhive itself has changed, so hive web starts again.\n"), said());
   assert.deepEqual(addressesIn(said()), [port, port]);
-  assert.deepEqual((await readingsOf(port)).map(({ folder }) => folder), [undefined, undefined, checkout]);
+  assert.deepEqual((await sectionsOf(port)).map(({ folder }) => folder), [undefined, undefined, checkout]);
   remember();
   const ended = once(web, "close");
   web.kill("SIGINT");
@@ -165,34 +162,30 @@ test("hive web starts itself again with new code, on the same port and with the 
 test("hive web gives how the watch, the dispatcher and each card stand, and nothing else of them, as they start and stop", async (t) => {
   const { checkout } = clonedRepo(t);
   const runs = cardAt(checkout, "LAB-12 Runs\n\nLink: https://linear.app/acme/issue/LAB-12");
-  cardAt(checkout, "Asks", "Which one?\nMore that isn't for the page.");
+  const asks = cardAt(checkout, "Asks", "Which one?\nMore that isn't for the page.");
   t.after(lockRun(runs)!);
+  const since = Date.now() / 1000 - 240;
+  for (const card of [runs, asks]) utimesSync(fileOf(card), since, since);
   const free = [lockWatch(checkout)!, lock(dispatcherLock(t), DISPATCHING)!];
-  const [watch, running] = [watchOf(checkout)!.since.getTime(), dispatcherOf()!.since.getTime()];
-  const since = Object.fromEntries(cardsOf([checkout]).cards.map((card) => [card.title, card.since]));
   const { port } = await startWeb(checkout);
 
-  const repo = {
-    kind: "repo",
-    name: "repo",
-    folder: checkout,
-    watch,
-    working: 1,
-    cards: [
-      { id: null, title: "Asks", status: "Asking", text: "plan asks: Which one?", since: since.Asks },
-      { id: "LAB-12", title: "Runs", status: "Working", text: "plan", since: since.Runs },
-    ],
-  };
-  const up = await readingsOf(port);
-  assert.deepEqual(up, [{ kind: "dispatcher", running }, NO_TESTS, repo]); // It can't take a run yet, so there is only this computer.
-  const now = Math.max(...Object.values(since)) + 240_000;
-  const page = pageOf(up, now);
+  const cards: Row[] = [
+    { box: true, lines: [[{ text: "Asking", stands: "needs", title: true }, { text: "4m", stands: "quiet" }], [{ text: "Asks", title: true }], [{ text: "plan asks: Which one?", stands: "quiet" }]] },
+    { box: true, lines: [[{ text: "Working", stands: "on", title: true }, { text: "LAB-12 · 4m", stands: "quiet" }], [{ text: "Runs", title: true }], [{ text: "plan", stands: "quiet" }]] },
+  ];
+  const sectionsWhen = (dispatcher: Row, watch: Row): Section[] => [{ heading: "Dispatcher", rows: [dispatcher] }, NO_TESTS, { heading: "repo", folder: checkout, rows: [watch, line("1 card runs"), ...cards] }];
+  const up = await sectionsOf(port);
+  const [on, watchOn] = [up[0]!.rows[0]!, up[2]!.rows[0]!].map((row) => row.lines[0]![0].text) as [string, string];
+  assert.match(on, /^On for \d+s$/);
+  assert.match(watchOn, /^Watch on for \d+s$/);
+  assert.deepEqual(up, sectionsWhen(line(on, "on"), line(watchOn, "on"))); // It can't take a run yet, so there is only this computer.
+  const page = pageOf(up);
   for (const words of ["Dispatcher\nOn for ", "repo\n", "Watch on for ", "1 card runs", "Asking\n4m\nAsks\nplan asks: Which one?", "Working\nLAB-12 · 4m\nRuns\nplan"]) assert.ok(page.includes(words), `${words} in ${page}`);
 
   for (const stop of free) stop();
-  await until("both are off", async () => (await readingsOf(port)).every((one) => one.kind === "tests" || one.running === null || one.watch === null));
-  const down = await readingsOf(port);
-  assert.deepEqual(down, [{ kind: "dispatcher", running: null }, NO_TESTS, { ...repo, watch: null }]);
+  await until("both are off", async () => !/on for /i.test(pageOf(await sectionsOf(port))));
+  const down = await sectionsOf(port);
+  assert.deepEqual(down, sectionsWhen(line("Off", "stuck"), line("Watch off", "stuck")));
   for (const words of ["Dispatcher\nOff", SAYS_NO_TESTS, "Watch off", "1 card runs", "Asking"]) assert.ok(pageOf(down).includes(words), pageOf(down));
 });
 
@@ -207,14 +200,16 @@ for (const [what, spoil, which, why] of FAILS) {
     const [bad, good] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
     const { port } = await startWeb(tmpdir(), [bad, good]);
     spoil(t, bad);
-    const readings = await readingsOf(port);
-    const kinds = [{ kind: "dispatcher" }, NO_TESTS, { kind: "repo", name: "repo", folder: bad }, { kind: "repo", name: "repo", folder: good }];
-    const { problem } = readings[which]!;
-    assert.match(problem ?? "", why);
-    const fine = [{ running: null }, {}, { watch: null, working: 0, cards: [] }, { watch: null, working: 0, cards: [] }];
-    assert.deepEqual(readings, kinds.map((one, i) => ({ ...one, ...(i === which ? { problem } : fine[i]) })));
+    const sections = await sectionsOf(port);
+    const { text: says } = sections[which]!.rows[0]!.lines[0]![0];
+    assert.ok(says.startsWith("Can't be read: "), says);
+    const problem = says.slice("Can't be read: ".length);
+    assert.match(problem, why);
+    const none = [line("Watch off", "stuck"), line("No card runs"), line("There are no cards.", "quiet")];
+    const fine = [{ heading: "Dispatcher", rows: [line("Off", "stuck")] }, NO_TESTS, { heading: "repo", folder: bad, rows: none }, { heading: "repo", folder: good, rows: none }];
+    assert.deepEqual(sections, fine.map((one, i) => (i === which ? { ...one, rows: [line(says, "stuck")] } : one)));
 
-    const page = pageOf(readings);
+    const page = pageOf(sections);
     assert.equal(page.split(`Can't be read: ${problem}`).length, 2, page);
     const repos = which === 0 ? 2 : 1;
     assert.equal(page.split("Watch off\nNo card runs\nThere are no cards.").length, repos + 1, page);
@@ -229,42 +224,34 @@ until [ -e "$HOME/more" ]; do sleep 0.05; done
 echo passed three >> "$HIVE_TESTS_REPORT"
 until [ -e "$HOME/go" ]; do sleep 0.05; done`);
   const { port } = await startWeb(clonedRepo(t).checkout);
-  /** The tests as hive web has them once `isSo`, and the page's words. */
-  const testsOnce = async (what: string, isSo: (tests: Reading, row: Row) => boolean) => {
-    let readings: Reading[] = [];
+  /** What the page says of the tests, once that has `words`. An age is of some seconds, and reads as `now`. */
+  const testsOnce = async (what: string, words: string) => {
+    let says = "";
     await until(what, async () => {
-      readings = await readingsOf(port);
-      return isSo(readings[1]!, readings[1]!.rows![0]!);
+      says = pageOf((await sectionsOf(port)).filter(({ heading }) => heading === "Tests")).replace(/^\d+s$/gm, "now");
+      return says.includes(words);
     });
-    return { tests: readings[1]!, page: pageOf(readings, (readings[1]!.rows![0]!.since ?? 0) + 240_000) };
+    return says.slice(says.indexOf("\n") + 1);
   };
-  const began = Date.now();
   const first = startTest(t);
-  await testsOnce("two tests of the first run have ended", (_, { tests }) => tests?.ended === 2);
+  await testsOnce("two tests of the first run have ended", "\n2 of 3 ");
   const second = startTest(t);
-  const { tests, page } = await testsOnce("the second run waits", ({ waiting }) => waiting === 1);
-  const { since } = tests.rows![0]!;
-  assert.ok(since! >= began && since! <= Date.now(), String(since));
-  const row = { name: OWN, state: "busy", text: "repo", more: `repo, in ${first.checkout}`, since, tests: { ended: 2, failed: 1, all: 3 } };
-  assert.deepEqual(tests, { kind: "tests", waiting: 1, rows: [row], dispatcher: true });
-  assert.ok(page.includes(`Tests\n1 run waits\nBusy\n4m\n${OWN}\nrepo\n2 of 3 tests ended, 1 failed\n`), page);
+  assert.equal(await testsOnce("the second run waits", "\n1 run waits"), `Tests\n1 run waits\nBusy\nnow\n${OWN}\nrepo\n2 of 3 tests ended, 1 failed`);
 
   writeFileSync(path.join(home, "more"), "");
-  const { page: later } = await testsOnce("the third test has ended", (_, { tests }) => tests?.ended === 3);
-  assert.ok(later.includes("\n3 of 3 tests ended, 1 failed\n"), later);
+  const later = await testsOnce("the third test has ended", "\n3 of 3 ");
+  assert.ok(later.endsWith("\n3 of 3 tests ended, 1 failed"), later);
   writeFileSync(path.join(home, "go"), "");
   for (const { ended, said } of [first, second]) assert.equal(await ended, 0, said());
-  const { tests: after, page: none } = await testsOnce("the machine is idle", (_, { state }) => state === "idle");
-  assert.equal(after.waiting, 0);
-  assert.ok(none.includes(`Tests\nNo run waits\nIdle\n4m\n${OWN}\n`), none);
+  assert.equal(await testsOnce("the machine is idle", "\nIdle\n"), `Tests\nNo run waits\nIdle\nnow\n${OWN}`);
 });
 
-/** Each row is how the dispatcher answers, given a checkout whose tests run and since when each machine stands so, what hive web then has of the tests, and what the page says 4 minutes later. */
-const DISPATCHERS: [what: string, answer: (checkout: string, since: number) => { status: number; state?: unknown }, has: (checkout: string, since: number) => object, says: string][] = [
+/** Each row is how the dispatcher answers, given a checkout whose tests run and since when each machine stands so, 4 minutes ago, how the first words of each row of the tests then stand, and what the page says of them. */
+const DISPATCHERS: [what: string, answer: (checkout: string, since: number) => { status: number; state?: unknown }, stands: (Stands | undefined)[], says: string][] = [
   [
     "can't say how its machines stand",
     () => ({ status: 401 }),
-    () => ({ problem: "The dispatcher didn't say how its machines stand. It answered with 401." }),
+    ["stuck"],
     "Can't be read: The dispatcher didn't say how its machines stand. It answered with 401.",
   ],
   [
@@ -281,30 +268,19 @@ const DISPATCHERS: [what: string, answer: (checkout: string, since: number) => {
         waiting: ["/none/a", "/none/b"],
       },
     }),
-    (checkout, since) => ({
-      waiting: 2,
-      rows: [
-        { name: OWN, state: "idle", text: "idle", more: null, since, tests: null },
-        { name: "mini-1", state: "unreachable", text: "unreachable", more: "can't run the tests: it has gone", since, tests: null },
-        { name: "mini-2", state: "busy", text: "repo", more: `repo, in ${checkout}`, since, tests: { ended: 5, failed: 0, all: null } },
-        { name: "mini-3", state: "busy", text: "api", more: "api, in /none/api", since, tests: null },
-      ],
-      dispatcher: true,
-    }),
+    [undefined, "quiet", "stuck", "on", "on"],
     `2 runs wait\nIdle\n4m\n${OWN}\nUnreachable\n4m\nmini-1\ncan't run the tests: it has gone\nBusy\n4m\nmini-2\nrepo\n5 tests ended so far, none failed\nBusy\n4m\nmini-3\napi`,
   ],
 ];
-for (const [what, answer, has, says] of DISPATCHERS) {
+for (const [what, answer, stands, says] of DISPATCHERS) {
   test(`hive web has the tests in their place, and still the rest, when the dispatcher ${what}`, async (t) => {
     const { checkout } = clonedRepo(t);
-    const now = Date.now();
-    const since = now - 240_000;
-    const { status, state } = answer(checkout, since);
+    const { status, state } = answer(checkout, Date.now() - 240_000);
     await fakeDispatcher(t, (to) => to.writeHead(status).end(JSON.stringify(state)));
     const { port } = await startWeb(checkout);
-    const readings = await readingsOf(port);
-    assert.deepEqual(readings[1], { kind: "tests", ...has(checkout, since) });
-    const page = pageOf(readings, now);
+    const sections = await sectionsOf(port);
+    assert.deepEqual(sections[1]!.rows.map(({ lines }) => lines[0]![0].stands), stands);
+    const page = pageOf(sections);
     assert.match(page, /\nDispatcher\nOn for /);
     assert.ok(page.endsWith(`\nTests\n${says}\nrepo\n${checkout}\nWatch off\nNo card runs\nThere are no cards.`), page);
   });
@@ -378,19 +354,16 @@ async function startWithWorkers(t: TestContext, names: string[], ssh: string) {
   return { checkout, folder, port: (await startWeb(checkout)).port };
 }
 
-/** The machines, once the workers have been read. */
-async function readMachines(port: number): Promise<Machines> {
-  let machines = await machinesOf(port);
-  await until("the workers are read", async () => (machines = await machinesOf(port)).workers !== null);
-  return machines;
+/** What the page says of the machines, once the workers have been read. */
+async function readMachines(port: number): Promise<string> {
+  let page = "";
+  await until("the workers are read", async () => !(page = pageOf(await machinesOf(port))).includes("still being read"));
+  return page;
 }
 
 test("hive web gives how busy each worker's machine is, and one that SSH can't read is unreachable beside the others", async (t) => {
   const { port } = await startWithWorkers(t, ["deaf", "mini"], `[ "$2" != deaf ] || exit 255; ${SAYS}`);
-  const machines = await readMachines(port);
-  assert.deepEqual((machines.workers as { machines: unknown }).machines, [{ name: "deaf", reading: null }, { name: "mini", reading: SAID }]);
-  assert.equal(machines.here.name, OWN);
-  const page = pageOf([machines]);
+  const page = await readMachines(port);
   assert.ok(page.includes("Machines\nthis Mac\n"), page);
   assert.ok(page.endsWith("\ndeaf\nUnreachable\nmini\nProcessors 40%\nMemory 75%"), page);
 });
@@ -398,26 +371,23 @@ test("hive web gives how busy each worker's machine is, and one that SSH can't r
 test("while workers are slow to answer, hive web says so and gives the rest as it is now, and asks each only once however many pages ask", async (t) => {
   const { checkout, folder, port } = await startWithWorkers(t, ["mini", "slow"], `cd "$(dirname "$0")"; echo "$2" >> calls; until [ -e go ]; do sleep 0.05; done; ${SAYS}`);
   const calls = () => (existsSync(path.join(folder, "calls")) ? readFileSync(path.join(folder, "calls"), "utf8").trim().split("\n").sort() : []);
-  assert.equal((await machinesOf(port)).workers, null);
+  const waits = (page: string) => assert.ok(page.endsWith("\nThe workers are still being read."), page);
+  waits(pageOf(await machinesOf(port)));
   await until("both are asked", () => calls().length >= 2);
   cardAt(checkout, "A new card");
   await until("the new card shows", async () => pageOf(await allOf(port)).includes("A new card"));
-  const many = await Promise.all(Array.from({ length: 20 }, () => machinesOf(port)));
-  assert.deepEqual(many.map(({ workers }) => workers), Array(20).fill(null));
-  assert.ok(pageOf([many[0]]).endsWith("\nThe workers are still being read."), pageOf([many[0]]));
+  for (const machines of await Promise.all(Array.from({ length: 20 }, () => machinesOf(port)))) waits(pageOf(machines));
   assert.deepEqual(calls(), ["mini", "slow"]);
   writeFileSync(path.join(folder, "go"), "");
-  const { workers } = await readMachines(port);
-  assert.deepEqual((workers as { machines: unknown }).machines, ["mini", "slow"].map((name) => ({ name, reading: SAID })));
+  const page = await readMachines(port);
+  assert.ok(page.endsWith("\nmini\nProcessors 40%\nMemory 75%\nslow\nProcessors 40%\nMemory 75%"), page);
 });
 
 test("with no dispatcher, hive web gives how busy this Mac is, and no other machine", async (t) => {
   const { port } = await startWeb(clonedRepo(t).checkout);
-  const machines = await machinesOf(port);
-  const { cpu, memory, pressure } = machines.here.reading!;
-  assert.ok(cpu >= 0 && cpu <= 100 && memory > 0 && memory < 100, `${cpu}% and ${memory}% are no shares`);
-  assert.ok(["normal", "warning", "critical"].includes(pressure!));
-  assert.match(pageOf([machines]), /^[^\n]+\nMachines\nthis Mac\nProcessors \d+%\nMemory \d+%[^\n]*$/);
+  const page = pageOf(await machinesOf(port));
+  const [, cpu, memory] = /^[^\n]+\nMachines\nthis Mac\nProcessors (\d+)%\nMemory (\d+)%(?:, pressure (?:warning|critical))?$/.exec(page) ?? [];
+  assert.ok(Number(cpu) <= 100 && Number(memory) > 0 && Number(memory) <= 100, page);
 }, process.platform !== "darwin" && "it reads macOS's own tools");
 
 test("this Mac, when it can't be read, says why in its place and leaves the rest, and with no dispatcher no worker is waited for", async (t) => {
@@ -427,12 +397,9 @@ test("this Mac, when it can't be read, says why in its place and leaves the rest
   writeFileSync(script, 'throw new Error("macOS didn\'t say its memory pressure");\n');
   cpSync(path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), path.join(path.dirname(script), "cards.ts")); // It says that no dispatcher runs.
   const { port } = await startWeb(checkout, [], "src/cli.ts");
-  const machines = await machinesOf(port);
-  const { here, workers } = machines;
-  assert.deepEqual(here, { name: OWN, problem: "macOS didn't say its memory pressure" });
-  assert.deepEqual((workers as { machines: unknown }).machines, []);
-  assert.ok(pageOf([machines]).endsWith("Machines\nthis Mac\nCan't be read: macOS didn't say its memory pressure"), pageOf([machines]));
-  const page = pageOf([{ kind: "machines", here, workers: { at: Date.now(), machines: [{ name: "mini", reading: SAID }] } }]);
+  const alone = pageOf(await machinesOf(port));
+  assert.ok(alone.endsWith("Machines\nthis Mac\nCan't be read: macOS didn't say its memory pressure"), alone);
+  const page = pageOf(ofMachines({ problem: "macOS didn't say its memory pressure" }, { at: 0, machines: [{ name: "mini", reading: SAID }] }, 0));
   assert.ok(page.endsWith("Machines\nthis Mac\nCan't be read: macOS didn't say its memory pressure\nmini\nProcessors 40%\nMemory 75%"), page);
 });
 
@@ -444,7 +411,7 @@ const WORKERS: [what: string, workers: (now: number) => unknown, says: string][]
 for (const [what, workers, says] of WORKERS) {
   test(`the page says so when the workers were read ${what}`, () => {
     const now = Date.now();
-    const page = pageOf([{ kind: "machines", here: { name: OWN, reading: SAID }, workers: workers(now) }], now);
+    const page = pageOf(ofMachines({ reading: SAID }, workers(now), now), now);
     assert.ok(page.endsWith(`\nProcessors 40%\nMemory 75%\n${says}`), page);
   });
 }
@@ -462,7 +429,7 @@ const BUSY: [reading: Load, memory: string][] = [
 for (const [reading, memory] of BUSY) {
   test(`the page has the colours that the panel has for ${JSON.stringify(reading)}`, () => {
     const all = (one: Piece | string): Piece[] => (typeof one === "string" ? [] : [one, ...one.children.flatMap(all)]);
-    const page = all(shown({ readings: [{ kind: "machines", here: { name: OWN, reading }, workers: { at: 0, machines: [] } }], at: 0 }, false, 0) as Piece);
+    const page = all(shown({ page: { note: "", sections: ofMachines({ reading }, { at: 0, machines: [] }, 0) }, at: 0 }, false, 0) as Piece);
     const colourOf = (words: string) => page.find(({ children }) => children.length === 1 && children[0] === words)?.className;
     const colours = { normal: "", warning: "needs", critical: "stuck" };
     assert.deepEqual([colourOf(`Processors ${Math.round(reading.cpu)}%`), colourOf(memory)], [colours[levelOf(reading.cpu)], colours[memoryLevel(reading) as keyof typeof colours]]);
@@ -480,29 +447,29 @@ test("hive web refuses any method but GET and any Host that isn't its own, and g
   const { port } = await startWeb(clonedRepo(t).checkout);
   const got = [];
   for (const [method, host] of REQUESTS) {
-    for (const route of ["/state", "/", "/page.js"]) {
+    for (const route of ["/page.json", "/", "/page.js"]) {
       const { status, body } = await asked(port, route, { method, ...(host === undefined ? {} : { host }) });
       got.push([method, host, route, status, body !== ""]);
     }
   }
-  assert.deepEqual(got, REQUESTS.flatMap(([method, host, status]) => ["/state", "/", "/page.js"].map((route) => [method, host, route, status, status === 200])));
+  assert.deepEqual(got, REQUESTS.flatMap(([method, host, status]) => ["/page.json", "/", "/page.js"].map((route) => [method, host, route, status, status === 200])));
 });
 
 test("hive web serves the page and its script, which may reach nothing but hive web, and no other path", async (t) => {
   const { port } = await startWeb(clonedRepo(t).checkout);
-  const [page, script, state, other] = await Promise.all(["/", "/page.js", "/state?now", "/src/cli.ts"].map((route) => asked(port, route)));
-  assert.deepEqual([page, script, state, other].map((one) => [one!.status, one!.headers["content-type"]]), [[200, "text/html; charset=utf-8"], [200, "text/javascript; charset=utf-8"], [200, "application/json; charset=utf-8"], [404, undefined]]);
+  const [page, script, json, ...others] = await Promise.all(["/", "/page.js", "/page.json?now", "/src/cli.ts", "/state"].map((route) => asked(port, route))); // A page that was open before an update may still ask for /state, where the readings were.
+  assert.deepEqual([page, script, json, ...others].map((one) => [one!.status, one!.headers["content-type"]]), [[200, "text/html; charset=utf-8"], [200, "text/javascript; charset=utf-8"], [200, "application/json; charset=utf-8"], [404, undefined], [404, undefined]]);
   assert.match(page!.body, /<script type="module" src="\/page\.js"><\/script>/);
   assert.match(page!.body, /<meta name="viewport" content="width=device-width, initial-scale=1/);
   assert.equal(page!.headers["content-security-policy"], "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-  for (const { headers } of [page!, script!, state!]) assert.deepEqual([headers["cache-control"], headers["x-content-type-options"]], ["no-store", "nosniff"]);
+  for (const { headers } of [page!, script!, json!]) assert.deepEqual([headers["cache-control"], headers["x-content-type-options"]], ["no-store", "nosniff"]);
 });
 
 /** What the Web tab's script prints. */
-function webSays(): unknown {
+function webSays(): Web {
   const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/web.ts")], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
   assert.equal(status, 0, stderr);
-  return JSON.parse(stdout);
+  return JSON.parse(stdout) as Web;
 }
 
 const locksOfWeb = () => path.join(process.env.HOME!, ".hive");
@@ -514,14 +481,17 @@ function holdWeb(t: TestContext, port: number): void {
   t.after(lock(lockOfWeb(port), "a test holds it")!);
 }
 
-test("the Web tab's script follows a hive web as it starts and stops, with its port, also one that was killed", async (t) => {
+test("the Web tab's script follows a hive web as it starts and stops, with its port and what its page shows, also one that was killed", async (t) => {
   const { checkout } = clonedRepo(t);
   rmSync(locksOfWeb(), { recursive: true, force: true });
   assert.deepEqual(webSays(), { state: "off" });
   for (const signal of ["SIGINT", "SIGKILL"] as const) {
     const { process: web, port } = await startWeb(checkout);
     await until("it has its lock", () => existsSync(lockOfWeb(port)));
-    assert.deepEqual(webSays(), { state: "on", port });
+    const asksAt = Date.now();
+    const says = webSays();
+    assert.ok(says.state === "on" && says.at >= asksAt && says.at <= Date.now(), JSON.stringify(says));
+    assert.deepEqual([says.port, says.page.sections.map(({ heading }) => heading)], [port, ["Dispatcher", "Machines", "Tests", "repo"]]);
     remember();
     const ended = once(web, "close");
     web.kill(signal);
@@ -570,6 +540,74 @@ for (const [how, make, why] of SILENT) {
   });
 }
 
+test("a hive web that has no description to give is of an older hive, and the Web tab's script says so", async (t) => {
+  const { port } = await fakeWeb(t, ({ url }, to) => void to.writeHead(url === "/state" ? 200 : 404).end());
+  assert.deepEqual(await webNow(LIMIT), { state: "older", port });
+});
+
+/** A description that no hive gives, such as one of a later hive, with a section, a row and a way to stand that this one doesn't have. */
+const MADE = {
+  note: "Last read at 01:02:03",
+  sections: [
+    { heading: "Weather", rows: [
+      { box: false, lines: [[{ text: "It rains", stands: "needs" }]] },
+      { box: true, lines: [[{ text: "Wet", title: true, stands: "stuck" }, { text: "9 mm", stands: "on" }], [{ text: "<b>The roof</b>", title: true }], [{ text: "leaks", stands: "constructor" }, { text: "a little", stands: "of a later hive" }]] },
+      { box: true, lines: [[{ text: "Dry", stands: "quiet" }]] },
+      { box: false, lines: [[{ text: "That is all" }]] },
+    ] },
+    { heading: "shed", folder: "/code/shed", rows: [] },
+  ],
+};
+
+/** The name that the tab has for each colour of the page, by the page's own. */
+const COLOURS = { text: "foreground", on: "accent", needs: "blocked", stuck: "ansi1", quiet: "muted" };
+
+/** Each row is a description, and how the Web tab's script comes to print it. */
+const DESCRIBED: [what: string, says: (t: TestContext) => Promise<Web>][] = [
+  ["that no hive gives", async () => ({ state: "on", port: 4484, at: Date.now(), page: MADE as unknown as Shows })],
+  ["that hive web serves", async (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "Asks", "Which one?");
+    const { port } = await startWeb(checkout);
+    await until("it has its lock", () => existsSync(lockOfWeb(port)));
+    setEnv(t, "HIVE_WEB_PORT", String(port));
+    return webSays();
+  }],
+];
+for (const [what, says] of DESCRIBED) {
+  test(`the page and the Web tab have the same words in the same order and colours for a description ${what}`, async (t) => {
+    const said = await says(t);
+    assert.ok(said.state === "on", JSON.stringify(said));
+    fakeHerdr();
+    newWorld({ layout: { id: "right-body", active: "web", children: [] } });
+    const { WebView }: any = await import("../herdr/mods/hive/web.js"); // TypeScript takes it for web.ts, which is beside it.
+    const view = new WebView(context());
+    const draw = () => read(view.draw(THEME, false, 800, 600, context())).texts;
+    draw();
+    world.reads.shift()({ code: 0, stdout: JSON.stringify(said), stderr: "" });
+    await setImmediate();
+    const [address, open, ...phone] = draw();
+    assert.deepEqual([address!.text, open!.text], [`http://127.0.0.1:${said.port}`, "Open in browser"]);
+
+    const coloured = (one: Piece | string, color: string): { text: string; color: string }[] => {
+      if (typeof one === "string") return [{ text: one, color }];
+      const own = one.className.split(" ").map((name) => (name === "note" ? "quiet" : name)).find((name) => Object.hasOwn(COLOURS, name));
+      return one.children.flatMap((child) => coloured(child, own === undefined ? color : COLOURS[own as keyof typeof COLOURS]));
+    };
+    const [, title] = /<h1>(.+)<\/h1>/.exec(PAGE)!;
+    const page = coloured(shown({ page: said.page, at: said.at }, false, said.at) as Piece, "foreground");
+    assert.ok(page.length >= 12, "it has rows");
+    assert.deepEqual(phone, [{ text: title, color: "foreground" }, ...page]);
+  });
+}
+
+test("the Web tab's colours are the page's dark ones", () => {
+  const { colors } = JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8"));
+  const names = { ...COLOURS, back: "background", raised: "chrome" };
+  const dark = Object.keys(names).map((name) => [name, new RegExp(`--${name}: light-dark\\(#\\w+, (#\\w+)\\);`).exec(PAGE)?.[1]]);
+  assert.deepEqual(dark, Object.entries(names).map(([name, theirs]) => [name, colors[theirs]]));
+});
+
 /** Each row is HIVE_WEB_PORT, the ports that a hive web holds, the one that started last at the end, and the port that counts. */
 const CHOICES: [what: string, set: string | undefined, held: number[], port: number][] = [
   ["the one in HIVE_WEB_PORT", "5001", [5001, WEB_PORT, 5002], 5001],
@@ -614,7 +652,7 @@ function browser(t: TestContext, answer: (signal: AbortSignal) => Promise<unknow
   const page = { visibilityState: "visible", createElement: (tag: string) => new Element(tag), getElementById: () => root, addEventListener: (_: string, told: () => void) => (seen = told) };
   const at = { answer, reads: 0 };
   const stand = { document: page, fetch: (route: string, { signal }: { signal: AbortSignal }) => {
-    assert.equal(route, "/state");
+    assert.equal(route, "/page.json");
     at.reads++;
     return at.answer(signal);
   } };
@@ -636,16 +674,15 @@ function browser(t: TestContext, answer: (signal: AbortSignal) => Promise<unknow
   return { at, root, pass, look, words: () => wordsOf(root as Piece) };
 }
 
-const good = (title = "A card") => async () => ({ ok: true, json: async () => ({ readings: [
+const good = (title = "A card") => async () => ({ ok: true, json: async () => showsOf([
   { kind: "dispatcher", running: null },
   { kind: "repo", name: "api", folder: "/code/api", watch: null, working: 0, cards: [{ id: null, title, status: "Stuck", text: "build failed", since: 0 }] },
-  { kind: "of a later hive" },
-] }) });
+], Date.now()) });
 
 /** Each row is how a read fails, and how long that takes. */
 const UNREACHED: [how: string, answer: (signal: AbortSignal) => Promise<unknown>, takes: number][] = [
   ["the connection is refused", () => Promise.reject(new TypeError("Failed to fetch")), 0],
-  ["the answer is an error, as tailscale serve gives once hive web has stopped", async () => ({ ok: false, status: 502, json: async () => ({ readings: [] }) }), 0],
+  ["the answer is an error, as tailscale serve gives once hive web has stopped", async () => ({ ok: false, status: 502, json: async () => ({ note: "", sections: [] }) }), 0],
   ["no answer comes in time", (signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))), GIVE_UP],
 ];
 for (const [how, answer, takes] of UNREACHED) {

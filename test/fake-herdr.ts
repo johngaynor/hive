@@ -49,7 +49,7 @@ export function read(tree: any, color?: string, found: { texts: { text: string; 
   else if (tree !== null && typeof tree === "object") {
     if (tree.elementId !== undefined) found.ids.set(tree.elementId, tree);
     if ("fill" in tree) found.fills.push(tree.fill); // Any name that isn't there reads as a method of the kit's.
-    for (const kid of tree.kids) read(kid, tree.color ?? color, found);
+    for (const kid of tree.kids) read(kid, "color" in tree ? tree.color : color, found);
   }
   return found;
 }

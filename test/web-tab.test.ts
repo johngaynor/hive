@@ -7,6 +7,11 @@ const stack = (active: string) => ({ id: "right-body", active, children: [] });
 const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 const OFF = "hive web doesn't run on this computer, so the page for your phone isn't up.";
 
+/** What web.ts prints of a hive web that answers on that port with one row, which has these words. */
+const on = (text = "On for 4m", port = 4484, at = Date.now()) => says({ state: "on", port, at, page: { note: "Last read at 14:05:10", sections: [{ heading: "Dispatcher", rows: [{ box: false, lines: [[{ text, stands: "on" }]] }] }] } });
+/** All that the tab says then. */
+const phone = (text = "On for 4m", port = 4484) => [`http://127.0.0.1:${port}`, "Open in browser", "hive", "Last read at 14:05:10", "Dispatcher", text];
+
 /** The Web tab, as it is when Herdr starts, with `active` over the side that the terminals are on. `draw` gives what is on it, `tick` is its timer, and `answer` ends the read that began first. */
 async function tab(active = "web") {
   fakeHerdr();
@@ -33,8 +38,13 @@ async function tab(active = "web") {
 
 /** Each row is how web.ts ended, and all that the tab says then. */
 const SAYS: [what: string, said: object, words: string[]][] = [
-  ["hive web answers", says({ state: "on", port: 4484 }), ["http://127.0.0.1:4484", "Open in browser"]],
-  ["hive web answers on another port", says({ state: "on", port: 5001 }), ["http://127.0.0.1:5001", "Open in browser"]],
+  ["hive web answers", on(), phone()],
+  ["hive web answers on another port", on("Off", 5001), phone("Off", 5001)],
+  [
+    "hive web is of an older hive",
+    says({ state: "older", port: 5001 }),
+    ["http://127.0.0.1:5001", "Open in browser", "This hive web is of an older hive, so it can't say what its page shows. It starts again by itself once you update the checkout of hive that it runs from."],
+  ],
   ["hive web doesn't run", says({ state: "off" }), [OFF, "To start it, run this in a terminal, in a checkout of the repo to show:", "```sh\nhive web\n```"]],
   [
     "hive web doesn't answer",
@@ -59,13 +69,13 @@ for (const [what, said, words] of SAYS) {
 test("Open in browser opens the address that the Web tab has", async () => {
   const { draw, answer } = await tab();
   draw();
-  await answer(says({ state: "on", port: 5001 }));
+  await answer(on("On for 4m", 5001));
   const opened: string[] = [];
   draw().ids.get("web-open").click({}, { open_url: (url: string) => opened.push(url) });
   assert.deepEqual(opened, ["http://127.0.0.1:5001"]);
 });
 
-test("the Web tab reads as it is opened and then every 5 seconds, but not while another shows or the window is hidden, and follows a start and a stop", async () => {
+test("the Web tab reads as it is opened and then every 5 seconds, but not while another shows or the window is hidden, and follows a start, a change and a stop", async () => {
   const { words, timer, tick, answer } = await tab("work");
   assert.equal(timer.ms, 5000);
   words();
@@ -82,39 +92,64 @@ test("the Web tab reads as it is opened and then every 5 seconds, but not while 
   await answer(says({ state: "off" }));
   assert.equal(words()[0], OFF);
   assert.equal(world.asked.length, 1, "it only draws again");
-
-  const { later } = tick();
-  await answer(says({ state: "on", port: 4484 }));
-  assert.equal(later.notified, 1);
-  assert.equal(words()[0], "http://127.0.0.1:4484");
   const same = tick();
-  await answer(says({ state: "on", port: 4484 }));
+  await answer(says({ state: "off" }));
   assert.equal(same.later.notified, 0, "nothing has changed");
+
+  for (const says of ["On for 4m", "Off"]) {
+    const { later } = tick();
+    await answer(on(says));
+    assert.equal(later.notified, 1);
+    assert.deepEqual(words(), phone(says));
+  }
   tick();
   await answer(says({ state: "off" }));
   assert.equal(words()[0], OFF);
+  assert.ok(!words().includes("Dispatcher"), "the phone is gone");
+  tick();
+  await answer(on());
+  assert.deepEqual(words(), phone());
 
   world.visible = false;
   assert.equal(tick().notified, 1, "what it said is put away");
   assert.equal(tick().notified, 0);
-  assert.equal(world.asked.length, 4, "the window is hidden");
+  assert.equal(world.asked.length, 6, "the window is hidden");
   world.visible = true;
   tick();
-  assert.equal(world.asked.length, 5);
+  assert.equal(world.asked.length, 7);
   assert.deepEqual(words(), ["Looking…"]);
+});
+
+test("the Web tab drops figures that are over 20 seconds old, as after the Mac slept or while a read hangs, and takes none that old", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const { words, tick, answer } = await tab();
+  words();
+  await answer(on());
+  t.mock.timers.setTime(1_020_000);
+  tick(); // This read hangs.
+  assert.deepEqual(words(), phone());
+  t.mock.timers.setTime(1_020_001);
+  assert.equal(tick().notified, 1);
+  assert.deepEqual(words(), ["Looking…"]);
+  await answer(on("On for 4m", 4484, 1_000_000));
+  assert.deepEqual(words(), ["Looking…"]);
+  tick();
+  await answer(on());
+  assert.deepEqual(words(), phone());
 });
 
 test("the Web tab forgets what it read once it doesn't show, and a read from before then neither counts nor holds up the next", async () => {
   const { words, tick, answer } = await tab();
   words();
-  await answer(says({ state: "on", port: 4484 }));
+  await answer(on());
+  assert.deepEqual(words(), phone());
   tick();
   world.layout = stack("runs");
   words();
   world.layout = stack("web");
   assert.deepEqual(words(), ["Looking…"]);
   assert.equal(world.reads.length, 2, "it reads at once, though the one from before goes on");
-  await answer(says({ state: "on", port: 4484 }));
+  await answer(on());
   assert.deepEqual(words(), ["Looking…"]);
   tick();
   assert.equal(world.reads.length, 1, "the read from before didn't end this one");
