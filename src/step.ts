@@ -59,7 +59,7 @@ export interface Note {
   text: string;
 }
 
-/** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session it had. Any other agent starts a fresh one. */
+/** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
 export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, doing?: (text: string) => void): Promise<Handoff> {
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
@@ -67,7 +67,9 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const starts = [factory.first, ...factory.labelled.map((start) => start.step)];
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const { commands, settings } = readRepo(folder);
-  const before = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
+  const last = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
+  // What a web page said stays in the session that read it, and out of the one that writes and pushes code.
+  const before = last !== undefined && last.step !== step.name && factory.steps[last.step]!.web ? undefined : last;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const designs = designLinks(card);

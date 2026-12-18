@@ -1327,7 +1327,7 @@ When a command is refused, and a Done when item can't be shown without it, the s
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard. It uses your Claude Code sign-in, or the account that `~/.hive/account` names, in [Subscription mode](#hive), and your Anthropic API key in API mode.
-The main agent keeps one session for the whole card, or starts a new one when Claude Code has cleared the old one away or the card's account has changed. It can change files in the card's worktree, and can run these commands:
+The main agent carries its session on from step to step. It starts a new one after a step that [can use the web](#letting-a-step-use-the-web), when Claude Code has cleared the old one away, and when the card's account has changed. It can change files in the card's worktree, and can run these commands:
 
 - **`hive test`**, for all the tests or with the [areas](#test-areas) to run.
 - **`git branch --show-current`**, exactly as it is here.
@@ -1389,7 +1389,7 @@ The first of these that is set counts, and `hive show` prints what each step end
 3. The factory's default, in `workerDefaults`.
 4. Claude Code's own choice.
 
-The main agent carries on its one session when the model changes between two of its steps, and remembers all it did.
+The main agent carries on its session when the model changes between two of its steps, and remembers what it did there. Only [a step that can use the web](#letting-a-step-use-the-web) has the next one start afresh.
 Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
 When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
 
@@ -1405,7 +1405,7 @@ research:
 
 Its agent is told so, and nobody is asked. With `false`, or without the key, a search is refused. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
-- **It holds for that step alone,** also when the main agent carries on its session at the next one. What it read stays in that session, though, so the later steps have seen it.
+- **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. When the same step runs again, such as after your answer, it goes on in its own session.
 - **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](#what-an-agent-can-do) is refused, since there is no one to ask.
 
@@ -1446,12 +1446,12 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](#your-cards-in-herdr) does that for a card that it makes. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 
-- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web.
+- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off.
 - **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
 - **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
 
 Each step [names its model](#setting-a-steps-model): research, plan, build and review run on Opus, and pr on Sonnet.
-The session changes its model only once, from build to pr.
+The session that plan, build and pr share changes its model only once, from build to pr.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
 Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. A fix for a test that never ends is the exception: when the card says which test hangs and how that was seen, that counts as the failure, and the test first runs after the change. Once it is built, all the tests run twice: at the end of the build step, and as a check on the pull request.
