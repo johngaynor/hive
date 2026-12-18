@@ -403,7 +403,8 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * given, by branch, as `gh pr view --json` prints them, each with its `checks`
  * as `gh pr checks --json` does. A string in place of one is an error for gh
  * to fail with. `merges` is each `gh pr merge` it was asked for, which turns
- * auto-merge on or off, or fails with the pull request's `refuses`. `behind` is
+ * auto-merge on or off, or with neither `--auto` nor `--disable-auto` merges the
+ * pull request at once, or fails with the pull request's `refuses`. `behind` is
  * how many commits its base has and it doesn't, none when left out, or an error
  * to fail with. `updates` is the link of each that it was asked to update the
  * branch of, which changes nothing, or fails with its `refusesUpdate`. It also
@@ -516,7 +517,9 @@ if (pr === "pr" && command === "merge") {
     console.error(pull.refuses);
     process.exit(1);
   }
-  pull.autoMergeRequest = options.includes("--disable-auto") ? null : { mergeMethod: "SQUASH" };
+  if (options.includes("--auto")) pull.autoMergeRequest = { mergeMethod: "SQUASH" };
+  else if (options.includes("--disable-auto")) pull.autoMergeRequest = null;
+  else pull.state = "MERGED";
   fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify(pulls));
   process.exit();
 }

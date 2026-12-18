@@ -4,7 +4,7 @@ The pr step comes after the review step has passed the work. It brings the card'
 
 The human reads the pull request, not this session. So the pull request has to open with a Try it walkthrough that says how to try the whole card by hand, end to end, and what to expect once it merges, and say, for each Done when item, how the review step showed that it is met and what is left to the human to check.
 
-The human merges, or GitHub does by itself where the repo has asked hive's watch for that. It is never up to you: never merge a pull request yourself, by any command, and never turn on auto-merge, by any command or in the repo's settings on GitHub. Never run a failed check again to get past it, by any command, by an edit made for it, by an empty commit, or by closing and reopening its pull request: a failure the card's change caused is fixed in the pull request, and a flaky test is fixed on a card of its own, so tell the human which check failed and why. Push the card's branch and nothing else, and never forced.
+The human merges, or, where the repo has asked hive's watch for that, GitHub does by itself, or the watch does itself once every check has passed. It is never up to you: never merge a pull request yourself, by any command, and never turn on auto-merge, by any command or in the repo's settings on GitHub. Never run a failed check again to get past it, by any command, by an edit made for it, by an empty commit, or by closing and reopening its pull request: a failure the card's change caused is fixed in the pull request, and a flaky test is fixed on a card of its own, so tell the human which check failed and why. Push the card's branch and nothing else, and never forced.
 
 ## Before you push anything
 
@@ -48,7 +48,7 @@ When a resolution would change what a Done when item says, you cannot settle it.
 5. Open the pull request into the default branch with `gh pr create --base <default branch> --title <title> --body-file - <<'EOF'`, never as a draft. If the branch already has an open pull request, update that one with `gh pr edit --title <title> --body-file - <<'EOF'` instead of opening another.
 6. Read the pull request back with `gh pr view <url>`, and check that its description says what you wrote.
 
-Don't wait for the checks on it. hive's watch does. It tells the human once every one has passed, so that they are never asked to merge work whose check may yet fail, or it has GitHub merge the pull request then, where the repo has asked for that.
+Don't wait for the checks on it. hive's watch does. It tells the human once every one has passed, so that they are never asked to merge work whose check may yet fail, or it has GitHub merge the pull request then, or merges it itself, where the repo has asked for that.
 
 ## 4. When the watch sends the card back
 
@@ -78,7 +78,7 @@ When the branch had no pull request yet, as for a conflict before the first push
 ## 5. Hand off
 
 - **With a fix for the review step to check,** hand off what was wrong, the commits of the fix, and what each changed. For a merge, name the files that conflicted and say how you settled each. The review step comes next.
-- **With everything pushed,** hand off the link to the pull request, what is left to the human in it, and Try it in short form. When the watch sent the card back, open with what was wrong and what you did about it. Don't say who merges it: that is the human's, or GitHub's once the checks have passed, and you can't tell which.
+- **With everything pushed,** hand off the link to the pull request, what is left to the human in it, and Try it in short form. When the watch sent the card back, open with what was wrong and what you did about it. Don't say who merges it: that is the human's, or GitHub's or hive's watch's once the checks have passed, and you can't tell which.
 
 ## If something goes wrong
 

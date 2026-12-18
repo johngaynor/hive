@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { existsSync, utimesSync } from "node:fs";
 import { test } from "node:test";
+import type { Handoff } from "../src/step.ts";
 import { holdOf, saveRun } from "../src/store.ts";
 import { pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CHECK_RULE, FREE_PLAN, didOf, ghPull, newRun } from "./fake-claude.ts";
-import { BRANCH, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, handoff, opened, turnOn, watched } from "./fake-watch.ts";
+import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, handoff, idle, opened, runFile, turnOn, watched } from "./fake-watch.ts";
 
 /** Each row is a repo's hive.yaml, what GitHub says of a card's pull request, whether the watch turns auto-merge on, and how the card stands then. */
 const AUTOMERGE: [what: string, hiveFile: string, pull: object, turnsOn: boolean, text: string | RegExp, needsYou: boolean][] = [
@@ -46,15 +48,16 @@ test("auto-merge isn't left on for a card whose last step failed, which may run 
   assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
 });
 
-const NONE = "the default branch requires no check, so it waits for you to merge it";
+const NONE = "the default branch requires no check, so only the watch merges it";
+const SOON = `waits 3 minutes after pr before it merges it, so that a slower check can show, ${URL}`;
 const UNKNOWN = "hive couldn't tell whether the default branch requires a check, so it waits for you to merge it";
 
 /** Each row is what GitHub says of a card's pull request into a branch that requires no check, what the watch asks of its auto-merge, how the card stands then, and whether its branch is updated. */
 const NOT_REQUIRED: [what: string, pull: object, asked: string[], text: string | RegExp, needsYou: boolean, updated?: true][] = [
   ["isn't turned on while its checks run", RUNS, [], `waits for the checks on ${URL}`, false],
   ["is turned off while its checks run", { ...RUNS, ...ON }, [TURN_OFF], `waits for the checks on ${URL}`, false],
-  ["isn't turned on once its checks have passed", {}, [], `ready to merge, ${URL}, but ${NONE}`, true],
-  ["is turned off once its checks have passed", ON, [TURN_OFF], `ready to merge, ${URL}, but ${NONE}`, true],
+  ["isn't turned on once its checks have passed", {}, [], SOON, false],
+  ["is turned off once its checks have passed", ON, [TURN_OFF], SOON, false],
   ["is turned off before GitHub says whether it conflicts", { ...ON, mergeable: "UNKNOWN" }, [TURN_OFF], `waits for GitHub to say whether it conflicts with main, ${URL}`, false],
   ["is turned off before its branch is updated for a failed check", { ...FAILED, ...ON, behind: 2 }, [TURN_OFF], /^waits for the new checks on /, false, true],
   ["can't be turned off", { ...ON, refuses: "HTTP 502" }, [TURN_OFF], `${NONE}, but auto-merge couldn't be turned off: HTTP 502, ${URL}`, true],
@@ -75,6 +78,107 @@ for (const [what, pull, merges, text, needsYou, updated = false] of NOT_REQUIRED
     assert.deepEqual([gh.updates().length, calls().length], [updated ? 1 : 0, 0]);
   });
 }
+
+/** Has the run of the card in `folder` look as if it was saved before the 3 minutes that checks get to show. */
+const age = (folder: string) => {
+  const long = new Date(Date.now() - 4 * 60_000);
+  utimesSync(runFile(folder), long, long);
+};
+const squash = (commit: string) => `${URL} --squash --match-head-commit ${commit}`;
+const MERGED_IT = `the watch merged it, ${URL}`;
+
+/** Each row is a repo's hive.yaml, what GitHub says of a card's pull request into a branch that requires no check, whether the card's last step was over 3 minutes ago, what the watch asks of gh pr merge, where `squash` is its own merge, and how the card stands then. */
+const MERGES: [what: string, hiveFile: string, pull: object, aged: boolean, asked: ("squash" | "off")[], text: string, needsYou: boolean][] = [
+  ["merges it once its checks have passed", "automerge: true", {}, true, ["squash"], MERGED_IT, false],
+  ["turns auto-merge off before it merges it", "automerge: true", ON, true, ["off", "squash"], MERGED_IT, false],
+  ["lists it with why when it can't merge it", "automerge: true", { refuses: "Head branch was modified. Review and try the merge again." }, true, ["squash"], `ready to merge, ${URL}, but the watch couldn't merge it: Head branch was modified. Review and try the merge again.`, true],
+  ["doesn't merge it while its checks run", "automerge: true", RUNS, true, [], `waits for the checks on ${URL}`, false],
+  ["doesn't merge it sooner than 3 minutes after the last step", "automerge: true", {}, false, [], SOON, false],
+  ["doesn't merge one into another branch", "automerge: true", { baseRefName: "next" }, true, [], `ready to merge, ${URL}, but it goes into next and not main, so it waits for you to merge it`, true],
+  ["doesn't merge one that changes a protected file", "automerge: true\nautomerge-except: [a.txt]", {}, true, [], `ready to merge, ${URL}, but it changes a.txt, so it waits for you to merge it`, true],
+  ["doesn't merge one that GitHub says is blocked", "automerge: true", { mergeStateStatus: "BLOCKED" }, true, [], `ready to merge, ${URL}, but GitHub says that the pull request is blocked, such as by a review that it needs`, true],
+  ["doesn't merge one that GitHub says is behind", "automerge: true", { mergeStateStatus: "BEHIND" }, true, [], `ready to merge, ${URL}, but GitHub says that the pull request is behind main`, true],
+];
+
+for (const [what, hiveFile, pull, aged, asked, text, needsYou] of MERGES) {
+  test(`where no check is required, the watch ${what}`, async (t) => {
+    const { checkout, folder, gh, calls, watch, commitToOrigin } = watched(t, [opened]);
+    commitToOrigin("hive.yaml", hiveFile);
+    gh.rule(FREE_PLAN);
+    const commit = commitFiles(folder, "a.txt");
+    gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...pull }) });
+    if (aged) age(folder);
+    const [status] = await pass(watch);
+    assert.equal(status!.text, text);
+    assert.equal(status!.needsYou, needsYou);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), asked.map((way) => (way === "off" ? TURN_OFF : squash(commit))));
+    const noted = didFor(checkout, "a-card").filter((line) => line.includes("as a squash"));
+    assert.deepEqual(noted, text === MERGED_IT ? ["a-card: Merged #1 as a squash, since every check on it passed and the default branch requires none"] : []);
+    assert.equal(calls().length, 0);
+  });
+}
+
+/** Each row is a card whose pull request the watch sees to before it comes to a merge: how far the card got, what GitHub says of its pull request, and whether the human stopped it. */
+const NOT_MERGED: [what: string, handoffs: Handoff[], pull: object, stopped: boolean][] = [
+  ["a card that is stopped", [opened], {}, true],
+  ["a card whose last step failed", [handoff("pr", null)], {}, false],
+  ["a pull request with a failed check", [opened], FAILED, false],
+  ["a pull request in conflict", [opened], CONFLICT, false],
+];
+
+for (const [what, handoffs, pull, stopped] of NOT_MERGED) {
+  test(`where no check is required, the watch doesn't merge ${what}`, async (t) => {
+    const { folder, gh, watch, commitToOrigin } = watched(t, handoffs);
+    commitToOrigin("hive.yaml", "automerge: true");
+    gh.rule(FREE_PLAN);
+    gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...pull }) });
+    if (stopped) holdOf(folder).put();
+    age(folder);
+    await pass(watch);
+    await idle(watch);
+    assert.deepEqual(gh.merges(), []);
+  });
+}
+
+test("a pull request that the watch merged is cleared away on the next pass", async (t) => {
+  const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+  commitToOrigin("hive.yaml", "automerge: true");
+  gh.rule(FREE_PLAN);
+  gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt") }) });
+  age(folder);
+  const merged: string[] = [];
+  watch.on.merged = (card) => merged.push(card);
+  assert.equal((await pass(watch))[0]!.text, MERGED_IT);
+  assert.deepEqual(await pass(watch), []);
+  assert.deepEqual(merged, ["a-card"]);
+  assert.equal(existsSync(folder), false);
+  assert.equal(didFor(checkout, "a-card").at(-1), "a-card: Merged, #1. Its worktree and branch are gone.");
+});
+
+test("where no check is required, a pull request with no check isn't merged, and the watch says why once", async (t) => {
+  const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+  commitToOrigin("hive.yaml", "automerge: true");
+  gh.rule(FREE_PLAN);
+  const commit = commitFiles(folder, "a.txt");
+  const said: string[] = [];
+  watch.on.chained = (text) => said.push(text);
+  const noted = () => didFor(checkout, "a-card").filter((line) => line.includes("no check has run"));
+  const NO_CHECK = `ready to merge, ${URL}, but no check has run on it, so the watch doesn't merge it`;
+  const stands = async (pull: object) => {
+    gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...pull }) });
+    return (await pass(watch)).map(({ text, needsYou }) => [text, needsYou]);
+  };
+  age(folder);
+
+  assert.deepEqual([await stands({ checks: [] }), await stands({ checks: [] })], [[[NO_CHECK, true]], [[NO_CHECK, true]]]);
+  assert.deepEqual([said.length, noted().length], [1, 1], said.join("\n"));
+  assert.match(said[0]!, /no check has run on https:\/\/gh\.test\/1/);
+
+  assert.deepEqual(await stands(RUNS), [[`waits for the checks on ${URL}`, false]]);
+  assert.deepEqual(await stands({ checks: [] }), [[NO_CHECK, true]]);
+  assert.deepEqual([said.length, noted().length], [2, 2], "once the checks have come and gone");
+  assert.deepEqual(gh.merges(), []);
+});
 
 test("while GitHub can't say whether a check is required, auto-merge is off, and the watch asks once a pass and says why once", async (t) => {
   const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened]);
