@@ -4,7 +4,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Slice } from "./card.ts";
-import { ALLOWED, TESTS, runSession } from "./claude.ts";
+import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readRepo } from "./commands.ts";
 import { DESIGN_FOLDER, designLinks, designPrompt } from "./design.ts";
 import { END } from "./factory.ts";
@@ -76,10 +76,10 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? MAIN_AGENT : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
+    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
-    may: isMain ? "change" : "read",
+    may: !isMain ? "read" : step.push ? "change" : "edit",
     web: step.web,
     commands,
     settings,
@@ -130,11 +130,17 @@ function quoted(commands: string[]): string {
 const THE_TESTS = `\`${TESTS}\` runs all of the repo's tests, and can take long. When the tests report as they end, hive ends a run as failed once none has reported for 5 minutes, or when it still goes on a minute after the last one, and says why and which processes it stopped. A run through \`hive dispatcher\` is also ended, as failed, once it has gone on for 1 hour. Its wait in the queue doesn't count, and has no limit.`;
 
 // What these say an agent may do is what claude.ts allows it. A test compares the two.
-const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(ALLOWED.exact)}; these with any arguments: ${quoted(ALLOWED.withAny)}; and commands that only read. ${THE_TESTS} After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them. Never change how the repo runs its tests, such as its \`test\` script, to run fewer of them. To run fewer tests, name areas, as in \`${TESTS} <area> <area>\`. The repo's instructions say what an area is. When hive refuses areas, it says why. Then run \`${TESTS}\` with none, which runs all the tests. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
+/** What the main agent may do, at a step where it may commit and push or at one where it may not. */
+function mainAgent(push: boolean): string {
+  const { exact, withAny } = push ? ALLOWED : ALLOWED_NO_PUSH;
+  const onStdin = push ? ", or pass the text on stdin, as with `gh pr create --body-file - <<'EOF'`" : "";
+  return `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(exact)}; these with any arguments: ${quoted(withAny)}; and commands that only read. ${THE_TESTS} After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them. Never change how the repo runs its tests, such as its \`test\` script, to run fewer of them. To run fewer tests, name areas, as in \`${TESTS} <area> <area>\`. The repo's instructions say what an area is. When hive refuses areas, it says why. Then run \`${TESTS}\` with none, which runs all the tests. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
 
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Edit and Write tools.
-- A file written outside this folder, \`/tmp\` included: write it in this folder, or pass the text on stdin, as with \`gh pr create --body-file - <<'EOF'\`.
+- A file written outside this folder, \`/tmp\` included: write it in this folder${onStdin}.
 ${REFUSED}`;
+}
+
 const IN_PLACE = "You are already in the right folder, so run git as it is: with -C or after a cd, it is refused too.";
 const READ_INSTEAD = "- A script inside a command, as with `python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool, and commands that only read.";
 const OTHER_AGENTS = `${NO_ONE} You may read files in this folder, and change none. You may run commands that only read, such as git log. Any command that changes something is refused, unless you are told that this repo allows it. ${IN_PLACE} These are always refused:
