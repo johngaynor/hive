@@ -181,7 +181,7 @@ Nothing starts the watch for you, unless you have it [start at login](#a-watch-t
 hive watch
 ```
 
-`hive watching`, from any checkout of the repo, says whether a watch runs for it, and changes nothing. It prints one of three lines, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues`, and which team that is; that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
+`hive watching`, from any checkout of the repo, says whether a watch runs for it, and changes nothing. It prints one of four things, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues`, and which team that is; that a watch runs but starts none of that team's issues in Todo, and why, since hive can't tell the factory from the repo's [space](#spaces); that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. In the second, `hive run <card>` starts nothing either until the space is put right. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
 
 It looks at every card of the repo once a minute, and prints how they stand whenever that changes, with those that need you first.
 For each card's pull request, it does what GitHub's answer calls for:
@@ -267,7 +267,7 @@ Some of it is still yours:
 
 With a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB` for [a routine's card](#where-a-routines-card-goes), the watch reads that team's issues in Todo once a pass, which is about once a minute. Todo is any status of Linear's type unstarted, whatever the team calls it. So you can start a card from anywhere Linear runs, such as its app on your phone, by moving its issue to Todo. The watch goes by the status, not by the move, so an issue that you moved while no watch ran starts when one runs again.
 
-It starts each one as `hive run` would, with hive's own `factories/default`, and moves it to In Progress. It says so, as in `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in …`. It leaves one alone, and says nothing of it, that:
+It starts each one as `hive run` would, in the factory that the repo's [space](#spaces) names, and moves it to In Progress. It reads the space on each pass, so a change there counts for the next start, with no restart of the watch. It says so, as in `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in …`. It leaves one alone, and says nothing of it, that:
 
 - **is blocked by an open issue,** or is part of an issue that is. It starts on the first pass after its last blocker is closed, whoever closed it. A blocker that is canceled counts as closed, except while [its card is stopped from Linear](#stopping-a-card-from-linear), or is about to be. A card that you stopped with `hive stop` or in Herdr doesn't keep it back.
 - **has sub-issues of its own.**
@@ -275,6 +275,8 @@ It starts each one as `hive run` would, with hive's own `factories/default`, and
 - **is being started by something else at that moment,** such as by the routine that made it.
 
 None starts twice. A new issue gets no time of grace, so when another issue has to come first, mark it as blocked by that one before you move it to Todo. When the team's issues can't be read, or one can't be started once it is read in full, the watch says why once, and again only when the reason changes.
+
+When hive can't tell the factory, since the repo is in no space or in more than one, or the space's `hive.yaml` can't be used, the watch starts no issue from Todo. It says why and what to do, once and again only when the reason changes, and goes on with all else that it does. Once that is put right, the next pass starts them.
 
 This is for Linear only. With `issues: github`, or no `issues` at all, the watch reads no issues in Todo, since a GitHub issue has only open and closed.
 
@@ -549,7 +551,7 @@ When the chat proposes several cards together, it gives the order between them i
 
 A card that another one blocks is never in Todo without that relation, since the watch could start it at once. The chat makes the blocker first, and then the card with the relation set from the start. Where it can't do that, it makes the card in the backlog, sets the relation, and then moves the card to Todo.
 
-The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the watch starts it on its next pass, within about a minute, and the chat doesn't run `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. It also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there. It makes that card in the backlog, so that the watch doesn't start it first.
+The chat always sets the status of a card that it makes, and never leaves it to the team's default. It makes the card in Todo, the team's first status of Linear's type `unstarted`, unless you say that you don't want it started now: then it makes it in the backlog. The proposal says which status, and that Todo starts the card, so your one yes covers both making it and starting it. Before it proposes a card in Todo, the chat runs [`hive watching`](#watching-the-cards). When a watch runs that starts the Todo issues of the card's team, the watch starts it on its next pass, within about a minute, and the chat doesn't run `hive run`. When none runs, the watch starts no issue by its status, or it starts those of another team, the proposal says so, and after your yes the chat starts the card with `hive run`. When the watch starts none since hive can't tell the factory from the repo's [space](#spaces), `hive run` wouldn't either, so the proposal says that, and the chat asks you how to put the space right. The chat also uses `hive run` for a card that [links a design](#designs-on-claudeai), since it has to save the design's files as soon as the worktree is there. It makes that card in the backlog, so that the watch doesn't start it first.
 
 All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations are right.
 
@@ -641,6 +643,15 @@ The cards of the other machines have the same parts as this Mac's, with the same
 
 hive takes all the readings of a machine over one SSH connection, by the machine's name, with only what macOS ships, so nothing of hive is needed there for that. A machine that gives no answer in 12 seconds counts as one that can't be read until it does.
 
+The **Web** tab, right after the Machines tab, says whether [`hive web`](#seeing-hive-on-your-phone) runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows:
+
+- **While it answers,** the tab has the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
+- **When it doesn't run,** the tab says so, with the command that starts it.
+- **When it runs but doesn't answer,** such as when it gave no answer in 15 seconds, the tab says why, with the commands that end it and start it again. One that [starts at login](#a-page-that-starts-at-login) comes back by itself once it is ended.
+- **With more than one,** the tab has the one on the port in `HIVE_WEB_PORT`, when Herdr runs programs with that set, or else the one on 4484, or else the one that started last.
+
+The tab neither starts nor stops it. Going to another of Herdr's tabs shows your terminals again.
+
 Further down, **Services** has an icon for each of two services, and one button for both. The eye is `hive watch` for that repo. The lines in a queue are [`hive dispatcher`](#taking-turns-with-the-tests), of which your computer has one, so it is the same in every space, also in one with no repo. With the sidebar folded, there are only the icons.
 
 An icon is green while its service runs, yellow while it starts, and grey while it is off or can't be started from here. It is red when the panel can't read whether it runs. Hover it for more: since when it runs, what waits until it does, or why it can't be started or read.
@@ -694,7 +705,7 @@ The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and 
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
-The page only shows things: it has no buttons, and no request to it changes anything.
+The page only shows things: it has no buttons, and no request to it changes anything. The Web tab [in Herdr](#your-cards-in-herdr) says whether it is up, and opens it in your browser.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
 - **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. This computer needs a Mac for its own figures.
@@ -1066,12 +1077,12 @@ Running research, with foreman. This can take a few minutes.
 
 In a chat, `hive do` has ended by then, so all that this section says it prints is in [the file that it named](#what-a-routine-does-and-keeps).
 
-- **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
+- **The card runs on by itself,** also once the terminal or the chat is closed. It goes through the factory that the repo's [space](#spaces) names, and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
 - **A Linear issue is made in the team's first status of the type unstarted,** by the team's own order, such as Todo, as a [sub-issue](#breaking-a-card-down) is, or in its default status when it has none. It then moves on to In Progress as the card starts.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
 - **When `hive watch` finds the new issue in Todo and starts it first,** `hive do` says `Something else, such as hive watch, has started the card already, so hive do leaves it to that.`, and exits with 0. The watch goes by the issue's own labels, so an issue that didn't get the routine's label then starts at the factory's first step.
-- **When the card can't be started,** `hive do` says why and how to start it, and exits with 1. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
+- **When the card can't be started,** `hive do` says why and how to start it, which is `hive run` with the issue's link, and exits with 1. That is so too when the repo is in no [space](#spaces) or in more than one, or the space's `hive.yaml` can't be used, so put that right first. The Dashboard has the reason as well. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
 
 When the issue that an earlier run of the routine made is still open, hive adds the card's text to it as a comment, and makes no second issue. It then prints only this:
 
@@ -1192,11 +1203,11 @@ ln -s ~/code/api ~/.hive/spaces/acme/repos/
 
 To put another repo in it, make one more link in its `repos`.
 
-- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. For now nothing else does: the cards that hive starts by itself, and the Dashboard's Start, go as their own sections here say.
+- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. So does [the card that a routine makes](#where-a-routines-card-goes), and so does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself, and the Dashboard's Start, go as their own sections here say.
 - **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
 - **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
-- **No card starts when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run` then makes nothing, says what to do, and exits with 1.
+- **None of them starts a card when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run <card>` then makes nothing, says what to do, and exits with 1. `hive do` still does its routine, and [keeps the issue that it made](#where-a-routines-card-goes). The watch says it once, starts no issue from Todo, and goes on with the rest. Once it is put right, the next pass starts them.
 
 ### What a repo needs
 

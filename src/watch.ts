@@ -48,6 +48,7 @@ import { filesChanged, hasOrigin, latestOf, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, resumeRun, sentFor } from "./run.ts";
+import { factoryOf } from "./space.ts";
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
 import type { Handoff, Note } from "./step.ts";
@@ -91,7 +92,7 @@ export interface Watch {
   parents: Promise<unknown>;
   /** What this pass has found became of each parent, by its link, so that nothing of it is said twice, and what it blocked is seen to once. */
   foundParents: Map<string, Closing["closed"]>;
-  /** What was said last of each issue in Todo that couldn't be started, and of the team when its issues there couldn't be read, by its name, so that it isn't said again on every pass. */
+  /** What was said last of each issue in Todo that couldn't be started, and of the team when its issues there couldn't be read or the factory for them couldn't be told, by its name, so that it isn't said again on every pass. */
   todoSaid: Map<string, string>;
   /** Why the replies to the question of each card that waits at one couldn't be read last, by its folder, so that it isn't said again on every pass. It goes once they can be. */
   repliesSaid: Map<string, string>;
@@ -1368,14 +1369,16 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
 /**
  * Starts each issue that is in Todo in the place that the repo's hive.yaml names
  * in `issues`, when its tracker has a Todo, and nothing blocks it, its parent,
- * or a card in the repo. A cancelled blocker blocks as stillBlocks says. It goes
- * by what a list of them says first, and says nothing of one that it leaves
- * alone by that, since every pass finds it again. What it says of one that can't
- * be started, and of a list that can't be read, it says once, until that
- * changes. An issue may have been made just now, by something that is starting
- * it itself, such as a routine: the one that comes first starts it, and the
- * watch says nothing when that is the other. It comes after the cards are looked
- * at, so that what a merge started has a card by then.
+ * or a card in the repo. A cancelled blocker blocks as stillBlocks says. Each is
+ * started in the factory that the repo's space names by then, and none is when
+ * that can't be told. It goes by what a list of them says first, and says
+ * nothing of one that it leaves alone by that, since every pass finds it again.
+ * What it says of one that can't be started, of a factory that can't be told and
+ * of a list that can't be read, it says once, until that changes. An issue may
+ * have been made just now, by something that is starting it itself, such as a
+ * routine: the one that comes first starts it, and the watch says nothing when
+ * that is the other. It comes after the cards are looked at, so that what a
+ * merge started has a card by then.
  */
 async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Promise<void> {
   const halted = async () => watch.ending || (stop !== undefined && (await isStopped(stop)));
@@ -1387,6 +1390,15 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
   const tracker = place === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(place));
   if (place === null || tracker === undefined) return;
 
+  let factory: string;
+  try {
+    factory = factoryOf(watch.repo);
+  } catch (error) {
+    if (await halted()) return;
+    const why = wrongWith(error);
+    tell(watch, place, `None of its issues in Todo is started: ${firstLine(why)}`, `hive starts none of the issues in Todo of the team ${place}:\n${why}`, true);
+    return;
+  }
   let todo: Todo[];
   try {
     todo = await tracker.todo!(place);
@@ -1404,7 +1416,7 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       !issue.subIssues && !isBlocked(issue) && !hasCard(watch.repo, issue.name) && (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))),
   );
   for (const issue of free) {
-    if ((await startIssue(watch, path.join(HIVE, "factories/default"), issue, FROM_TODO, halted, stop)) === "halted") return;
+    if ((await startIssue(watch, factory, issue, FROM_TODO, halted, stop)) === "halted") return;
   }
 }
 

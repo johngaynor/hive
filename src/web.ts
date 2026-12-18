@@ -13,7 +13,7 @@
 
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -156,6 +156,19 @@ const SERVING = "a hive web is running on this port";
 /** The process of the hive web that serves on that port of this computer, and since when, or null when none does. */
 export function webOf(port: number): { pid: number; since: Date } | null {
   return heldSince(lockOf(port), SERVING);
+}
+
+/** The hive web that runs on this computer, by its port and its process, or null when none does. With more than one, it is the one on the port of HIVE_WEB_PORT, or else on the usual one, or else the one that started last. */
+export function runningWeb(): { port: number; pid: number } | null {
+  const folder = path.dirname(lockOf(WEB_PORT));
+  const ports = existsSync(folder) ? readdirSync(folder).flatMap((name) => /^web-(\d+)\.lock$/.exec(name)?.[1] ?? []).map(Number) : [];
+  const running = ports.flatMap((port) => {
+    const web = webOf(port);
+    return web === null ? [] : [{ port, ...web }];
+  }).sort((a, b) => b.since.getTime() - a.since.getTime());
+  const on = (wanted: number) => running.find(({ port }) => port === wanted);
+  const found = on(Number(process.env.HIVE_WEB_PORT)) ?? on(WEB_PORT) ?? running[0];
+  return found === undefined ? null : { port: found.port, pid: found.pid };
 }
 
 /** The status that the request is refused with, and its headers, or null when it may have an answer. */
