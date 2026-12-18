@@ -32,6 +32,7 @@ import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
+import { factoryOf } from "./space.ts";
 import type { Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -51,8 +52,9 @@ const DEFAULT_FACTORY = path.join(import.meta.dirname, "../factories/default");
 
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
-  hive run <factory> <card>   Run a card of the repo you are in through a factory, in a new worktree.
+  hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
+  hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
@@ -108,6 +110,7 @@ const [command, ...args] = process.argv.slice(2);
 try {
   if (args.some((arg) => arg.trim() === "")) fail(USAGE, 2);
   else if (command === "show" && args.length === 1) say(show(readFactory(args[0]!)));
+  else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
   else if (command === "resume" && args.length === 0) await outliving(resume);
@@ -650,7 +653,7 @@ function checkout(): string {
 
 function runHere(): Run {
   const run = readRun(checkout());
-  if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <factory> <card>`);
+  if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <card>`);
   return run;
 }
 
