@@ -497,7 +497,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8")) as { version: string };
   const { repo, cards, watch, start, version, dispatcher } = read(path.join(nowhere, "gone"), nowhere, folder);
   assert.equal(repo, checkout);
-  assert.deepEqual(start, ["node", path.join(import.meta.dirname, "../src/cli.ts"), "run", path.join(import.meta.dirname, "../factories/default")]);
+  assert.deepEqual(start, ["node", path.join(import.meta.dirname, "../src/cli.ts"), "run"]);
   assert.equal(version, hive.version, "hive's own, whatever the repo");
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
