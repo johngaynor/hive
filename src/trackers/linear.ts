@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
 import { hasLine } from "./tracker.ts";
-import type { Issue, IssueName, Mover, Todo, Tracker } from "./tracker.ts";
+import type { Issue, IssueName, Mover, PutThere, Todo, Tracker } from "./tracker.ts";
 
 const API = "https://api.linear.app/graphql";
 const KEY = "LINEAR_API_KEY";
@@ -239,6 +239,7 @@ export const linear: Tracker = {
         canceled: canceledOf(issue).map(({ identifier }) => identifier),
         subIssues: issue.children.nodes.some(({ trashed }) => !trashed),
         parent: issue.parent && { name: issue.parent.identifier, blocked: isBlocked(issue.parent), canceled: canceledOf(issue.parent).map(({ identifier }) => identifier) },
+        updatedAt: issue.updatedAt,
         labels: issue.labels.nodes.map(fullName),
       })));
       after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
@@ -286,32 +287,70 @@ export const linear: Tracker = {
     const at = partsOf(link);
     return at && moverOf(at.id);
   },
+  whoPutThere(link) {
+    const at = partsOf(link);
+    return at && putterOf(at.id);
+  },
 };
 
-/** Who made the newest move of the issue `id`, as whoMovedToTodo gives it. What the issue was moved from doesn't count, since Linear can make one entry of two quick moves. */
+/** The types of the statuses that a watch starts an issue in: those to do, as Todo is, and those for work in hand, which a merge starts too. */
+const STARTS_IN = ["unstarted", "started"];
+
+/**
+ * Who made the newest move of the issue `id`, as whoMovedToTodo gives it. What
+ * the issue was moved from doesn't count, since Linear can make one entry of two
+ * quick moves. Who made the issue doesn't count either.
+ */
 async function moverOf(id: string): Promise<Mover> {
-  type Entry = { createdAt: string; actor: { id: string } | null; toState: { type: string } | null };
-  type Page = { viewer: { id: string }; issue: { state: { type: string }; history: { nodes: Entry[]; pageInfo: { hasNextPage: boolean; endCursor: string } } } };
-  const moves: Entry[] = [];
-  let owner: string;
-  let after: string | undefined; // The first page has no cursor.
-  do {
-    const { viewer, issue } = await ask<Page>(`say who moved ${id} to Todo`, canSee, HISTORY, { id, after });
-    if (issue.state.type !== "unstarted") return null;
-    owner = viewer.id;
-    moves.push(...issue.history.nodes.filter(({ toState }) => toState));
-    after = issue.history.pageInfo.hasNextPage ? issue.history.pageInfo.endCursor : undefined;
-  } while (after !== undefined);
-  const [newest] = moves.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  if (newest?.toState?.type !== "unstarted" || !newest.actor) return "unnamed";
-  return newest.actor.id === owner ? "owner" : "other";
+  const read = await historyOf(id, "Todo", ["unstarted"]);
+  if (read === null) return null;
+  const [newest] = read.moves;
+  return newest?.toState?.type !== "unstarted" ? "unnamed" : whoIs(newest.actor, read.owner);
 }
 
-/** Who hive's key belongs to, and one page of what was changed in the issue `id`: the first page, or the one after the cursor `after`. A change of its status has the new one as `toState`, and one that no user made has no `actor`. */
+/** Who put the issue `id` in its status, as whoPutThere gives it. An issue made in that status has no move in its history, so whoever made it counts then. */
+async function putterOf(id: string): Promise<PutThere | null> {
+  const read = await historyOf(id, "its status", STARTS_IN);
+  if (read === null) return null;
+  const [newest] = read.moves;
+  const by = newest === undefined ? whoIs(read.creator, read.owner) : newest.toState?.type !== read.state.type ? "unnamed" : whoIs(newest.actor, read.owner);
+  return { by, status: read.state.name ?? "its status" };
+}
+
+/** Whether `user` is the owner of hive's key, whose id is `owner`, someone else, or no one that Linear names, as when an integration did it. */
+function whoIs(user: { id: string } | null | undefined, owner: string): Exclude<Mover, null> {
+  return !user ? "unnamed" : user.id === owner ? "owner" : "other";
+}
+
+/** A change of an issue's status in its history. */
+type Move = { createdAt: string; actor: { id: string } | null; toState: { type: string } | null };
+
+/**
+ * The moves of the issue `id`, the newest first, its status, who made it and
+ * who owns hive's key, or null when its status isn't of one of `types`.
+ * `status` names where it is for a message.
+ */
+async function historyOf(id: string, status: string, types: string[]): Promise<{ owner: string; state: { name?: string; type: string }; creator: { id: string } | null | undefined; moves: Move[] } | null> {
+  type Page = { viewer: { id: string }; issue: { state: { name?: string; type: string }; creator?: { id: string } | null; history: { nodes: Move[]; pageInfo: { hasNextPage: boolean; endCursor: string } } } };
+  const moves: Move[] = [];
+  let found: Page;
+  let after: string | undefined; // The first page has no cursor.
+  do {
+    found = await ask<Page>(`say who moved ${id} to ${status}`, canSee, HISTORY, { id, after });
+    if (!types.includes(found.issue.state.type)) return null;
+    moves.push(...found.issue.history.nodes.filter(({ toState }) => toState));
+    after = found.issue.history.pageInfo.hasNextPage ? found.issue.history.pageInfo.endCursor : undefined;
+  } while (after !== undefined);
+  moves.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return { owner: found.viewer.id, state: found.issue.state, creator: found.issue.creator, moves };
+}
+
+/** Who hive's key belongs to, who made the issue `id`, and one page of what was changed in it: the first page, or the one after the cursor `after`. A change of its status has the new one as `toState`, and one that no user made has no `actor`, as an issue that an integration made has no `creator`. */
 const HISTORY = `query ($id: String!, $after: String) {
   viewer { id }
   issue(id: $id) {
-    state { type }
+    state { name type }
+    creator { id }
     history(first: 50, after: $after) {
       nodes { createdAt actor { id } toState { type } }
       pageInfo { hasNextPage endCursor }
@@ -339,7 +378,7 @@ const RELATIONS = "inverseRelations(first: 20, includeArchived: true) { nodes { 
 /** One page of a team's issues in Todo: the first page, or the one after the cursor `after`. The pages are small, since Linear caps what one question may cost. The sub-issues are the archived ones too, as the watch archives those that are closed. A few are read of each issue, since some can be in the trash. */
 const TODO = `query ($team: String!, $after: String) {
   issues(first: 25, after: $after, filter: { team: { key: { eq: $team } }, state: { type: { eq: "unstarted" } } }) {
-    nodes { id identifier title url children(first: 5, includeArchived: true) { nodes { trashed } } labels(first: 20) { nodes { name parent { name } } } ${RELATIONS} parent { identifier ${RELATIONS} } }
+    nodes { id identifier title url updatedAt children(first: 5, includeArchived: true) { nodes { trashed } } labels(first: 20) { nodes { name parent { name } } } ${RELATIONS} parent { identifier ${RELATIONS} } }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -354,6 +393,7 @@ interface ToDoAnswer extends ToDoRelations {
   identifier: string;
   title: string;
   url: string;
+  updatedAt: string;
   children: { nodes: { trashed: boolean | null }[] };
   labels: { nodes: Label[] };
   parent: (ToDoRelations & { identifier: string }) | null;

@@ -4,9 +4,9 @@ import { test } from "node:test";
 import { git, holdOf, readRun, saveRun } from "../src/store.ts";
 import { pass } from "../src/watch.ts";
 import { cardName, makeWorktree } from "../src/worktree.ts";
-import { didOf, ghPull, newRun } from "./fake-claude.ts";
+import { ME, SOMEONE, didOf, ghPull, newRun } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
-import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, NEXT, ORDERS, chain, folderOf, mergedOf, opened } from "./fake-watch.ts";
+import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, NEXT, ORDERS, chain, didFor, folderOf, idle, mergedOf, opened } from "./fake-watch.ts";
 import type { Chained } from "./fake-watch.ts";
 
 /** Each row is the issues that a merged one blocked, all of which are free now, whether it was closed by the time the watch looked, or cancelled, which had its card held from Linear, and their tracker, when that isn't Linear. */
@@ -55,6 +55,60 @@ for (const [what, issues, closed = false, tracker = LINEAR] of FREED) {
     assert.deepEqual(did.slice(issues.length + 1).sort(), issues.map(({ number }) => `${name(number)}: plan asks you`), "in whichever order they end");
   });
 }
+
+/** Each row is an issue that a merge frees, by who moved it to its status or made it there, and whether the merge starts it. */
+const PUT: [what: string, next: Told, starts: boolean][] = [
+  ["in Todo that the owner of hive's key moved there", { ...NEXT, moves: [["backlog", SOMEONE], ["unstarted", ME]], creator: SOMEONE }, true],
+  ["in Todo that the owner of hive's key made there", { ...NEXT, moves: [], creator: ME }, true],
+  ["in Todo that someone else moved there", { ...NEXT, moves: [["backlog", ME], ["unstarted", SOMEONE]] }, false],
+  ["in Todo that someone else made there", { ...NEXT, moves: [], creator: SOMEONE }, false],
+  ["in progress that the owner of hive's key moved there", { ...NEXT, state: "started", moves: [["unstarted", SOMEONE], ["started", ME]] }, true],
+  ["in progress that someone else moved there", { ...NEXT, state: "started", moves: [["unstarted", ME], ["started", SOMEONE]] }, false],
+];
+
+for (const [what, next, starts] of PUT) {
+  test(`a merge ${starts ? "starts" : "doesn't start"} an issue ${what}`, async (t) => {
+    const { checkout, watch, said, calls, go } = chain(t, [next]);
+    await pass(watch);
+    await go();
+    const card = cardName("LAB-13 Next card");
+    if (starts) {
+      assert.ok(said.includes(`LAB-13 has started, since LAB-12 has merged and nothing blocks it any more. It runs in ${folderOf(checkout, card)}, on the branch card/${card}.`), said.join("\n"));
+      assert.equal(calls().length, 1);
+      return;
+    }
+    const why = `someone other than the owner of hive's Linear key moved it to ${next.state === "started" ? "In Progress" : "Todo"} or made it there`;
+    assert.deepEqual(said, [`hive didn't start LAB-13, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: https://linear.app/acme/issue/LAB-13`]);
+    assert.deepEqual(didFor(checkout, "LAB-13"), [`LAB-13: Not started, since ${why}`]);
+    assert.equal(calls().length, 0);
+    assert.equal(existsSync(folderOf(checkout, card)), false);
+  });
+}
+
+/** The requests for who moved LAB-13 to its status. */
+const historiesOf13 = (requests: object[]) => (requests as { init: RequestInit }[]).filter(({ init }) => /history\(/.test(init.body as string) && (init.body as string).includes('"id":"LAB-13"'));
+
+test("a merge leaves an issue that has a card already, and someone else moved since, as having a card, and doesn't ask Linear who moved it", async (t) => {
+  const { checkout, watch, said, requests, go } = chain(t, [{ ...NEXT, state: "started", moves: [["started", ME], ["started", SOMEONE]] }]);
+  makeWorktree(checkout, "LAB-13 Next card");
+  await pass(watch);
+  await go();
+  assert.deepEqual(said, ["hive didn't start LAB-13 after LAB-12 merged, since it has a card already: https://linear.app/acme/issue/LAB-13"]);
+  assert.deepEqual(historiesOf13(requests), []);
+});
+
+test("when who put an issue in In Progress can't be read after a merge, the watch says why and that hive run starts it, since no pass tries it again", async (t) => {
+  const { checkout, watch, said, requests, calls, go } = chain(t, [{ ...NEXT, state: "started" }], { fails: /history\([^]*"id":"LAB-13"/ });
+  await pass(watch);
+  await go();
+  await pass(watch);
+  await idle(watch);
+  assert.equal(said.length, 1, said.join("\n"));
+  assert.match(said[0]!, /^hive couldn't read who moved LAB-13 to its status or made it there, so it didn't start it\. Once you have checked who did, start it with hive run: https:\/\/linear\.app\/acme\/issue\/LAB-13\nLinear couldn't say who moved LAB-13 to its status: It is down\./);
+  assert.deepEqual(didFor(checkout, "LAB-13"), ["LAB-13: Who moved it to its status or made it there couldn't be read, so it wasn't started: Linear couldn't say who moved LAB-13 to its status: It is down."]);
+  assert.equal(historiesOf13(requests).length, 1, "it is tried once");
+  assert.equal(calls().length, 0);
+});
 
 test("an issue that two cards blocked is started once when both have merged by the same look", async (t) => {
   const { checkout, gh, watch, said, calls, go } = chain(t, [ORDERS, { ...NEXT, blockers: [FIRST, ORDERS] }]);
