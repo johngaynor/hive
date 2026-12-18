@@ -78,7 +78,7 @@ mkdir -p ~/.hive && echo api > ~/.hive/billing
 To go back, put `subscription` there in the same way, or remove the file.
 
 - **It holds for every card and routine on this computer,** from the next step that starts, with no restart of the watch. A step that is running finishes on what it started with. Chats in Herdr stay on your Claude Code sign-in.
-- **In API mode, the agent can read the key, and so can what it runs,** such as the repo's tests, since it gets the key as `ANTHROPIC_API_KEY`. Other than when you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
+- **In API mode, the agent can read the key, and so can the commands it runs,** since it gets the key as `ANTHROPIC_API_KEY`. The repo's tests [don't get it](#the-tests). Other than when you save it in the settings, hive itself doesn't save the key, and it never prints it or logs it: where the agent's answer has it, hive puts `<the key>`.
 - **Only the file decides.** An `ANTHROPIC_API_KEY` in the environment that hive runs in is never used, and no agent gets it.
 - **hive never falls back to the subscription.** When the keychain has no key, or the file holds anything else, the step stops before its agent starts and says how to put that right. `hive resume` then goes on.
 
@@ -151,7 +151,7 @@ It turns off [GitHub's auto-merge](#merging-without-you) on the pull request too
 
 Ctrl-C in the terminal of the card's own `hive run` stops it too, but doesn't keep a watch from it: when a watch had started the card or sent it back before, a watch runs it again.
 
-Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once.
+Each worktree keeps its own run, inside git's own folder, so nothing shows in `git status` and several cards can be in progress at once. Only you can read the files that hive writes there, and not other users of the computer. One that an older hive left is so once hive writes it again.
 Only one `hive` at a time can run a card. When hive can't tell whether one is running it already, such as when the computer can start no more processes, it starts nothing and says why.
 
 If hive is killed in the middle of a step, such as when its terminal is closed or by `kill`, it ends the step's agent too. The Dashboard and `hive watch` then say "hive was killed during plan", or whichever step it was, and `hive resume` runs the step again. When a watch starts, it does that by itself for a card that a watch started or had sent back, unless its step had failed before and you resumed it: then it waits for you.
@@ -230,7 +230,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It leaves a card alone whose worktree is on no branch,** as while a rebase or a bisect there is stopped partway. It lists the card with what it asks, if anything, and says which branch the worktree needs to go back to. Until then it doesn't look at the card's pull request, send the card back or clear it away.
 - **It lists a card whose start was cut off,** such as by Ctrl-C while git made the worktree, with the commands that clear it away. It doesn't run them itself. Until you do, starting the card again gives you the same commands. When they would lose work, it says so.
 - **It keeps going for as long as a pull request is open.** Only when five tries in a row haven't put the problem right does it stop and wait for you.
-- **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why.
+- **It updates a branch that is behind only for a failed check,** since the fix may have merged already. While it waits for the new checks, it says that it updated the branch, and for which check. When a check fails on the updated branch too, the card goes back to its last step, also if the base has moved on again. It does so too when the update fails, or has brought no new commit after 3 minutes, and the watch says why. When that step finds that the card's change doesn't explain the failure, the card waits for you, and [its hand-off ends with a card](#the-default-factory) for each test that failed.
 - **It leaves some things to you:** comments on a pull request, and a branch that is behind with no conflict and no failed check.
 
 #### A watch that starts at login
@@ -400,7 +400,7 @@ automerge-except:
   - db/migrations/
 ```
 
-Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. For this list too, only the file on the default branch on GitHub counts.
+Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. Capitals make no difference, and neither do letters that a Mac's disk takes for the same, so `.claude/` covers `.Claude/settings.json` too. For this list too, only the file on the default branch on GitHub counts.
 
 - **Some pull requests wait for you, whether a check is required or not:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed. Where no check is required, it merges none either that GitHub says is blocked, such as by a review that it needs, or behind its base.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
@@ -857,6 +857,8 @@ It has about 5,000 characters at most, and cuts a long error short. So when many
 You can run `hive test` yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 
+**The tests get none of hive's keys.** hive takes `LINEAR_API_KEY` and `ANTHROPIC_API_KEY` out of their environment, so that a test that prints it doesn't put a key in a log or a report. That holds wherever they run and whoever runs them, also when you set the variable yourself, in a terminal or in your shell's profile. A repo whose tests need such a key has to give it to them in another way, such as in a variable with another name.
+
 #### Test areas
 
 To run only some of the tests, name their areas, as a card's agent does. With none, they all run:
@@ -938,8 +940,8 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **Each card has a queue of its own,** and so has each [routine](#routines), and each checkout where you run `hive test` yourself. The queues take turns, so no card's or routine's runs make the others wait for all of them. When a run ends, the next one starts at once.
 - **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. Once your computer [has a name](#running-the-tests-on-other-machines), that is there in place of `this Mac`. The place goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
 - **A run of only [some areas](#the-tests) keeps them,** also when it goes back in its queue or [the dispatcher starts again](#when-the-dispatcher-stops). A dispatcher that still runs an older hive would run all the tests instead. So `hive test` with areas then cancels its run, and says to start the dispatcher again.
-- **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
-- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without the key that hive reads Linear with.
+- **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. Only you can open `~/hive-tests`. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
+- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without [hive's keys](#the-tests).
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
 - **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
@@ -1035,7 +1037,7 @@ When macOS on the dispatcher's computer asks whether `node` may accept incoming 
 
 **Name an address of a network that encrypts what crosses it,** such as its computer's Tailscale address, as [below](#listening-on-one-address). All of it goes over plain HTTP, so the token and your code cross the network unencrypted. Whoever reads the token there can run any command as you on each of these machines.
 
-The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself). A test can do anything on each machine that your account there can.
+The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself), and without [hive's keys](#the-tests) there too. A test can do anything on each machine that your account there can.
 
 #### A worker that starts by itself
 
@@ -1101,7 +1103,7 @@ Rent        $0.20     $1.22     $4.48
 - **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that [hive ended](#the-tests) since its tests had stopped reporting, or since it went on after the last one. A run that the dispatcher ended after 1 hour isn't counted, nor is one that you or an agent stopped, and neither is what the agents themselves use.
 - **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/compute.ts`](src/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
 
-Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. A run of only [some areas](#the-tests) has their names as `areas`. The file stays on the computer that started the run.
+Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. A run of only [some areas](#the-tests) has their names as `areas`. The file stays on the computer that started the run, and only you can read it, as all in `~/.hive`.
 
 The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
 
@@ -1204,7 +1206,7 @@ The card to make, with the label Flow/research:
 
 - **It works on the latest commit on origin's default branch,** in a checkout of its own in `<repo>-worktrees`, which goes when the routine ends. What you have changed or committed yourself isn't in it.
 - **The runs go through [the dispatcher](#taking-turns-with-the-tests) while that runs,** in a queue under the routine's name. So a card's run that comes meanwhile waits for one of them to end, and not for all. With no dispatcher, they are all on your own machine, one after another. They then don't wait for the runs of your cards, and can run beside one. They count in [`hive compute`](#what-the-tests-use), and are in [the log](#the-log), with the routine as what ran them.
-- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
+- **The report is kept in git's own folder,** beside the log, in a folder of its own in `hive-reports`. hive prints where. It is `report.md` there, and `run-1.txt` and on have what each run printed. Only you can read them. A run that was stopped isn't kept or counted there. hive never removes a report, so delete the folders you no longer need. The card isn't kept there: it is only made an issue and started, added to one as a comment, or printed.
 - **A record of the routines is kept beside it,** `hive-routines.jsonl`, for [the Dashboard in Herdr](#your-cards-in-herdr). Each routine adds a line as it begins, with the time, its name, the name that its report's folder is to have, as `id`, and the process that does it, as `by`. One that ends with no report adds a line with `how`, which is `stopped`, `killed` or `failed`, how many `runs` of the tests had ended, and `why` when it failed. One that has no line for its end, and whose process is gone, was killed with no chance to add it. A routine that ends with a report adds a line with the time, its name, how many runs passed and failed, and why the agent gave no report if so. Another line with the same `id` has what became of its card, and the last such line counts. Deleting a report leaves its lines there.
 - **Failed tests are a result,** so `hive do` then exits with 0 too, unless it can't make the card an issue, add it to one or start it. When the tests can't be run at all, such as with no `just`, it says why once the agent has ended, and fails with no report. A repo whose `justfile` has no `test` recipe counts as one whose tests fail, and the output of each run says so.
 - **The agent can only read, and run `hive test`,** as [below](#what-an-agent-can-do). It runs on your Claude Code sign-in, or the account that `~/.hive/account` names, in [Subscription mode](#hive), and on your Anthropic API key in API mode. The report counts every run of the tests that it makes and that ends, from what hive noted of each, whatever the agent says.
@@ -1237,7 +1239,7 @@ blueprint:
 - **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate or `x-web`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
-- **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. The steps of a factory don't use it.
+- **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive adds them to the end of the hand-off with the label to give them. hive makes no issue of those.
 
 hive itself tells the agent what it may do, which commit it is on, where its runs are kept, and how to give a card. What the agent answers is the report, below hive's counts, and the card, above a line from hive that says where the report is.
 
@@ -1245,7 +1247,7 @@ In a routine's checkout, `hive test` prints only one line, which says how the ru
 
 ### The log
 
-hive adds a line to a log each time a step starts or ends, and each time the tests that a step or a routine runs do. The repo's cards share one, `hive-log.jsonl` in git's own folder, and it stays after a card has merged.
+hive adds a line to a log each time a step starts or ends, and each time the tests that a step or a routine runs do. The repo's cards share one, `hive-log.jsonl` in git's own folder, which only you can read, and it stays after a card has merged.
 Each line has the time, the card, when its run began, the step and what happened:
 
 | Event | Meaning |
@@ -1354,19 +1356,21 @@ The main agent carries its session on from step to step. It starts a new one aft
 - **`git`** with `status`, `log`, `diff`, `show`, `add`, `commit`, `fetch`, `merge`, `push`, `checkout`, `restore`, `rm` or `mv`, and any arguments after that.
 - **`gh`** with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, and any arguments after that.
 
+At a step with [`x-push: false`](#keeping-a-step-from-pushing), such as research, it can still change files, but gets none of `git add`, `git commit`, `git fetch`, `git merge`, `git push`, `git checkout`, `git mv`, `gh pr create` and `gh pr edit`.
+
 Any other agent gets a fresh session each time and can only read.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](#more-commands-for-the-agents).
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can search the web and read pages.
 
-The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
+The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` too, all from the commit that the routine is on.
 
 **This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
 
 Sessions load the factory and these parts of the repo, and no settings of yours, neither from `~/.claude` nor from the folder of [another account](#hive):
 
 - **`.claude/settings.json`, from the default branch on GitHub,** as with [`hive.yaml`](#more-commands-for-the-agents). Its hooks run in every step. A hook that a card's branch adds or changes there doesn't run until it is merged. Of its `permissions`, only `deny` and `ask` count, since only `hive.yaml` can allow more.
-- **`CLAUDE.md` and `.claude/CLAUDE.md`, from the card's worktree.** hive gives each agent their text, and tells it to read those in the folders that it works in. One that links to a file outside the worktree is left out.
+- **`CLAUDE.md` and `.claude/CLAUDE.md`.** hive gives each agent their text, and tells it to read those in the folders that it works in. The main agent gets them from the card's worktree. Any other agent, such as the reviewer, gets them from the default branch on GitHub, at the same commit as `hive.yaml`, so the agent that built a change can't use them to tell its reviewer what to do. In a repo with no origin, it gets them from the worktree too. One that links to a file outside the repo is left out.
 
 Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.
 A script in the repo that one of those hooks runs, or a command in `hive.yaml`, is the card's own version of it, which an agent can have changed.
@@ -1426,8 +1430,25 @@ research:
 Its agent is told so, and nobody is asked. With `false`, or without the key, a search is refused. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
 - **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. When the same step runs again, such as after your answer, it goes on in its own session.
-- **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
+- **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-push: false`](#keeping-a-step-from-pushing), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](#what-an-agent-can-do) is refused, since there is no one to ask.
+
+### Keeping a step from pushing
+
+The main agent can't commit, push or open a pull request at a step that has `x-push: false` in `factory.yaml`, hive's own key as `x-model` is:
+
+```yaml
+research:
+  worker: foreman
+  x-push: false
+```
+
+It can still change files, run `hive test`, run `git restore` and `git rm`, and read with `git` and `gh`. It is told only of [the commands that it can run](#what-an-agent-can-do). With `true`, or without the key, it can run all of them. hive refuses a factory where it is anything else, and `hive show` says which steps have it as `false`.
+
+- **It holds for that step alone.** The step after one that can use the web starts a fresh session, and any other step carries on the main agent's session with its own commands.
+- **It matters only for the main agent,** since any other can only read, whatever the key says.
+- **The repo can still allow such a command.** One that [its `hive.yaml` names](#more-commands-for-the-agents), such as a `git push`, runs in every step.
+- **It doesn't hold the tests.** The agent can write a test and run it, and [a test can do anything that you can](#what-an-agent-can-do).
 
 ### Starting at another step by a label
 
@@ -1462,11 +1483,11 @@ Each tracker that a card can come from is a file in `src/trackers/`. To add one,
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says.
 3. **review** checks it, in a separate agent that has none of the build's context, and sends it back when something must be fixed. It also checks how a conflict or a failed check was fixed, before that is pushed.
-4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](#watching-the-cards) doesn't put right. A human merges it, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
+4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](#watching-the-cards) doesn't put right. When the card's change doesn't explain the failed check, such as for a flaky test, it changes nothing and asks you, with a card at the end of its hand-off for each test that failed, for you to make an issue of as it is. A human merges the pull request, or GitHub does when the repo [asks for that](#merging-without-you). The agent never does.
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](#your-cards-in-herdr) does that for a card that it makes. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 
-- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off.
+- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off. Research [can't commit, push or open a pull request](#keeping-a-step-from-pushing).
 - **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
 - **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
 

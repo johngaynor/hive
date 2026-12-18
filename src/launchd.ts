@@ -10,11 +10,12 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { HiveError } from "./error.ts";
+import { hiveFolder, writeOwn } from "./store.ts";
 import { quoted } from "./tests.ts";
 
 /** Which process of hive an agent runs, of which there is one at most: the worker, the dispatcher or hive web. */
@@ -112,10 +113,8 @@ function everyWatch(): string[] {
 /** Writes the agent's file for launchd, in place of the one before, and makes the file that gets its output. */
 function write(agent: Agent, shell: string): { plist: string; log: string } {
   const plist = plistOf(agent.name);
-  const log = path.join(homedir(), ".hive", `${agent.name}.log`);
-  mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
-  writeFileSync(log, "", { flag: "a", mode: 0o600 }); // launchd would make one that all can read.
-  chmodSync(log, 0o600);
+  const log = path.join(hiveFolder(), `${agent.name}.log`);
+  writeOwn(log, "", "a"); // launchd would make one that all can read.
   mkdirSync(path.dirname(plist), { recursive: true });
   writeFileSync(`${plist}.new`, asPlist(agent, shell, log), { mode: 0o644 });
   renameSync(`${plist}.new`, plist);

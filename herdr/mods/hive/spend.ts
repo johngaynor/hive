@@ -23,12 +23,12 @@
 // quotes what Anthropic or the connection said, since either could hold the key.
 
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { isKey } from "../../../src/billing.ts";
-import { save } from "../../../src/store.ts";
+import { hiveFolder, save } from "../../../src/store.ts";
 
 /** The service name of the Admin key's item in the keychain. */
 export const ADMIN_ITEM = "hive-anthropic-admin";
@@ -103,7 +103,7 @@ export function saveCredit(which: "--credit" | "--day", text: string): void {
   }
   const file = creditFile();
   try {
-    mkdirSync(path.dirname(file), { recursive: true });
+    hiveFolder();
     save(file, `${JSON.stringify({ ...credit, [which === "--credit" ? "dollars" : "day"]: figure })}\n`);
   } catch (error) {
     throw new Error(`The monthly credit can't be saved in ${file}: ${(error as Error).message}`);
