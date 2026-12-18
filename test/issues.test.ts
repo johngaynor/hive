@@ -140,6 +140,58 @@ const READY = (name: string) => ({ ...ISSUE(name), state: { name: "Backlog", typ
 const SEEN = { space: "s1", repo: "/code/api", cards: [] as object[], start: ["node", "cli.ts", "run"] };
 const STARTED = { code: 0, stdout: "The card runs in /code/api-worktrees/lab-1.\n", stderr: "" };
 
+/** An issue with the labels `labels`, as openIssues gives them. */
+const LABELLED = (issue: object, ...labels: string[]) => ({ ...issue, labels });
+/** A read of the issues of two spaces: LAB-4, in the backlog, is api's, and another space's issue, LAB-3, blocks it. LAB-2, in the backlog too, has no label, and LAB-1 only one of another group. */
+const SPACES = LISTS(
+  LABELLED({ ...READY("LAB-4"), blockers: [{ id: "LAB-3" }] }, "Space/api"),
+  LABELLED(ISSUE("LAB-3"), "Space/web"),
+  LABELLED(READY("LAB-2")),
+  LABELLED(ISSUE("LAB-1"), "Area/ui"),
+);
+
+/** The panel, with the repo that was read as `seen`, once it has read SPACES and draws `tab`. */
+async function spacesPanel(seen: object, tab: string) {
+  newWorld({ kept: { ...TEAMS, "hive-seen": seen } });
+  const made = await panel();
+  made.pick(tab);
+  await made.answer(SPACES);
+  return made;
+}
+
+test("both tabs leave out the issues of another space, and count only those they list", async () => {
+  const { pick, draw, pill } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
+  const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
+  const rows = (name: string, status = "Backlog") => [name, `About ${name}`, status];
+  assert.deepEqual(listed("issues"), ["Todo", ...rows("LAB-1", "Todo"), "Backlog", ...rows("LAB-4"), ...rows("LAB-2")]);
+  assert.deepEqual(pill(), ["Issues", "3"]);
+
+  pick("Block Chains");
+  assert.deepEqual(listed("chains"), [
+    "Ready to start", "Start all", ...rows("LAB-2"), "Start",
+    "Blocked", "LAB-4", "About LAB-4", "by LAB-3", "Backlog",
+    "Unblocked", ...rows("LAB-2"), ...rows("LAB-1", "Todo"),
+  ], "the one with no label is ready to start, and the one that another space's issue blocks stays blocked");
+  const { ids } = draw();
+  assert.ok(ids.has("start-LAB-2") && !ids.has("start-LAB-4"));
+  assert.deepEqual(pill(), ["Issues", "3"]);
+});
+
+/** Each row is what was read of the repo when the space's label can't be told. */
+const UNKNOWN: [what: string, seen: object][] = [
+  ["the repo is in no space, or in several", { ...SEEN, label: null }],
+  ["what was read is of the space you just left", { ...SEEN, space: "s2", label: "Space/api" }],
+];
+for (const [what, seen] of UNKNOWN) {
+  test(`both tabs list every issue when ${what}`, async () => {
+    const { pick, texts, pill } = await spacesPanel(seen, "Issues");
+    assert.ok(["LAB-4", "LAB-3", "LAB-2", "LAB-1"].every((name) => texts().includes(name)));
+    pick("Block Chains");
+    assert.ok(["LAB-4", "LAB-3", "LAB-2", "LAB-1"].every((name) => texts().includes(name)));
+    assert.deepEqual(pill(), ["Issues", "4"]);
+  });
+}
+
 /** The panel with Block Chains showing, and the issues `names` ready to start there. */
 async function readyPanel(seen: object = SEEN, names = ["LAB-1", "LAB-2"]) {
   newWorld({ kept: { ...TEAMS, "hive-seen": seen } });
