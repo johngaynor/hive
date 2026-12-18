@@ -16,7 +16,7 @@ import { runRoutine } from "../src/routine.ts";
 import { git, isLocked, lockStart, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
-import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
+import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, inSpace, linearIssue, setBilling, setEnv, swap, until } from "./fake-claude.ts";
 import { STOP } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -306,8 +306,8 @@ const ANSWERS: Record<Place, Record<string, object>> = {
 };
 
 /**
- * A repo whose hive.yaml has `place` for its issues, with an agent for
- * flaky-tests that gives `card`. What stands in for Linear in hive's own
+ * A repo in the space acme, whose own hive.yaml has `place` for its issues, with
+ * an agent for flaky-tests that gives `card`. What stands in for Linear in hive's own
  * process, where the test can't, and for GitHub as gh, answers as ANSWERS says,
  * unless `has` says otherwise. The agent of the card, whose worktree is to be
  * `folder`, is at work until `finish`, and then asks. After `hold`, the agent of
@@ -331,8 +331,9 @@ cat << 'EOF'
 ${answered("main", { status: "needs-human", handoff: "Which are to be done?" })}
 EOF`,
   });
-  const { checkout, commitToOrigin } = clonedRepo(t);
+  const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
   commitToOrigin("hive.yaml", `issues: ${place}\n`);
+  inSpace(t, checkout);
   const [linear, log] = ["linear.mjs", "asked.jsonl"].map((name) => path.join(path.dirname(checkout), name)) as [string, string];
   const answers = { ...ANSWERS[place], ...has };
   // As gh does, it prints an error apart, and fails.
@@ -447,12 +448,13 @@ for (const [what, place, has, says, { made: printedOf, makes, state, moved, move
   });
 }
 
-const runIt = (link: string) => `\n  node ${CLI} run "${DEFAULT}" ${link}\n`;
+const runIt = (link: string) => `\n  node ${CLI} run ${link}\n`;
 const RUN_IT = runIt(LINK);
 
 /** Each row is why the card of an issue that was made doesn't get going: what the tracker says, what else is in the way, what hive says of it, how it says to start the card, and whether its run is there by then. It is in Linear, unless `place` says otherwise. */
 const NOT_STARTED: [what: string, has: Record<string, object>, spoil: (t: TestContext, checkout: string, name: string) => void, why: RegExp, how: (folder: string) => string, left: boolean, place?: "github"][] = [
   ["Linear can't give the issue", { "issue(": { errors: [{ message: "It is down." }] } }, () => {}, /It is down\./, () => `To start it:${RUN_IT}`, false],
+  ["the repo is in no space", {}, () => rmSync(path.join(process.env.HOME!, ".hive/spaces/acme"), { recursive: true }), /is in no space/, () => `To start it:${RUN_IT}`, false],
   [
     "there is such a branch already, and the issue has no label",
     UNLABELLED,
