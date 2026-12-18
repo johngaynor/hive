@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { git, saveRun } from "../src/store.ts";
+import { git, holdOf, saveRun } from "../src/store.ts";
 import { pass } from "../src/watch.ts";
 import { makeWorktree, worktreesOf } from "../src/worktree.ts";
 import { didOf, ghPull, newRun } from "./fake-claude.ts";
@@ -9,13 +9,16 @@ import type { Told } from "./fake-claude.ts";
 import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, MERGED, NEXT, ORDERS, chain, handoff, mergedOf, opened, runFile } from "./fake-watch.ts";
 import type { Chained } from "./fake-watch.ts";
 
-/** Has a card in the repo already that started from issue 13, when that was called `title`. */
-const cardBefore = (title: string) => (checkout: string, { name, link }: Chained): string => {
-  const card = `${name(13)} ${title}\n\nLink: ${link(13)}/then`;
+/** Has a card in the repo already that started from issue 13, or from the one with this number, when that was called `title`. */
+const cardBefore = (title: string, number = 13) => (checkout: string, { name, link }: Chained): string => {
+  const card = `${name(number)} ${title}\n\nLink: ${link(number)}/then`;
   const { folder } = makeWorktree(checkout, card);
   saveRun({ ...newRun(card, folder), handoffs: [handoff("plan", null, { needsHuman: true })] });
   return folder;
 };
+
+/** A blocker beside the merged one whose issue is cancelled. Linear's list of statuses doesn't give it. */
+const CANCELED: Partial<Told> = { blockers: [FIRST, { ...LOGIN, state: "canceled" }] };
 
 /** What the watch says of a free Linear issue that a status of `name` parks. */
 const parked = (name: string) => `it is in ${name}: nothing blocks it any more, and a move to Todo starts it`;
@@ -27,6 +30,8 @@ const LEFT: [what: string, differs: Partial<Told>, reason: (tracker: Chained) =>
   ["is closed", { closed: true, state: "completed" }, () => "it is closed"],
   ["is still blocked", { blockers: [FIRST, LOGIN, ORDERS] }, ({ name }) => `it waits for ${name(9)} and ${name(10)}`],
   ["is a part of a blocked one", { parent: { ...ORDERS, blockers: [LOGIN] } }, ({ name }) => `it waits for ${name(9)}`],
+  ["waits for a cancelled one whose card is held from Linear", CANCELED, ({ name }) => `it waits for ${name(9)}`, (checkout, tracker) => void holdOf(cardBefore("Log in", 9)(checkout, tracker)).put("Linear"), true],
+  ["waits for a cancelled one whose card isn't held yet", CANCELED, ({ name }) => `it waits for ${name(9)}`, cardBefore("Log in", 9), true],
   ["has sub-issues", { subIssues: [LOGIN] }, () => "it has sub-issues of its own"],
   ["is in another team or repo", { team: "other" }, ({ place }) => `it is in another ${place}`],
   ["has a card", {}, () => "it has a card already", cardBefore("Next card")],

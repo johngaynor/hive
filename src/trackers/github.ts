@@ -205,7 +205,8 @@ async function readIssue(number: string, ...repo: string[]): Promise<Issue> {
     description: issue.body,
     labels: [], // As readsLabels says.
     blockers: blockersOf(issue),
-    parent: parent && { ...nameOf(parent), description: parent.body, blockers: blockersOf(parent) },
+    canceled: [], // GitHub has only open and closed.
+    parent: parent && { ...nameOf(parent), description: parent.body, blockers: blockersOf(parent), canceled: [] },
     subIssues: issue.subIssues.nodes.map((sub) => ({ ...nameOf(sub), closed: sub.state === "CLOSED", blockers: blockersOf(sub) })),
   };
 }
