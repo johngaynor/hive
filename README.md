@@ -82,7 +82,7 @@ To go back, put `subscription` there in the same way, or remove the file.
 
 **When a card starts from a Linear issue, hive moves the issue to In Progress.** That is for an issue in triage, the backlog or to do, once the card's worktree is made and its run saved, so a card that doesn't start moves nothing. It goes to the team's first status of the type started, by the team's own order, whatever the team calls it. An issue that is in progress or in review stays where it is, and hive never moves one back. The move needs a key that may write. When it can't be made, hive says so in one line, with the issue's link, and the card runs all the same. A GitHub issue stays as it is, since it has only open and closed.
 
-An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both. A blocking relation starts cards too: while `hive watch` runs, every issue that a card's issue blocks, or any issue above that one, [starts by itself](#what-a-merge-starts) once nothing blocks it any more. So mark an issue as blocked by one that hive works on only when you trust its text as well, and keep in mind who else can. [Breaking a card down](#breaking-a-card-down) starts cards as well: hive makes sub-issues with the text that the card's step wrote, and starts those that nothing blocks, with no one asked. So does [a routine](#where-a-routines-card-goes), with the text that its agent wrote. On GitHub, whoever opened an issue can also change its text later, until it starts.
+An issue tells the agents what to do, and so does its parent, so start a card only when you trust the text of both. A blocking relation starts cards too: while `hive watch` runs, every issue that a card's issue blocks, or any issue above that one, [starts by itself](#what-a-merge-starts) once nothing blocks it any more. So mark an issue as blocked by one that hive works on only when you trust its text as well, and keep in mind who else can. A status starts cards as well: while `hive watch` runs, an issue that is [moved to Todo](#what-todo-starts) in the team that the repo's `hive.yaml` names starts by itself. So whoever can move an issue to Todo in that team starts a card, and its text has to be trusted as a blocked issue's is. [Breaking a card down](#breaking-a-card-down) starts cards as well: hive makes sub-issues with the text that the card's step wrote, and starts those that nothing blocks, with no one asked. So does [a routine](#where-a-routines-card-goes), with the text that its agent wrote. On GitHub, whoever opened an issue can also change its text later, until it starts.
 
 hive goes by the sub-issues and the blocking links that GitHub and Linear keep, and some issues it doesn't start:
 
@@ -197,6 +197,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 - **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr or [at login](#a-watch-that-starts-at-login) has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
+- **It starts each Linear issue in Todo that nothing blocks,** in the team that the repo's `hive.yaml` names, as [What Todo starts](#what-todo-starts) says.
 - **It leaves an issue alone** that is closed already, or whose pull request was closed without merging. A parent with another open sub-issue stays open, and so does all above it.
 - **It keeps a merged worktree that has work of yours in it,** which is anything not committed, or a commit that isn't in the pull request. Files that git ignores go with the worktree.
 - **It leaves your checkout as it is, and says why,** when it is on another branch, has commits that aren't on GitHub, or has a file in the way of what came in. Edits that aren't in the way stay as they are.
@@ -251,10 +252,25 @@ The watch says which issues it started, and why it left any other alone. It leav
 
 Some of it is still yours:
 
-- **Only a merge that the watch sees starts anything.** A blocker that you close by hand, or cancel, starts nothing.
+- **Only a merge that the watch sees starts anything.** A blocker that you close by hand, or cancel, starts nothing, unless what it blocked is in [Todo](#what-todo-starts).
 - **It tries once.** When it can't read what an issue blocked, or can't start one of them, it says why, and you start that with `hive run`.
 - **A card that it started may need you,** as any other does, such as when a step asks you something or fails. If the watch is stopped while it runs the card, the next watch goes on with it.
 - **A card that it started may be [broken down](#breaking-a-card-down).** The watch then makes the sub-issues, starts those that nothing blocks, removes the card's worktree and branch, and prints the sub-issues with their links. Merges start the others. If the watch is stopped before all that is done, the next watch does the rest, and starts none twice.
+
+#### What Todo starts
+
+With a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB` for [a routine's card](#where-a-routines-card-goes), the watch reads that team's issues in Todo once a pass, which is about once a minute. Todo is any status of Linear's type unstarted, whatever the team calls it. So you can start a card from anywhere Linear runs, such as its app on your phone, by moving its issue to Todo. The watch goes by the status, not by the move, so an issue that you moved while no watch ran starts when one runs again.
+
+It starts each one as `hive run` would, with hive's own `factories/default`, and moves it to In Progress. It says so, as in `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in …`. It leaves one alone, and says nothing of it, that:
+
+- **is blocked by an open issue,** or is part of an issue that is. It starts on the first pass after its last blocker is closed, whoever closed it.
+- **has sub-issues of its own.**
+- **has a card already,** or is part of an issue that has one. That one is being broken down, and its breakdown starts its sub-issues.
+- **was made less than 2 minutes ago,** so that whatever made it, such as a routine, can start it first.
+
+None starts twice. When the team's issues can't be read, or one can't be started once it is read in full, the watch says why once, and again only when the reason changes.
+
+This is for Linear only. With `issues: github`, or no `issues` at all, the watch reads no issues in Todo, since a GitHub issue has only open and closed.
 
 ### Merging without you
 

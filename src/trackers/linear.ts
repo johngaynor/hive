@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
 import { hasLine } from "./tracker.ts";
-import type { Issue, IssueName, Tracker } from "./tracker.ts";
+import type { Issue, IssueName, Todo, Tracker } from "./tracker.ts";
 
 const API = "https://api.linear.app/graphql";
 const KEY = "LINEAR_API_KEY";
@@ -151,7 +151,53 @@ export const linear: Tracker = {
     } while (after !== undefined);
     return found.filter(({ type }) => type === "blocks").map(({ relatedIssue }) => ({ ...nameOf(relatedIssue), home: relatedIssue.team.id }));
   },
+  async todo(team) {
+    const found: Todo[] = [];
+    let after: string | undefined; // The first page has no cursor.
+    do {
+      const { issues } = await ask<{ issues: { nodes: ToDoAnswer[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>(`list the issues in Todo of the team ${team}`, canSeeTeam, TODO, { team, after });
+      found.push(...issues.nodes.map((issue) => ({
+        ...nameOf({ ...issue, trashed: null, state: { type: "unstarted" } }),
+        created: new Date(issue.createdAt),
+        blocked: isBlocked(issue),
+        subIssues: issue.children.nodes.some(({ trashed }) => !trashed),
+        parent: issue.parent && { name: issue.parent.identifier, blocked: isBlocked(issue.parent) },
+      })));
+      after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
+    } while (after !== undefined);
+    return found;
+  },
 };
+
+/** What other issues are to one, as the list of a team's issues in Todo reads it. */
+const RELATIONS = "inverseRelations(first: 20) { nodes { type issue { trashed state { type } } } pageInfo { hasNextPage } }";
+/** One page of a team's issues in Todo: the first page, or the one after the cursor `after`. The pages are small, since Linear caps what one question may cost. */
+const TODO = `query ($team: String!, $after: String) {
+  issues(first: 25, after: $after, filter: { team: { key: { eq: $team } }, state: { type: { eq: "unstarted" } } }) {
+    nodes { id identifier title url createdAt children(first: 1) { nodes { trashed } } ${RELATIONS} parent { identifier ${RELATIONS} } }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+
+/** What the relations of an issue in Todo are, as Linear gives them. */
+interface ToDoRelations {
+  inverseRelations: List<{ type: string; issue: Pick<Name, "trashed" | "state"> }>;
+}
+/** An issue in Todo, as Linear gives it. */
+interface ToDoAnswer extends ToDoRelations {
+  id: string;
+  identifier: string;
+  title: string;
+  url: string;
+  createdAt: string;
+  children: { nodes: { trashed: boolean | null }[] };
+  parent: (ToDoRelations & { identifier: string }) | null;
+}
+
+/** Whether an open issue blocks this one, as far as its first relations say. When there are more of them, it isn't, so that reading it in full says why it doesn't start. */
+function isBlocked({ inverseRelations: { nodes } }: ToDoRelations): boolean {
+  return nodes.some(({ type, issue }) => type === "blocks" && !isClosed(issue));
+}
 
 /** The filter for a team's issues that are open. Linear leaves out the archived, and the trashed, unless asked. */
 const IN_HAND = 'team: { key: { eq: $team } }, state: { type: { in: ["triage", "backlog", "unstarted", "started"] } }';
@@ -335,7 +381,7 @@ function fullName({ name, parent: group }: Label): string {
 }
 
 /** Whether there is nothing left to do on an issue, as there isn't on one in the trash, whatever its state. */
-function isClosed({ state, trashed }: Name): boolean {
+function isClosed({ state, trashed }: Pick<Name, "state" | "trashed">): boolean {
   return trashed === true || ["completed", "canceled", "duplicate"].includes(state.type);
 }
 
