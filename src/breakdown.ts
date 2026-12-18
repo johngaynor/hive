@@ -63,9 +63,15 @@ export function madeSoFar({ handoffs }: Run): string {
   return handoffs.at(-1)!.slices!.flatMap(({ made }) => (made === undefined ? [] : [`\n- ${linked(made)}`])).join("");
 }
 
-/** Whether the repo has a card that came from the issue called `name`, whatever the issue's title was then. With no run that says so, a card goes by its folder. */
+/** Whether the repo has a card that came from the issue called `name`, as cardsFrom finds it. */
 export function hasCard(repo: string, name: string): boolean {
-  return worktreesOf(repo).worktrees.some(({ folder }) => {
+  return cardsFrom(repo, name).length > 0;
+}
+
+/** The folders of the repo's cards that came from the issue called `name`, whatever the issue's title was then. With no run that says so, a card goes by its folder. */
+export function cardsFrom(repo: string, name: string): string[] {
+  const folders = worktreesOf(repo).worktrees.map(({ folder }) => folder);
+  return folders.filter((folder) => {
     let card: unknown;
     try {
       card = readRun(folder)?.card;

@@ -95,10 +95,12 @@ export interface IssueName {
 export interface Todo extends IssueName {
   /** Whether an open issue blocks it, as far as its first relations say. */
   blocked: boolean;
+  /** The names of its blockers that are cancelled, which aren't open, as far as its first relations say. */
+  canceled: string[];
   /** Whether it has a sub-issue. */
   subIssues: boolean;
-  /** The issue it is a part of, by its name, and whether an open issue blocks that, or null. */
-  parent: { name: string; blocked: boolean } | null;
+  /** The issue it is a part of, by its name, and what blocks that, as above, or null. */
+  parent: { name: string; blocked: boolean; canceled: string[] } | null;
 }
 
 export interface Issue extends IssueName {
@@ -115,8 +117,10 @@ export interface Issue extends IssueName {
   labels: string[];
   /** The open issues that have to be closed before it can start. */
   blockers: IssueName[];
-  /** The issue it is a part of, or null. */
-  parent: (IssueName & { description: string; blockers: IssueName[] }) | null;
+  /** Its blockers that are cancelled, which aren't open. Empty for a tracker that has no such status. */
+  canceled: IssueName[];
+  /** The issue it is a part of, with what blocks that, as above, or null. */
+  parent: (IssueName & { description: string; blockers: IssueName[]; canceled: IssueName[] }) | null;
   /** The issues it was broken down into. `blockers` are only those that are open, as above. */
   subIssues: (IssueName & { closed: boolean; blockers: IssueName[] })[];
 }

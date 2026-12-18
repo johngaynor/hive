@@ -249,7 +249,7 @@ When that merge leaves the parent of the card's issue with no open sub-issue, th
 The watch says which issues it started, and why it left any other alone. It leaves one alone that:
 
 - **is closed,** or has sub-issues of its own.
-- **is still blocked,** or is part of an issue that is. It starts when the last blocker's card merges.
+- **is still blocked,** or is part of an issue that is. It starts when the last blocker's card merges. A canceled blocker still blocks while its card is in the repo, such as one that you [stopped from Linear](#stopping-a-card-from-linear), unless that card has merged or you stopped it with `hive stop` or in Herdr.
 - **is in triage or the backlog** in Linear, though nothing blocks it any more. It stays parked there until you move it to Todo, or start it yourself.
 - **is in another Linear team or GitHub repo** than the merged card's issue, since that may be about other code, or be someone else's. That is so for what any parent above it blocked too, whichever team or repo that parent is in. The line has its link, for you to start it.
 - **has a card already,** also when its title has changed since.
@@ -267,7 +267,7 @@ With a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB`
 
 It starts each one as `hive run` would, with hive's own `factories/default`, and moves it to In Progress. It says so, as in `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in …`. It leaves one alone, and says nothing of it, that:
 
-- **is blocked by an open issue,** or is part of an issue that is. It starts on the first pass after its last blocker is closed, whoever closed it.
+- **is blocked by an open issue,** or is part of an issue that is. It starts on the first pass after its last blocker is closed, whoever closed it. A blocker that is canceled counts as closed, except while [its card is stopped from Linear](#stopping-a-card-from-linear), or is about to be. A card that you stopped with `hive stop` or in Herdr doesn't keep it back.
 - **has sub-issues of its own.**
 - **has a card already,** or is part of an issue that has one. That one is being broken down, and its breakdown starts its sub-issues. A card that was [stopped from Linear](#stopping-a-card-from-linear) isn't started anew either, but goes on from where it stopped.
 - **is being started by something else at that moment,** such as by the routine that made it.
@@ -302,7 +302,8 @@ While `hive watch` runs, move a card's Linear issue to Canceled to stop the card
 - **Move the issue to Todo to go on with it,** also from your phone. Any status of the type unstarted counts, in any team, whatever `issues` in `hive.yaml` says. Within about a minute, or on the first pass of the next watch when none runs, the card goes on from the step it was at, as with `hive resume`, and the issue moves to In Progress. The Watch tab notes `Goes on, since its issue was moved to Todo`. From then on the watch sees the card through, also one that your own `hive run` started. A card that had no step to run goes on as it stood: the watch sees to its pull request again, or it waits at its question again, where a reply in the thread counts. When the issue can't be moved to In Progress, the watch says so in one line, and the card goes on all the same.
 - **Only a move to Todo by the owner of hive's Linear key counts,** which is you. The watch goes by the newest move in the issue's history. After one by anyone else, or one that Linear names no one for, the card stays stopped, and the watch says so once. When it can't read who made the move, it says why once, and tries again on the next pass.
 - **You can also go on with it** with `hive resume` or `hive answer` in its worktree, or in Herdr. The issue then stays where it is. The same cancellation doesn't stop the card again. Once the issue has left Canceled, another move there does.
-- **A card that you have stopped already stays as it is,** as stopped by you, also when its issue is moved to Todo later.
+- **The watch starts nothing that the issue blocks,** though the issue is canceled, as long as the card is in the repo and hasn't merged. To give the card up and have the rest go on, remove its worktree and branch. What it blocked in [Todo](#what-todo-starts) then starts on the next pass, and you start any other with `hive run`, which doesn't wait for a canceled issue.
+- **A card that you have stopped already stays as it is,** as stopped by you, also when its issue is moved to Todo later, and what its issue blocks doesn't wait for it once the issue is canceled.
 - **A card whose worktree is on no branch is stopped too,** but the watch doesn't look at its pull request, so auto-merge there is turned off only once the worktree is back on its branch. A move to Todo has it go on only then too.
 - **When the statuses can't be read,** the watch says why once, sees to the cards as it would without, and tries again on the next pass. It reads those of all cards that haven't merged with one query each pass. An issue that Linear doesn't list, such as one that has moved to another team since, stops nothing, and has no card go on.
 

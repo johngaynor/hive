@@ -69,13 +69,15 @@ export class NotACard extends HiveError {
  * The card that `text` is, or that it leads to when it is an issue's link or
  * name, such as `#12`, and nothing else. An issue that was broken down into
  * others, or that is closed or blocked, isn't a card to start, and it throws a
- * NotACard.
+ * NotACard. A cancelled blocker is closed, and blocks only when `stillBlocks`
+ * says so of it.
  */
-export async function readCard(text: string): Promise<Card> {
+export async function readCard(text: string, stillBlocks: (blocker: IssueName) => boolean = () => false): Promise<Card> {
   const found = await findIssue(text.trim());
   if (found === null) return { card: text, labels: [] };
 
-  const { tracker, issue } = found;
+  const { tracker } = found;
+  const issue = withCanceled(found.issue, stillBlocks);
   if (issue.subIssues.length > 0) throw new NotACard(brokenDown(issue), "it has sub-issues of its own");
   // It is easy to mistype a number, and get an issue that was done long ago.
   if (issue.closed) throw new NotACard(`${title(issue)} is closed, so hive doesn't start it: ${issue.link}\nIf it is to be built after all, reopen it, and then start this again.`, "it is closed");
@@ -518,6 +520,12 @@ function listed(issue: Issue, { free, blocked, left, total }: Parts, note: (part
   if (blocked.length > 0) parts.push(`Blocked:\n${blocked.map((sub) => `- ${linked(sub)}\n  It waits for ${sub.blockers.map(title).join(" and ")}.${note(sub)}`).join("\n")}`);
   if (left.length > 0) parts.push(`Left from before the card was sent back, and still open. Close each one, or it looks like a card to start:\n${left.map((sub) => `- ${linked(sub)}`).join("\n")}`);
   return parts.join("\n\n");
+}
+
+/** The issue with those of its cancelled blockers that `stillBlocks` finds among its blockers, and so for its parent. */
+function withCanceled(issue: Issue, stillBlocks: (blocker: IssueName) => boolean): Issue {
+  const all = ({ blockers, canceled }: Pick<Issue, "blockers" | "canceled">) => [...blockers, ...canceled.filter(stillBlocks)];
+  return { ...issue, blockers: all(issue), parent: issue.parent && { ...issue.parent, blockers: all(issue.parent) } };
 }
 
 /** What an issue waits for, itself or through the issue it is a part of. */
