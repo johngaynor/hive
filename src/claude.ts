@@ -8,9 +8,10 @@ import { promisify } from "node:util";
 import { shownAccount, signIn, whoPays } from "./billing.ts";
 import type { Payer } from "./billing.ts";
 import type { Settings } from "./commands.ts";
-import { HiveError } from "./error.ts";
+import { HiveError, saidBy } from "./error.ts";
+import { GH_COMMANDS } from "./guard.ts";
 import { hearInterrupt, whenKilled } from "./stop.ts";
-import { agentNote } from "./store.ts";
+import { agentNote, git } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
 
 export interface SessionSpec {
@@ -32,6 +33,8 @@ export interface SessionSpec {
   web: boolean;
   /** More commands that it may run, each exactly as it is here. */
   commands: string[];
+  /** The card's branch, the one branch that it may push. It may push none without one. */
+  push?: string | undefined;
   /** The repo's own settings for Claude Code, from its default branch. */
   settings: Settings;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
@@ -98,7 +101,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const { key, folder: account } = payer;
   /** What Claude Code prints, without the key, since hive shows, saves and logs much of it. */
   const keyless = (text: string) => (key === null ? text : text.replaceAll(key, "<the key>"));
-  const running = promisify(execFile)("claude", sessionArgs(spec), { cwd: spec.folder, env: sessionEnv(payer), maxBuffer: Infinity });
+  const running = promisify(execFile)("claude", sessionArgs(spec, gitFolders(spec.folder)), { cwd: spec.folder, env: sessionEnv(payer), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -206,8 +209,68 @@ function unlimited(may: SessionSpec["may"]): object {
   return { matcher: "Bash", hooks: [{ type: "command", if: `Bash(${TESTS}${may === "test" ? "" : ":*"})`, command }] };
 }
 
+/** The git folders of a session's folder: its own, and the one that all the repo's worktrees share. */
+interface GitFolders {
+  own: string;
+  shared: string;
+}
+
+/** The git folders of `folder`, as absolute paths. */
+function gitFolders(folder: string): GitFolders {
+  try {
+    const [own = "", shared = ""] = git(folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").split("\n");
+    return { own, shared };
+  } catch (error) {
+    throw new SessionError(`the session can't start, since git can't say where the git folder of ${folder} is: ${saidBy(error)}`);
+  }
+}
+
+/**
+ * Runs before each of the agent's commands, and refuses those that would run
+ * outside the sandbox in a form that isn't safe. It is told where the session
+ * works, and the branch that it may push.
+ */
+function guard({ folder, push }: SessionSpec, { own }: GitFolders): object {
+  const args = [path.join(import.meta.dirname, "guard.ts"), `--folder=${folder}`, `--git-dir=${own}`, ...(push === undefined ? [] : [`--push=${push}`])];
+  const command = [process.execPath, ...args].map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");
+  return { matcher: "Bash|Monitor", hooks: [{ type: "command", command }] };
+}
+
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
+
+/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. */
+const HIDDEN = ["~/.hive", "~/.ssh", "~/.config/gh"];
+
+/** The paths in a list of the repo's sandbox settings. */
+const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : []);
+
+/**
+ * Claude Code's sandbox, which each of the agent's commands runs in: it can
+ * write only to the folder and git's, can't read where keys are, and can reach
+ * no host. Only the commands that need a sign-in run outside it, and only in
+ * the forms that the guard takes. The repo's own settings can only add paths
+ * that may not be read or written.
+ */
+function sandboxOf(repo: unknown, { may, push }: SessionSpec, { own, shared }: GitFolders): Settings {
+  const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
+  const tests = may === "change" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
+  const git = may === "change" ? ["git fetch origin", ...(push === undefined ? [] : ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${push}`))] : [];
+  const gh = may === "change" ? GH_COMMANDS.map((command) => `gh ${command} *`) : [];
+  return {
+    enabled: true,
+    failIfUnavailable: true, // Claude Code would otherwise run each command with the user's full rights.
+    autoAllowBashIfSandboxed: false, // It would allow any command in the sandbox, as well as those that hive does.
+    allowUnsandboxedCommands: false, // Or the agent could ask to run a command outside it.
+    excludedCommands: [...tests, ...git, ...gh],
+    filesystem: {
+      denyRead: [...HIDDEN, ...pathsIn(denyRead)],
+      allowWrite: [shared], // For commits. Claude Code allows the folder itself.
+      // What would have git run a program, outside the sandbox when it fetches or pushes.
+      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), path.join(own, "config.worktree"), ...pathsIn(denyWrite)],
+    },
+  };
+}
 
 /**
  * What an agent that may change files can run, beside commands that only read.
@@ -222,30 +285,32 @@ export const ALLOWED = {
   withAny: [
     TESTS,
     ...["status", "log", "diff", "show", "add", "commit", "fetch", "merge", "push", "checkout", "restore", "rm", "mv"].map((command) => `git ${command}`),
-    ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command}`),
+    ...GH_COMMANDS.map((command) => `gh ${command}`),
   ],
 };
 
 /**
- * The settings that a session gets: the repo's own, and the hook of unlimited for an agent
- * that may run the tests. Of what the repo says on permissions, only what it
- * refuses or asks for is kept. The rest could allow more than hive does.
+ * The settings that a session gets: the repo's own, the sandbox, the guard,
+ * and the hook of unlimited for an agent that may run the tests. Of what the
+ * repo says on permissions and the sandbox, only what it refuses or asks for is
+ * kept. The rest could allow more than hive does.
  */
-function sessionSettings(repo: Settings, may: SessionSpec["may"]): Settings {
-  const { permissions, ...settings } = repo;
+function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
+  const { permissions, sandbox, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
   if (deny !== undefined || ask !== undefined) settings.permissions = { deny, ask };
-  if (may === "read") return settings;
   const hooks = Object(settings.hooks) as Settings;
   const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
-  return { ...settings, hooks: { ...hooks, PreToolUse: [...before, unlimited(may)] } };
+  const own = spec.may === "read" ? [guard(spec, folders)] : [unlimited(spec.may), guard(spec, folders)];
+  return { ...settings, sandbox: sandboxOf(sandbox, spec, folders), hooks: { ...hooks, PreToolUse: [...before, ...own] } };
 }
 
 /** Claude Code's tools for the web. */
 const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
-function sessionArgs({ resume, model, prompt, answer, may, web, commands, settings: repo }: SessionSpec): string[] {
-  const settings = sessionSettings(repo, may);
+function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
+  const { resume, model, prompt, answer, may, web, commands, settings: repo } = spec;
+  const settings = sessionSettings(repo, spec, folders);
   const always = { change: [...ALLOWED.exact, ...ALLOWED.withAny.map((command) => `${command}:*`)], test: [TESTS], read: [] };
   const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
   return [
@@ -259,7 +324,7 @@ function sessionArgs({ resume, model, prompt, answer, may, web, commands, settin
     // Only the factory and the repo steer an agent, never the settings, skills or connectors of whoever runs it.
     // Nor does Claude Code read the repo's settings itself, since it would take them from the worktree, where a card's agent can add a hook.
     "--setting-sources=",
-    ...(Object.keys(settings).length === 0 ? [] : [`--settings=${JSON.stringify(settings)}`]),
+    `--settings=${JSON.stringify(settings)}`,
     "--strict-mcp-config",
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",

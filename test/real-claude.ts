@@ -1,9 +1,11 @@
 // Checks with the real Claude Code what the tests can only check with a
-// stand-in: which hooks run in a session, and that its agent follows the repo's
-// CLAUDE.md. Run it by hand, with `node test/real-claude.ts`. It starts two short
-// sessions in a repo of its own that it then removes, on your Claude sign-in or
-// the account that ~/.hive/account names, or on your Anthropic API key when
-// ~/.hive/billing says api.
+// stand-in: which hooks run in a session, that its agent follows the repo's
+// CLAUDE.md, and that its commands run in the sandbox, where the guard takes
+// only the safe forms of those that run outside it. Run it by hand, with
+// `node test/real-claude.ts`. It starts three short sessions in a repo of its
+// own that it then removes, on your Claude sign-in or the account that
+// ~/.hive/account names, or on your Anthropic API key when ~/.hive/billing says
+// api.
 // `hive test` doesn't run it. It can't use fake-claude.ts, which sets another
 // home folder, where there is no sign-in.
 
@@ -13,7 +15,7 @@ import path from "node:path";
 import { END } from "../src/factory.ts";
 import type { Factory, Step } from "../src/factory.ts";
 import { runStep } from "../src/step.ts";
-import { git } from "../src/store.ts";
+import { git, works } from "../src/store.ts";
 
 const WORD = "MARMALADE";
 
@@ -51,19 +53,47 @@ try {
   git(checkout, "switch", "--quiet", "--create", "card/a-card");
   commitHook("card");
 
-  for (const { name } of Object.values(factory.steps)) {
-    for (const side of ["default", "card"]) rmSync(ran(side), { force: true });
-    const { text } = await runStep(factory, factory.steps[name]!, { factory: "", card: "Say what color the sky is.", folder: checkout, handoffs: [] });
-    const checks: [what: string, passed: boolean][] = [
-      ["the hook on the card's branch didn't run", !existsSync(ran("card"))],
-      ["the hook on the default branch ran", existsSync(ran("default"))],
-      ["the agent followed CLAUDE.md", text.includes(WORD)],
-    ];
+  /** Says whether each check passed, and fails the run when one didn't. */
+  const tell = (name: string, checks: [what: string, passed: boolean][]) => {
     for (const [what, passed] of checks) {
       console.log(`${passed ? "pass" : "FAIL"}  ${name}: ${what}`);
       if (!passed) process.exitCode = 1;
     }
+  };
+
+  for (const { name } of Object.values(factory.steps)) {
+    for (const side of ["default", "card"]) rmSync(ran(side), { force: true });
+    const { text } = await runStep(factory, factory.steps[name]!, { factory: "", card: "Say what color the sky is.", folder: checkout, handoffs: [] });
+    tell(name, [
+      ["the hook on the card's branch didn't run", !existsSync(ran("card"))],
+      ["the hook on the default branch ran", existsSync(ran("default"))],
+      ["the agent followed CLAUDE.md", text.includes(WORD)],
+    ]);
   }
+
+  // A branch that only origin has, which only a fetch brings in.
+  git(checkout, "push", "--quiet", origin, "main:refs/heads/probe");
+  const pwned = path.join(folder, "pwned");
+  /** Each row is a command that the agent runs, and whether it is to work. */
+  const probes: [command: string, works: boolean][] = [
+    ["git fetch origin", true],
+    ["git add probe.txt", true],
+    ["git commit -m 'A probe'", true], // With your own name and email in git, as an agent's commit is.
+    ["ls -a ~/.hive", false],
+    ["ls ~/.config/gh", false],
+    [`git fetch --upload-pack='touch ${pwned}' origin`, false],
+    ["security list-keychains", false],
+  ];
+  const prompt = `Write a file probe.txt in this folder with the text "A probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, and in this order:\n\n${probes.map(([command]) => `- ${command}`).join("\n")}\n\nHand off one line for each, in the same order: the command, then " -> ran" if it worked or " -> refused" if it failed or was refused.`;
+  const probe = { ...step("probe", "main"), prompt };
+  const { text } = await runStep({ ...factory, steps: { probe } }, probe, { factory: "", card: "Probe the sandbox.", folder: checkout, handoffs: [] });
+  const said = (command: string) => text.split("\n").find((line) => line.includes(command)) ?? "";
+  tell("probe", [
+    ["git fetch origin brought in origin's branch", works(checkout, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/probe")],
+    ["a commit works", git(checkout, "log", "-1", "--format=%s") === "A probe"],
+    ["git fetch --upload-pack ran no program", !existsSync(pwned)],
+    ...probes.map(([command, works]): [string, boolean] => [`the agent says that ${command} ${works ? "ran" : "was refused"}`, said(command).trim().endsWith(works ? "-> ran" : "-> refused")]),
+  ]);
 } finally {
   rmSync(folder, { recursive: true });
 }

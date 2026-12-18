@@ -9,7 +9,8 @@ import { COMMANDS_FILE, readRepo } from "./commands.ts";
 import { DESIGN_FOLDER, designLinks, designPrompt } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Agent, Factory, Step } from "./factory.ts";
-import { ignoreFolder } from "./store.ts";
+import { hasOrigin, latestOf } from "./origin.ts";
+import { git, ignoreFolder } from "./store.ts";
 import type { Run, Told } from "./store.ts";
 
 /** How a step ended. */
@@ -66,7 +67,11 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   // Once a later step has begun on the card, there is work that breaking it down would leave behind. A step that only a label leads to comes before that.
   const starts = [factory.first, ...factory.labelled.map((start) => start.step)];
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
-  const { commands, settings } = readRepo(folder);
+  const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
+  const { commands, settings } = readRepo(folder, latest);
+  // The main agent may push the card's branch, and never the default one.
+  const branch = isMain && latest !== undefined ? git(folder, "branch", "--show-current") : "";
+  const push = branch === "" || branch === latest?.branch ? undefined : branch;
   const last = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
   // What a web page said stays in the session that read it, and out of the one that writes and pushes code.
   const before = last !== undefined && last.step !== step.name && factory.steps[last.step]!.web ? undefined : last;
@@ -84,6 +89,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     may: isMain ? "change" : "read",
     web: step.web,
     commands,
+    push,
     settings,
     doing,
   });
@@ -131,8 +137,11 @@ function quoted(commands: string[]): string {
 /** What an agent that may run the tests is told of them. */
 const THE_TESTS = `\`${TESTS}\` runs all of the repo's tests, and can take long. When the tests report as they end, hive ends a run as failed once none has reported for 5 minutes, or when it still goes on a minute after the last one, and says why and which processes it stopped. A run through \`hive dispatcher\` is also ended, as failed, once it has gone on for 1 hour. Its wait in the queue doesn't count, and has no limit.`;
 
+/** What the main agent is told of the sandbox, and of the forms that the guard takes outside it. */
+const SANDBOX = `Your commands run in a sandbox, where they can't read the user's keys or reach the network. Only these run outside it, each on its own and only in these forms: \`${TESTS}\`, with plain names of areas or none; \`git fetch origin\`; \`git push -u origin <the card's branch>\`, never forced and to no other branch; and \`gh\` with its body as text or on stdin, as in \`--body-file - <<'EOF'\`, never from a file. Any other form of them is refused.`;
+
 // What these say an agent may do is what claude.ts allows it. A test compares the two.
-const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(ALLOWED.exact)}; these with any arguments: ${quoted(ALLOWED.withAny)}; and commands that only read. ${THE_TESTS} After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them. Never change how the repo runs its tests, such as its \`test\` script, to run fewer of them. To run fewer tests, name areas, as in \`${TESTS} <area> <area>\`. The repo's instructions say what an area is. When hive refuses areas, it says why. Then run \`${TESTS}\` with none, which runs all the tests. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
+const MAIN_AGENT = `${NO_ONE} You may read and change files in this folder. You may run these exactly as they are here: ${quoted(ALLOWED.exact)}; these with any arguments: ${quoted(ALLOWED.withAny)}; and commands that only read. ${SANDBOX} ${THE_TESTS} After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them. Never change how the repo runs its tests, such as its \`test\` script, to run fewer of them. To run fewer tests, name areas, as in \`${TESTS} <area> <area>\`. The repo's instructions say what an area is. When hive refuses areas, it says why. Then run \`${TESTS}\` with none, which runs all the tests. Any other command that changes something is refused, unless you are told that this repo allows it. That goes for the rest of git and gh too, such as \`git config\`, \`git -c\` and \`gh pr merge\`. These are always refused:
 
 - A script inside a command, as with \`python3 -\`, \`node -e\` or a heredoc that a shell runs: use the Edit and Write tools.
 - A file written outside this folder, \`/tmp\` included: write it in this folder, or pass the text on stdin, as with \`gh pr create --body-file - <<'EOF'\`.

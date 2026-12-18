@@ -1359,7 +1359,18 @@ Only an agent at a step with [`x-web: true`](#letting-a-step-use-the-web) can se
 
 The agent of a [routine](#routines) can read, run commands that only read, and run exactly `hive test`, with no areas, which hive ends in [the same two cases](#the-tests) as for a card. It can't change files, and gets none of the commands that `hive.yaml` names. It gets the repo's settings and `CLAUDE.md` as the others do, all from the commit that the routine is on.
 
-**This stops mistakes, not an agent that means harm.** The main agent writes tests and runs them, and a test can do anything on your machine that you can. Some arguments of the commands above can do harm too, such as those of a forced `git push`, or of a `git fetch` that runs another program. So run hive only in repos you trust.
+**Each agent's commands run in Claude Code's [sandbox](https://code.claude.com/docs/en/sandbox-reference).** In it, a command can write only in the card's worktree and in the repo's git folder, which commits need. It can't write the git folder's `config` or `hooks`, or the worktree's `config.worktree`, since those could have git run a program outside the sandbox later. It can't read `~/.hive`, `~/.ssh` or `~/.config/gh`, and it can reach no host on the network. Claude Code allows no command in the sandbox that hive doesn't allow, and no command can ask to run outside it. A session doesn't start when the sandbox can't. A repo's own `sandbox` settings can only add paths to `denyRead` and `denyWrite`. hive drops the rest of them.
+
+Only the commands that need your sign-in run outside the sandbox, and only in these forms, each on its own, with nothing before or after it in the command:
+
+- **`hive test`**, with plain names of areas or none.
+- **`git fetch origin`**, exactly.
+- **`git push origin <the card's branch>`**, also with `-u` or `--set-upstream`. It is never forced and goes to no other branch, and it isn't allowed at all when the worktree is on the default branch.
+- **`gh`** with one of the commands above, and only the flags that name no file, open no editor or browser, and pick no other repo. A body is given as text with `--body`, or on stdin, as in `gh pr create --body-file - <<'EOF'`. hive gives that text to gh with `--body`, since Claude Code keeps a command with a heredoc in the sandbox, where gh can't sign in.
+
+A hook of hive's, `src/guard.ts`, runs before each command and refuses any other spelling of these: such as `--upload-pack`, `--receive-pack`, a push to another branch, a forced push, `--body-file <path>`, `-F<path>`, `git -C`, a variable set before the command, or one of them inside `sh -c`, a substitution or a pipe. It also refuses these commands once the worktree's `.git` points at another git folder, and refuses `security`, which reaches the keychain.
+
+**This doesn't stop all that an agent that means harm could do.** The tests that `hive test` runs are the main agent's own, and they run outside the sandbox with all your rights, until they get a sandbox of their own. Claude Code's Read tool isn't in the sandbox, so an agent can still read any file that you can. And the commands in the sandbox still see the environment that hive starts Claude Code with, with the Anthropic API key in API mode. So run hive only in repos you trust.
 
 Sessions load the factory and these parts of the repo, and no settings of yours, neither from `~/.claude` nor from the folder of [another account](#hive):
 
@@ -1369,7 +1380,7 @@ Sessions load the factory and these parts of the repo, and no settings of yours,
 Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.
 A script in the repo that one of those hooks runs, or a command in `hive.yaml`, is the card's own version of it, which an agent can have changed.
 
-The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, and follows `CLAUDE.md`, run `node test/real-claude.ts` in hive's own checkout. It starts two short sessions, on your sign-in, or the account that `~/.hive/account` names, in Subscription mode and on your key in API mode.
+The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, follows `CLAUDE.md`, and runs commands in the sandbox, run `node test/real-claude.ts` in hive's own checkout. It starts three short sessions, on your sign-in, or the account that `~/.hive/account` names, in Subscription mode and on your key in API mode.
 
 ### Designs on claude.ai
 
