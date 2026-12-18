@@ -198,7 +198,7 @@ For each card's pull request, it does what GitHub's answer calls for:
 
 It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
 
-- **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you). The watch then has GitHub merge each one once its required checks pass.
+- **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you) and its default branch requires a check. The watch then has GitHub merge each one once its required checks pass.
 - **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr or [at login](#a-watch-that-starts-at-login) has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
@@ -313,17 +313,23 @@ This is for Linear only. Stop a card from a GitHub issue, or from text, with `hi
 
 ### Merging without you
 
-A repo can have its cards' pull requests merge by themselves, with this in `hive.yaml` at its root:
+A repo whose default branch requires a check can have its cards' pull requests merge by themselves, with this in `hive.yaml` at its root:
 
 ```yaml
 automerge: true
 ```
 
-`hive watch` then turns on GitHub's auto-merge, as a squash, for each card's open pull request, and GitHub merges it once its required checks pass. `automerge` is `true` or `false`, and `false` when it isn't there. As with [`commands`](#more-commands-for-the-agents), only the file on the default branch on GitHub counts, so a card's agent can't set it for itself.
+`hive watch` then turns on GitHub's auto-merge, as a squash, for each card's open pull request. `automerge` is `true` or `false`, and `false` when it isn't there. As with [`commands`](#more-commands-for-the-agents), only the file on the default branch on GitHub counts, so a card's agent can't set it for itself.
 
-**First have the repo require a check on its default branch,** in a branch protection rule or a ruleset on GitHub. With no required check, GitHub merges a pull request at once, even while its other checks run. hive doesn't check this.
+**First have the repo require a check on its default branch,** in a branch protection rule or a ruleset on GitHub. With no required check, GitHub's auto-merge could merge a pull request before its checks have run. So the watch asks GitHub whether the default branch requires one, and goes by the answer:
 
-GitHub has to allow auto-merge and squash merges in the repo too. With admin rights on it, run this once from a checkout of it:
+| The default branch | What the watch does |
+|---|---|
+| Requires a check | Turns auto-merge on, and GitHub merges the pull request once its required checks pass |
+| Requires none, such as in a private repo on GitHub's free plan, which can't have such a rule | Keeps auto-merge off, and turns it off where it is on. Once the checks have passed, it lists the pull request as ready to merge, and says that it waits for you since the default branch requires no check |
+| Can't be told, since GitHub can't say | Keeps auto-merge off, and turns it off where it is on. It says why once, until the reason changes, and asks again on the next pass |
+
+Where a check is required, GitHub has to allow auto-merge and squash merges in the repo too. With admin rights on it, run this once from a checkout of it:
 
 ```sh
 gh repo edit --enable-auto-merge --enable-squash-merge
@@ -341,10 +347,10 @@ automerge-except:
 
 Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. For this list too, only the file on the default branch on GitHub counts.
 
-- **Some pull requests still wait for you:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
+- **Some pull requests wait for you even where a check is required:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
-- **It stays as it is when the watch updates a branch** [for a failed check](#watching-the-cards), since the files that the pull request changes are the same after that. Where it is on, GitHub merges the pull request once the new checks pass.
-- **It is off for a card that you stopped,** here or [from Linear](#stopping-a-card-from-linear). `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true`.
+- **It stays as it is when the watch updates a branch** [for a failed check](#watching-the-cards), since the files that the pull request changes are the same after that. Where no check is required, or GitHub can't say, the watch turns it off first. Where it is on, GitHub merges the pull request once the new checks pass.
+- **It is off for a card that you stopped,** here or [from Linear](#stopping-a-card-from-linear). `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true` and the default branch requires a check.
 - **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
 - **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, or when the pull request needs a review or is behind its base.
 - **Taking the key out turns nothing off.** A pull request that has auto-merge on already keeps it, until you turn it off on GitHub.
