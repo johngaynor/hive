@@ -31,8 +31,6 @@ const STATUSES = ["Stuck", "No PR", "Approve?", "Asking", "See PR", "Working", "
 
 /** The hive that the panel is linked from, for the commands that the panel runs. */
 const HIVE = ["node", path.join(import.meta.dirname, "../../../src/cli.ts")];
-/** The factory that the panel starts a card with. */
-const DEFAULT_FACTORY = path.join(import.meta.dirname, "../../../factories/default");
 
 /** A status, and what there is to say about it. */
 interface Stand {
@@ -167,7 +165,7 @@ export function cardsOf(folders: string[]): { repo: string | null; cards: Card[]
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch, start: [...HIVE, "run", DEFAULT_FACTORY] };
+  return { repo, cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch, start: [...HIVE, "run"] };
 }
 
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */

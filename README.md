@@ -198,7 +198,7 @@ For each card's pull request, it does what GitHub's answer calls for:
 
 It also keeps the default branch up to date in your own checkout, which is the repo's main folder, whoever merged what.
 
-- **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you). The watch then has GitHub merge each one once its required checks pass.
+- **You merge the pull requests,** unless the repo's `hive.yaml` says [`automerge: true`](#merging-without-you) and its default branch requires a check. The watch then has GitHub merge each one once its required checks pass.
 - **It closes an issue as done, and changes nothing else in it.** In Linear, that is the first of the team's completed statuses. It needs the same as reading the issue does: `gh` signed in, or a key for Linear, and either has to be allowed to change issues. A watch that was started from Herdr or [at login](#a-watch-that-starts-at-login) has nothing that you set in a terminal, so keep Linear's key in the keychain for that, as shown further up.
 - **When it can't close an issue, it says so once, and why,** and clears the card away all the same. The issue is then yours to close, and what it blocks is yours to start. Its parent and all above that are left alone, so each is yours to close too once all its sub-issues are closed.
 - **It closes a parent once its last open sub-issue has merged,** in Linear and on GitHub, and says so. A canceled sub-issue counts as closed. It then [starts what the parent blocked](#what-a-merge-starts). When the parent was itself the last open sub-issue of its own parent, the watch closes that one as well, and so on upwards, to any depth. It stops at the first one that has another open sub-issue. It also stops at one that it can't read or close, and says so once, and why. You then close that one and start what it blocks, and close what is above it once all the sub-issues there are closed. Only a merge that the watch sees closes a parent: when you close or cancel the last sub-issue by hand, the parent is yours to close.
@@ -315,17 +315,23 @@ This is for Linear only. Stop a card from a GitHub issue, or from text, with `hi
 
 ### Merging without you
 
-A repo can have its cards' pull requests merge by themselves, with this in `hive.yaml` at its root:
+A repo whose default branch requires a check can have its cards' pull requests merge by themselves, with this in `hive.yaml` at its root:
 
 ```yaml
 automerge: true
 ```
 
-`hive watch` then turns on GitHub's auto-merge, as a squash, for each card's open pull request, and GitHub merges it once its required checks pass. `automerge` is `true` or `false`, and `false` when it isn't there. As with [`commands`](#more-commands-for-the-agents), only the file on the default branch on GitHub counts, so a card's agent can't set it for itself.
+`hive watch` then turns on GitHub's auto-merge, as a squash, for each card's open pull request. `automerge` is `true` or `false`, and `false` when it isn't there. As with [`commands`](#more-commands-for-the-agents), only the file on the default branch on GitHub counts, so a card's agent can't set it for itself.
 
-**First have the repo require a check on its default branch,** in a branch protection rule or a ruleset on GitHub. With no required check, GitHub merges a pull request at once, even while its other checks run. hive doesn't check this.
+**First have the repo require a check on its default branch,** in a branch protection rule or a ruleset on GitHub. With no required check, GitHub's auto-merge could merge a pull request before its checks have run. So the watch asks GitHub whether the default branch requires one, and goes by the answer:
 
-GitHub has to allow auto-merge and squash merges in the repo too. With admin rights on it, run this once from a checkout of it:
+| The default branch | What the watch does |
+|---|---|
+| Requires a check | Turns auto-merge on, and GitHub merges the pull request once its required checks pass |
+| Requires none, such as in a private repo on GitHub's free plan, which can't have such a rule | Keeps auto-merge off, and turns it off where it is on. Once the checks have passed, it lists the pull request as ready to merge, and says that it waits for you since the default branch requires no check |
+| Can't be told, since GitHub can't say | Keeps auto-merge off, and turns it off where it is on. It says why once, until the reason changes, and asks again on the next pass |
+
+Where a check is required, GitHub has to allow auto-merge and squash merges in the repo too. With admin rights on it, run this once from a checkout of it:
 
 ```sh
 gh repo edit --enable-auto-merge --enable-squash-merge
@@ -343,10 +349,10 @@ automerge-except:
 
 Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. For this list too, only the file on the default branch on GitHub counts.
 
-- **Some pull requests still wait for you:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
+- **Some pull requests wait for you even where a check is required:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed.
 - **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you. When it can't turn it off, it doesn't send the card back, and says why.
-- **It stays as it is when the watch updates a branch** [for a failed check](#watching-the-cards), since the files that the pull request changes are the same after that. Where it is on, GitHub merges the pull request once the new checks pass.
-- **It is off for a card that you stopped,** here or [from Linear](#stopping-a-card-from-linear). `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true`.
+- **It stays as it is when the watch updates a branch** [for a failed check](#watching-the-cards), since the files that the pull request changes are the same after that. Where no check is required, or GitHub can't say, the watch turns it off first. Where it is on, GitHub merges the pull request once the new checks pass.
+- **It is off for a card that you stopped,** here or [from Linear](#stopping-a-card-from-linear). `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. After `hive resume`, the watch turns it on again where `automerge` is `true` and the default branch requires a check.
 - **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
 - **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, or when the pull request needs a review or is behind its base.
 - **Taking the key out turns nothing off.** A pull request that has auto-merge on already keeps it, until you turn it off on GitHub.
@@ -507,10 +513,10 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **Issues that block each other in a loop** are all in Blocked, other than those with sub-issues. With none of those in the loop, the newest is at the top level, with the others under it.
 - **A search moves no issue to another section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it. The head of a chain isn't in Blocked when the search finds none of the issues right under it. An issue with sub-issues stays in its section when the search leaves them all out.
 
-**Start** is on each row of Ready to start. It runs `hive run` for that issue in the repo's main folder, with hive's [`factories/default`](factories/default/factory.yaml), on the first click and with no confirmation. The card then runs on by itself, also once Herdr is closed. A click on the rest of the row still opens the issue in Linear.
+**Start** is on each row of Ready to start. It runs `hive run` for that issue in the repo's main folder, on the first click and with no confirmation. The card goes through the factory that the repo's [space in hive](#spaces) names, which isn't a space of Herdr's. It then runs on by itself, also once Herdr is closed. A click on the rest of the row still opens the issue in Linear.
 
 - **The row says that it is starting,** and Start can't be clicked again, until the card is in Agents. The row then leaves the section. If no card has come about 20 seconds after `hive run` ended well, Start can be clicked again.
-- **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
+- **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team, or that the repo is in no space in hive. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
 - **Start is dimmed, and says why when you point at it,** with no repo, when the repo's cards couldn't be read, and for a moment after you go to another space, until the panel has read that space's repo.
 - **It runs by way of your login shell,** with what that shell's own files set, so `node`, `git`, `claude` and `gh` have to be on the `PATH` there.
 
@@ -1074,12 +1080,12 @@ Running research, with foreman. This can take a few minutes.
 
 In a chat, `hive do` has ended by then, so all that this section says it prints is in [the file that it named](#what-a-routine-does-and-keeps).
 
-- **The card runs on by itself,** also once the terminal or the chat is closed. It goes through [the default factory](#the-default-factory), and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
+- **The card runs on by itself,** also once the terminal or the chat is closed. It goes through the factory that the repo's [space](#spaces) names, and the Dashboard shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
 - **A Linear issue is made in the team's first status of the type unstarted,** by the team's own order, such as Todo, as a [sub-issue](#breaking-a-card-down) is, or in its default status when it has none. It then moves on to In Progress as the card starts.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
 - **When `hive watch` finds the new issue in Todo and starts it first,** `hive do` says `Something else, such as hive watch, has started the card already, so hive do leaves it to that.`, and exits with 0. The watch goes by the issue's own labels, so an issue that didn't get the routine's label then starts at the factory's first step.
-- **When the card can't be started,** `hive do` says why and how to start it, and exits with 1. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
+- **When the card can't be started,** `hive do` says why and how to start it, which is `hive run` with the issue's link, and exits with 1. That is so too when the repo is in no [space](#spaces) or in more than one, or the space's `hive.yaml` can't be used, so put that right first. The Dashboard has the reason as well. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
 
 When the issue that an earlier run of the routine made is still open, hive adds the card's text to it as a comment, and makes no second issue. It then prints only this:
 
@@ -1200,11 +1206,11 @@ ln -s ~/code/api ~/.hive/spaces/acme/repos/
 
 To put another repo in it, make one more link in its `repos`.
 
-- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. So does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself, and the Dashboard's Start, go as their own sections here say.
+- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. So does Start in [Herdr](#your-cards-in-herdr), so does [the card that a routine makes](#where-a-routines-card-goes), and so does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself go as their own sections here say.
 - **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
 - **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
-- **Neither starts a card when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run <card>` then makes nothing, says what to do, and exits with 1. The watch says it once, starts no issue from Todo, and goes on with the rest. Once it is put right, the next pass starts them.
+- **None of them starts a card when hive can't tell the factory:** the repo is in no space or in more than one, or the space's `hive.yaml` is missing, isn't YAML, or names no factory that hive has. `hive run <card>` then makes nothing, says what to do, and exits with 1. `hive do` still does its routine, and [keeps the issue that it made](#where-a-routines-card-goes). The watch says it once, starts no issue from Todo, and goes on with the rest. Once it is put right, the next pass starts them.
 
 ### What a repo needs
 

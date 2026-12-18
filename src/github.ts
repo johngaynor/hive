@@ -1,6 +1,7 @@
 // Reads a card's pull request from GitHub, with the gh sign-in of whoever runs
-// hive, turns GitHub's auto-merge on it on and off, and has GitHub bring its
-// branch up to date. It changes nothing else.
+// hive, and whether a branch requires a check, turns GitHub's auto-merge on the
+// pull request on and off, and has GitHub bring its branch up to date. It
+// changes nothing else.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -80,6 +81,46 @@ export async function isBehind({ folder }: Worktree, { base, commit }: Pull): Pr
   }
 }
 
+/**
+ * Whether GitHub merges nothing into `branch` before a check has passed, by a
+ * ruleset or by a branch protection rule. Neither call tells of the other kind,
+ * and what GitHub says of one counts even when the other fails.
+ */
+export async function requiresCheck({ folder }: Pick<Worktree, "folder">, branch: string): Promise<boolean> {
+  const name = encodeURIComponent(branch);
+  const read = async <T>(path: string): Promise<T> => JSON.parse(await gh(folder, "api", path)) as T;
+  const byRuleset = async () => {
+    try {
+      const rules = await read<GhRule[]>(`repos/{owner}/{repo}/rules/branches/${name}?per_page=100`);
+      return rules.some(({ type, parameters }) => type === "required_status_checks" && hasAny(parameters?.required_status_checks));
+    } catch (error) {
+      if (NO_RULESETS.test(saidBy(error))) return false;
+      throw error;
+    }
+  };
+  const byProtection = async () => {
+    // Its `protected` is true for a ruleset too, also for one that requires no check.
+    const { protection } = await read<GhBranch>(`repos/{owner}/{repo}/branches/${name}`);
+    const checks = protection?.required_status_checks;
+    return hasAny(checks?.contexts) || hasAny(checks?.checks);
+  };
+  let wrong: unknown;
+  for (const requires of [byRuleset, byProtection]) {
+    try {
+      if (await requires()) return true;
+    } catch (error) {
+      wrong ??= error;
+    }
+  }
+  if (wrong === undefined) return false;
+  throw wrong instanceof HiveError ? wrong : new HiveError(`GitHub couldn't say whether ${branch} requires a check: ${saidBy(wrong)}`);
+}
+
+const hasAny = (list: unknown[] | undefined) => list !== undefined && list.length > 0;
+
+/** How gh fails for the rulesets of a private repo whose plan has none, whichever plan it names. */
+const NO_RULESETS = /upgrade to .+ to enable this feature.*\(HTTP 403\)/i;
+
 /** Has GitHub merge the base into the pull request's branch. The new commit may show only after a moment. */
 export async function updateBranch({ folder }: Worktree, { url, base }: Pull): Promise<void> {
   try {
@@ -108,6 +149,17 @@ interface GhPull {
 interface GhCheck {
   name: string;
   state: string;
+}
+
+/** What GitHub gives of a ruleset's rule that holds for a branch. */
+interface GhRule {
+  type: string;
+  parameters?: { required_status_checks?: unknown[] };
+}
+
+/** What GitHub gives of a branch. Its protection is by a branch protection rule alone. */
+interface GhBranch {
+  protection?: { required_status_checks?: { contexts?: unknown[]; checks?: unknown[] } };
 }
 
 const PASSED = ["SUCCESS", "NEUTRAL", "SKIPPED"];

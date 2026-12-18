@@ -47,9 +47,6 @@ import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 /** How to call this hive, for commands the person can copy. */
 const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
 
-/** The factory to start a routine's card with. */
-const DEFAULT_FACTORY = path.join(import.meta.dirname, "../factories/default");
-
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
@@ -328,13 +325,14 @@ async function giveCard({ place, ...card }: ReportCard, file: string): Promise<v
   if (why !== null) noteCard(file, { ...became, why });
 }
 
-/** Starts the card of an issue that hive has just made, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When something else started it first, such as a watch that found the issue in Todo, it says so and leaves the card to that. When it can't be started, it says how to start it, and gives back why, or else null. */
+/** Starts the card of an issue that hive has just made, in the factory that the repo's space names, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When something else started it first, such as a watch that found the issue in Todo, it says so and leaves the card to that. When it can't be started, it says how to start it, and gives back why, or else null. */
 async function startMade({ issue, labelled, readsLabels }: NewIssue, label: string): Promise<string | null> {
   const from = checkout();
   let folder = "";
   try {
+    const factory = factoryOf(from);
     const card = await readCard(issue.link);
-    await begin(from, DEFAULT_FACTORY, { ...card, labels: [...card.labels, label] }, async (run) => {
+    await begin(from, factory, { ...card, labels: [...card.labels, label] }, async (run) => {
       folder = run.folder;
     });
   } catch (error) {
@@ -346,7 +344,7 @@ async function startMade({ issue, labelled, readsLabels }: NewIssue, label: stri
       !readsLabels ? `, at the factory's first step and not at the one that the label ${label} leads to, since hive run reads no labels of this issue`
       : labelled ? ""
       : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
-    fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${how}:\n${commands(from, `run "${DEFAULT_FACTORY}" ${issue.link}`)}`);
+    fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${how}:\n${commands(from, `run ${issue.link}`)}`);
     return wrongWith(error);
   }
   let printed = "";
