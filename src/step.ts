@@ -3,6 +3,7 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { linked } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readRepo } from "./commands.ts";
@@ -12,6 +13,7 @@ import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
 import { git, ignoreFolder, works } from "./store.ts";
 import type { Run, Told } from "./store.ts";
+import type { IssueName } from "./trackers/tracker.ts";
 
 /** How a step ended. */
 export interface Handoff {
@@ -24,7 +26,7 @@ export interface Handoff {
   needsHuman?: boolean;
   /** What it breaks the card down into, to be made sub-issues. The card then ends there. */
   slices?: Slice[];
-  /** The cards that it gave beside what it asks the human. Their titles and texts are at the end of `text` too. */
+  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them. */
   cards?: CaseCard[];
   /** The Claude Code session that ran it. */
   session: string;
@@ -44,13 +46,27 @@ export interface Handoff {
   question?: Question;
 }
 
-/** A card that a step's agent wrote for a case that failed, for the human to make an issue of. */
+/** A card that a step's agent wrote for a case that failed, which hive puts in an issue where the repo says to, or else leaves for the human to make. */
 export interface CaseCard {
   title: string;
   text: string;
   /** The test's file from the repo's root and its full name, just as the log prints it. */
   case: string;
+  /** What became of it, once hive has seen to it. Not there until then, as when hive was stopped first. */
+  put?: CardPut;
 }
+
+/**
+ * What became of a card that a step gave: hive made an issue of it, added it to
+ * the open issue for its case as a comment, or found that this run had put it in
+ * an issue already. Or it is only in the hand-off, since the repo names no place
+ * for it, or with why it couldn't be put in one.
+ */
+export type CardPut =
+  | { issue: IssueName; how: "made"; labelled: boolean; readsLabels: boolean }
+  | { issue: IssueName; how: "added" | "before" }
+  | { printed: true }
+  | { why: string };
 
 /** What a step asked, or a gate after it, as a comment on the card's issue. */
 export interface Question {
@@ -107,7 +123,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
-    return { ...ended, text: [ended.text, ...shown(tidied, step.card)].join("\n\n"), cards: tidied };
+    return { ...ended, text: `${ended.text}${cardsShown(tidied, step.card)}`, cards: tidied };
   }
   if (status !== "done" || slices.length === 0) return ended;
 
@@ -118,9 +134,30 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   return { ...ended, next: END, slices: tidied };
 }
 
-/** Each card as the human sees it at the end of a hand-off, to make an issue of as it is. */
-function shown(cards: CaseCard[], label: string): string[] {
-  return cards.map(({ title, text }, i) => `${cards.length === 1 ? "The card" : `Card ${i + 1} of ${cards.length}`} to make, with the label ${label}:\n\n${title}\n\n${text}`);
+/**
+ * The cards as the human sees them at the end of a hand-off, from its blank line
+ * on: each with the link to its issue and how to start it, once hive has put it
+ * in one, or else to make an issue of as it is, with why hive couldn't when it
+ * tried. `label` is the one that the step gives its cards.
+ */
+export function cardsShown(cards: CaseCard[], label: string): string {
+  return cards.map((card, i) => `\n\n${cardShown(card, cards.length === 1 ? "The card" : `Card ${i + 1} of ${cards.length}`, label)}`).join("");
+}
+
+function cardShown({ title, text, put }: CaseCard, head: string, label: string): string {
+  const printed = `${head} to make, with the label ${label}:\n\n${title}\n\n${text}`;
+  if (put === undefined || "printed" in put) return printed;
+  if ("why" in put) return `${printed}\n\nhive couldn't put it in an issue, so make one of it yourself, or add it as a comment to the open issue for its case. ${put.why.replace(/\s+/g, " ")}`;
+  const { issue, how } = put;
+  const where =
+    how === "made" ? `hive made it an issue: ${linked(issue)}`
+    : how === "added" ? `hive added it as a comment to the open issue for its case: ${linked(issue)}`
+    : `This run put the same case in an issue already, and nothing new failed since, so hive added nothing to it: ${linked(issue)}`;
+  const notes = [
+    ...(how === "made" && !put.labelled ? [`It has no label, since there is no label ${label} there, and hive makes none.`] : []),
+    ...(how === "made" && !put.readsLabels ? [`hive reads no labels of such an issue, so its card starts at the factory's first step.`] : []),
+  ];
+  return [`${head}, ${title}:`, where, ...notes, `To start its card: hive run ${issue.link}`].join("\n");
 }
 
 /** How many cards a step can give beside what it asks. */
@@ -247,7 +284,7 @@ const SLICES = `Leave this out, unless the card is to be broken down into smalle
   - needs: the numbers of the slices before it that have to be merged first, such as [1], or [] when there are none.`;
 
 /** What a step is told when it can give cards beside what it asks the human. */
-const CARDS = `One card for each case that failed and that is to be seen to on a card of its own, when the step's own rules ask for that. Otherwise leave this out. Unless the status is needs-human, it isn't used. hive adds each card's title and text to the end of your hand-off, for the human to make an issue of as it is, so don't repeat them there. Give at most ${MOST_CARDS}. When there are more cases, name the rest in your hand-off. Each has:
+const CARDS = `One card for each case that failed and that is to be seen to on a card of its own, when the step's own rules ask for that. Otherwise leave this out. Unless the status is needs-human, it isn't used. Once you have handed off, hive puts each card in an issue, or adds it as a comment to the open one for its case, where the repo says to, and adds the link to the end of your hand-off. Where it doesn't, hive adds the card's title and text there, for the human to make an issue of as it is. So don't repeat them there. Give at most ${MOST_CARDS}. When there are more cases, name the rest in your hand-off. Each has:
   - title: a short name for what is to be done, on one line of at most ${MOST_TITLE} characters.
   - text: its description, in Markdown. Whoever works on the card sees neither your hand-off nor this card, so it has to be enough by itself.
   - case: the test's file from the repo's root and its full name just as the log prints it, on one line, so that whoever writes of the same case names it in the same way.`;
