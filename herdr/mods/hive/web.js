@@ -1,8 +1,10 @@
-// The Web tab, over the side that your terminals are on: what hive web's page
-// shows, in a phone, while hive web runs on this computer and answers. Above the
-// phone is its address, which opens the page in the browser. When it doesn't
-// answer, the tab has the command that starts it in place of the phone. There is
-// one for the computer, so this is the same in every space.
+// The Web tab, over the side that your terminals are on: whether hive web runs on
+// this computer, and since when, with Start or Stop for it, as the Watch and
+// Dispatcher tabs have, and watching.js has its words and when each can be
+// pressed. Under that is what hive web's page shows, in a phone, while it
+// answers. Above the phone is its address, which opens the page in the browser.
+// When it doesn't answer, the tab has the commands that end it in place of the
+// phone. There is one for the computer, so this is the same in every space.
 //
 // web.ts finds hive web and asks it, every few seconds while the tab shows. This
 // only draws what that says, and the words of the phone and their order are those
@@ -10,10 +12,17 @@
 // show, and once that is old, so that an old state never passes for the one now.
 import { div } from "gpui-kit";
 import { TextView, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, spaces, window } from "herdr";
-import { small } from "./switch.js";
+import { appHome, checking, exec, run, spaces, window } from "herdr";
+import { presses, seen } from "./seen.js";
+import { noteStart, small, stopNoted } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
+import { statusRow } from "./watches.js";
+import { STARTS_MS, STOPS_MS, keyOf, webLine } from "./watching.js";
+
+const WORDS = { title: "Web", tips: { Start: "Run hive web in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
+/** Why Start can't be pressed in a space with no repo, or one on another computer, since hive web shows the cards of the repo that it starts in. */
+export const CANT = "Open a terminal in a repo on this computer to start it with that repo's cards.";
 
 /** As often as the page itself reads. */
 const READ_MS = 5000;
@@ -30,23 +39,30 @@ const SCREEN = 390;
 const TALLEST = 844;
 const FRAME = 10;
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each is what web.ts said, what was pressed and whether Start can't be pressed here. */
+const NOW = new Date(2026, 0, 5, 14, 31).getTime();
+const START = ["node", "/code/hive/src/cli.ts", "web"];
+const RUNS = { port: 4484, pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime(), start: START };
+const NONE = { starts: {}, stops: {} };
 const SAMPLES = [
-  { state: "on", port: 4484, at: 0, page: { note: "Last read at 14:05:10", sections: [
+  [{ state: "on", ...RUNS, at: NOW, page: { note: "Last read at 14:05:10", sections: [
     { heading: "Dispatcher", rows: [{ box: false, lines: [[{ text: "On for 4m", stands: "on" }]] }] },
     { heading: "api", folder: "/code/api", rows: [
       { box: false, lines: [[{ text: "Watch off", stands: "stuck" }]] },
       { box: true, lines: [[{ text: "Asking", title: true, stands: "needs" }, { text: "LAB-12 · 4m", stands: "quiet" }], [{ text: "Add a JSON flag", title: true }], [{ text: "plan asks: Which one?", stands: "quiet" }]], link: "https://linear.app/acme/issue/LAB-12" },
     ] },
-  ] } },
-  { state: "older", port: 4484 },
-  { state: "off" },
-  { state: "silent", port: 4484, pid: 7, why: "it gave no answer in 15 seconds" },
-  { problem: "node ended with 1" },
+  ] } }, NONE],
+  [{ state: "older", ...RUNS }, { starts: {}, stops: { [keyOf(RUNS)]: { at: NOW } } }],
+  [{ state: "off", start: START }, NONE],
+  [{ state: "off", start: START }, { starts: { web: NOW }, stops: {} }],
+  [{ state: "off", start: START }, NONE, CANT],
+  [{ state: "silent", ...RUNS, why: "it gave no answer in 15 seconds" }, NONE],
+  [{ problem: "node ended with 1" }, NONE],
 ];
 
 export function samples(t) {
-  return SAMPLES.map((data, i) => div().id(`web-sample-${i}`).h(data.state === "on" ? 600 : 160).flex_none().child(page(t, `web-sample-${i}-view`, data)));
+  return SAMPLES.map(([data, pressed, cant], i) => div().id(`web-sample-${i}`).h(data.state === "on" ? 600 : 160).flex_none()
+    .child(page(t, `web-sample-${i}-view`, data, webLine(data, pressed, NOW, { cant }))));
 }
 
 /** Whether what web.ts said is too old to pass for how it stands now. Only what the phone shows says when that was. */
@@ -117,13 +133,36 @@ export class WebView {
     this.look(); // It is also drawn while it doesn't show.
     if (shown() === "web" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     else if (!open || over.asked !== asked) this.read(cx);
-    return page(t, "web", this.data);
+    return page(t, "web", this.data, this.line(), (cx) => this.press(cx));
+  }
+
+  line() {
+    const space = spaces().find((space) => space.active);
+    const cant = !seen().repo || space?.machine ? CANT : undefined; // hive web would run on the other computer.
+    return webLine(this.data, presses(), Date.now(), { cant });
+  }
+
+  /** Starts hive web in the repo you are in, or stops the one that runs, unless that was pressed a moment ago, since a click can come before the button is drawn as dimmed. */
+  press(cx) {
+    const { button, can } = this.line();
+    if (!can) return;
+    const { data } = this;
+    if (button === "Start") {
+      run("tab.new", { name: "hive web", space: spaces().find((space) => space.active)?.id, folder: seen().repo, argv: data.start, focus: false });
+      noteStart("web");
+    } else cx.spawn(async (cx) => {
+      await stopNoted("web", { pid: data.pid, since: data.since }); // Why it couldn't is among the presses.
+      cx.notify();
+    });
+    cx.notify();
+    cx.timer.after(button === "Start" ? STARTS_MS : STOPS_MS, (cx) => cx.notify());
   }
 }
 
-function page(t, id, data) {
-  const box = v_flex().id(id).size_full().bg(t.background).p(16).gap(12).text_size(13).text_color(t.muted);
-  // With the phone, only its screen scrolls, so that the address stays above it.
+function page(t, id, data, line, click) {
+  const box = v_flex().id(id).size_full().bg(t.background).p(16).gap(12).text_size(13).text_color(t.muted)
+    .child(statusRow(t, id, WORDS, line, click));
+  // With the phone, only its screen scrolls, so that the row and the address stay above it.
   return data?.state === "on" ? box.child(address(t, id, data)).child(phone(t, id, data.page)) : box.overflow_y_scrollbar().children(partsOf(t, id, data));
 }
 
@@ -169,19 +208,11 @@ function lineOf(t, parts) {
   return others.length === 0 ? first.w_full() : h_flex().w_full().gap(12).items_start().justify_between().child(first).children(others);
 }
 
-/** What the tab says with no phone to show, from the top down. */
+/** What the tab says under its status row with no phone to show, from the top down. The row says it all before the first read, when it can't be read, and while none runs. */
 function partsOf(t, id, data) {
-  if (data === null) return [div().child("Looking…")];
-  if (data.problem !== undefined) return [div().text_color(t.ansi1).child(`Couldn't tell whether hive web runs: ${data.problem}`)];
+  if (data === null || data.problem !== undefined || data.state === "off") return [];
   if (data.state === "older") {
     return [address(t, id, data), div().child("This hive web is of an older hive, so it can't say what its page shows. It starts again by itself once you update the checkout of hive that it runs from.")];
-  }
-  if (data.state === "off") {
-    return [
-      div().text_color(t.foreground).child("hive web doesn't run on this computer, so the page for your phone isn't up."),
-      div().child("To start it, run this in a terminal, in a checkout of the repo to show:"),
-      commands(id, "hive web"),
-    ];
   }
   return [
     div().text_color(t.ansi1).child(`hive web runs on port ${data.port}, but doesn't answer: ${data.why}`),

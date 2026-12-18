@@ -5,24 +5,37 @@
 
 import { once } from "node:events";
 import { request } from "node:http";
+import path from "node:path";
 import { text } from "node:stream/consumers";
 import { GIVE_UP } from "../../../src/page.js";
 import { HOST } from "../../../src/reach.ts";
 import type { Shows } from "../../../src/shows.ts";
 import { runningWeb, webOf } from "../../../src/web.ts";
 
-/** How hive web stands: none runs, or one runs on `port` as the process `pid` but doesn't answer, and why, or one answers on `port` but is of a hive that had no description yet, or it gave what its page shows, at that time in milliseconds since 1970. */
-export type Web = { state: "off" } | { state: "silent"; port: number; pid: number; why: string } | { state: "older"; port: number } | { state: "on"; port: number; at: number; page: Shows };
+/** The command that starts hive web, with the hive that this is part of, which the panel is linked from. */
+const START = ["node", path.join(import.meta.dirname, "../../../src/cli.ts"), "web"];
+
+/** One that runs, on `port`, as the process `pid`, since then in milliseconds since 1970. */
+type Runs = { port: number; pid: number; since: number };
+
+/**
+ * How hive web stands, with `start`, the command that starts one: none runs, or
+ * one runs but doesn't answer, and why, or one answers but is of a hive that had
+ * no description yet, or it gave what its page shows, at that time in
+ * milliseconds since 1970.
+ */
+export type Web = { start: string[] } & ({ state: "off" } | ({ state: "silent"; why: string } & Runs) | ({ state: "older" } & Runs) | ({ state: "on"; at: number; page: Shows } & Runs));
 
 /** How hive web stands now. It has `limit` milliseconds to answer. */
 export async function webNow(limit = GIVE_UP): Promise<Web> {
+  const start = START;
   const running = runningWeb();
-  if (running === null) return { state: "off" };
-  const { port, pid } = running;
-  const answer = await ask(port, limit);
-  if ("page" in answer) return { state: "on", port, at: Date.now(), page: answer.page };
-  if (webOf(port) === null) return { state: "off" }; // It may have been stopped meanwhile.
-  return "why" in answer ? { state: "silent", port, pid, why: answer.why } : { state: "older", port };
+  if (running === null) return { state: "off", start };
+  const runs = { port: running.port, pid: running.pid, since: running.since.getTime() };
+  const answer = await ask(runs.port, limit);
+  if ("page" in answer) return { state: "on", ...runs, at: Date.now(), page: answer.page, start };
+  if (webOf(runs.port) === null) return { state: "off", start }; // It may have been stopped meanwhile.
+  return "why" in answer ? { state: "silent", ...runs, why: answer.why, start } : { state: "older", ...runs, start };
 }
 
 /** What the page of the hive web on that port shows, or that it has no such path, or why it gives no whole answer. */

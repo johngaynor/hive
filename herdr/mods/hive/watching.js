@@ -1,5 +1,5 @@
 // How high the sidebar's Services section is, as the layout has it, what its
-// icons say when hovered, and what the Watch and Dispatcher tabs say of what
+// icons say when hovered, and what the Watch, Dispatcher and Web tabs say of what
 // runs. It imports nothing of Herdr's, so that the tests can run it.
 
 /** One row, with room above and below it for the button. Folded, two icons of 16, one above the other, with 8 between them and 10 above and below. It is the same in every state. */
@@ -9,7 +9,7 @@ export function heightOf(narrow) {
 
 /** How long Start reads as starting at most, in that section and those tabs. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the tabs give a watch or a dispatcher to end, and the Dashboard a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
+/** How long the tabs give a watch, a dispatcher or a hive web to end, and the Dashboard a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */
@@ -64,7 +64,22 @@ export function dispatcherLine(dispatcher, presses, now, { cant, name } = {}) {
   return { color: "dim", words: `off, so hive test runs the tests at once on ${name ?? "this Mac"}`, button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
 }
 
-/** The status of a watch or a dispatcher that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
+/**
+ * The Web tab's status, in the form that watchLine gives. `data` is what web.ts
+ * last said, or null before it has. `cant` is why hive web can't be started from
+ * here, if so. One that runs counts as running whether it answers or not, since
+ * Stop is for it either way.
+ */
+export function webLine(data, presses, now, { cant } = {}) {
+  const none = { button: null, can: false, fault: false };
+  if (data === null) return { ...none, color: "dim", words: "Looking…", below: null };
+  if (data.problem !== undefined) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't tell whether hive web runs: ${data.problem}`, fault: true };
+  if (data.state !== "off") return runsLine(data, presses, now, `running on port ${data.port} since ${whenOf(data.since, now)}`, "its answers"); // One from launchd runs for days.
+  if (isStarting("web", presses, now)) return STARTING;
+  return { color: "dim", words: "off, so the page for your phone isn't up", button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
+}
+
+/** The status of a watch, a dispatcher or a hive web that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
 function runsLine(running, presses, now, words, waits) {
   const stop = presses.stops[keyOf(running)];
   if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };

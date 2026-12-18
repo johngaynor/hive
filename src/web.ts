@@ -159,8 +159,8 @@ export function webOf(port: number): { pid: number; since: Date } | null {
   return heldSince(lockOf(port), SERVING);
 }
 
-/** The hive web that runs on this computer, by its port and its process, or null when none does. With more than one, it is the one on the port of HIVE_WEB_PORT, or else on the usual one, or else the one that started last. */
-export function runningWeb(): { port: number; pid: number } | null {
+/** The hive web that runs on this computer, by its port, its process and since when, or null when none does. With more than one, it is the one on the port of HIVE_WEB_PORT, or else on the usual one, or else the one that started last. */
+export function runningWeb(): { port: number; pid: number; since: Date } | null {
   const folder = path.dirname(lockOf(WEB_PORT));
   const ports = existsSync(folder) ? readdirSync(folder).flatMap((name) => /^web-(\d+)\.lock$/.exec(name)?.[1] ?? []).map(Number) : [];
   const running = ports.flatMap((port) => {
@@ -169,7 +169,7 @@ export function runningWeb(): { port: number; pid: number } | null {
   }).sort((a, b) => b.since.getTime() - a.since.getTime());
   const on = (wanted: number) => running.find(({ port }) => port === wanted);
   const found = on(Number(process.env.HIVE_WEB_PORT)) ?? on(WEB_PORT) ?? running[0];
-  return found === undefined ? null : { port: found.port, pid: found.pid };
+  return found ?? null;
 }
 
 /** The status that the request is refused with, and its headers, or null when it may have an answer. */
