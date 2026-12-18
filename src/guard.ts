@@ -20,6 +20,8 @@ export interface Place {
   folder: string;
   /** The git folder of `folder` as the session began. */
   gitDir: string;
+  /** The git folder that all the repo's worktrees share, where git finds their settings and hooks, as the session began. */
+  commonDir: string;
   /** The card's branch, the one branch that the session may push. */
   push?: string | undefined;
 }
@@ -456,13 +458,17 @@ export function quote(text: string): string {
   return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 }
 
-/** Whether the command runs in the session's own folder, and that still has the git folder that it began with. An agent that pointed it at another could have git run the hooks and settings there. */
-function inPlace({ folder, gitDir }: Place, cwd: string): boolean {
+/** Whether the command runs in the session's own folder, and that still has the git folders that it began with, its own and the shared one. An agent that pointed it at others could have git run the hooks and settings there. */
+function inPlace({ folder, gitDir, commonDir }: Place, cwd: string): boolean {
   try {
     if (realpathSync(cwd) !== realpathSync(folder)) return false;
     const dotGit = path.join(folder, ".git");
     const named = statSync(dotGit).isDirectory() ? dotGit : path.resolve(folder, /^gitdir: (.*)$/m.exec(readFileSync(dotGit, "utf8"))![1]!.trim());
-    return realpathSync(named) === realpathSync(gitDir);
+    if (realpathSync(named) !== realpathSync(gitDir)) return false;
+    // A worktree's git folder names the shared one, where git finds the settings and hooks. A repo's own git folder is that.
+    const commondir = path.join(named, "commondir");
+    const common = statSync(commondir, { throwIfNoEntry: false }) === undefined ? named : path.resolve(named, readFileSync(commondir, "utf8").trim());
+    return realpathSync(common) === realpathSync(commonDir);
   } catch {
     return false;
   }
@@ -566,7 +572,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
 /** The place, from the hook's arguments. */
 function placeFrom(args: string[]): Place {
   const given = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
-  return { folder: given("folder") ?? "", gitDir: given("git-dir") ?? "", push: given("push") };
+  return { folder: given("folder") ?? "", gitDir: given("git-dir") ?? "", commonDir: given("common-dir") ?? "", push: given("push") };
 }
 
 /** Whether this file is what node was asked to run, as by Claude Code, and not one that is imported. */

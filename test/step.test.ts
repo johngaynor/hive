@@ -204,33 +204,48 @@ test("the main agent is allowed each git and gh command that its steps tell it t
   assert.ok(said.some(([command, says]) => command.startsWith("gh pr create") && says.includes("--body 'A body'")), "a body on stdin is given as text");
 });
 
-/** Each row is a session, how it is run in a repo whose checkout is `checkout`, and the commands that run outside its sandbox. Its folder is the checkout, and only the build step's is on a card's branch. */
-const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promise<string[]>, outside: string[]][] = [
+/** The commands of a card's main agent that run outside its sandbox, with what it may push. */
+const MAIN_OUTSIDE = (...pushes: string[]) => ["hive test", "hive test *", "git fetch origin", ...pushes, ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)];
+const CARD_PUSHES = [`git push origin ${CARD}`, `git push -u origin ${CARD}`, `git push --set-upstream origin ${CARD}`];
+
+/** Each row is a session, how it is run in a repo whose checkout is `checkout`, and the commands that run outside its sandbox. It gives back what claude was given, and the folder that the session ran in. */
+const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promise<{ args: string[]; cwd: string }>, outside: string[]][] = [
   [
     "a card's main agent",
     async (t, checkout) => {
       git(checkout, "checkout", "--quiet", "-b", CARD);
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps.build!, newRun("A card", checkout));
-      return claude.calls()[0]!.args;
+      return claude.calls()[0]!;
     },
-    ["hive test", "hive test *", "git fetch origin", `git push origin ${CARD}`, `git push -u origin ${CARD}`, `git push --set-upstream origin ${CARD}`, ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)],
+    MAIN_OUTSIDE(...CARD_PUSHES),
+  ],
+  [
+    "a card's main agent in a worktree of its own",
+    async (t, checkout) => {
+      const folder = path.join(path.dirname(checkout), "card");
+      git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps.build!, newRun("A card", folder));
+      return claude.calls()[0]!;
+    },
+    MAIN_OUTSIDE(...CARD_PUSHES),
   ],
   [
     "a card's main agent on the default branch, which may push nothing",
     async (t, checkout) => {
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps.build!, newRun("A card", checkout));
-      return claude.calls()[0]!.args;
+      return claude.calls()[0]!;
     },
-    ["hive test", "hive test *", "git fetch origin", ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)],
+    MAIN_OUTSIDE(),
   ],
   [
     "the reviewer",
     async (t, checkout) => {
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);
       await runStep(factory, factory.steps.review!, newRun("A card", checkout));
-      return claude.calls()[0]!.args;
+      return claude.calls()[0]!;
     },
     [],
   ],
@@ -240,7 +255,7 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
       setEnv(t, "LINEAR_API_KEY", KEY);
       const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
       await runRoutine(path.join(import.meta.dirname, "../routines/flaky-tests"), checkout);
-      return claude.calls()[0]!.args;
+      return claude.calls()[0]!;
     },
     ["hive test"],
   ],
@@ -259,15 +274,19 @@ for (const [what, run, outside] of SANDBOXES) {
       filesystem: { allowRead: ["~/.hive"], allowWrite: ["~"], denyRead: ["~/secrets"], denyWrite: ["./build"] },
     };
     commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
-    const { sandbox } = settingsIn(await run(t, checkout));
+    const { args, cwd } = await run(t, checkout);
+    const { sandbox } = settingsIn(args);
     const shared = path.join(checkout, ".git");
     const { filesystem, ...rest } = sandbox;
     assert.deepEqual(rest, { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, excludedCommands: outside });
     const { denyWrite, ...files } = filesystem;
     assert.deepEqual(files, { denyRead: ["~/.hive", "~/.ssh", "~/.config/gh", "~/secrets"], allowWrite: [shared] }, "keys can't be read, and git's folder can be written, for commits");
-    assert.deepEqual([denyWrite[0], denyWrite[1], denyWrite[3]], [path.join(shared, "config"), path.join(shared, "hooks"), "./build"], "nor what has git run a program");
-    assert.match(denyWrite[2], /\/config\.worktree$/);
-    assert.equal(denyWrite.length, 4);
+    // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
+    const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
+    const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
+    const pointers = ["commondir", "gitdir", "config.worktree"];
+    const where = [...pointers.map((file) => path.join(shared, "worktrees", "*", file)), ...pointers.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(cwd, ".git")])];
+    assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree");
   });
 }
 
@@ -370,6 +389,14 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   writeFileSync(dotGit, `gitdir: ${path.join(checkout, ".git")}\n`); // As an agent could, to have git run the hooks and settings of another git folder.
   for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the git folder that the session began with`);
   writeFileSync(dotGit, own);
+  // As an agent could, to have git take its settings and hooks from a folder of its own, if the sandbox let it write there.
+  const commondir = path.join(git(folder, "rev-parse", "--path-format=absolute", "--git-dir"), "commondir");
+  const shared = readFileSync(commondir, "utf8");
+  mkdirSync(path.join(folder, "settings"));
+  writeFileSync(commondir, `${path.join(folder, "settings")}\n`);
+  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
+  writeFileSync(commondir, shared);
+  assert.equal(await guardSays(args, folder, { command: "git fetch origin" }), "nothing", "and runs again once it has that");
 });
 
 /** Each row is a step, and what its agent may run in a repo that names the commands `just lint` and `gh api user`. */

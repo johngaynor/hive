@@ -228,10 +228,10 @@ function gitFolders(folder: string): GitFolders {
 /**
  * Runs before each of the agent's commands, and refuses those that would run
  * outside the sandbox in a form that isn't safe. It is told where the session
- * works, and the branch that it may push.
+ * works, with its git folders, and the branch that it may push.
  */
-function guard({ folder, push }: SessionSpec, { own }: GitFolders): object {
-  const args = [path.join(import.meta.dirname, "guard.ts"), `--folder=${folder}`, `--git-dir=${own}`, ...(push === undefined ? [] : [`--push=${push}`])];
+function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): object {
+  const args = [path.join(import.meta.dirname, "guard.ts"), `--folder=${folder}`, `--git-dir=${own}`, `--common-dir=${shared}`, ...(push === undefined ? [] : [`--push=${push}`])];
   const command = [process.execPath, ...args].map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");
   return { matcher: "Bash|Monitor", hooks: [{ type: "command", command }] };
 }
@@ -252,7 +252,7 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
  * the forms that the guard takes. The repo's own settings can only add paths
  * that may not be read or written.
  */
-function sandboxOf(repo: unknown, { may, push }: SessionSpec, { own, shared }: GitFolders): Settings {
+function sandboxOf(repo: unknown, { folder, may, push }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
   const tests = may === "change" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
   const git = may === "change" ? ["git fetch origin", ...(push === undefined ? [] : ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${push}`))] : [];
@@ -266,10 +266,24 @@ function sandboxOf(repo: unknown, { may, push }: SessionSpec, { own, shared }: G
     filesystem: {
       denyRead: [...HIDDEN, ...pathsIn(denyRead)],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
-      // What would have git run a program, outside the sandbox when it fetches or pushes.
-      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), path.join(own, "config.worktree"), ...pathsIn(denyWrite)],
+      // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
+      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared), ...pathsIn(denyWrite)],
     },
   };
+}
+
+/** The files that a worktree's git folder points at the shared one with, or at its own settings. */
+const POINTERS = ["commondir", "gitdir", "config.worktree"];
+
+/**
+ * The files that say where git finds a worktree's settings and hooks: those of
+ * every worktree of the repo, the other cards' too, and with their own names
+ * for this one's, as the sandbox takes a wildcard only on macOS. And the
+ * worktree's `.git`, which names its git folder.
+ */
+function pointersTo(folder: string, own: string, shared: string): string[] {
+  const all = POINTERS.map((file) => path.join(shared, "worktrees", "*", file));
+  return [...all, ...POINTERS.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(folder, ".git")])];
 }
 
 /**
