@@ -35,6 +35,7 @@ for (const [what, differs, both = false] of PARENT_FREES) {
 /** Each row is an issue that a parent blocked and that isn't to be started, and why the watch says it left it. */
 const PARENT_LEAVES: [what: string, differs: Partial<Told>, reason: string, parent?: Partial<Told>][] = [
   ["is still blocked", { blockers: [ORDERS, LOGIN] }, "it waits for LAB-9"],
+  ["is in the backlog", { state: "backlog" }, "it is in Backlog: nothing blocks it any more, and a move to Todo starts it"],
   ["is in the parent's team but not in the merged card's", { team: "other" }, "it is in another team", { team: "other" }],
 ];
 

@@ -182,6 +182,8 @@ export function sourceOf(card: string): { name: string; link: string } | null {
 export interface Dependent extends IssueName {
   /** What its tracker calls the place it is in, such as a repo, when that is another one than that of the merged card's issue, or else null. */
   elsewhere: Tracker["place"] | null;
+  /** The name of its status when that parks it, as the backlog and triage do, so that only a move to Todo or a direct start starts it, or else null. */
+  parked: string | null;
 }
 
 /** What became of an issue once a card had merged, how to read what it blocked, and how to go on to the one above it. */

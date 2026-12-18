@@ -936,7 +936,8 @@ export function leftOpen({ name, link, why }: Closing): string {
  * Starts each issue that the issue of `merged` blocked, or one of `parents`, the
  * ones above it that are closed too, and that nothing blocks any more, in the
  * same factory. Says what became of every one, once also when several blocked
- * it. One that can't be started doesn't keep the others from it. Gives back
+ * it. One that its status parks, such as in the backlog, is left there: a move
+ * to Todo starts it. One that can't be started doesn't keep the others from it. Gives back
  * false when the watch was stopped meanwhile, so that the next watch does the
  * rest: it goes on from what has a card by then.
  */
@@ -991,9 +992,11 @@ interface Cause {
  * factory in the folder `factory`, and doesn't wait for it. Says what became of
  * it, also when it can't be started. Gives back whether it has a card then, or
  * "halted" when `halted` said that the watch is to start none now, which may
- * also be why something went wrong. Nothing is said or done then.
+ * also be why something went wrong. Nothing is said or done then. One whose
+ * status `parked` names is left alone once it is read in full, so that one that
+ * is still blocked, say, gives that reason.
  */
-async function startIssue(watch: Watch, factory: string, issue: IssueName, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
+async function startIssue(watch: Watch, factory: string, issue: IssueName & { parked?: string | null }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
   const { since, after, free, once } = cause;
   try {
     const card = await readCard(issue.link);
@@ -1002,6 +1005,10 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName, cause
     if (hasCard(watch.repo, issue.name)) {
       leaveIssue(watch, issue, cause, "it has a card already");
       return "started";
+    }
+    if ((issue.parked ?? null) !== null) {
+      leaveIssue(watch, issue, cause, `it is in ${issue.parked}: ${free}, and a move to Todo starts it`);
+      return "left";
     }
     const started = startCard(watch.repo, factory, card, true);
     const { folder } = started.run;

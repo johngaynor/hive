@@ -17,8 +17,13 @@ const cardBefore = (title: string) => (checkout: string, { name, link }: Chained
   return folder;
 };
 
-/** Each row is an issue that a merged one blocked and that isn't to be started, in either tracker, and why the watch says it left it. */
-const LEFT: [what: string, differs: Partial<Told>, reason: (tracker: Chained) => string, before?: (checkout: string, tracker: Chained) => void][] = [
+/** What the watch says of a free Linear issue that a status of `name` parks. */
+const parked = (name: string) => `it is in ${name}: nothing blocks it any more, and a move to Todo starts it`;
+
+/** Each row is an issue that a merged one blocked and that isn't to be started, in either tracker unless it says Linear only, and why the watch says it left it. */
+const LEFT: [what: string, differs: Partial<Told>, reason: (tracker: Chained) => string, before?: (checkout: string, tracker: Chained) => void, linearOnly?: true][] = [
+  ["is in triage", { state: "triage" }, () => parked("Triage"), undefined, true],
+  ["is in the backlog", { state: "backlog" }, () => parked("Backlog"), undefined, true],
   ["is closed", { closed: true, state: "completed" }, () => "it is closed"],
   ["is still blocked", { blockers: [FIRST, LOGIN, ORDERS] }, ({ name }) => `it waits for ${name(9)} and ${name(10)}`],
   ["is a part of a blocked one", { parent: { ...ORDERS, blockers: [LOGIN] } }, ({ name }) => `it waits for ${name(9)}`],
@@ -29,8 +34,8 @@ const LEFT: [what: string, differs: Partial<Told>, reason: (tracker: Chained) =>
   ["has a card whose run is damaged", {}, () => "it has a card already", (checkout, tracker) => writeFileSync(runFile(cardBefore("What it was called")(checkout, tracker)), "{}")],
 ];
 
-for (const [what, differs, reason, before = () => {}] of LEFT) {
-  for (const [called, tracker] of [["Linear", LINEAR], ["GitHub", GITHUB]] as const) {
+for (const [what, differs, reason, before = () => {}, linearOnly] of LEFT) {
+  for (const [called, tracker] of linearOnly ? ([["Linear", LINEAR]] as const) : ([["Linear", LINEAR], ["GitHub", GITHUB]] as const)) {
     test(`a merge leaves a ${called} issue alone that ${what}`, async (t) => {
       const { checkout, folder, watch, said, calls, changes, go } = chain(t, [{ ...NEXT, ...differs }], { tracker });
       before(checkout, tracker);
