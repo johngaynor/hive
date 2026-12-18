@@ -580,22 +580,32 @@ function setIn(home: string, file: "name" | "address", text: string): void {
 /** What ownAddresses gave the first test that asked. */
 let addresses: Promise<string[]> | undefined;
 
-/** Each row is what ~/.hive/address has, or null when it isn't there, and the addresses that the dispatcher answers on then, or null for all of them. */
-const ANSWERS: [text: string | null, on: string[] | null][] = [
-  [null, null],
-  ["\n", null],
+/** Each row is what ~/.hive/address has, or null when it isn't there, and the addresses of this computer that the dispatcher answers on then. */
+const ANSWERS: [text: string | null, on: string[]][] = [
+  [null, ["127.0.0.1"]],
+  ["\n", ["127.0.0.1"]],
   ["::1\n", ["127.0.0.1", "::1"]],
   ["127.0.0.1\n", ["127.0.0.1"]],
 ];
 for (const [text, on] of ANSWERS) {
-  test(`the dispatcher answers on ${on === null ? "every address" : `${on.join(" and ")} alone`} when ~/.hive/address ${text === null ? "isn't there" : `has ${JSON.stringify(text)}`}`, async (t) => {
+  test(`the dispatcher answers on ${on.join(" and ")} alone when ~/.hive/address ${text === null ? "isn't there" : `has ${JSON.stringify(text)}`}`, async (t) => {
     const all = await (addresses ??= ownAddresses());
     for (const host of ["127.0.0.1", "::1"]) assert.ok(all.includes(host), host);
     const home = ownHome(t, "exit 0");
     if (text !== null) setIn(home, "address", text);
     const { port } = await dispatchHere(t, {});
     const answers = await Promise.all(all.map(async (host) => [host, await answerAt(host, port)]));
-    assert.deepEqual(answers, all.map((host) => [host, on === null || on.includes(host) ? 401 : "ECONNREFUSED"]));
+    assert.deepEqual(answers, all.map((host) => [host, on.includes(host) ? 401 : "ECONNREFUSED"]));
+  });
+}
+
+for (const [why, text] of [["isn't there", null], ["is empty", "\n"]] as const) {
+  test(`when ~/.hive/address ${why}, the dispatcher says that no other computer can reach it, and how to name an address`, async (t) => {
+    const home = ownHome(t, "exit 0");
+    if (text !== null) setIn(home, "address", text);
+    const { said } = await dispatcherIn(home);
+    const says = `Running what hive test hands in, one run at a time here. It listens on 127.0.0.1 alone, so no other computer can reach it. For other computers to take runs too, put an IP address of this one, such as its Tailscale address, in ${home}/.hive/address, and start the dispatcher again. Stop it with Ctrl-C`;
+    assert.ok(said().includes(says), said());
   });
 }
 
@@ -668,8 +678,8 @@ const NO_START: [why: string, set: (t: TestContext, home: string, taken: number)
   ["something else listens on its port", (t, _, taken) => setEnv(t, "HIVE_DISPATCHER_PORT", String(taken)), () => /^The dispatcher can't listen on port \d+, since something else does\. Set HIVE_DISPATCHER_PORT to another port\.\n$/],
   ["its computer's name has a space", (_, home) => setIn(home, "name", "john ms\n"), (home) => `This computer can't be called john ms, which is the name in ${home}/.hive/name. Put one with no spaces there, such as john-ms-m5m, or remove the file.\n`],
   ["the file with its computer's name can't be read", (_, home) => mkdirSync(path.join(home, ".hive/name"), { recursive: true }), (home) => `This computer's name can't be read from ${home}/.hive/name: EISDIR: illegal operation on a directory, read\n`],
-  ["its address is a name", (_, home) => setIn(home, "address", "mac.local\n"), (home) => `The dispatcher can't listen on mac.local, which is in ${home}/.hive/address, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen on every network.\n`],
-  ...["0.0.0.0", "::", "::ffff:0.0.0.0"].map((every): (typeof NO_START)[number] => [`its address is ${every}`, (_, home) => setIn(home, "address", `${every}\n`), (home) => `${every}, which is in ${home}/.hive/address, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen on every network.\n`]),
+  ["its address is a name", (_, home) => setIn(home, "address", "mac.local\n"), (home) => `The dispatcher can't listen on mac.local, which is in ${home}/.hive/address, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen only on 127.0.0.1, for this computer alone.\n`],
+  ...["0.0.0.0", "::", "::ffff:0.0.0.0"].map((every): (typeof NO_START)[number] => [`its address is ${every}`, (_, home) => setIn(home, "address", `${every}\n`), (home) => `${every}, which is in ${home}/.hive/address, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen only on 127.0.0.1, for this computer alone.\n`]),
   ["the file with its address can't be read", (_, home) => mkdirSync(path.join(home, ".hive/address"), { recursive: true }), (home) => `The address to listen on can't be read from ${home}/.hive/address: EISDIR: illegal operation on a directory, read\n`],
   ["its computer doesn't have its address", (_, home) => setIn(home, "address", "192.0.2.1\n"), (home) => `The dispatcher can't listen on 192.0.2.1, which is in ${home}/.hive/address, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.\n`],
   ["something else listens on its port of 127.0.0.1 alone, and not of its address", async (t, home) => {

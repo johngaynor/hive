@@ -24,7 +24,7 @@ import { stopCard } from "./hold.ts";
 import { FROM_LAUNCHD, installKind, installWatches, setAtLogin, uninstallKind, uninstallWatches } from "./launchd.ts";
 import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
-import { HOST, addressIn, dispatcherOf, isName, tokenHere } from "./reach.ts";
+import { HOST, addressFile, addressIn, dispatcherOf, isName, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
@@ -499,11 +499,11 @@ function asLines(repos: string[]): string {
   return repos.map((repo) => `  ${repo}`).join("\n");
 }
 
-/** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, or on every network when that is null. */
+/** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, and on HOST alone when that is null. */
 function othersAt(port: number, address: string | null): string {
   if (address === HOST) return `. It listens on ${HOST} alone, so no other computer can take any.`;
+  if (address === null) return `. It listens on ${HOST} alone, so no other computer can reach it. For other computers to take runs too, put an IP address of this one, such as its Tailscale address, in ${addressFile()}, and start the dispatcher again.`;
   const and = ", and as many on each computer that runs hive worker";
-  if (address === null) return `${and} with this one's address and port ${port}.`;
   return `${and} ${isIPv6(address) ? `[${address}]` : address}:${port}. It listens on that address alone, and on ${HOST} for this computer.`;
 }
 
