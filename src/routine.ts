@@ -17,7 +17,7 @@ import type { Routine, Step } from "./factory.ts";
 import { hasOrigin, latestOf } from "./origin.ts";
 import { RUNS_FOLDER, RUNS_LIST, count, lineOf, outputOf, readRuns } from "./runs.ts";
 import type { Ended } from "./runs.ts";
-import { routinePrompt } from "./step.ts";
+import { CARD_TITLE, MOST_TITLE, routinePrompt } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { ignoreFolder, lockRoutine, noteRoutine, routineIn, sharedFile, testersIn, writeOwn } from "./store.ts";
 import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "./worktree.ts";
@@ -144,13 +144,10 @@ function runsEndedIn(folder: string): number | null {
   }
 }
 
-/** The most characters in a card's title, since GitHub takes titles of up to 256. */
-const MOST_TITLE = 200;
-
 /** The agent's whole answer: its report, and with a label for one, its card. */
 function answerShape({ card: label }: Step): object {
   const text = { type: "string", pattern: "\\S" };
-  const card = { title: { type: "string", pattern: "^.*\\S.*$", maxLength: MOST_TITLE }, text };
+  const card = { title: CARD_TITLE, text };
   const shape = { type: "object", properties: card, required: Object.keys(card), additionalProperties: false };
   const properties = label === "" ? { report: text } : { report: text, card: { anyOf: [shape, { type: "null" }] } };
   return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };

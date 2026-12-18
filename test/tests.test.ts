@@ -64,7 +64,7 @@ test("only the user can read what hive keeps of a run of the tests in git's fold
 });
 
 const OWN = readFileSync(path.join(import.meta.dirname, "../justfile"), "utf8");
-const SETS_UP = "npm ci\nnpm run typecheck\n";
+const SETS_UP = "npm ci --ignore-scripts\nnpm run typecheck\n";
 
 /** Each row is a justfile for the real just, the areas that hive test is given, and what the tests then print. npm says what it is given. */
 const HANDED: [what: string, justfile: string, areas: string[], prints: string][] = [
