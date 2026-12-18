@@ -1,6 +1,6 @@
-# Install what the tests need. Safe to run twice.
+# Install what the tests need, and run none of the packages' own scripts, so that a bad update of one runs no code here. Safe to run twice.
 setup:
-    npm ci
+    npm ci --ignore-scripts
 
 # Check the types and run every test, or those of the areas you name, such as step for test/step.test.ts. It works in a fresh checkout, since it sets up first.
 test *areas: setup
