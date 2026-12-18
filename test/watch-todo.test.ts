@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -8,7 +8,7 @@ import { holdOf, lockStart, readRun, saveRun } from "../src/store.ts";
 import type { StoppedBy } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
-import { all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, newRun, statusAnswer } from "./fake-claude.ts";
+import { all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, newRun, statusAnswer } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "./fake-watch.ts";
 
@@ -61,12 +61,13 @@ function fakeTodo(t: TestContext, todo: InTodo[], fails = false) {
   return { asked, changes: () => asked().filter(({ query }) => query.startsWith("mutation")).map(({ variables }) => variables) };
 }
 
-/** A repo whose origin has `yaml` as its hive.yaml, or none, and a watch on it. `said` is what the watch says of issues. */
-function todoRepo(t: TestContext, yaml: string | null = "issues: LAB\n") {
+/** A repo whose origin has `yaml` as its hive.yaml, or none, and a watch on it. The repo is in a space, unless `space` is false. `said` is what the watch says of issues. */
+function todoRepo(t: TestContext, { yaml = "issues: LAB\n", space = true }: { yaml?: string | null; space?: boolean } = {}) {
   fakeClaude(t, [asks]);
   fakeGh(t);
   const { checkout, commitToOrigin } = clonedRepo(t);
   if (yaml !== null) commitToOrigin("hive.yaml", yaml);
+  if (space) inSpace(t, checkout);
   const said: string[] = [];
   const watch = newWatch(checkout, { chained: (text) => said.push(text) });
   return { checkout, watch, said };
@@ -201,6 +202,7 @@ test("an issue in Todo that a merge in the same pass started is left alone", asy
   const next = { ...NEXT, state: "unstarted" };
   const { checkout, watch, said, commitToOrigin, go } = chain(t, [next]);
   commitToOrigin("hive.yaml", "issues: LAB\n");
+  inSpace(t, checkout);
   const inner = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const listed = todoAnswer((JSON.parse(init.body as string) as { query: string }).query, [{ told: next, light: { ...next, blockers: [] } }], false);
@@ -215,8 +217,8 @@ test("an issue in Todo that a merge in the same pass started is left alone", asy
 });
 
 for (const [what, yaml] of [["issues: github", "issues: github\n"], ["no hive.yaml", null]] as const) {
-  test(`with ${what}, the watch asks Linear for no issues in Todo`, async (t) => {
-    const { checkout, watch, said } = todoRepo(t, yaml);
+  test(`with ${what}, the watch asks Linear for no issues in Todo, and says nothing of the repo being in no space`, async (t) => {
+    const { checkout, watch, said } = todoRepo(t, { yaml, space: false });
     const { asked } = fakeTodo(t, [{ told: FREE }]);
     await pass(watch);
     await idle(watch);
@@ -225,6 +227,54 @@ for (const [what, yaml] of [["issues: github", "issues: github\n"], ["no hive.ya
     assert.equal(existsSync(folderOf(checkout, cardName("LAB-5 Free card"))), false);
   });
 }
+
+test("while hive can't tell the space's factory, the watch starts no issue in Todo, says each reason once, and starts them on the first pass after that is put right", async (t) => {
+  const { checkout, watch, said } = todoRepo(t, { space: false });
+  const { asked } = fakeTodo(t, [{ told: FREE }]);
+  let acme = "";
+  let other = "";
+  const states: [make: () => void, why: string][] = [
+    [() => {}, `${checkout} is in no space`],
+    [() => ([acme, other] = [inSpace(t, checkout), inSpace(t, checkout, { name: "other" })]), `${checkout} is in more than one space`],
+    [
+      () => {
+        rmSync(other, { recursive: true });
+        writeFileSync(path.join(acme, "hive.yaml"), "factory: defualt\n");
+      },
+      "hive.yaml names the factory defualt, which hive doesn't have",
+    ],
+  ];
+  for (const [i, [make, why]] of states.entries()) {
+    make();
+    await pass(watch);
+    await pass(watch);
+    assert.equal(said.length, i + 1, said.join("\n"));
+    assert.ok(said[i]!.startsWith("hive starts none of the issues in Todo of the team LAB:\n"), said[i]);
+    assert.ok(said[i]!.includes(why), said[i]);
+    const did = didFor(checkout, "LAB");
+    assert.equal(did.length, i + 1, did.join("\n"));
+    assert.ok(did.some((line) => line.startsWith("LAB: None of its issues in Todo is started: ") && line.includes(why)), did.join("\n"));
+  }
+  assert.ok(said[0]!.includes("mkdir -p"), "it says how to make a space");
+  assert.ok(!asked().some(({ query }) => query.includes('"unstarted"')), "Linear isn't asked for the list");
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
+
+  writeFileSync(path.join(acme, "hive.yaml"), "factory: default\n");
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(said.slice(states.length), [STARTED(checkout), "LAB-5 is now In Progress."]);
+});
+
+test("a merge still starts what it frees, in the merged card's factory, while the repo is in no space", async (t) => {
+  const { checkout, watch, said, commitToOrigin, factory, go } = chain(t, [NEXT]);
+  commitToOrigin("hive.yaml", "issues: LAB\n");
+  await pass(watch);
+  await go();
+  assert.ok(said.some((line) => line.startsWith("LAB-13 has started, since LAB-12 has merged")), said.join("\n"));
+  assert.ok(said.some((line) => line.startsWith("hive starts none of the issues in Todo of the team LAB:\n")), said.join("\n"));
+  const started = worktreesOf(checkout).worktrees.find(({ folder }) => folder.includes("lab-13"))!;
+  assert.equal(readRun(started.folder)!.factory, factory);
+});
 
 /** Each row is what Linear has, whether its list of issues in Todo can't be read, and what the watch says of that, by its name in the Watch tab. */
 const ONCE: [what: string, todo: InTodo[], fails: boolean, name: string, line: RegExp][] = [
