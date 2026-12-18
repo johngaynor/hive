@@ -551,6 +551,7 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 
 **Issues**, the last of the three tabs, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
 
+- **Only the space's own issues are listed,** in Block Chains too: those with the label of the repo's space, `Space/<name>`, as the watch goes by, and those with no `Space` label at all, which every space lists. One with another space's label is left out, and so isn't in the count, so that spaces that share a team each see their own. When the label can't be told, as with no repo or one in no space or in several, every open issue is listed.
 - **They are grouped by status:** the started ones first, then to do, the backlog and triage. Several statuses of one kind, such as In Progress and In Review, are in the team's own order. In a group, the newest issue is first.
 - **A sub-issue is indented under its parent,** in the parent's group, whatever its own status. One whose parent isn't listed, such as a closed one, shows as any other issue.
 - **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
@@ -559,7 +560,7 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 **Block Chains**, the tab between Agents and Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in four sections, one over the other, each with the newest first. A section with no issues isn't there.
 
 - **Ready to start,** at the top, has the issues to start next: those of Unblocked that are in the backlog and have no card in the repo yet. Those are the issues that no merge starts, since the backlog parks them. They are in Unblocked too. Each has **Start**, and the heading has **Start all**.
-- **Blocked,** under it, has each issue with a blocker that is listed too, unless it has sub-issues.
+- **Blocked,** under it, has each issue with a blocker that is listed too, unless it has sub-issues. A blocker with another space's label counts, though it isn't listed itself: the issue that it blocks stays in Blocked, names it, and isn't ready to start.
 - **Unblocked,** under that, has every other issue without sub-issues: one that nothing blocks, also when it blocks others, and one whose blockers are all closed or in another team.
 - **Has sub-issues, never built,** at the bottom, has each issue with a sub-issue that is listed too, whether or not something blocks it. Its rows are dulled, since hive builds the sub-issues and never the issue itself. One whose sub-issues are all closed or in another team is in Blocked or Unblocked, as any other issue.
 - **A blocked issue's row names what blocks it,** such as `by LAB-130`. One with several listed blockers names the first of them, in Linear's order, and says how many more there are, such as `by LAB-130 +1`. Point at that to see them all.

@@ -1,11 +1,25 @@
 // How the two tabs of issues arrange them: Issues by status, with each sub-issue
 // under its parent, and Block Chains with those that are ready to start at the
 // top, then the blocked issues, each under the one that blocks it, then the
-// unblocked ones, and the parents last. It imports nothing of Herdr's, so that
-// the tests can run it.
+// unblocked ones, and the parents last. Both list only the space's own issues,
+// which ownIssues gives, but the blockers come from the team's whole list. It
+// imports nothing of Herdr's, so that the tests can run it.
 
 /** The types of status, in the order that their groups show. */
 const TYPES = ["started", "unstarted", "backlog", "triage"];
+
+/** The start of the labels that tell an issue's space, as the watch has them. */
+const SPACE = "Space/";
+
+/**
+ * The issues of the team's list `issues` that are the space's own: those with the space's label, `label`, and those
+ * with no label of a space at all, which every space has as its own. With `label` null, since the space can't be told,
+ * it is all of them. An issue read with no labels has none.
+ */
+export function ownIssues(issues, label) {
+  if (label === null) return issues;
+  return issues.filter(({ labels = [] }) => labels.includes(label) || !labels.some((name) => name.startsWith(SPACE)));
+}
 
 /**
  * The groups of `issues`, one for each status, by its type and then by the team's own order. A row is an issue, how
