@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import { startWith } from "../herdr/mods/hive/starting.js";
 import { git, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, newRun, setEnv, until } from "./fake-claude.ts";
+import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, inSpace, newRun, setEnv, until } from "./fake-claude.ts";
 import { FACTORY, asks, hive, twoSlices, workingClaude } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -65,6 +65,10 @@ test("Start in Herdr ends once the card is under way, which runs on to its hand-
   const folder = path.join(`${checkout}-worktrees`, "a-card");
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(home, { recursive: true }));
+  // Start goes by the repo's space, which hive looks for in this home.
+  const spaces = path.dirname(inSpace(t, checkout));
+  mkdirSync(path.join(home, ".hive"));
+  symlinkSync(spaces, path.join(home, ".hive/spaces"));
   // The shell's own files set the PATH, and do all that must not get in the way: they print, go elsewhere, and leave a program running.
   writeFileSync(path.join(home, ".profile"), `PATH='${process.env.PATH}'\necho noise\necho noise >&2\nsleep 1000 &\necho $! >> "$HOME/left"\ncd /\n`);
   const start = async () => {

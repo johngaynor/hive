@@ -513,10 +513,10 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **Issues that block each other in a loop** are all in Blocked, other than those with sub-issues. With none of those in the loop, the newest is at the top level, with the others under it.
 - **A search moves no issue to another section.** A blocked issue whose blocker the search leaves out is at the top level of Blocked, and still names it. The head of a chain isn't in Blocked when the search finds none of the issues right under it. An issue with sub-issues stays in its section when the search leaves them all out.
 
-**Start** is on each row of Ready to start. It runs `hive run` for that issue in the repo's main folder, with hive's [`factories/default`](factories/default/factory.yaml), on the first click and with no confirmation. The card then runs on by itself, also once Herdr is closed. A click on the rest of the row still opens the issue in Linear.
+**Start** is on each row of Ready to start. It runs `hive run` for that issue in the repo's main folder, on the first click and with no confirmation. The card goes through the factory that the repo's [space in hive](#spaces) names, which isn't a space of Herdr's. It then runs on by itself, also once Herdr is closed. A click on the rest of the row still opens the issue in Linear.
 
 - **The row says that it is starting,** and Start can't be clicked again, until the card is in Agents. The row then leaves the section. If no card has come about 20 seconds after `hive run` ended well, Start can be clicked again.
-- **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
+- **When the start fails, the row says why in red,** in the words of `hive run`, such as that the issue is blocked by one in another team, or that the repo is in no space in hive. Start can then be clicked again. `hive run` gets 2 minutes. After that the row says that it couldn't see whether the card started, since it still may have, so look for it in Agents first.
 - **Start is dimmed, and says why when you point at it,** with no repo, when the repo's cards couldn't be read, and for a moment after you go to another space, until the panel has read that space's repo.
 - **It runs by way of your login shell,** with what that shell's own files set, so `node`, `git`, `claude` and `gh` have to be on the `PATH` there.
 
@@ -1203,7 +1203,7 @@ ln -s ~/code/api ~/.hive/spaces/acme/repos/
 
 To put another repo in it, make one more link in its `repos`.
 
-- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. So does [the card that a routine makes](#where-a-routines-card-goes), and so does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself, and the Dashboard's Start, go as their own sections here say.
+- **`hive run <card>` goes by the space,** from the repo's main folder and from any of its worktrees. So does Start in [Herdr](#your-cards-in-herdr), so does [the card that a routine makes](#where-a-routines-card-goes), and so does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself go as their own sections here say.
 - **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
 - **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
