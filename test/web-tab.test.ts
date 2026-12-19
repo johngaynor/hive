@@ -16,7 +16,7 @@ const off = () => says({ state: "off", start: START });
 
 /** What web.ts prints of a hive web that answers on that port with one row, which has these words. */
 const on = (text = "On for 4m", port = 4484, at = Date.now(), runs: object = RUNS) => says({ state: "on", port, ...runs, at, page: { note: "Last read at 14:05:10", sections: [{ heading: "Dispatcher", rows: [{ box: false, lines: [[{ text, stands: "on" }]] }] }] } });
-/** All that the tab says then. */
+/** All that the view says then. */
 const phone = (text = "On for 4m", port = 4484) => [...running(port), `http://127.0.0.1:${port}`, "Open in browser", "hive", "Last read at 14:05:10", "Dispatcher", text];
 
 /** The spaces of each test: the one you are in, on this computer or on another one. */
@@ -25,7 +25,7 @@ const AWAY = { id: "s2", name: "mini", active: true, machine: "mini", tabs: [{ i
 /** What the panel last read of the repo you are in. */
 const IN_REPO = { repo: "/code/api" };
 
-/** The Web tab, as it is when Herdr starts, with `active` over the side that the terminals are on, and `more` what differs in Herdr. `draw` gives what is on it, `tick` is its timer, and `answer` ends the read that began first. */
+/** The Web view, as it is when Herdr starts, with `active` over the side that the terminals are on, and `more` what differs in Herdr. `draw` gives what is on it, `tick` is its timer, and `answer` ends the read that began first. */
 async function tab(active = "web", more: object = {}) {
   fakeHerdr();
   newWorld({ layout: stack(active), tabs: [{ id: "t1", active: true }], kept: { "hive-seen": IN_REPO }, ...more });
@@ -36,7 +36,7 @@ async function tab(active = "web", more: object = {}) {
   return {
     draw,
     words: () => draw().texts.map(({ text }) => text),
-    /** All that the tab says, and whether its button can be pressed, or null when it has none. */
+    /** All that the view says, and whether its button can be pressed, or null when it has none. */
     shows: () => {
       const { texts, ids } = draw();
       const button = ids.get("web-button");
@@ -62,7 +62,7 @@ async function tab(active = "web", more: object = {}) {
   };
 }
 
-/** Each row is how web.ts ended, all that the tab says then, and whether its button can be pressed, or null when it has none. */
+/** Each row is how web.ts ended, all that the view says then, and whether its button can be pressed, or null when it has none. */
 const SAYS: [what: string, said: object, words: string[], can: boolean | null][] = [
   ["hive web answers", on(), phone(), true],
   ["hive web answers on another port", on("Off", 5001), phone("Off", 5001), true],
@@ -87,7 +87,7 @@ const SAYS: [what: string, said: object, words: string[], can: boolean | null][]
   ["that can't be told", { code: 1, stdout: "", stderr: "node:fs:1\n\nError: EACCES: permission denied, scandir '.hive'\n    at readdir" }, ["Web", "unknown", "Couldn't tell whether hive web runs: EACCES: permission denied, scandir '.hive'"], null],
 ];
 for (const [what, said, words, can] of SAYS) {
-  test(`the Web tab says so when ${what}`, async () => {
+  test(`the Web view says so when ${what}`, async () => {
     const { shows, answer } = await tab();
     assert.deepEqual(shows(), [LOOKING, null]);
     await answer(said);
@@ -95,14 +95,14 @@ for (const [what, said, words, can] of SAYS) {
   });
 }
 
-test("what the Web tab can't tell, it says in red", async () => {
+test("what the Web view can't tell, it says in red", async () => {
   const { draw, answer } = await tab();
   draw();
   await answer({ code: 1, stdout: "", stderr: "Error: broken" });
   assert.equal(draw().texts.at(-1)!.color, "ansi1");
 });
 
-test("Start in the Web tab runs hive web in one new tab in the repo you are in, and can be pressed again if none came to run", async (t) => {
+test("Start in the Web view runs hive web in one new tab in the repo you are in, and can be pressed again if none came to run", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const { draw, shows, click, answer } = await tab("web", { spaces: [{ ...HERE, active: false, id: "s0" }, HERE] });
   draw();
@@ -130,7 +130,7 @@ const CANT: [where: string, seen: object, spaces: object[]][] = [
   ["before the panel has read the space", {}, [HERE]],
 ];
 for (const [where, seen, spaces] of CANT) {
-  test(`Start in the Web tab is dimmed ${where}, and says why`, async () => {
+  test(`Start in the Web view is dimmed ${where}, and says why`, async () => {
     const { draw, shows, answer } = await tab("web", { spaces, kept: { "hive-seen": seen } });
     draw();
     await answer(off());
@@ -142,7 +142,7 @@ for (const [where, seen, spaces] of CANT) {
 const IN_TAB = { panes: [{ tab: "t1", terminal: "a1" }], terminals: [{ address: "a1", foreground: { pid: 7 } }] };
 const ELSEWHERE = { panes: [{ tab: "t1", terminal: "mini/a1" }], terminals: [{ address: "mini/a1", foreground: { pid: 7 } }] };
 for (const [where, more] of [["in a tab", IN_TAB], ["outside Herdr", ELSEWHERE]] as const) {
-  test(`Stop in the Web tab interrupts a hive web that runs ${where} once, however often it is clicked, says why when it couldn't, and after 20 seconds that it hasn't stopped`, async (t) => {
+  test(`Stop in the Web view interrupts a hive web that runs ${where} once, however often it is clicked, says why when it couldn't, and after 20 seconds that it hasn't stopped`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const { draw, shows, click, answer } = await tab("web", more);
     draw();
@@ -187,7 +187,7 @@ test("a hive web that runs again under another pid after a Stop, as one that lau
   assert.deepEqual(shows(), [["Web", "running on port 4484 since 14:03", "Stop", ...phone().slice(3)], true]);
 });
 
-test("Open in browser opens the address that the Web tab has", async () => {
+test("Open in browser opens the address that the Web view has", async () => {
   const { draw, answer } = await tab();
   draw();
   await answer(on("On for 4m", 5001));
@@ -196,7 +196,7 @@ test("Open in browser opens the address that the Web tab has", async () => {
   assert.deepEqual(opened, ["http://127.0.0.1:5001"]);
 });
 
-test("the Web tab reads as it is opened and then every 5 seconds, but not while another shows or the window is hidden, and follows a start, a change and a stop", async () => {
+test("the Web view reads as it is opened and then every 5 seconds, but not while another shows or the window is hidden, and follows a start, a change and a stop", async () => {
   const { words, timer, tick, answer } = await tab("work");
   assert.equal(timer.ms, 5000);
   words();
@@ -241,7 +241,7 @@ test("the Web tab reads as it is opened and then every 5 seconds, but not while 
   assert.deepEqual(words(), LOOKING);
 });
 
-test("the Web tab drops figures that are over 20 seconds old, as after the Mac slept or while a read hangs, and takes none that old", async (t) => {
+test("the Web view drops figures that are over 20 seconds old, as after the Mac slept or while a read hangs, and takes none that old", async (t) => {
   const start = SINCE + 60_000; // On the day that the row says it runs.
   t.mock.timers.enable({ apis: ["Date"], now: start });
   const { words, tick, answer } = await tab();
@@ -260,7 +260,7 @@ test("the Web tab drops figures that are over 20 seconds old, as after the Mac s
   assert.deepEqual(words(), phone());
 });
 
-test("the Web tab forgets what it read once it doesn't show, and a read from before then neither counts nor holds up the next", async () => {
+test("the Web view forgets what it read once it doesn't show, and a read from before then neither counts nor holds up the next", async () => {
   const { words, tick, answer } = await tab();
   words();
   await answer(on());
@@ -279,7 +279,7 @@ test("the Web tab forgets what it read once it doesn't show, and a read from bef
   assert.deepEqual(words(), OFF);
 });
 
-test("going to another space leaves the Web tab open", async () => {
+test("going to another space leaves the Web view open", async () => {
   const { draw } = await tab();
   draw();
   Object.assign(world, { space: "s2", tabs: [{ id: "t2", active: true }] });

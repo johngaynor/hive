@@ -20,8 +20,9 @@
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
 // pixel.js draws, the Tests tab, which runs.js draws, the Machines tab, which
-// machines.js draws, the Web tab, which web.js draws, and the row of tabs and
+// machines.js draws, the Web view, which web.js draws, and the row of tabs and
 // icons that switches between those seven and your terminals, which views.js draws.
+// The Web view, the terminals and the pixel hive have an icon there, and the others a tab.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
