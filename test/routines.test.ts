@@ -12,7 +12,7 @@ const ONE = { routines: { running: [running()] } };
 const WORDS = "since 14:02 · 4 runs ended · 2 wait";
 const ago = (seconds: number) => NOW - seconds * 1000;
 
-/** Each row is what the panel read, then of each row of the Dashboard's Routines its name, its words, whether Stop can be pressed, what is below and whether that is a fault, and last each Stop that was pressed. */
+/** Each row is what the panel read, then of each row of the Routines tab its name, its words, whether Stop can be pressed, what is below and whether that is a fault, and last each Stop that was pressed. */
 const ROWS: [what: string, at: object, rows: [name: string, words: string, can?: boolean, below?: string, fault?: boolean][], stops?: object][] = [
   ["a routine runs", { routines: { running: [running()] } }, [["flaky-tests", "since 14:02 · 4 runs ended · 2 wait"]]],
   ["one of its runs has ended and one waits", { routines: { running: [running({ ended: 1, waiting: 1 })] } }, [["flaky-tests", "since 14:02 · 1 run ended · 1 waits"]]],
@@ -33,7 +33,7 @@ const ROWS: [what: string, at: object, rows: [name: string, words: string, can?:
   ["an earlier one with its pid was told to stop", ONE, [["flaky-tests", WORDS]], { [`7 ${SINCE - 1}`]: { at: ago(1) } }],
 ];
 for (const [what, at, rows, stops = {}] of ROWS) {
-  test(`the Dashboard has ${rows.length === 0 ? "no row" : rows.map(([, words]) => `"${words}"`).join(" and ")} under Routines when ${what}`, () => {
+  test(`the Routines tab has ${rows.length === 0 ? "no row" : rows.map(([, words]) => `"${words}"`).join(" and ")} when ${what}`, () => {
     const found = routineRows(at, { starts: {}, stops }, NOW);
     assert.deepEqual(found.map(({ name, words, can, below, fault }: any) => [name, words, can, below, fault]), rows.map(([name, words, can = true, below = null, fault = false]) => [name, words, can, below, fault]));
     assert.equal(new Set(found.map(({ key }: { key: string }) => key)).size, rows.length, "each has a key of its own");
@@ -44,9 +44,9 @@ test("Stop on a routine's row interrupts only that routine, once however often i
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   fakeHerdr();
   newWorld({ kept: { "hive-seen": { repo: "/code/api", cards: [], routines: { running: [running(), running({ pid: 8 })] } } } });
-  const { Dashboard } = await import("../herdr/mods/hive/dashboard.js");
-  const dashboard = new Dashboard(context());
-  const draw = () => read((dashboard as any).draw(THEME));
+  const { RoutinesView } = await import("../herdr/mods/hive/routineview.js");
+  const tab = new RoutinesView();
+  const draw = () => read((tab as any).draw(THEME));
   const [other, clicked] = [`routine-stop-${KEY}`, `routine-stop-8 ${SINCE}`];
   /** Whether the Stop of each of the two can be pressed. */
   const can = () => [other, clicked].map((id) => "click" in draw().ids.get(id));

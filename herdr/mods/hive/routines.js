@@ -1,4 +1,4 @@
-// What the Dashboard says of each routine that runs on the repo you are in, and
+// What the Routines tab says of each routine that runs on the repo you are in, and
 // when its Stop can be pressed. It imports nothing of Herdr's, so that the tests
 // can run it.
 import { STOPS_MS, keyOf, whenOf } from "./watching.js";
