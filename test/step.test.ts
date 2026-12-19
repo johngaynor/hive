@@ -935,6 +935,43 @@ for (const step of ["plan", "build", "review", "pr"]) {
   }
 }
 
+/** What the reviewer is told when it is to check a change against the repo's designs. */
+const DESIGN_CHECK = "Check each change to what the user sees against";
+
+/** Each row is the `design` of the repo's hive.yaml, or null for none, the card, and the files that the reviewer is told to check a change against, or none where it is told of no check. */
+const DESIGN_REVIEWS: [what: string, design: string | null, card: string, files: string[]][] = [
+  ["a design system named and saved", `design:\n  system: ${SYSTEM}\n`, "Build the tab", [".hive-design/system/"]],
+  ["only prototypes, with an artboard linked", `design:\n  prototypes: ${PROTOTYPES}\n`, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A.`, [".hive-design/prototypes/project/A.dc.html"]],
+  ["only prototypes, with no artboard linked", `design:\n  prototypes: ${PROTOTYPES}\n`, `Build the tab\n\nThe doc is at ${PROTOTYPES}.`, []],
+  ["no design", null, "Build the tab", []],
+];
+
+for (const step of ["plan", "build", "review", "pr"]) {
+  for (const [what, design, card, files] of DESIGN_REVIEWS) {
+    const checks = step === "review" && files.length > 0;
+    test(`the agent of ${step}, in a repo with ${what}, is ${checks ? "" : "not "}told to check the change against the design`, async (t) => {
+      const { checkout, commitToOrigin } = clonedRepo(t);
+      if (design !== null) commitToOrigin("hive.yaml", design);
+      const folder = path.join(path.dirname(checkout), "card");
+      git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+      const saved = { system: { link: SYSTEM, at: "2026-12-19T16:46:18.000Z" }, prototypes: { link: PROTOTYPES, at: "2026-12-19T16:46:18.000Z" } };
+      mkdirSync(path.join(checkout, ".git/hive-design/system"), { recursive: true });
+      writeFileSync(path.join(checkout, ".git/hive-design/system/colors.css"), ":root { --ink: #111; }");
+      mkdirSync(path.join(checkout, ".git/hive-design/prototypes/project"), { recursive: true });
+      writeFileSync(path.join(checkout, ".git/hive-design/prototypes/project/A.dc.html"), "<html>A</html>");
+      writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify(saved));
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps[step]!, newRun(card, folder));
+      const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+      assert.equal(prompt.includes(DESIGN_CHECK), checks, `it is ${checks ? "" : "not "}told of the check`);
+      if (!checks) return;
+      const check = prompt.slice(prompt.indexOf(DESIGN_CHECK)).split("\n\n")[0]!;
+      for (const text of [...files, "colors, type, spacing and components", "**Important**", "names the file of the design"]) assert.ok(check.includes(text), `it says: ${text}`);
+      for (const file of [".hive-design/system/", ".hive-design/prototypes/"]) assert.equal(check.includes(file), files.some((told) => told.startsWith(file)), `it names ${file} only when it is to check against it`);
+    });
+  }
+}
+
 /** Each row is a set of slices that can't be made into sub-issues, and the reason given. */
 const UNMAKEABLE: [what: string, slices: object[], reason: string][] = [
   ["needs a later one", [{ ...csv, needs: [2] }, filters], "slice 1 needs 2, which isn't before it"],

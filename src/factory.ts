@@ -35,6 +35,8 @@ export interface Agent {
   prompt: string;
   /** The model it runs on. Empty leaves the choice to Claude Code. */
   model: string;
+  /** Its role in the factory, as OFS's `workerRole` gives it, such as `foreman` or `review`. It is `custom` where the worker gives none, as OFS says. */
+  role: string;
 }
 
 export interface Step {
@@ -101,7 +103,7 @@ export function readFactory(folder: string): Factory {
     const harness = settings.harness?.type ?? workerDefaults.harness?.type ?? HARNESS;
     if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
-    agents[worker] = { name: worker, description: settings.description ?? "", prompt, model };
+    agents[worker] = { name: worker, description: settings.description ?? "", prompt, model, role: settings.workerRole ?? "custom" };
   }
   const checkAgent = (worker: string, where: string) => {
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
@@ -339,6 +341,7 @@ interface OfsFactory {
 
 interface OfsWorker extends OfsModel {
   description?: string | null;
+  workerRole?: string | null;
 }
 
 /** Which model to run on: by its name alone, or with the harness to run it in. */

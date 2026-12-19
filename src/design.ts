@@ -148,12 +148,33 @@ export function splitDesignLinks(links: string[], designs: Designs): { prototype
   return { prototypes: links.filter(isDoc), others: links.filter((link) => !isDoc(link)) };
 }
 
-/** What an agent of the worktree at `folder` is told of the artboards of the repo's prototypes doc that its card links, as `#artboard-Name`. A link to the doc that names no artboard adds nothing, since `repoDesignPrompt` tells of the doc. Nothing here has the agent open a link or change a design. */
-export function artboardPrompt(folder: string, links: string[]): string {
-  const artboards = links.flatMap((link) => {
+/** An artboard of the repo's prototypes doc that a card links, and its file in the worktree. */
+export interface Artboard {
+  link: string;
+  file: string;
+}
+
+/** The artboards that the card's links to the repo's prototypes doc name, as `#artboard-Name`, each with the file that it is in the worktree's copy of the doc. A link that names no artboard has none. */
+export function artboardFiles(links: string[]): Artboard[] {
+  return links.flatMap((link) => {
     const name = /#artboard-(.+)$/.exec(link)?.[1];
     return name === undefined ? [] : [{ link, file: `${DESIGN_FOLDER}/prototypes/project/${name}.dc.html` }];
   });
+}
+
+/** What the reviewer is told of checking a change against the repo's design system, where its hive.yaml names one, and against each artboard of its prototypes doc that the card links. Nothing where there are neither. */
+export function designReviewPrompt(designs: Designs, artboards: Artboard[]): string {
+  const against = [
+    ...(designs.system === undefined ? [] : [`the repo's design system, in \`${DESIGN_FOLDER}/system/\``]),
+    ...artboards.map(({ file }) => `the artboard that the card links, \`${file}\``),
+  ];
+  if (against.length === 0) return "";
+  return `Check each change to what the user sees against ${against.join(", and against ")}: the colors, type, spacing and components that it uses. Report each difference as an **Important** finding that names the file of the design and what differs, such as a color that isn't in it.`;
+}
+
+/** What an agent of the worktree at `folder` is told of the artboards of the repo's prototypes doc that its card links, as `#artboard-Name`. A link to the doc that names no artboard adds nothing, since `repoDesignPrompt` tells of the doc. Nothing here has the agent open a link or change a design. */
+export function artboardPrompt(folder: string, links: string[]): string {
+  const artboards = artboardFiles(links);
   if (artboards.length === 0) return "";
   const list = artboards.map(({ link, file }) => `\`${link}\`, whose file is \`${file}\``).join(", ");
   const one = artboards.length === 1;

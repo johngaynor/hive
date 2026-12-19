@@ -7,7 +7,7 @@ import { linked, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readRepo } from "./commands.ts";
-import { DESIGN_FOLDER, artboardPrompt, copyDesigns, designLinks, designPrompt, repoDesignPrompt, splitDesignLinks } from "./design.ts";
+import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, designLinks, designPrompt, designReviewPrompt, repoDesignPrompt, splitDesignLinks } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
@@ -50,6 +50,10 @@ export interface Handoff {
   blocking?: { why?: string };
   /** That the watch has ended the wait for the issues that its cards are in, with those that were closed by then. With `fixed`, each was closed as done, so the card goes on by itself. Without it, the card asks the human. */
   waited?: { closed: IssueName[]; fixed?: true };
+  /** Whether the step, which asked the human, said that a plain yes takes the answer it recommends. A hand-off that doesn't say so has none. */
+  recommends?: true;
+  /** How many answers there were when hive last wrote in the events file that the run waits for the human here, so that the same stop isn't written twice. */
+  noted?: number;
 }
 
 /** A card that a step's agent wrote for a case that failed, which hive puts in an issue where the repo says to, or else leaves for the human to make. */
@@ -133,13 +137,15 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const { prototypes, others: designs } = splitDesignLinks(links, design);
   const artboards = artboardPrompt(folder, prototypes);
   const repoDesigns = repoDesignPrompt(folder, design);
+  // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
+  const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}`,
+    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: !isMain ? "read" : step.push ? "change" : "edit",
@@ -149,11 +155,12 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     settings,
     doing,
   });
-  const { status, handoff, brief, next = step.next[0]!.step, slices = [], cards = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; next?: string; slices?: Slice[]; cards?: CaseCard[] };
+  const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[] };
   // Only the human reads a brief, so it is kept only where they are asked something.
   const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
   const short = asks && brief !== undefined ? briefOf(brief) : "";
-  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
+  const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
+  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
     return { ...ended, text: `${ended.text}${cardsShown(tidied, step.card)}`, cards: tidied };
@@ -368,7 +375,8 @@ function answerShape(step: Step, canSlice: boolean): object {
   const cards = { type: "array", maxItems: MOST_CARDS, items: { type: "object", properties: card, required: Object.keys(card), additionalProperties: false } };
   // Any step can stop for the human, so any can give a brief, and none has to.
   const brief = { type: "string" };
-  return { type: "object", properties: { ...always, brief, ...(canSlice && { slices }), ...(step.card !== "" && { cards }) }, required: Object.keys(always), additionalProperties: false };
+  const recommends = { type: "boolean" };
+  return { type: "object", properties: { ...always, brief, recommends, ...(canSlice && { slices }), ...(step.card !== "" && { cards }) }, required: Object.keys(always), additionalProperties: false };
 }
 
 function stepMessage(step: Step, card: string, handoffs: Handoff[], told: Told[], canSlice: boolean): string {
@@ -422,6 +430,7 @@ ${card}`,
   }
   const briefWhen = step.gates.length > 0 ? "Give it when the status is needs-human or done, since a human is asked about this step either way." : "Give it only when the status is needs-human. Otherwise leave it out.";
   parts[parts.length - 1] += `\n- **brief:** For the human, who reads it first and the hand-off only when they want to, so that they can answer from it alone where they can. At most ${BRIEF_LINES} lines: what the card set out to do, what has happened so far, and what it needs from them. ${briefWhen}`;
+  parts[parts.length - 1] += "\n- **recommends:** Give it only when the status is needs-human, and leave it out otherwise. It is true when you recommend an answer that a plain yes from the human takes, and false when they have to say what they want.";
   if (canSlice) parts[parts.length - 1] += `\n- **slices:** ${SLICES}`;
   if (step.card !== "") parts[parts.length - 1] += `\n- **cards:** ${CARDS}`;
   for (const gate of step.gates) {

@@ -108,7 +108,7 @@ test("the Block Chains tab, before Issues, shows what the one read found, those 
   const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
   pick("Issues");
   await answer(LISTS(ISSUE("LAB-4", "LAB-3", "closed", "LAB-1"), { ...ISSUE("LAB-3"), parent: { id: "LAB-0" } }, ISSUE("LAB-2", "LAB-1"), { ...ISSUE("LAB-1"), state: { name: "Backlog", type: "backlog", position: 0 } }, ISSUE("LAB-0")));
-  assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents", "tab-Block Chains", "tab-Issues"]);
+  assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents", "tab-Block Chains", "tab-Issues", "tab-Dependencies"]);
   const rows = (...names: string[]) => names.flatMap((name) => [name, `About ${name}`, "Todo"]);
   const ready = ["LAB-1", "About LAB-1", "Backlog"];
   /** The colours of an issue's identifier, title and status. */
@@ -182,6 +182,76 @@ test("both tabs leave out the issues of another space, and count only those they
   assert.deepEqual([read(tag).texts.map(({ text }) => text), tag.tip], [["web"], "Of the space web, not this one"]);
   assert.deepEqual(["start-LAB-3", "issue-ready-LAB-3", "issue-LAB-3"].filter((id) => ids.has(id)), [], "it is only a blocker, with no Start");
   assert.deepEqual(pill(), ["Issues", "3"]);
+});
+
+test("the Dependencies tab, after Issues, places what the one read found as cards in columns by how many steps they wait, with another space's blocker, the free-standing ones under No relations, and the search of the other tabs", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+  const { minute, pick, answer, draw, search } = await panel();
+  /** The texts of the graph itself, under the row of tabs. */
+  const listed = () => read(draw().ids.get("deps")).texts.map(({ text }) => text);
+  // LAB-5 waits for LAB-4, which waits for another space's LAB-3. LAB-2 and LAB-1 have no relations.
+  const DEPS = LISTS(LABELLED(ISSUE("LAB-5", "LAB-4"), "Space/api"), LABELLED({ ...READY("LAB-4"), blockers: [{ id: "LAB-3" }] }, "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(READY("LAB-2")), LABELLED(ISSUE("LAB-1"), "Area/ui"));
+  pick("Dependencies");
+  await answer(DEPS);
+  assert.deepEqual(listed(), ["Nothing blocks it", "Waits for 1 step", "Waits for 2 steps", "LAB-5", "Todo", "LAB-4", "Backlog", "LAB-3", "Todo", "No relations", "LAB-2", "Backlog", "LAB-1", "Todo"]);
+  assert.deepEqual(read(draw().ids.get("tab-Dependencies")).texts.map(({ text }) => text), ["Dependencies"], "it has no count");
+  const { ids } = draw();
+  assert.deepEqual(read(ids.get("dep-LAB-4")).texts, [{ text: "LAB-4", color: "foreground" }, { text: "Backlog", color: "muted" }]);
+  const names = ["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"];
+  assert.deepEqual(names.map((name) => ids.get(`dep-${name}`).tip), ["About LAB-5", "About LAB-4", "About LAB-3\nOf the space web, not this one", "About LAB-2", "About LAB-1"]);
+  const opened: string[] = [];
+  for (const name of names) ids.get(`dep-${name}`).click({}, { open_url: (url: string) => opened.push(url) });
+  assert.deepEqual(opened, names.map((name) => `https://linear.app/acme/issue/${name}`));
+
+  pick("Agents");
+  pick("Dependencies");
+  assert.equal(world.reads.length, 1, "a click on it reads the issues again, as one on the other issue tabs does");
+  await answer(DEPS);
+
+  pick("Block Chains");
+  search("lab-4");
+  pick("Dependencies");
+  assert.deepEqual(listed(), ["Nothing blocks it", "Waits for 1 step", "LAB-4", "Backlog", "LAB-3", "Todo"], "what is typed stays, and keeps another space's blocker of what it finds");
+  await answer(DEPS);
+  search("lab-5");
+  assert.deepEqual(listed(), ["Waits for 2 steps", "LAB-5", "Todo"], "a search moves no card to another column");
+  search("no such issue");
+  assert.ok(draw().texts.some(({ text, color }) => text === "No issue matches the search." && color === "muted"));
+  search("");
+
+  minute();
+  await answer(NO_CONNECTION);
+  const note = "Couldn't read the issues of LAB: Couldn't reach Linear. Check your connection, and try again.";
+  assert.deepEqual(draw().texts.filter(({ text }) => text === note), [{ text: note, color: "ansi1" }]);
+  assert.ok(listed().includes("LAB-5"), "what the last read found still shows");
+  minute();
+  await answer(LISTS());
+  assert.deepEqual(draw().texts.filter(({ text }) => text === "LAB has no open issues."), [{ text: "LAB has no open issues.", color: "muted" }]);
+  assert.deepEqual(listed(), []);
+});
+
+test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour, behind the cards, and none to a card that the search hides", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+  const { pick, answer, draw, search } = await panel();
+  // LAB-5 waits for LAB-4 and for another space's LAB-3, and LAB-4 for LAB-2.
+  pick("Dependencies");
+  await answer(LISTS(LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")));
+  /** The ids of the graph's own elements, in the order they are drawn, and each element by its id. */
+  const drawn = () => {
+    const { ids } = draw();
+    return { order: ids.get("deps").kids[0].kids.filter((kid: object) => "elementId" in kid).map(({ elementId }: { elementId: string }) => elementId) as string[], ids };
+  };
+  const { order, ids } = drawn();
+  const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-5", "link-LAB-2-LAB-4"];
+  assert.deepEqual(order.filter((id) => id.startsWith("link-")), links);
+  for (const id of links) {
+    const { fills } = read(ids.get(id));
+    assert.ok(fills.length > 1 && fills.every((fill) => fill === "dim"), `${id} is drawn in the dim colour`);
+  }
+  assert.ok(order.indexOf(links.at(-1)!) < order.findIndex((id) => id.startsWith("dep-")), "the lines are behind the cards");
+
+  search("lab-5");
+  assert.deepEqual(drawn().order.filter((id) => id.startsWith("link-")), ["link-LAB-3-LAB-5"], "a card that the search hides has no line");
 });
 
 test("both tabs tag each issue with no Space label, and say that the watch won't start it from Todo until it has the space's", async () => {

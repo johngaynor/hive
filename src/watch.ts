@@ -42,6 +42,7 @@ import type { Code } from "./code.ts";
 import { COMMANDS_FILE, parseHiveFile, readAutomerge } from "./commands.ts";
 import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
+import { noteCardEvent } from "./events.ts";
 import { END, readFactory } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { isBehind, mergePull, readPull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge, updateBranch } from "./github.ts";
@@ -349,6 +350,7 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
     const run = readRun(card.folder)!;
     if (card.branch === null) return (await hasChanged(false)) ? again() : leftOff(watch, card, run);
     const saw = (pull: Seen["pull"], status: Status, url: string | null): Status => {
+      noteSeen(card.folder, run, { pull, needsYou: status.needsYou, url, text: status.text });
       saveSeen(card.folder, { pull, text: status.text, needsYou: status.needsYou, handoffs: run.handoffs.length, url });
       return status;
     };
@@ -371,6 +373,32 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
     if (!isWorktree(card.folder)) return null; // A hive that broke the card down has removed it meanwhile, or a human has.
     return needsYou(wrongWith(error));
   }
+}
+
+/**
+ * Notes in the events file what the watch sees now of the card in `folder`,
+ * when it differs from its last look: that its pull request has merged, or that
+ * its open pull request has come to need the human, at the run's end, with the
+ * card not stopped. It never throws.
+ */
+function noteSeen(folder: string, run: Run, { pull, needsYou, url, text }: Pick<Seen, "pull" | "needsYou" | "url" | "text">): void {
+  let before: Seen | null;
+  try {
+    before = readSeen(folder);
+  } catch {
+    before = null; // A note that can't be read is as none.
+  }
+  if (pull === "merged") {
+    if (before?.pull !== "merged") noteCardEvent("merged", run, () => ({ summary: `Merged, ${url}`, ...(url !== null && url !== undefined && { pull: url }) }));
+    return;
+  }
+  if (pull !== "open" || !needsYou || (before?.needsYou === true && before.pull === "open")) return;
+  try {
+    if (holdOf(folder).by() !== null || position(readFactory(run.factory), run).next !== END) return;
+  } catch {
+    return; // How the card stands says why.
+  }
+  noteCardEvent("waiting-on-you", run, () => ({ summary: `Needs you: ${firstLine(text)}`, ...(url !== null && url !== undefined && { pull: url }) }));
 }
 
 /** The type of the status of each card's issue in Linear, by the issue's link. */

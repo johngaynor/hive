@@ -94,6 +94,22 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   assert.deepEqual(models(), ["opus", "opus", "haiku", "fable", "opus"]);
 });
 
+/** Each row is what the reviewer's worker.md has in place of `workerRole: review`, and the role that its agent then has. A missing or null role is custom, as OFS says. */
+const ROLES: [what: string, to: string, role: string][] = [
+  ["as it is", "workerRole: review", "review"],
+  ["with no workerRole", "", "custom"],
+  ["with a null workerRole", "workerRole: null", "custom"],
+];
+
+for (const [what, to, role] of ROLES) {
+  test(`each agent has the role that its worker.md gives, and the reviewer ${what} has ${role}`, (t) => {
+    const folder = copyOfDefault(t);
+    swap(folder, "workers/reviewer/worker.md", "workerRole: review", to);
+    const { agents } = readFactory(folder);
+    assert.deepEqual([agents.foreman!.role, agents.reviewer!.role], ["foreman", role]);
+  });
+}
+
 /** A node as mermaid writes it: a plain id, a made one with its name in quotes, or the start or the end. */
 const NODE = String.raw`(?:[A-Za-z]\w*|step\d+\["[^"]*"\]|start\(\(start\)\)|done\(\(end\)\))`;
 /** A line that Mermaid draws: one edge, its label in quotes with no bare " inside. */

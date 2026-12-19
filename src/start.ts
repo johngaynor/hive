@@ -6,6 +6,7 @@ import path from "node:path";
 import { hasCard } from "./breakdown.ts";
 import type { Card } from "./card.ts";
 import { HiveError } from "./error.ts";
+import { noteCardEvent } from "./events.ts";
 import { firstStep, readFactory } from "./factory.ts";
 import { spaceOf } from "./space.ts";
 import { agentLeft } from "./stop.ts";
@@ -56,6 +57,7 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
     try {
       free = holdRun(folder);
       saveRun(run);
+      noteCardEvent("started", run, () => ({ summary: `Started, at ${start}` }));
       return { run, branch, free };
     } catch (error) {
       free?.();
