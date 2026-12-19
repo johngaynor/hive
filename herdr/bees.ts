@@ -12,7 +12,11 @@
 // drawn by hand: the sprites are below, in the same colours, and the other bees
 // are made from them. Draw a bee by hand and its file replaces the one made here.
 // Keep the names, and the size that PIECES in pieces.js gives its place.
-import { mkdirSync, writeFileSync } from "node:fs";
+//
+// It makes bee-beat.gif in herdr/mods/hive/ too, the bee of a running test on the
+// line beside the version, which beats its wings: bee-up.svg and then
+// bee-flat.svg, beside it, for 220 ms each.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /** The place of the bees in the picture, which is [85, 0, 214, 169] in PIECES. Each GIF is twice as big, with a clear pixel of the picture on each side. */
@@ -229,18 +233,18 @@ function pack(pixels: Uint8Array, bits: number): number[] {
 
 const word = (value: number) => [value & 255, value >> 8];
 
-/** A GIF that goes round for ever, of frames the size of the picture, each cleared before the next. */
-function gif(frames: Uint8Array[], colors: string[]): Buffer {
-  const bits = Math.ceil(Math.log2(colors.length)); // 3 for 8 colours, and 4 for up to 16.
-  const out: number[] = [...Buffer.from("GIF89a"), ...word(WIDTH), ...word(HEIGHT), 0b1_111_0_000 | (bits - 1), 0, 0];
+/** A GIF that goes round for ever, of frames of `width` by `height`, each shown for `delay` hundredths of a second and cleared before the next. */
+function gif(frames: Uint8Array[], colors: string[], width: number, height: number, delay: number): Buffer {
+  const bits = Math.ceil(Math.log2(colors.length)); // 2 for 4 colours, 3 for 8, and 4 for up to 16.
+  const out: number[] = [...Buffer.from("GIF89a"), ...word(width), ...word(height), 0b1_111_0_000 | (bits - 1), 0, 0];
   for (let i = 0; i < 1 << bits; i++) {
     const color = colors[i] ? parseInt(colors[i]!, 16) : 0;
     out.push(color >> 16, (color >> 8) & 255, color & 255);
   }
   out.push(0x21, 0xff, 11, ...Buffer.from("NETSCAPE2.0"), 3, 1, 0, 0, 0);
   for (const pixels of frames) {
-    out.push(0x21, 0xf9, 4, (2 << 2) | 1, ...word(DELAY), 0, 0);
-    out.push(0x2c, ...word(0), ...word(0), ...word(WIDTH), ...word(HEIGHT), 0, bits);
+    out.push(0x21, 0xf9, 4, (2 << 2) | 1, ...word(delay), 0, 0);
+    out.push(0x2c, ...word(0), ...word(0), ...word(width), ...word(height), 0, bits);
     const data = pack(pixels, bits);
     for (let at = 0; at < data.length; at += 255) {
       const block = data.slice(at, at + 255);
@@ -257,8 +261,42 @@ mkdirSync(folder, { recursive: true });
 for (const mood of [WORKING, AGITATED, FURIOUS]) {
   LOOPS.forEach((loop, i) => {
     const frames = Array.from({ length: loop.frames }, (_, frame) => draw(mood, loop, frame));
-    const file = gif(frames, mood.colors);
+    const file = gif(frames, mood.colors, WIDTH, HEIGHT, DELAY);
     writeFileSync(path.join(folder, `${mood.name}-${i + 1}.gif`), file);
     console.log(`${mood.name}-${i + 1}.gif: ${loop.frames} frames, ${file.length} bytes`);
   });
 }
+
+/** The bees on the line beside the version: their folder, their size in pixels of their own, and their colours, after the clear one. */
+const LINE_FOLDER = path.join(import.meta.dirname, "mods/hive");
+const LINE_BEE = 16;
+const LINE_COLORS = ["", "ffaf00", "875f00", "e9e4dc"];
+/** The time that a running test's bee keeps its wings up, and then flat, in hundredths of a second. */
+const BEAT = 22;
+
+/**
+ * One frame of the bee on the line, from its SVG, which is made of rectangles
+ * in its own pixels. Like the pieces of the pixel hive, it is twice as big as it
+ * is drawn, with a clear pixel of its own on each side, which is cut off.
+ */
+function lineFrame(name: string): Uint8Array {
+  const svg = readFileSync(path.join(LINE_FOLDER, name), "utf8");
+  const size = SCALE * (LINE_BEE + 2);
+  const pixels = new Uint8Array(size * size);
+  for (const [, fill, d] of svg.matchAll(/<path[^>]*?fill="#([0-9a-f]{6})"[^>]*?d="([^"]+)"/g)) {
+    const color = LINE_COLORS.indexOf(fill!);
+    if (color < 1) throw new Error(`${name} has a colour that the GIF hasn't: #${fill}`);
+    for (const [, x, y, w, h] of d!.matchAll(/M(\d+) (\d+)h(\d+)v(\d+)/g)) {
+      for (let j = 0; j < SCALE * Number(h); j++) {
+        const row = (SCALE * (Number(y) + 1) + j) * size;
+        pixels.fill(color, row + SCALE * (Number(x) + 1), row + SCALE * (Number(x) + Number(w) + 1));
+      }
+    }
+  }
+  return pixels;
+}
+
+// A running test's bee beats its wings: up, as in bee-up.svg, then flat, as in bee-flat.svg, whose bodies are the same.
+const beat = gif([lineFrame("bee-up.svg"), lineFrame("bee-flat.svg")], LINE_COLORS, SCALE * (LINE_BEE + 2), SCALE * (LINE_BEE + 2), BEAT);
+writeFileSync(path.join(LINE_FOLDER, "bee-beat.gif"), beat);
+console.log(`bee-beat.gif: 2 frames, ${beat.length} bytes`);

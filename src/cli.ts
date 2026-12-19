@@ -301,16 +301,22 @@ async function runToReport(folder: string, name: string): Promise<void> {
   }
 }
 
-/** Puts a routine's card in an issue where the repo says to: a new one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. What became of it is noted for the Dashboard, with the routine whose report is in `file`. */
+/** Puts a routine's card in an issue where the repo says to: a new one, with the label of the repo's space where there is one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. What became of it is noted for the Dashboard, with the routine whose report is in `file`. */
 async function giveCard({ place, ...card }: ReportCard, file: string): Promise<void> {
   const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
   if (place === null) {
     noteCard(file, { what: "printed" });
     return say(printed);
   }
+  let space: string | null;
+  try {
+    space = spaceLabel(checkout());
+  } catch {
+    space = null; // The repo is in no space, or in more than one, which startMade says once the issue is made.
+  }
   let put: Awaited<ReturnType<typeof putInIssue>>;
   try {
-    put = await putInIssue(place, card);
+    put = await putInIssue(place, card, space);
   } catch (error) {
     noteCard(file, { what: "failed", why: wrongWith(error) });
     say(printed);
