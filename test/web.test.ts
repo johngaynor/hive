@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
-import type { IncomingHttpHeaders, RequestListener } from "node:http";
+import type { IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,8 +13,6 @@ import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { levelOf, memoryLevel } from "../herdr/mods/hive/cells.js";
 import type { Reading as Load } from "../herdr/mods/hive/reading.ts";
-import { webNow } from "../herdr/mods/hive/web.ts";
-import type { Web } from "../herdr/mods/hive/web.ts";
 import { EVERY, GIVE_UP, shown, start } from "../src/page.js";
 import { DISPATCHING, HOST, OWN, dispatcherFile } from "../src/reach.ts";
 import { showsOf } from "../src/shows.ts";
@@ -26,7 +24,6 @@ import { makeWorktree } from "../src/worktree.ts";
 import { CLI, LIMIT, answerAt, otherComputer, ownAddresses, portOf, startDispatcher, startTest, startWorker, tokenOf } from "./dispatching.ts";
 import { clonedHive, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
-import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 import { remember } from "./leftovers.ts";
 
 process.env.HIVE_WEB_PORT = "0"; // Any that is free, since whoever runs the tests may have a hive web on the usual one.
@@ -567,45 +564,14 @@ test("hive web serves the page and its script, which may reach nothing but hive 
   for (const { headers } of [page!, script!, json!]) assert.deepEqual([headers["cache-control"], headers["x-content-type-options"]], ["no-store", "nosniff"]);
 });
 
-/** What the Web view's script prints. */
-function webSays(): Web {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/web.ts")], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
-  assert.equal(status, 0, stderr);
-  return JSON.parse(stdout) as Web;
-}
-
 const locksOfWeb = () => path.join(process.env.HOME!, ".hive");
 const lockOfWeb = (port: number) => path.join(locksOfWeb(), `web-${port}.lock`);
-/** Since when the hive web on that port runs, as the Web view's script gives it. */
-const sinceOf = (port: number) => statSync(lockOfWeb(port)).mtime.getTime();
-/** The command that the Web view's script gives for Start. */
-const START_WEB = ["node", CLI, "web"];
 
 /** Holds the lock of a hive web on that port, as this process, until the test is over. */
 function holdWeb(t: TestContext, port: number): void {
   mkdirSync(locksOfWeb(), { recursive: true });
   t.after(lock(lockOfWeb(port), "a test holds it")!);
 }
-
-test("the Web view's script follows a hive web as it starts and stops, with its port and what its page shows, also one that was killed", async (t) => {
-  const { checkout } = clonedRepo(t);
-  rmSync(locksOfWeb(), { recursive: true, force: true });
-  assert.deepEqual(webSays(), { state: "off", start: START_WEB });
-  for (const signal of ["SIGINT", "SIGKILL"] as const) {
-    const { process: web, port } = await startWeb(checkout);
-    await until("it has its lock", () => existsSync(lockOfWeb(port)));
-    const asksAt = Date.now();
-    const says = webSays();
-    assert.ok(says.state === "on" && says.at >= asksAt && says.at <= Date.now(), JSON.stringify(says));
-    assert.deepEqual([says.port, says.pid, says.since, says.start, says.page.sections.map(({ heading }) => heading)], [port, web.pid, sinceOf(port), START_WEB, ["Dispatcher", "Machines", "Tests", "repo"]]);
-    remember();
-    const ended = once(web, "close");
-    web.kill(signal);
-    await ended;
-    assert.equal(existsSync(lockOfWeb(port)), signal === "SIGKILL");
-    assert.deepEqual(webSays(), { state: "off", start: START_WEB });
-  }
-});
 
 test("a hive web that launchd started ends with 0 when it is interrupted, so that launchd leaves it off", async (t) => {
   const { checkout } = clonedRepo(t);
@@ -617,137 +583,8 @@ test("a hive web that launchd started ends with 0 when it is interrupted, so tha
   assert.equal((await ended)[0], 0, said());
 });
 
-/** Serves on a free port with the lock of a hive web, and answers as `answer` does. */
-async function fakeWeb(t: TestContext, answer: RequestListener): Promise<{ port: number; pid: number }> {
-  const server = createServer(answer);
-  await once(server.listen(0, HOST), "listening");
-  t.after(() => {
-    server.close();
-    server.closeAllConnections();
-  });
-  const { port } = server.address() as AddressInfo;
-  holdWeb(t, port);
-  return { port, pid: process.pid };
-}
-
-/** Each row is how a hive web that runs gives no answer, what makes it so, which gives its port and its process, and why. */
-const SILENT: [how: string, make: (t: TestContext) => Promise<{ port: number; pid: number }>, why: (port: number) => string][] = [
-  ["is paused", async (t) => {
-    const { process: web, port } = await startWeb(clonedRepo(t).checkout);
-    await until("it has its lock", () => existsSync(lockOfWeb(port)));
-    web.kill("SIGSTOP");
-    return { port, pid: web.pid! };
-  }, () => "it gave no answer in 0.5 seconds"],
-  ["begins an answer and doesn't end it", (t) => fakeWeb(t, (_, to) => void to.writeHead(200).write("{")), () => "it gave no answer in 0.5 seconds"],
-  ["answers with an error", (t) => fakeWeb(t, (_, to) => void to.writeHead(500).end()), () => "it answered with 500"],
-  ["no longer listens", async (t) => {
-    const other = createServer();
-    await once(other.listen(0, HOST), "listening");
-    const { port } = other.address() as AddressInfo;
-    await once(other.close(), "close");
-    holdWeb(t, port);
-    return { port, pid: process.pid };
-  }, (port) => `connect ECONNREFUSED ${HOST}:${port}`],
-];
-for (const [how, make, why] of SILENT) {
-  test(`a hive web that ${how} runs but doesn't answer, and the Web view's script says why`, async (t) => {
-    const { port, pid } = await make(t);
-    assert.deepEqual(await webNow(500), { state: "silent", port, pid, since: sinceOf(port), why: why(port), start: START_WEB });
-  });
-}
-
-test("a hive web that has no description to give is of an older hive, and the Web view's script says so", async (t) => {
-  const { port, pid } = await fakeWeb(t, ({ url }, to) => void to.writeHead(url === "/state" ? 200 : 404).end());
-  assert.deepEqual(await webNow(LIMIT), { state: "older", port, pid, since: sinceOf(port), start: START_WEB });
-});
-
-/** A description that no hive gives, such as one of a later hive, with a section, a row and a way to stand that this one doesn't have. */
-const MADE = {
-  note: "Last read at 01:02:03",
-  sections: [
-    { heading: "Weather", rows: [
-      { box: false, lines: [[{ text: "It rains", stands: "needs" }]] },
-      { box: true, lines: [[{ text: "Wet", title: true, stands: "stuck" }, { text: "9 mm", stands: "on" }], [{ text: "<b>The roof</b>", title: true }], [{ text: "leaks", stands: "constructor" }, { text: "a little", stands: "of a later hive" }]] },
-      { box: true, lines: [[{ text: "Dry", stands: "quiet" }]] },
-      { box: false, lines: [[{ text: "That is all" }]] },
-    ] },
-    { heading: "shed", folder: "/code/shed", rows: [] },
-  ],
-};
-
 /** The name that the tab has for each colour of the page, by the page's own. */
 const COLOURS = { text: "foreground", on: "accent", needs: "blocked", stuck: "ansi1", quiet: "muted" };
-
-/** Machines in every state, and an odd number of them. */
-const GRID: Section[] = ofMachines({ problem: "macOS didn't say its memory pressure", history: [12, 75].map(busy) }, { at: 0, machines: [
-  { name: "you@mini-1", reading: { cpu: 12, memory: 40.5, pressure: null }, history: [50, 74, 12].map(busy) },
-  { name: "mini-2", reading: { cpu: 80, memory: 50, pressure: "warning" }, history: [90, 80].map(busy) },
-  { name: "mini-3", reading: { cpu: 95, memory: 93, pressure: null }, history: [95].map(busy) },
-  { name: "mini-4", reading: null },
-  { name: "mini-5", reading: null, history: [30, 95].map(busy) },
-] }, 40_000);
-
-/** What the Web view's script prints of a hive web that gives this. */
-const printed = (page: unknown): Web => ({ state: "on", port: 4484, pid: 7, since: Date.now(), at: Date.now(), page: page as Shows, start: START_WEB });
-
-/** Each row is a description, and how the Web view's script comes to print it. */
-const DESCRIBED: [what: string, says: (t: TestContext) => Promise<Web>][] = [
-  ["that no hive gives", async () => printed(MADE)],
-  ["with machines in every state", async () => printed({ note: "Last read at 01:02:03", sections: GRID })],
-  ["that hive web serves", async (t) => {
-    const { checkout } = clonedRepo(t);
-    cardAt(checkout, "Asks", "Which one?");
-    const { port } = await startWeb(checkout);
-    await until("it has its lock", () => existsSync(lockOfWeb(port)));
-    setEnv(t, "HIVE_WEB_PORT", String(port));
-    return webSays();
-  }],
-];
-for (const [what, says] of DESCRIBED) {
-  test(`the page and the Web view have the same words in the same order and colours for a description ${what}`, async (t) => {
-    const said = await says(t);
-    assert.ok(said.state === "on", JSON.stringify(said));
-    fakeHerdr();
-    newWorld({ layout: { id: "right-body", active: "web", children: [] } });
-    const { WebView }: any = await import("../herdr/mods/hive/web.js"); // TypeScript takes it for web.ts, which is beside it.
-    const view = new WebView(context());
-    const draw = () => read(view.draw(THEME, false, 800, 600, context())).texts;
-    draw();
-    world.reads.shift()({ code: 0, stdout: JSON.stringify(said), stderr: "" });
-    await setImmediate();
-    const [named, , stop, address, open, ...phone] = draw(); // The status row comes first.
-    assert.deepEqual([named!.text, stop!.text, address!.text, open!.text], ["Web", "Stop", `http://127.0.0.1:${said.port}`, "Open in browser"]);
-
-    const coloured = (one: Piece | string, color: string): { text: string; color: string }[] => {
-      if (typeof one === "string") return [{ text: one, color }];
-      const own = one.className.split(" ").map((name) => (name === "note" ? "quiet" : name)).find((name) => Object.hasOwn(COLOURS, name));
-      return one.children.flatMap((child) => coloured(child, own === undefined ? color : COLOURS[own as keyof typeof COLOURS]));
-    };
-    const [, title] = /<h1>(.+)<\/h1>/.exec(PAGE)!;
-    const whole = shown({ page: said.page, at: said.at }, false, said.at) as Piece;
-    const page = coloured(whole, "foreground");
-    assert.ok(page.length >= 12, "it has rows");
-    assert.deepEqual(phone, [{ text: title, color: "foreground" }, ...page]);
-
-    const elements = (one: any): any[] => (one === null || typeof one !== "object" ? [] : [one, ...one.kids.flatMap(elements)]);
-    const drawn = elements(view.draw(THEME, false, 800, 600, context()));
-    const cells = said.page.sections.flatMap((section) => section.cells ?? []);
-    const meters = piecesOf(whole).filter(({ className }) => className.split(" ")[0] === "fill").map(({ className, attributes }) => {
-      const own = className.split(" ").find((name) => Object.hasOwn(COLOURS, name)) ?? "on"; // As page.html has it for a fill.
-      return { width: attributes!.style, color: COLOURS[own as keyof typeof COLOURS] };
-    });
-    assert.equal(meters.length, cells.filter(({ memory }) => "share" in memory).length);
-    assert.deepEqual(drawn.filter(({ kids, wide }) => kids.length === 0 && /^[\d.]+%$/.test(String(wide))).map(({ wide, fill }) => ({ width: `width: ${wide}`, color: fill })), meters);
-    const bars = piecesOf(whole).filter(({ className }) => className.split(" ")[0] === "bar").map(({ className, attributes }) => {
-      const own = className.split(" ").find((name) => Object.hasOwn(COLOURS, name)) ?? "on"; // As page.html has it for a bar.
-      return { height: attributes!.style, color: COLOURS[own as keyof typeof COLOURS] };
-    });
-    assert.equal(bars.length, cells.flatMap((cell) => cell.bars ?? []).length);
-    assert.deepEqual(drawn.filter(({ kids, high }) => kids.length === 0 && /^[\d.]+%$/.test(String(high))).map(({ high, fill }) => ({ height: `height: ${high}`, color: fill })), bars);
-    const inRows = drawn.map(({ kids }) => kids.filter((kid: any) => kid?.wide === 174).length).filter((count) => count > 0); // Half of the phone's screen, without its sides and the gap.
-    assert.deepEqual(inRows, Array.from({ length: Math.ceil(cells.length / 2) }, (_, i) => Math.min(2, cells.length - 2 * i)));
-  });
-}
 
 const PULL = "https://github.com/acme/api/pull/7";
 const ISSUE = "https://linear.app/acme/issue/LAB-7";
@@ -762,7 +599,7 @@ const LINKED: [what: string, link: string | null, issue: string | null, opens: s
   ["a pull request that is no address, and an issue that is http in another case", "see LAB-7", "HTTPS://linear.app/acme/issue/LAB-7", "https://linear.app/acme/issue/LAB-7"],
 ];
 for (const [what, link, issue, opens] of LINKED) {
-  test(`a card's row with ${what} opens ${opens ?? "nothing"}, on the page and in the Web view`, async (t) => {
+  test(`a card's row with ${what} opens ${opens ?? "nothing"} on the page`, async (t) => {
     const card = { id: "LAB-7", title: "Export orders", status: "See PR", text: "ready to merge", since: 0, link, issue } as const;
     const page = showsOf([{ kind: "repo", name: "api", folder: "/code/api", watch: null, working: 0, cards: [card] }], Date.now());
     const row = page.sections[0]!.rows.at(-1)!;
@@ -775,22 +612,10 @@ for (const [what, link, issue, opens] of LINKED) {
     const links = all(root).filter(({ tag }) => tag === "a");
     assert.deepEqual(links.map(({ attributes }) => attributes), opens === null ? [] : [{ href: opens, target: "_blank", rel: "noreferrer" }]);
     if (opens !== null) assert.match(wordsOf(links[0] as Piece), /^See PR\nLAB-7 · \d+\w\nExport orders\nready to merge$/); // All of the row's words are in the link.
-
-    fakeHerdr();
-    newWorld({ layout: { id: "right-body", active: "web", children: [] } });
-    const { WebView }: any = await import("../herdr/mods/hive/web.js"); // TypeScript takes it for web.ts, which is beside it.
-    const view = new WebView(context());
-    view.draw(THEME, false, 800, 600, context());
-    world.reads.shift()({ code: 0, stdout: JSON.stringify({ state: "on", port: 4484, at: Date.now(), page }), stderr: "" });
-    await setImmediate();
-    const clickable = (one: any): any[] => (one === null || typeof one !== "object" ? [] : [...(one.click === undefined ? [] : [one]), ...one.kids.flatMap(clickable)]);
-    const opened: string[] = [];
-    for (const one of clickable(view.draw(THEME, false, 800, 600, context()))) one.click({}, { ...context(), open_url: (url: string) => opened.push(url) });
-    assert.deepEqual(opened, ["http://127.0.0.1:4484", ...(opens === null ? [] : [opens])]); // The first is Open in browser.
   });
 }
 
-test("the Web view's colours are the page's dark ones", () => {
+test("Herdr's colours are the page's dark ones", () => {
   const { colors } = JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8"));
   const names = { ...COLOURS, back: "background", raised: "chrome" };
   const dark = Object.keys(names).map((name) => [name, new RegExp(`--${name}: light-dark\\(#\\w+, (#\\w+)\\);`).exec(PAGE)?.[1]]);

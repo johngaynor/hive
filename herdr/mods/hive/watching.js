@@ -1,8 +1,8 @@
 // How high the sidebar's Services section is, as the layout has it, what its
-// icons say when hovered, and what the Services tab and the Web view say of what
-// runs. It imports nothing of Herdr's, so that the tests can run it.
+// icons say when hovered, and what the Services tab says of what runs. It
+// imports nothing of Herdr's, so that the tests can run it.
 
-/** One row, with room above and below it for the button. Folded, three icons of 16, one above the other, with 8 between them and 10 above and below. It is the same in every state. */
+/** One row, with room above and below it for the button. Folded, room for three icons of 16, one above the other, with 8 between them and 10 above and below, which leaves the two that there are with room around them. It is the same in every state. */
 export function heightOf(narrow) {
   return narrow ? 84 : 36;
 }
@@ -10,9 +10,9 @@ export function heightOf(narrow) {
 /** What cards.ts says of the folder of a space with several repos, for the samples that `herdr-app check` draws. */
 export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one repo, so hive can't tell which one this is for:\n  api → /code/api\n  web → /code/web\nhive works from a space's folder only when the space has one repo. Run this from the main folder of the repo that you mean.";
 
-/** How long Start reads as starting at most, in that section, the Services tab and the Web view. The panel sees what was started within five seconds. */
+/** How long Start reads as starting at most, in that section and the Services tab. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the Services tab and the Web view give a watch, a dispatcher or a hive web to end, and the Routines tab a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
+/** How long the Services tab gives a watch or a dispatcher to end, and the Routines tab a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */
@@ -67,22 +67,7 @@ export function dispatcherLine(dispatcher, presses, now, { cant, name } = {}) {
   return { color: "dim", words: `off, so hive test runs the tests at once on ${name ?? "this Mac"}`, button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
 }
 
-/**
- * The Web view's status, in the form that watchLine gives. `data` is what web.ts
- * last said, or null before it has. `cant` is why hive web can't be started from
- * here, if so. One that runs counts as running whether it answers or not, since
- * Stop is for it either way.
- */
-export function webLine(data, presses, now, { cant } = {}) {
-  const none = { button: null, can: false, fault: false };
-  if (data === null) return { ...none, color: "dim", words: "Looking…", below: null };
-  if (data.problem !== undefined) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't tell whether hive web runs: ${data.problem}`, fault: true };
-  if (data.state !== "off") return runsLine(data, presses, now, `running on port ${data.port} since ${whenOf(data.since, now)}`, "its answers"); // One from launchd runs for days.
-  if (isStarting("web", presses, now)) return STARTING;
-  return { color: "dim", words: "off, so the page for your phone isn't up", button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
-}
-
-/** The status of a watch, a dispatcher or a hive web that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
+/** The status of a watch or a dispatcher that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
 function runsLine(running, presses, now, words, waits) {
   const stop = presses.stops[keyOf(running)];
   if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };
@@ -121,14 +106,6 @@ export function dispatcherTip(at, name) {
   if (at.problem) return at.problem;
   if (at.running) return `Since ${startOf(at)}`;
   return `hive test runs the tests at once on ${name ?? "this Mac"} until it runs.${at.cant ? ` ${at.cant}` : ""}`;
-}
-
-/** What hovering the icon of hive web says after how it stands: its port and since when it runs, or that the page for a phone isn't up, or why that isn't known. Empty before the first look. */
-export function webTip(at) {
-  if (at === null) return "";
-  if (at.problem) return at.problem;
-  if (at.running) return `Port ${at.running.port}, since ${startOf(at)}`;
-  return "The page for your phone isn't up until it runs.";
 }
 
 /** When what runs was started, such as 14:02, and whether that was outside Herdr. */
