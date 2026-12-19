@@ -105,6 +105,17 @@ function heard({ stdout, stderr }: ChildProcess): () => string {
   return () => said;
 }
 
+/**
+ * The mark of hive's sandbox, for an environment that a test makes from nothing
+ * and in which hive may run worker.sh. A sandbox can't start inside hive's, which
+ * the tests are in when a dispatcher runs them on a Mac, and worker.sh goes on in
+ * that one only by its mark. Outside it, the mark changes nothing.
+ */
+export function sandboxMark(): NodeJS.ProcessEnv {
+  const mark = process.env.HIVE_SANDBOX;
+  return mark === undefined ? {} : { HIVE_SANDBOX: mark };
+}
+
 /** Gives the test a home folder of its own, and a login shell that leaves the PATH as the test has it. */
 export function ownHome(t: TestContext, just: string): string {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));

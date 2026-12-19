@@ -109,6 +109,30 @@ for (const [what, pull, onBranch, asked, why] of HOLDS) {
   });
 }
 
+/** The issue of the team LAB with this number, that a card for a failed case was put in, with its title. */
+const caseIssue = (number: number, title: string) => ({ id: `id-${number}`, name: `LAB-${number}`, title, link: `https://linear.app/acme/issue/LAB-${number}` });
+
+test("hive stop holds a card that waits for the issues that its failed cases were put in, and turns its auto-merge off, until hive resume, which says what it waits for", (t) => {
+  const { folder, calls, merges } = ended(t, ghPull(AUTO_MERGE));
+  const [timer, clock] = [caseIssue(21, "Fix the timer test"), caseIssue(22, "Fix the clock test")];
+  const card = (issue: typeof timer) => ({ title: issue.title, text: "It failed.", case: `test/${issue.id}.test.ts > it ends`, put: { issue, how: "made" as const, labelled: true, readsLabels: true, start: { started: "research" } } });
+  const waits = { step: "pr", text: "The check failed on cases the change doesn't touch.", next: null, needsHuman: true, cards: [card(timer), card(clock)], blocking: {}, session: "main", answers: [] };
+  saveRun({ ...readRun(folder)!, handoffs: [waits] });
+
+  const { status, stdout, stderr } = hive(folder, "stop");
+  assert.deepEqual([status, stdout, stderr], [0, HELD, ""]);
+  assert.equal(holdOf(folder).isOn(), true);
+  assert.deepEqual(merges(), [TURN_OFF]);
+
+  const resumed = hive(folder, "resume").stdout;
+  assert.ok(
+    resumed.includes(`The run ended after pr. It waits for LAB-21 ${timer.title}, ${timer.link}, and LAB-22 ${clock.title}, ${clock.link}, and hive watch goes on with it once those are closed as done, and asks you if one is closed with nothing merged.\n`),
+    resumed,
+  );
+  assert.equal(holdOf(folder).isOn(), false);
+  assert.equal(calls().length, 0);
+});
+
 test("hive stop holds a card at its end that the watch has for a moment, once the watch lets go of it", async (t) => {
   const { checkout, folder, merges } = ended(t, ghPull(AUTO_MERGE));
   // These tests stand in for the watch, which has the card's run and no agent.

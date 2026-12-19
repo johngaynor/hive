@@ -19,7 +19,7 @@ import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/log.
 import type { Did, Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { dispatcherOf } from "../../../src/reach.ts";
-import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../../../src/run.ts";
+import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/run.ts";
 import { readRuns } from "../../../src/runs.ts";
 import { standsHere } from "../../../src/stands.ts";
 import { HiveError } from "../../../src/error.ts";
@@ -357,6 +357,12 @@ function mergedStand(run: Run, watch: Watch["running"]): Stand | null {
 function ended(run: Run, watch: Watch["running"]): Stand {
   const seen = seenOf(run, watch);
   if (!seen?.now) {
+    const waits = waitsFor(run);
+    if (waits !== null) {
+      const [it, is] = waits.length === 1 ? ["it", "is"] : ["they", "are"];
+      const why = watch === null ? `Only hive watch can say whether ${it} ${is} closed, and see to the card once ${it} ${is}.` : `hive watch hasn't looked at ${waits.length === 1 ? "it" : "them"} yet.`;
+      return { status: "On PR", text: `waits for ${issuesShown(waits)}, before its failed check is seen to. ${why}` };
+    }
     const why = watch === null ? "Only hive watch can say how its pull request stands." : "hive watch hasn't looked at its pull request yet.";
     return { status: "On PR", text: `ended after ${run.handoffs.at(-1)!.step}. ${why}` };
   }

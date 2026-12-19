@@ -251,14 +251,15 @@ type Change = [name: string, variables: Record<string, string>];
  * Stands in for Linear as the team LAB, with `open` as its open issues and the
  * label Flow/research, and with LAB-12 as the card's own issue, whose question
  * goes to it as a comment. Each issue it makes gets the next number from 21, and
- * is open from then on. A `key` of null is none. Gives back the changes it was
- * asked for.
+ * is open from then on. A `key` of null is none. With `refusesBlocks`, it
+ * refuses to mark an issue as blocked. Gives back the changes it was asked for.
  */
-function trackerLinear(t: TestContext, open: Open[] = [], key: string | null = KEY): () => Change[] {
+function trackerLinear(t: TestContext, open: Open[] = [], key: string | null = KEY, refusesBlocks = false): () => Change[] {
   const issues = [...open];
   const requests = fakeLinear(
     t,
     (query: string, variables: Record<string, string>) => {
+      if (query.includes("issueRelationCreate")) return refusesBlocks ? { errors: [{ message: "It is down." }] } : { data: { issueRelationCreate: { success: true } } };
       if (query.includes("issueCreate")) {
         const number = 21 + issues.length - open.length;
         issues.push({ number, text: variables.text! });
@@ -282,8 +283,13 @@ function trackerLinear(t: TestContext, open: Open[] = [], key: string | null = K
       .map(({ query, variables }) => [/(comment\w+|issue\w+)\(/.exec(query)![1]!, variables]);
 }
 
-/** The changes that are to the card's own issue, LAB-12, which are its question, and the others. */
-const ownOrNot = (changes: Change[]) => [changes.filter(([, { issue }]) => issue === "id-12"), changes.filter(([, { issue }]) => issue !== "id-12")] as const;
+/** The changes that are to the card's own issue, LAB-12, which are its question, and the others. Those that mark it as blocked are neither. */
+const ownOrNot = (changes: Change[]) => {
+  const asked = changes.filter(([name]) => name !== "issueRelationCreate");
+  return [asked.filter(([, { issue }]) => issue === "id-12"), asked.filter(([, { issue }]) => issue !== "id-12")] as const;
+};
+/** The issues that LAB-12 was asked to be marked as blocked by, as `id-12 by id-21`. */
+const blocksIn = (changes: Change[]) => changes.filter(([name]) => name === "issueRelationCreate").map(([, { issue, blocker }]) => `${issue} by ${blocker}`);
 
 /** What gh prints for the open issues of acme/api, which are `open`. */
 const ghOpenIssues = (open: Open[]) =>
@@ -306,99 +312,131 @@ const printedShown = (head: string, { title, text }: CaseCard) => `${head} to ma
 const WHY = "\n\nhive couldn't put it in an issue, so make one of it yourself, or add it as a comment to the open issue for its case. ";
 const NO_LABELS = "hive reads no labels of such an issue, so its card starts at the factory's first step.\n";
 
+/** What the trackers were asked, as a row of PUT sets them up: the changes to the place of the issues, the question on LAB-12, and the issues that LAB-12 was to be marked as blocked by. */
+interface Asked {
+  changes: () => string[];
+  question: () => string | undefined;
+  blocks: () => string[];
+}
+
+/** What Linear was asked, as `trackerLinear` has it, with the changes to the place of the issues each as `shown` has it. */
+const linearAsked = (changes: () => Change[], shown: (change: Change) => string): Asked => ({
+  changes: () => ownOrNot(changes())[1].map(shown),
+  question: () => ownOrNot(changes())[0][0]?.[1].text,
+  blocks: () => blocksIn(changes()),
+});
+
+/** How the end of the pr step's hand-off says that Linear refused to mark LAB-12 as blocked by LAB-21 and LAB-22. */
+const NOT_BLOCKED = new RegExp(["21", "22"].map((n) => `hive couldn't mark LAB-12 as blocked by LAB-${n}, so mark it yourself: ${linearLink(12)}\\. .*It is down\\..*`).join("\n"));
+
 /**
  * Each row is a repo's hive.yaml, how the trackers stand, what the end of the pr
  * step's hand-off starts with for each of its two cards, TIMER and CLOCK, after
- * its own text, and what the place of the issues was asked to change. `tell`
- * sets the trackers up, and gives back those changes and the question on LAB-12.
+ * its own text, what the place of the issues was asked to change, how the run
+ * stops, which issues LAB-12 was asked to be marked as blocked by, and what the
+ * hand-off says after its cards, if anything. `tell` sets the trackers up. A card
+ * whose cards are all in issues waits for them, and only one that isn't asks.
  */
-const PUT: [what: string, file: string | null, tell: (t: TestContext) => { changes: () => string[]; question: () => string | undefined }, shows: string[], changed: string[]][] = [
+const PUT: [what: string, file: string | null, tell: (t: TestContext) => Asked, shows: string[], changed: string[], stop: "end" | "gate", blocks: string[], after: RegExp | null][] = [
   [
     "a Linear team, where neither case has an open issue",
     "issues: LAB\n",
-    (t) => {
-      const changes = trackerLinear(t);
-      return { changes: () => ownOrNot(changes())[1].map(([name, { title, labels }]) => `${name} ${title} ${labels}`), question: () => ownOrNot(changes())[0][0]?.[1].text };
-    },
+    (t) => linearAsked(trackerLinear(t), ([name, { title, labels }]) => `${name} ${title} ${labels}`),
     [madeShown("Card 1 of 2", TIMER.title, "LAB-21", linearLink(21)), madeShown("Card 2 of 2", CLOCK.title, "LAB-22", linearLink(22))],
     [`issueCreate ${TIMER.title} research`, `issueCreate ${CLOCK.title} research`],
+    "end",
+    ["id-12 by id-21", "id-12 by id-22"],
+    null,
   ],
   [
     "a Linear team, where the timer's case has an open issue that hive made, with its spaces made otherwise",
     "issues: LAB\n",
-    (t) => {
-      const changes = trackerLinear(t, [{ number: 7, text: `It timed out before.\n\n${fromOfCase("repo", "test/timer.test.ts  >  the timer ends")}` }]);
-      return { changes: () => ownOrNot(changes())[1].map(([name, { title, issue, text }]) => `${name} ${title ?? `${issue} ${text}`}`), question: () => ownOrNot(changes())[0][0]?.[1].text };
-    },
+    (t) => linearAsked(trackerLinear(t, [{ number: 7, text: `It timed out before.\n\n${fromOfCase("repo", "test/timer.test.ts  >  the timer ends")}` }]), ([name, { title, issue, text }]) => `${name} ${title ?? `${issue} ${text}`}`),
     [`Card 1 of 2, ${TIMER.title}:\nhive added it as a comment to the open issue for its case: LAB-7 ${TIMER.title}, ${linearLink(7)}\nTo start its card: hive run ${linearLink(7)}`, madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))],
     [`commentCreate id-7 ${TIMER.text}`, `issueCreate ${CLOCK.title}`],
+    "end",
+    ["id-12 by id-7", "id-12 by id-21"],
+    null,
+  ],
+  [
+    "a Linear team, which refuses to mark the card's issue as blocked",
+    "issues: LAB\n",
+    (t) => linearAsked(trackerLinear(t, [], KEY, true), ([name, { title }]) => `${name} ${title}`),
+    [madeShown("Card 1 of 2", TIMER.title, "LAB-21", linearLink(21)), madeShown("Card 2 of 2", CLOCK.title, "LAB-22", linearLink(22))],
+    [`issueCreate ${TIMER.title}`, `issueCreate ${CLOCK.title}`],
+    "end",
+    ["id-12 by id-21", "id-12 by id-22"],
+    NOT_BLOCKED,
   ],
   [
     "GitHub, where neither case has an open issue",
     "issues: github\n",
     (t) => {
       const gh = fakeGhIssues(t, [ghOpenIssues([]), GH_HOME, ghMade(21, TIMER.title), ghOpenIssues([]), GH_HOME, ghMade(22, CLOCK.title)]);
-      const changes = trackerLinear(t);
-      return {
-        changes: () => gh.calls().flatMap(({ args }) => (args.some((arg) => arg.includes("createIssue(")) ? [args.filter((arg) => /^(title|labels)=/.test(arg)).join(" ")] : [])),
-        question: () => ownOrNot(changes())[0][0]?.[1].text,
-      };
+      const linear = linearAsked(trackerLinear(t), () => "");
+      return { ...linear, changes: () => gh.calls().flatMap(({ args }) => (args.some((arg) => arg.includes("createIssue(")) ? [args.filter((arg) => /^(title|labels)=/.test(arg)).join(" ")] : [])) };
     },
     [madeShown("Card 1 of 2", TIMER.title, "#21", ghLink(21), NO_LABELS), madeShown("Card 2 of 2", CLOCK.title, "#22", ghLink(22), NO_LABELS)],
     [`title=${TIMER.title} labels=research`, `title=${CLOCK.title} labels=research`],
-  ],
-  [
-    "no issues",
-    null,
-    (t) => {
-      const changes = trackerLinear(t);
-      return { changes: () => ownOrNot(changes())[1].map(([name]) => name), question: () => ownOrNot(changes())[0][0]?.[1].text };
-    },
-    [printedShown("Card 1 of 2", TIMER), printedShown("Card 2 of 2", CLOCK)],
+    "end",
     [],
+    null,
   ],
+  ["no issues", null, (t) => linearAsked(trackerLinear(t), ([name]) => name), [printedShown("Card 1 of 2", TIMER), printedShown("Card 2 of 2", CLOCK)], [], "gate", [], null],
   [
     "a Linear team, with no key for Linear",
     "issues: LAB\n",
     (t) => {
       const changes = trackerLinear(t, [], null);
-      return { changes: () => changes().map(([name]) => name), question: () => undefined };
+      return { changes: () => changes().map(([name]) => name), question: () => undefined, blocks: () => blocksIn(changes()) };
     },
     [`${printedShown("Card 1 of 2", TIMER)}${WHY}`, `${printedShown("Card 2 of 2", CLOCK)}${WHY}`],
     [],
+    "gate",
+    [],
+    null,
   ],
   [
     "GitHub, where gh fails",
     "issues: github\n",
     (t) => {
       const gh = fakeGhIssues(t, [new Error("It is down.")]);
-      const changes = trackerLinear(t);
-      return { changes: () => gh.calls().filter(({ args }) => args.some((arg) => arg.includes("mutation"))).map(() => "a change"), question: () => ownOrNot(changes())[0][0]?.[1].text };
+      const linear = linearAsked(trackerLinear(t), () => "");
+      return { ...linear, changes: () => gh.calls().filter(({ args }) => args.some((arg) => arg.includes("mutation"))).map(() => "a change") };
     },
     [`${printedShown("Card 1 of 2", TIMER)}${WHY}`, `${printedShown("Card 2 of 2", CLOCK)}${WHY}`],
     [],
+    "gate",
+    [],
+    null,
   ],
 ];
 
-for (const [what, file, tell, shows, changed] of PUT) {
-  test(`with ${what} in hive.yaml, the pr step's cards are put where it says, and its hand-off and question say what became of them`, async (t) => {
+for (const [what, file, tell, shows, changed, stop, blocks, after] of PUT) {
+  test(`with ${what} in hive.yaml, the pr step's cards are put where it says, its hand-off says what became of them, and the card ${stop === "end" ? "waits for their issues" : "asks"}`, async (t) => {
     const checkout = repoWith(t, file);
     fakeClaude(t, [unexplained(TIMER, CLOCK)]);
-    const { changes, question } = tell(t);
+    const asked = tell(t);
     const told: string[] = [];
     const run = { ...newRun(LINEAR_CARD, checkout), start: "pr" };
 
-    assert.equal(await runCard(factory, run, { handoff: ({ text }) => told.push(text) }), "gate", "the card waits for the human, whatever became of its cards");
+    assert.equal(await runCard(factory, run, { handoff: ({ text }) => told.push(text) }), stop);
     const kept = readRun(checkout)!.handoffs.at(-1)!;
     const [own, ...cards] = kept.text.split(/\n\n(?=Card \d of 2)/);
     assert.equal(own, OWN);
     assert.equal(cards.length, 2, kept.text);
     for (const [i, shown] of shows.entries()) assert.ok(cards[i]!.startsWith(shown), `card ${i + 1}:\n${cards[i]}\n\nis to start with:\n${shown}`);
     assert.ok(kept.cards!.every(({ put }) => put !== undefined), "each card is noted as seen to");
-    assert.deepEqual(told, [kept.text], "the hand-off is told as it is kept");
-    assert.deepEqual(changes(), changed);
-    const asked = question();
-    if (asked !== undefined) assert.ok(asked.startsWith(`${kept.text}\n\n`), `the question has what the hand-off says of the cards:\n${asked}`);
+    assert.equal(told.length, 1);
+    assert.ok(kept.text.startsWith(told[0]!), "the hand-off is told as it is kept, with what came of it after");
+    const added = kept.text.slice(told[0]!.length);
+    if (after === null) assert.equal(added, "");
+    else assert.match(added, new RegExp(`^\\n\\n${after.source}$`));
+    assert.deepEqual(asked.changes(), changed);
+    assert.deepEqual(asked.blocks(), blocks);
+    const question = asked.question();
+    if (stop === "end") assert.equal(question, undefined, "a card that waits for its issues asks nothing");
+    else if (question !== undefined) assert.ok(question.startsWith(`${kept.text}\n\n`), `the question has what the hand-off says of the cards:\n${question}`);
   });
 }
 
@@ -432,9 +470,10 @@ for (const [what, between, comments] of AGAIN) {
     const changes = trackerLinear(t);
     const { calls, startCard } = starter({ started: "research" });
     const run = { ...newRun(LINEAR_CARD, checkout), start: "pr" };
-    assert.equal(await runCard(factory, run, { startCard }), "gate");
+    assert.equal(await runCard(factory, run, { startCard }), "end", "the card waits for the issue");
+    run.handoffs.at(-1)!.waited = { closed: [] }; // As the watch notes once the issue is closed, so that the card asks.
     between(run);
-    assert.equal(await runCard(factory, run, { startCard }), "gate");
+    assert.equal(await runCard(factory, run, { startCard }), "end", "the card waits for the issue again");
     assert.deepEqual(calls, ["LAB-21 Flow/research"], "only the issue that was made has its card started");
 
     const toIssues = ownOrNot(changes())[1];
@@ -446,7 +485,7 @@ for (const [what, between, comments] of AGAIN) {
   });
 }
 
-test("a hive that was stopped before it had put all of a hand-off's cards in issues puts the rest before it asks, and none again", async (t) => {
+test("a hive that was stopped before it had put all of a hand-off's cards in issues puts the rest before it waits for them, and none again", async (t) => {
   const checkout = repoWith(t, "issues: LAB\n");
   const changes = trackerLinear(t);
   const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
@@ -455,8 +494,11 @@ test("a hive that was stopped before it had put all of a hand-off's cards in iss
   const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
   saveRun(run);
 
-  assert.equal(await runCard(factory, run), "gate");
-  assert.deepEqual(changes().map(([name, { title, issue }]) => `${name} ${title ?? issue}`), [`issueCreate ${CLOCK.title}`, "commentCreate id-12"], "the card that was put already isn't, and the question comes last");
+  assert.equal(await runCard(factory, run), "end");
+  const [question, others] = ownOrNot(changes());
+  assert.deepEqual(others.map(([name, { title }]) => `${name} ${title}`), [`issueCreate ${CLOCK.title}`], "the card that was put already isn't");
+  assert.deepEqual(question, [], "nothing is asked");
+  assert.deepEqual(blocksIn(changes()), ["id-12 by id-7", "id-12 by id-21"], "the card's issue is blocked by both, once both are put");
   const kept = readRun(checkout)!.handoffs.at(-1)!;
   assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}`);
 });
@@ -507,23 +549,26 @@ const STARTS: [what: string, file: string | null, open: Open[], key: string | nu
 ];
 
 for (const [what, file, open, key, answer, starts, shows] of STARTS) {
-  test(`when ${what}, the pr step's hand-off and its question say so, and the card still waits for the human`, async (t) => {
+  // Only a card that is in an issue is waited for. One that isn't is the human's to make, so the card asks.
+  const waits = file !== null && key !== null;
+  test(`when ${what}, the pr step's hand-off says so${waits ? "" : ", and so does its question"}, and the card ${waits ? "waits for the issue" : "asks the human"}`, async (t) => {
     const checkout = repoWith(t, file);
     fakeClaude(t, [unexplained(TIMER)]);
     const changes = trackerLinear(t, open, key);
     const question = () => ownOrNot(changes())[0][0]?.[1].text;
     const { calls, startCard } = starter(answer, () => ownOrNot(changes())[0].length);
 
-    assert.equal(await runCard(factory, { ...newRun(LINEAR_CARD, checkout), start: "pr" }, { startCard }), "gate");
-    assert.deepEqual(calls, starts ? ["LAB-21 Flow/research 0"] : [], "the start comes before the question, and only for an issue that hive made");
+    assert.equal(await runCard(factory, { ...newRun(LINEAR_CARD, checkout), start: "pr" }, { startCard }), waits ? "end" : "gate");
+    assert.deepEqual(calls, starts ? ["LAB-21 Flow/research 0"] : [], "the start comes before any question, and only for an issue that hive made");
     const kept = readRun(checkout)!.handoffs.at(-1)!;
     assert.ok(kept.text.startsWith(`${OWN}\n\n${shows}`), `${kept.text}\n\nis to start with:\n${OWN}\n\n${shows}`);
     if (starts) assert.ok(kept.text.endsWith(shows), kept.text);
-    if (key !== null) assert.ok(question()?.startsWith(`${kept.text}\n\n`), `the question has what the hand-off says:\n${question()}`);
+    if (waits) assert.equal(question(), undefined);
+    else if (key !== null) assert.ok(question()?.startsWith(`${kept.text}\n\n`), `the question has what the hand-off says:\n${question()}`);
   });
 }
 
-test("a hive that was stopped before it had started the card of an issue that it made starts it before it asks, and none whose start was tried", async (t) => {
+test("a hive that was stopped before it had started the card of an issue that it made starts it before it waits for the issues, and none whose start was tried", async (t) => {
   const checkout = repoWith(t, "issues: LAB\n");
   const changes = trackerLinear(t);
   const { calls, startCard } = starter({ started: "research" }, () => ownOrNot(changes())[0].length);
@@ -536,7 +581,7 @@ test("a hive that was stopped before it had started the card of an issue that it
   const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
   saveRun(run);
 
-  assert.equal(await runCard(factory, run, { startCard }), "gate");
+  assert.equal(await runCard(factory, run, { startCard }), "end");
   assert.deepEqual(calls, ["LAB-7 Flow/research 0"]);
   assert.deepEqual(ownOrNot(changes())[1], [], "nothing is put in an issue again");
   const kept = readRun(checkout)!.handoffs.at(-1)!;
