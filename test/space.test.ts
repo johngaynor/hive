@@ -58,6 +58,37 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
     unusable("names the factory factories/default, which neither the space nor hive has", "default"),
   ],
   [
+    "it names the space's own factory that only hive has",
+    acme("factory: space:default\n", ["small"]),
+    unusable("names the factory space:default, but the space has no factory default. hive ships one of that name, which hive:default names.", "small"),
+  ],
+  [
+    "it names hive's factory that only the space has",
+    acme("factory: hive:small\n", ["small"]),
+    unusable("names the factory hive:small, but hive ships no factory small. The space has one of that name, which space:small names.", "small"),
+  ],
+  [
+    "it names the space's own factory that neither has",
+    acme("factory: space:nosuch\n", ["small"]),
+    unusable("names the factory space:nosuch, but the space has no factory nosuch. It has to name", "small"),
+  ],
+  [
+    "it names hive's factory that neither has",
+    acme("factory: hive:nosuch\n", ["small"]),
+    unusable("names the factory hive:nosuch, but hive ships no factory nosuch. It has to name", "small"),
+  ],
+  ...(["acme:small", "Hive:default"] as const).map((factory): (typeof UNUSABLE)[number] => [
+    `its factory has the prefix ${factory.split(":")[0]}:, which is neither hive: nor space:`,
+    acme(`factory: ${factory}\n`, ["small"]),
+    unusable(`names the factory ${factory}, but ${factory.split(":")[0]}: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own.`, "small"),
+  ]),
+  ["its factory is a prefix with no name", acme("factory: 'hive:'\n", []), unusable("names no factory")],
+  [
+    "the space's own factory that it names with space: can't be used",
+    (t, checkout) => writeFileSync(path.join(inSpace(t, checkout, { file: "factory: space:default\n", factories: ["default"] }), "factories/default/factory.yaml"), "name: [default"),
+    () => ["The factory default that the space names is the space's own, and hive uses none of its own in its place.\n"],
+  ],
+  [
     "the space's own factory of that name can't be used, though hive has one",
     (t, checkout) => writeFileSync(path.join(inSpace(t, checkout, { factories: ["default"] }), "factories/default/factory.yaml"), "name: [default"),
     () => [
@@ -85,14 +116,16 @@ for (const [what, make, says, givenToo] of UNUSABLE) {
   });
 }
 
-/** A factory that a space names: its name, and whether hive takes the space's own of that name or the one that hive ships. */
-type Named = [name: string, own: boolean];
+/** A factory that a space names: as its hive.yaml writes it, with a prefix or none, and whether hive takes the space's own of that name or the one that hive ships. */
+type Named = [written: string, own: boolean];
 
 /** Each row is the factories that a space has of its own, the one that its hive.yaml names, and then another that it names after the first card has started, if any. */
 const LOOKUP: [what: string, factories: string[], named: Named, then?: Named][] = [
   ["only the space has it, and then names one that only hive has", ["small"], ["small", true], ["default", false]],
   ["both have it, and the space's is used", ["default"], ["default", true]],
   ["only hive has it, and then names one that only the space has", ["small"], ["default", false], ["small", true]],
+  ["both have it, and hive: takes hive's", ["default"], ["hive:default", false]],
+  ["space: takes the space's own, and then hive: takes hive's", ["small"], ["space:small", true], ["hive:default", false]],
 ];
 
 for (const [what, factories, ...named] of LOOKUP) {
@@ -101,8 +134,9 @@ for (const [what, factories, ...named] of LOOKUP) {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout, { factories });
     const started: [folder: string, factory: string][] = [];
-    for (const [i, [name, own]] of named.filter((one) => one !== undefined).entries()) {
-      writeFileSync(path.join(space, "hive.yaml"), `factory: ${name}\n`);
+    for (const [i, [written, own]] of named.filter((one) => one !== undefined).entries()) {
+      writeFileSync(path.join(space, "hive.yaml"), `factory: ${written}\n`);
+      const name = written.slice(written.indexOf(":") + 1);
       const factory = own ? path.join(space, "factories", name) : path.join(path.dirname(FACTORY), name);
       assert.equal(factoryOf(checkout), factory);
       const { status, stdout, stderr } = hive(checkout, "run", `Card ${i}`);
