@@ -53,7 +53,14 @@
   .cells li { margin-top: 0; }
   .cells .head > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cells .head > :last-child { flex: none; }
-  .cells li > :last-child { margin-top: 6px; font-size: 0.875rem; }
+  .cells li > :not(:first-child) { margin-top: 6px; }
+  .cells li > p:not(:first-child) { font-size: 0.875rem; }
+  /* A bar for each reading, against the right edge, so that those that don't fit are cut off at the left and the cell grows no wider. */
+  .chart { display: flex; justify-content: flex-end; align-items: flex-end; gap: 1px; height: 40px; min-width: 0; overflow: hidden; border-radius: 4px; background: var(--line); }
+  .bar { flex: none; width: 3px; background: var(--on); }
+  .bar.quiet { background: var(--quiet); }
+  .bar.needs { background: var(--needs); }
+  .bar.stuck { background: var(--stuck); }
   .cells + p { margin-top: 10px; }
   .meter { display: flex; align-items: center; gap: 8px; }
   .meter > :last-child { flex: none; }
