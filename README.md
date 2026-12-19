@@ -19,6 +19,14 @@ Check a factory and print its steps:
 hive show factories/default
 ```
 
+Or print its steps, the ways a card comes in and the edges between them as a Mermaid flowchart, drawn from the spec alone:
+
+```sh
+hive show factories/default --mermaid
+```
+
+It prints a `flowchart LR`, one edge to a line, from `start((start))` to `done((end))`, with each edge's `when` as its label. Paste it into a ```` ```mermaid ```` block in a README, a pull request or an issue, wherever Markdown draws Mermaid, and the factory's flow is drawn there, with no drawing to keep by hand.
+
 Put your repo in [a space](#spaces), which names the factory that its cards go through. Then run a card, from any checkout of the repo, or from [its space's folder](#spaces):
 
 ```sh

@@ -166,6 +166,81 @@ export function readFactory(folder: string): Factory {
   };
 }
 
+/** A factory as a graph: its steps, the ways a card comes in, and where it can go from each step. */
+export interface FactoryGraph {
+  name: string;
+  /** In the factory's order. */
+  steps: GraphStep[];
+  /** The labelled starts in the factory's order, then the first step, which has no label. */
+  starts: { step: string; label?: string }[];
+  /** Each step's next, in order. `to` is END for the end. */
+  edges: { from: string; to: string; when?: string }[];
+}
+
+export interface GraphStep {
+  name: string;
+  agent: string;
+  /** Whether its agent is the main one, which carries its session on. Otherwise it gets a fresh session. */
+  main: boolean;
+  model: string;
+  web: boolean;
+  push: boolean;
+  /** The label of the cards it gives, or empty for none. */
+  card: string;
+  gates: Gate[];
+}
+
+/** The graph of `factory`, made from it alone. */
+export function graphOf(factory: Factory): FactoryGraph {
+  const steps = Object.values(factory.steps);
+  return {
+    name: factory.name,
+    steps: steps.map(({ name, agent, model, web, push, card, gates }) => ({
+      name,
+      agent,
+      main: agent === factory.mainAgent,
+      model,
+      web,
+      push,
+      card,
+      gates: gates.map(({ name: gate, prompt, outputs, when }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }) })),
+    })),
+    starts: [...factory.labelled.map(({ step, label }) => ({ step, label })), { step: factory.first }],
+    edges: steps.flatMap(({ name, next }) => next.map(({ step, when }) => ({ from: name, to: step, ...(when === undefined ? {} : { when }) }))),
+  };
+}
+
+/** Words that Mermaid reads as its own, or that the flowchart uses for the start and the end, so no step's node has them as its id. */
+const NOT_IDS = new Set(["start", "done", "end", "graph", "flowchart", "subgraph", "style", "class", "classDef", "click", "linkStyle", "direction", "default"]);
+
+/** The graph as a Mermaid flowchart, one edge to a line: the ways in, then each step's edges. */
+export function mermaid(graph: FactoryGraph): string {
+  const nodes = new Map<string, string>([[END, "done"]]);
+  graph.steps.forEach(({ name }, index) => {
+    // A made id is step<i>, so a step named like one gets one too, and none clash.
+    const plain = /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !NOT_IDS.has(name) && !/^step\d+$/.test(name);
+    nodes.set(name, plain ? name : `step${index + 1}["${quoted(name)}"]`);
+  });
+  const drawn = new Set<string>();
+  const node = (id: string, shape: string): string => {
+    if (drawn.has(id)) return id;
+    drawn.add(id);
+    return shape;
+  };
+  const step = (name: string): string => (name === END ? node("done", "done((end))") : nodes.get(name)!);
+  const edge = (from: string, to: string, label?: string): string => `  ${from} -->${label === undefined ? "" : `|"${quoted(label)}"|`} ${to}`;
+  return [
+    "flowchart LR",
+    ...graph.starts.map(({ step: to, label }) => edge(node("start", "start((start))"), step(to), label ?? "any other card")),
+    ...graph.edges.map(({ from, to, when }) => edge(step(from), step(to), when)),
+  ].join("\n");
+}
+
+/** Text that can stand inside a Mermaid label's quotes, on one line. */
+function quoted(text: string): string {
+  return text.replaceAll('"', "#quot;").replace(/\s+/g, " ").trim();
+}
+
 /** A task that ends in a report. Its spec is a factory's, with one step. */
 export interface Routine {
   /** The name of its folder, which it is run by. */

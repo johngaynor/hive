@@ -24,6 +24,30 @@ test("show prints where a card starts, by its label, the model of each step that
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n"), stdout);
 });
 
+test("show --mermaid prints every way in and every edge of the factory as a flowchart, and another flag is refused", () => {
+  const { status, stdout, stderr } = hive(FACTORY, "show", FACTORY, "--mermaid");
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.split("\n"), [
+    "flowchart LR",
+    '  start((start)) -->|"Flow/research"| research',
+    '  start -->|"any other card"| plan',
+    '  research -->|"The human approved something."| plan',
+    '  research -->|"The human approved nothing."| done((end))',
+    "  plan --> build",
+    "  build --> review",
+    '  review -->|"Nothing must be fixed."| pr',
+    '  review -->|"Something must be fixed."| build',
+    '  pr -->|"The pull request is open and has all of the work."| done',
+    '  pr -->|"You settled a conflict or fixed a failed check and have not pushed it."| review',
+    "",
+  ]);
+
+  const other = hive(FACTORY, "show", FACTORY, "--other");
+  assert.equal(other.status, 2);
+  assert.equal(other.stdout, "");
+  assert.match(other.stderr, /\n  hive show <factory> --mermaid\s+\S/);
+});
+
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
   const claude = fakeClaude(t, [event("assistant", { type: "text", text: "I'll read the code." }) + asks]);
   const { checkout } = clonedRepo(t);
