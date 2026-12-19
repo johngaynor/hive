@@ -6,12 +6,12 @@ import { registerHooks } from "node:module";
 
 const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, and `visible` whether the window can be seen. */
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `hcs` what each `hc` was given, which starts a terminal "t1", `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, and `visible` whether the window can be seen. */
 export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], asked: [], written: [], unwritable: null, runs: [], sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, visible: true }, more);
+  Object.assign(world, { reads: [], asked: [], hcs: [], written: [], unwritable: null, runs: [], sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, visible: true }, more);
 }
 
 /** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, width, id, opacity, tooltip and what a click does. */
@@ -105,7 +105,10 @@ const STUBS: Record<string, () => object> = {
     panes: () => world.panes,
     terminals: () => world.terminals,
     run: (...asked: unknown[]) => void world.runs.push(asked),
-    hc() {},
+    hc: async (...asked: unknown[]) => {
+      world.hcs.push(asked);
+      return { code: 0, stdout: JSON.stringify({ address: "t1" }), stderr: "" };
+    },
     window: () => ({ visible: world.visible, platform: "macos", fullscreen: true }),
     spaces: () => world.spaces ?? [{ id: world.space, name: "api", active: true, tabs: world.tabs }],
     exec: (...asked: unknown[]) => {
