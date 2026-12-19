@@ -13,7 +13,8 @@ import { SessionError } from "./claude.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
-import { DESIGN_KINDS, isSaved, repoDesignFolder } from "./design.ts";
+import { DESIGN_KINDS, isSaved, recordSaved, repoDesignFolder, savedDesign, whenSaved } from "./design.ts";
+import type { DesignKind } from "./design.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./detach.ts";
 import type { Apart, Kept } from "./detach.ts";
 import { AlreadyRuns, dispatch, portIn } from "./dispatcher.ts";
@@ -33,7 +34,8 @@ import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
-import { factoryOf, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
+import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
+import type { SpaceListing } from "./space.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -52,6 +54,8 @@ const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
   hive show <factory> --mermaid
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
+  hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
+                              and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
@@ -86,7 +90,10 @@ const USAGE = `Usage:
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names
   hive design                 List the designs on claude.ai that the repo's hive.yaml names, each with the folder that a chat
-                              saves its files into, and whether they are saved there
+                              saves its files into, and when they were saved there
+  hive design saved <system|prototypes>
+                              Record that a chat has just saved that design's files, from the link that the repo's hive.yaml names.
+                              Each card's worktree made from then on gets a copy of them
   hive web [<repo folder>...]
                               Serve a page for your phone, on this computer alone, until you stop it. It shows whether the dispatcher runs,
                               and for each of these repos, or the one you are in, whether its watch runs and how its cards stand
@@ -113,6 +120,8 @@ try {
   if (args.some((arg) => arg.trim() === "")) fail(USAGE, 2);
   else if (command === "show" && args.length === 1) say(show(readFactory(args[0]!)));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(args[0]!))));
+  else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
+  else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
@@ -132,6 +141,7 @@ try {
   else if (command === "watch" && args.length === 0) await watch();
   else if (command === "watching" && args.length === 0) say(watching());
   else if (command === "design" && args.length === 0) say(design());
+  else if (command === "design" && args[0] === "saved" && args.length === 2) say(designSaved(args[1]!));
   else if (command === "web") await web(args);
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
@@ -175,6 +185,30 @@ function show(factory: Factory): string {
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
   return lines.join("\n");
+}
+
+/** Each space, for a person: which factory it uses or why none, then its own factories and hive's, with what is wrong with each that can't be used. */
+function factoriesText(spaces: SpaceListing[]): string {
+  if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
+  const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
+  return spaces
+    .map(({ name, folder, uses, problem, factories }) => {
+      const lines = [`${name}, in ${folder}`];
+      if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
+      if (problem !== undefined) lines.push(`  No card of it starts:`, indent(problem, "    "));
+      for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
+        const listed = factories.filter((factory) => factory.whose === whose);
+        if (listed.length === 0) continue;
+        lines.push(`  ${title}`);
+        for (const factory of listed) {
+          const hides = factory.hides ? `, which hides hive's factory ${factory.name}` : "";
+          if (factory.problems === undefined) lines.push(`    ${factory.name}${hides}`);
+          else lines.push(`    ${factory.name}${hides}, ${hides === "" ? "which" : "and"} can't be used:`, ...factory.problems.map((one) => indent(`- ${one}`, "      ")));
+        }
+      }
+      return lines.join("\n");
+    })
+    .join("\n\n");
 }
 
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */
@@ -444,18 +478,36 @@ function watching(): string {
   return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks, through ${whoseFactory(factory)}.`;
 }
 
-/** Lists the designs that the hive.yaml of the repo this is in names, each with its link, the folder that is shared by all of the repo's worktrees to save its files into, and whether they are saved there. */
+/** Lists the designs that the hive.yaml of the repo this is in names, each with its link, the folder that is shared by all of the repo's worktrees to save its files into, and when they were saved there from that link. */
 function design(): string {
   const { repo } = worktreesOf(checkout());
   const { design: designs } = readRepo(repo);
   const named = DESIGN_KINDS.filter((kind) => designs[kind] !== undefined);
   if (named.length === 0) return `The hive.yaml of ${repo} names no design. Name one under design, as system or prototypes, with its link on claude.ai.`;
   const lines = named.map((kind) => {
-    const folder = repoDesignFolder(repo, kind);
-    return `  ${kind}: ${designs[kind]}\n    save its files in ${folder}\n    ${isSaved(folder) ? "Its files are saved there." : "Nothing is saved there yet."}`;
+    const [folder, saved] = [repoDesignFolder(repo, kind), savedDesign(repo, kind, designs[kind]!)];
+    const state =
+      saved !== null
+        ? `Its files were saved there on ${whenSaved(saved.at)}.`
+        : isSaved(folder)
+          ? `Its files there aren't recorded as saved for this link. Save them again, then run hive design saved ${kind}.` // As when the link has changed since.
+          : `Nothing is saved there yet. Save its files there, then run hive design saved ${kind}.`;
+    return `  ${kind}: ${designs[kind]}\n    save its files in ${folder}\n    ${state}`;
   });
-  const note = "Save each file under the path that it has in the design. Each card's worktree gets a copy in .hive-design/ as hive makes it.";
+  const note = "Save each file under the path that it has in the design. Each card's worktree gets a copy in .hive-design/ as hive makes it, of each design that is saved.";
   return [`The designs that the hive.yaml of ${repo} names:`, ...lines, note].join("\n");
+}
+
+/** Records that a chat has just saved the files of the repo's design of `kind`, from the link that the repo's hive.yaml names now. */
+function designSaved(kind: string): string {
+  if (!(DESIGN_KINDS as readonly string[]).includes(kind)) throw new HiveError(`hive design saved takes ${DESIGN_KINDS.join(" or ")}, not ${kind}.`);
+  const { repo } = worktreesOf(checkout());
+  const link = readRepo(repo).design[kind as DesignKind];
+  if (link === undefined) throw new HiveError(`The hive.yaml of ${repo} names no ${kind} design, so there is nothing to record. Name it under design, with its link on claude.ai.`);
+  const folder = repoDesignFolder(repo, kind as DesignKind);
+  if (!isSaved(folder)) throw new HiveError(`No file of the ${kind} design is saved in ${folder}. Save its files there first, then run this again.`);
+  const { at } = recordSaved(repo, kind as DesignKind, link);
+  return `Recorded that the ${kind} design, ${link}, was saved in ${folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
 }
 
 async function watch(): Promise<void> {

@@ -526,24 +526,24 @@
                   }
                 },
                 {
-                  "id": "watches",
+                  "id": "routines",
                   "type": "block",
                   "background": "background",
                   "content": {
                     "mod": "hive",
                     "props": {
-                      "part": "watches"
+                      "part": "routines"
                     }
                   }
                 },
                 {
-                  "id": "dispatchers",
+                  "id": "services-tab",
                   "type": "block",
                   "background": "background",
                   "content": {
                     "mod": "hive",
                     "props": {
-                      "part": "dispatchers"
+                      "part": "services-tab"
                     }
                   }
                 },

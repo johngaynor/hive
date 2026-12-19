@@ -9,15 +9,16 @@
 // the version, and whether this computer's dispatcher and hive web run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout has this mod seventeen times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod eighteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, with the
 // Block Chains and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the grid of Machines, which grid.js
 // draws, the Work block, which work.js draws in their place while the layout is
-// Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the Watch tab, which watches.js
-// draws, the Dispatcher tab, which dispatchers.js draws, the pixel hive, which
+// Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the Routines tab, which
+// routineview.js draws, the Services tab, which
+// services-tab.js draws, the pixel hive, which
 // pixel.js draws, the Tests tab, which runs.js draws, the Machines tab, which
 // machines.js draws, the Web tab, which web.js draws, and the row of tabs and
 // icons that switches between those seven and your terminals, which views.js draws.
@@ -27,19 +28,19 @@ import { appHome, checking, exec, focused, panes, props, settings, spaces, theme
 import { AgentsSection } from "./agents.js";
 import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
 import { Dashboard, samples as dashboardSamples } from "./dashboard.js";
-import { DispatcherView, samples as dispatchersSamples } from "./dispatchers.js";
 import { LimitsSection, samples as limitsSamples } from "./limits.js";
 import { MachinesGrid, samples as gridSamples } from "./grid.js";
 import { MachinesView, samples as machinesSamples } from "./machines.js";
 import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
+import { RoutinesView, samples as routinesSamples } from "./routineview.js";
 import { RunsView, samples as runsSamples } from "./runs.js";
 import { tell } from "./seen.js";
 import { ServicesSection, samples as servicesSamples } from "./services.js";
+import { ServicesView, samples as servicesTabSamples } from "./services-tab.js";
 import { Settings } from "./settings.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, samples as testsSamples, waiting } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
-import { WatchView, samples as watchesSamples } from "./watches.js";
 import { WebView, samples as webSamples } from "./web.js";
 import { WorkSection, samples as workSamples } from "./work.js";
 import { applyLayout } from "./layout.js";
@@ -60,8 +61,8 @@ const SECTIONS = {
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
-  watches: (cx) => new WatchView(cx),
-  dispatchers: (cx) => new DispatcherView(cx),
+  routines: () => new RoutinesView(),
+  "services-tab": (cx) => new ServicesView(cx),
   pixel: () => new PixelHive(),
   runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
@@ -164,7 +165,7 @@ export default class Hive extends View {
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. The samples
     // share that time, so keep them few. A view of their own for each section isn't drawn there, so a mistake in one would pass.
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...workSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...watchesSamples(t), ...dispatchersSamples(t), ...runsSamples(t), ...machinesSamples(t), ...webSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...workSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...routinesSamples(t), ...servicesTabSamples(t), ...runsSamples(t), ...machinesSamples(t), ...webSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

@@ -30,18 +30,34 @@ test("a card starts from the latest of origin's default branch, and leaves the c
   assert.equal(makeWorktree(folder, "Another card").folder, beside, "a card started from a card's worktree goes beside it");
 });
 
-test("a card's worktree gets a copy of each design that the repo names and that is saved, which git leaves alone", (t) => {
-  const { checkout, commitToOrigin } = clonedRepo(t);
-  commitToOrigin("hive.yaml", "design:\n  system: https://claude.ai/artifacts/system\n  prototypes: https://claude.ai/artifacts/prototypes\n");
-  const saved = path.join(checkout, ".git/hive-design/prototypes/project");
-  mkdirSync(saved, { recursive: true });
-  writeFileSync(path.join(saved, "A.dc.html"), "<html>A</html>");
+const PROTOTYPES = "https://claude.ai/artifacts/prototypes";
+const AT = "2026-12-19T16:46:18.000Z";
 
-  const { folder } = makeWorktree(checkout, CARD);
-  assert.equal(readFileSync(path.join(folder, ".hive-design/prototypes/project/A.dc.html"), "utf8"), "<html>A</html>");
-  assert.equal(existsSync(path.join(folder, ".hive-design/system")), false, "a design that isn't saved isn't copied");
-  assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
-});
+/** Each row is what saved.json records of the saved prototypes doc, and whether a card's worktree gets a copy of it then. */
+const COPIES: [what: string, recorded: object | null, copied: boolean][] = [
+  ["recorded for the link that hive.yaml names", { prototypes: { link: PROTOTYPES, at: AT } }, true],
+  ["recorded for a link that hive.yaml no longer names", { prototypes: { link: "https://claude.ai/artifacts/old", at: AT } }, false],
+  ["with nothing recorded", null, false],
+];
+
+for (const [what, recorded, copied] of COPIES) {
+  test(`a card's worktree ${copied ? "gets a copy, with when it was saved," : "gets no copy"} of a saved design ${what}, and git leaves it alone`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", `design:\n  system: https://claude.ai/artifacts/system\n  prototypes: ${PROTOTYPES}\n`);
+    const saved = path.join(checkout, ".git/hive-design/prototypes/project");
+    mkdirSync(saved, { recursive: true });
+    writeFileSync(path.join(saved, "A.dc.html"), "<html>A</html>");
+    if (recorded !== null) writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify(recorded));
+
+    const { folder } = makeWorktree(checkout, CARD);
+    const copy = path.join(folder, ".hive-design/prototypes/project/A.dc.html");
+    assert.equal(existsSync(copy) && readFileSync(copy, "utf8"), copied && "<html>A</html>");
+    const record = path.join(folder, ".hive-design/saved.json");
+    assert.deepEqual(existsSync(record) && JSON.parse(readFileSync(record, "utf8")), copied && { prototypes: { link: PROTOTYPES, at: AT } }, "the copy's link and time go with it");
+    assert.equal(existsSync(path.join(folder, ".hive-design/system")), false, "a design that isn't saved isn't copied");
+    assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+  });
+}
 
 /** Each row fetches from origin, and gives back the commit that it then has. */
 const FETCHES: [what: string, fetch: (checkout: string) => Promise<string>][] = [
