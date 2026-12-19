@@ -597,14 +597,15 @@ const POINTERS = ["commondir", "gitdir", "config.worktree"];
 
 /**
  * What the tests of `folder` can't write in git's folders, as sandbox.sh takes it.
- * Not git's settings and hooks, nor what says where git finds them: the other
- * worktrees' git folders, those that are made later too, this one's pointers, and
- * its .git. Nor any file of hive's, which all start so, of this checkout or of all.
+ * Not git's settings and hooks, those of submodules too, nor what says where git
+ * finds them: the other worktrees' git folders, those that are made later too, the
+ * pointers of this one and of the main one, and its .git. Nor any file of hive's, which all start so, of this checkout or of all.
  * Only the report of their run, where they say how far they are.
  */
 function gitRules(folder: string): string {
   const [top = "", own = "", shared = ""] = git(folder, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").split("\n");
-  const rules = [`deny ${path.join(shared, "config")}`, `deny ${path.join(shared, "hooks")}`, `deny ${path.join(shared, "worktrees")}`];
+  // The main worktree's git folder is the shared one, so its own pointers are there, and git reads them in any git folder.
+  const rules = ["config", "hooks", "worktrees", "modules", ...POINTERS].map((name) => `deny ${path.join(shared, name)}`);
   if (own !== shared) {
     const dotGit = path.join(top, ".git");
     if (lstatSync(dotGit, { throwIfNoEntry: false })?.isFile()) rules.push(`deny ${dotGit}`);

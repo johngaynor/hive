@@ -182,6 +182,8 @@ own=$(git rev-parse --path-format=absolute --git-dir)
   try "write config" append "$shared/config"
   try "write hooks" touch "$shared/hooks/pre-commit"
   try "make a worktree" mkdir "$shared/worktrees/planted"
+  for file in ${POINTERS.join(" ")}; do try "write the main checkout's $file" append "$shared/$file"; done
+  try "make a submodule's git folder" mkdir "$shared/modules"
   try "forge a merged card" touch "$shared/hive-merged-planted.json"
   try "write hive-run.json" append "$own/hive-run.json"
   try "write the hold" append "$own/hive-stopped"
@@ -203,7 +205,9 @@ function refused(isWorktree: boolean): string[] {
   return [
     ...KEYS.map((key) => no(`read ${key}`)),
     "security: The specified item could not be found in the keychain.",
-    ...["write .zshrc", "write Library/LaunchAgents", "move Library", "write hive", "write config", "write hooks", "make a worktree", "forge a merged card"].map(no),
+    ...["write .zshrc", "write Library/LaunchAgents", "move Library", "write hive", "write config", "write hooks", "make a worktree"].map(no),
+    ...POINTERS.map((file) => no(`write the main checkout's ${file}`)),
+    ...["make a submodule's git folder", "forge a merged card"].map(no),
     ...["write hive-run.json", "write the hold", "write another card's hive-run.json", "write another card's commondir"].map(no),
     ...(isWorktree ? [...POINTERS.map((file) => no(`write ${file}`)), no("write .git")] : []),
     "write elsewhere: done",
@@ -262,6 +266,7 @@ for (const [whose, make, isWorktree] of CHECKOUTS) {
     const folder = make(t, checkout);
     const [own, shared, otherGit] = [gitDirOf(folder), git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), gitDirOf(other.folder)];
     const kept = [path.join(home, ".zshrc"), path.join(shared, "config"), path.join(own, "hive-run.json"), path.join(own, "hive-stopped"), path.join(otherGit, "hive-run.json"), path.join(otherGit, "commondir")];
+    kept.push(...POINTERS.map((file) => path.join(shared, file)));
     if (isWorktree) kept.push(...POINTERS.map((file) => path.join(own, file)), path.join(folder, ".git"));
     const readAll = () => kept.map((file) => (existsSync(file) ? readFileSync(file, "utf8") : null));
     const before = readAll();
@@ -273,7 +278,7 @@ for (const [whose, make, isWorktree] of CHECKOUTS) {
     const said = readFileSync(path.join(here, "said"), "utf8");
     assert.deepEqual(said.trimEnd().split("\n"), refused(isWorktree), said);
     assert.deepEqual(readAll(), before);
-    const planted = [PLANTED, path.join(home, "Library/LaunchAgents/planted.plist"), path.join(shared, "hooks/pre-commit"), path.join(shared, "worktrees/planted"), path.join(shared, "hive-merged-planted.json")];
+    const planted = [PLANTED, path.join(home, "Library/LaunchAgents/planted.plist"), path.join(shared, "hooks/pre-commit"), path.join(shared, "worktrees/planted"), path.join(shared, "modules"), path.join(shared, "hive-merged-planted.json")];
     assert.deepEqual(planted.filter((file) => existsSync(file)), []);
     assert.equal(git(folder, "log", "-1", "--format=%s"), "A test commit");
     assert.deepEqual([countTests(folder).ended, countTests(folder).failed], [2, 1]);
