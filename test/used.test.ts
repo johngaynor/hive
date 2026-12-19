@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { usedOf } from "../herdr/mods/hive/used.js";
+import { graphOf, readFactory } from "../src/factory.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fake-herdr.ts";
+
+(globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own.
 
 /** What runs.ts prints, for machines that each used 1 vCPU-hour in one run, with `more` on top. */
 const machine = (on: string | null, more: object = {}) => ({ on, hours: 1, day: 0, runs: 1, cpu: 3600, ...more });
@@ -318,8 +321,17 @@ for (const [what, part, file, name] of VIEWS) {
   });
 }
 
+/** A factory's graph of one step, as graphOf gives it, and what its flowchart says below its name. */
+const ONE = {
+  name: "One",
+  steps: [{ name: "build", agent: "foreman", main: true, model: "opus", web: false, push: true, card: "", gates: [] }],
+  starts: [{ step: "build" }],
+  edges: [{ from: "build", to: "end" }],
+};
+const ONE_DRAWN = ["start", "end", "build", "foreman", "main session", "opus"];
+const CLICK = "Click a factory to draw it";
 /** What factories.ts says of a factory, as `hive factories --json` has it, with `more` on top. */
-const factory = (name: string, whose: "space" | "hive", more: object = {}) => ({ name, whose, folder: `/f/${whose}/${name}`, called: `${whose}'s ${name}`, used: false, graph: {}, ...more });
+const factory = (name: string, whose: "space" | "hive", more: object = {}) => ({ name, whose, folder: `/f/${whose}/${name}`, called: `${whose}'s ${name}`, used: false, graph: ONE, ...more });
 const space = (name: string, more: object = {}) => ({
   name,
   folder: `/spaces/${name}`,
@@ -340,8 +352,45 @@ const NOT_JSON = `Couldn't read the factories: ${(() => {
 
 /** Each row is the label of the space of the repo you are in, how factories.ts ended, what the tab says, and which of that is in red. */
 const FACTORIES: [what: string, label: string | null, said: object, texts: string[], red: string[]][] = [
-  ["spaces are in hive's order, with the current one first", "Space/hive", says({ spaces: [space("api"), space("hive"), space("web")] }), [...plain("hive"), ...plain("api"), ...plain("web")], []],
-  ["no space is the current one", "Space/gone", says({ spaces: [space("api"), space("hive")] }), [...plain("api"), ...plain("hive")], []],
+  [
+    "spaces are in hive's order, with the current one first, and below them the factory it uses",
+    "Space/hive",
+    says({ spaces: [space("api"), space("hive"), space("web")] }),
+    [...plain("hive"), ...plain("api"), ...plain("web"), "hive's default", ...ONE_DRAWN],
+    [],
+  ],
+  ["no space is the current one", "Space/gone", says({ spaces: [space("api"), space("hive")] }), [...plain("api"), ...plain("hive"), CLICK], []],
+  [
+    "the current space uses hive's default, drawn with each step, badge, way in and when",
+    "Space/acme",
+    says({ spaces: [space("acme", { factories: [factory("default", "hive", { used: true, graph: graphOf(readFactory("factories/default")) })] })] }),
+    [
+      ...plain("acme"),
+      "hive's default",
+      "start",
+      "end",
+      ...["research", "foreman", "main session", "opus", "web", "push: false"],
+      ...["plan", "foreman", "main session", "opus"],
+      ...["build", "foreman", "main session", "opus"],
+      ...["review", "reviewer", "fresh session", "opus"],
+      ...["pr", "foreman", "main session", "sonnet", "card Flow/research"],
+      "Flow/research",
+      "The human approved something.",
+      "The human approved nothing.",
+      "Nothing must be fixed.",
+      "The pull request is open and has all of the work.",
+      "Something must be fixed.",
+      "You settled a conflict or fixed a failed check and have not pushed it.",
+    ],
+    [],
+  ],
+  [
+    "the factory that the current space uses can't be used, so its problems are where the chart would be",
+    "Space/acme",
+    says({ spaces: [space("acme", { factories: [factory("default", "hive", { used: true, graph: undefined, problems: ["factory.yaml: isn't YAML"] })] })] }),
+    [...plain("acme"), "can't be used", "- factory.yaml: isn't YAML", "hive's default", "can't be used", "- factory.yaml: isn't YAML"],
+    ["can't be used", "- factory.yaml: isn't YAML", "can't be used", "- factory.yaml: isn't YAML"],
+  ],
   [
     "a space uses its own factory, which hides hive's of the same name",
     null,
@@ -353,14 +402,14 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
         }),
       ],
     }),
-    ["acme", "/spaces/acme", "Uses the space acme's factory default", "●", "default", "the space's", "in use", "small", "the space's", "default", "hive's", "the space's own default hides it"],
+    ["acme", "/spaces/acme", "Uses the space acme's factory default", "●", "default", "the space's", "in use", "small", "the space's", "default", "hive's", "the space's own default hides it", CLICK],
     [],
   ],
   [
     "a space can't be used",
     null,
     says({ spaces: [space("acme", { uses: undefined, problem: "/spaces/acme/hive.yaml isn't there", factories: [factory("default", "hive")] }), space("good")] }),
-    ["acme", "/spaces/acme", "/spaces/acme/hive.yaml isn't there", "default", "hive's", ...plain("good")],
+    ["acme", "/spaces/acme", "/spaces/acme/hive.yaml isn't there", "default", "hive's", ...plain("good"), CLICK],
     ["/spaces/acme/hive.yaml isn't there"],
   ],
   [
@@ -372,7 +421,7 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
         space("good"),
       ],
     }),
-    ["acme", "/spaces/acme", "Uses hive's factory default", "broken", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", ...plain("good")],
+    ["acme", "/spaces/acme", "Uses hive's factory default", "broken", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", ...plain("good"), CLICK],
     ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"],
   ],
   ["there are no spaces", null, says({ spaces: [] }), ["There are no spaces in ~/.hive/spaces."], []],
