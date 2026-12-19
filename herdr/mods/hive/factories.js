@@ -18,12 +18,16 @@
 // Each running card of the repo you are in whose run goes through the factory
 // drawn is on the box of its step, by its name, in the colour that the Agents
 // rows give its status: the first 2 of a step, and then how many more there are.
+// A click on one does what one on its row in the Agents list does. Each factory
+// in the list has a count of the running cards that are on its steps, by the
+// same rule.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
-import { COLORS } from "./agents.js";
+import { COLORS, openCard } from "./agents.js";
+import { shownAs } from "./answers.js";
 import { cardsOnSteps, layoutOf } from "./flow.js";
-import { seen } from "./seen.js";
+import { seen, sent } from "./seen.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 
@@ -212,7 +216,7 @@ function page(t, id, data, here, chosen, choose, cards) {
     .children(data === null ? [div().child("Looking…")]
       : data.problem !== undefined ? [div().text_color(t.ansi1).child(`Couldn't read the factories: ${data.problem}`)]
       : data.spaces.length === 0 ? [div().child(NO_SPACES)]
-      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space, shows?.folder, choose)), chart(t, `${id}-chart`, shows, cards)]);
+      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space, shows?.folder, choose, cards)), chart(t, `${id}-chart`, shows, cards)]);
 }
 
 /** The factory that the space of the repo you are in uses, or null when that can't be told. */
@@ -288,13 +292,17 @@ function stepBox(t, id, { x, y, w, h }, { name, agent, main, model, web, push, c
     .when(cards.length > 0, (el) => el.child(onStep(t, `${id}-cards`, cards)));
 }
 
-/** The first cards on a step, each by its name in the colour of its status, and then how many more there are, which names them when pointed at. */
+/** The first cards on a step, each by its name in the colour of its status, and then how many more there are, which names them when pointed at. A click on a card does what one on its row in the Agents list does, with the card as that list shows it, and a press on it is kept from what is around it. */
 function onStep(t, id, cards) {
   const pill = () => div().flex_none().px(4).rounded(3).border_1().border_color(t.border).font_family(MONO).text_size(10);
   const more = cards.slice(CARDS_SHOWN);
   return h_flex().id(id).mt_auto().gap(4).items_center().overflow_hidden()
-    .children(cards.slice(0, CARDS_SHOWN).map(({ id: issue, name, title, status }, i) =>
-      pill().id(`${id}-${i}`).min_w(0).truncate().text_color(t[COLORS[status]] ?? t.muted).tooltip(`${title} · ${status}`).child(issue ?? name)))
+    .children(cards.slice(0, CARDS_SHOWN).map((card, i) => {
+      const { id: issue, name, title, status } = card;
+      return pill().id(`${id}-${i}`).min_w(0).truncate().cursor_pointer().hover((s) => s.bg(t.hover)).text_color(t[COLORS[status]] ?? t.muted).tooltip(`${title} · ${status}`)
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => openCard(shownAs(card, new Map(Object.entries(sent())))))
+        .child(issue ?? name);
+    }))
     .when(more.length > 0, (el) => el.child(pill().id(`${id}-more`).text_color(t.dim).tooltip(more.map(({ id: issue, name }) => issue ?? name).join(", ")).child(`+${more.length}`)));
 }
 
@@ -315,26 +323,29 @@ function ordered(all, here) {
   return [...first, ...all.filter(({ name }) => name !== here)];
 }
 
-/** A space's group: its name and folder, the factory that it uses or why none, and its factories. `shows` is the folder of the factory drawn, and `choose` what a click on one calls. */
-function group(t, id, { name, folder, uses, problem, factories }, shows, choose) {
+/** A space's group: its name and folder, the factory that it uses or why none, and its factories. `shows` is the folder of the factory drawn, `choose` what a click on one calls, and `cards` the running cards, which each factory counts. */
+function group(t, id, { name, folder, uses, problem, factories }, shows, choose, cards) {
   const hidden = new Set(factories.filter(({ whose, hides }) => whose === "space" && hides === true).map(({ name }) => name));
   return v_flex().id(id).flex_none().w_full().px(PAD).py(14).gap(10).rounded(4).border_1().border_color(t.border).bg(t.chrome)
     .child(h_flex().w_full().flex_wrap().gap_x(8).gap_y(2).items_baseline()
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child(name))
       .child(div().min_w(0).truncate().text_color(t.dim).child(folder)))
     .child(problem !== undefined ? div().id(`${id}-problem`).text_color(t.ansi1).child(problem) : div().id(`${id}-uses`).text_color(t.foreground).child(`Uses ${uses?.called}`))
-    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, each.whose === "hive" && hidden.has(each.name), each.folder === shows, choose))));
+    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, each.whose === "hive" && hidden.has(each.name), each.folder === shows, choose, cards))));
 }
 
-/** A factory: a mark when it is the one in use, its name, whose it is, a note when one of the space's own hides it, and what is wrong with it when it can't be used. It is lit while it is the one drawn, and a click draws it. A press on it is kept from what is around it, as on a tab in views.js. */
-function row(t, id, { name, whose, used, problems, folder }, hiddenBy, lit, choose) {
+/** A factory: a mark when it is the one in use, its name, how many running cards are on its steps when any are, as the chart puts them, whose it is, a note when one of the space's own hides it, and what is wrong with it when it can't be used. It is lit while it is the one drawn, and a click draws it. A press on it is kept from what is around it, as on a tab in views.js. */
+function row(t, id, { name, whose, used, problems, folder, graph }, hiddenBy, lit, choose, cards) {
   const broken = problems !== undefined;
+  const count = Object.values(cardsOnSteps(cards, folder, (graph?.steps ?? []).map((step) => step.name))).reduce((sum, on) => sum + on.length, 0);
   return v_flex().id(id).w_full().gap(2).px(4).py(2).rounded(4).cursor_pointer()
     .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.hover((s) => s.bg(t.hover))).tooltip("Draw it")
     .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click((_event, cx) => choose(folder, cx))
     .child(h_flex().w_full().flex_wrap().gap(8).items_center()
       .child(div().id(`${id}-mark`).flex_none().w(10).text_color(t.accent).when(used, (el) => el.child("●")))
       .child(div().flex_none().font_family(MONO).text_color(used ? t.foreground : t.muted).when(used, (el) => el.font_semibold()).child(name))
+      .when(count > 0, (el) => el.child(div().id(`${id}-count`).flex_none().px(6).rounded(3).border_1().border_color(t.border).text_size(11).text_color(t.foreground)
+        .tooltip(count === 1 ? "1 running card goes through it" : `${count} running cards go through it`).child(String(count))))
       .child(div().flex_none().px(6).rounded(3).border_1().border_color(t.border).text_size(11).text_color(t.dim).child(whose === "hive" ? "hive's" : "the space's"))
       .when(used, (el) => el.child(div().flex_none().text_color(t.accent).child("in use")))
       .when(hiddenBy, (el) => el.child(div().flex_none().text_color(t.dim).child(`the space's own ${name} hides it`)))
