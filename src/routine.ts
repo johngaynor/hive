@@ -12,6 +12,7 @@ import { readRepo } from "./commands.ts";
 import type { Settings } from "./commands.ts";
 import { REPORT, REPORTS, noteBegan, noteCutShort, noteEnded } from "./ended.ts";
 import { HiveError } from "./error.ts";
+import { firstLine, noteEvent } from "./events.ts";
 import { readRoutine } from "./factory.ts";
 import type { Routine, Step } from "./factory.ts";
 import { hasOrigin, latestOf } from "./origin.ts";
@@ -114,6 +115,8 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     report = saveReport(kept, commit, ended, answer, about);
     const passed = ended.filter((run) => run.passed).length;
     noteEnded(report.file, { name: routine.name, passed, failed: ended.length - passed, problem: report.problem, ...(report.problem === null && !report.card ? { card: { what: "none" } } : {}) });
+    const counted = `${passed} of ${count(ended.length, "run")} of the tests passed, and ${ended.length - passed} failed`;
+    noteRoutineEvent(checkout, routine.name, `${routine.name} ended: ${counted}${report.problem === null ? "" : `. ${firstLine(report.problem)}`}`);
     return report;
   } catch (error) {
     await hearInterrupt(); // It may be why this failed.
@@ -129,10 +132,16 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
       const how = failure !== null ? "failed" : stop.signal.reason === "SIGINT" ? "stopped" : "killed";
       noteCutShort(kept, { name: routine.name, how, runs, why: failure }); // Only now, as the panel has it as running until its lock is free.
     }
+    if (failure !== null) noteRoutineEvent(checkout, routine.name, `${routine.name} failed: ${firstLine(failure)}`);
     await hearInterrupt(); // One that came while git removed the checkout would otherwise end hive, with its report not printed.
     for (const signal of STOPS) process.off(signal, onStop);
     if (why !== null) on.left?.(made!, why);
   }
+}
+
+/** Notes in the events file that the routine `name` has ended, on the repo that `checkout` is of. */
+function noteRoutineEvent(checkout: string, name: string, summary: string): void {
+  noteEvent("routine-ended", () => ({ repo: worktreesOf(checkout).repo, routine: name, summary }));
 }
 
 /** How many runs of the tests ended in a routine's checkout, or null when that can't be read, as when git was stopped while it made the checkout. */

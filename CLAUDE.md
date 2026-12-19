@@ -15,6 +15,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `dispatcher-refuses` `worker-updates` `worker`, for `stands.ts` also `herdr`, and for `dispatcher.ts`, `reach.ts` and `stands.ts` also `web` |
 | In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `install` `dispatcher-refuses` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `dispatcher-refuses` `worker`, for `runs.ts` also `herdr`, and for `tests.ts` also `web` |
 | `src/launchd.ts` | `install` |
+| `src/events.ts` | `events`, and the areas of `start.ts`, `run.ts`, `routine.ts` and `watch.ts`, which write the events |
 | In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests` |
 | `src/keys.ts` | `step` `routine` `tests` `dispatcher` `worker-updates` `worker` |
 | `src/billing.ts` | `step` `routine` `cli-picks-up` `settings` `limits` |
