@@ -1,4 +1,4 @@
-// What a chart in the Tests tab shows of when each machine ran tests: its bars
+// What a chart in the Tests view shows of when each machine ran tests: its bars
 // with what pointing at one says, its scale, the times or days below it, and
 // since when runs are counted. It imports nothing of Herdr's, so that the tests
 // can run it. runs.ts reads the runs, runs.js draws.
