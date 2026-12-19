@@ -98,6 +98,83 @@ for (const [what, all, finds, width, graph] of GRAPHS) {
   });
 }
 
+type Box = { left: number; top: number; width: number; height: number };
+type Link = { from: string; to: string; segments: Box[]; end: { left: number; top: number } };
+
+/** How long the stretch is that two ranges share, or 0 or less when they share none. */
+const shared = (a1: number, a2: number, b1: number, b2: number) => Math.min(a2, b2) - Math.max(a1, b1);
+/** Whether two boxes have some room in common, more than an edge. */
+const overlap = (a: Box, b: Box) => shared(a.left, a.left + a.width, b.left, b.left + b.width) > 0 && shared(a.top, a.top + a.height, b.top, b.top + b.height) > 0;
+const horizontal = ({ height }: Box) => height === 2;
+
+/** The design's sample issues, API-12 to API-23, in the order of its columns from the top, each with what blocks it. API-21, API-22 and API-23 have no relations. */
+const DESIGN = [
+  issue("13"), issue("12"), issue("14"),
+  issue("19", "13"), issue("15", "12"), issue("16", "12", "14"),
+  issue("17", "15", "16"), issue("18", "16"),
+  issue("20", "17", "18"),
+  issue("21"), issue("22"), issue("23"),
+];
+
+/** Each row is the team's whole list, the ids of those that the search finds, or null for no search, and the relations that have a connector, each as blocker>blocked. */
+const LINKS: [what: string, all: object[], finds: string[] | null, links: string[]][] = [
+  ["one that blocks three has a line to each", [issue("4", "1"), issue("3", "1"), issue("2", "1"), issue("1")], null, ["1>4", "1>3", "1>2"]],
+  ["one that four block has a line from each, and grows to fit them", [issue("5", "4", "3", "2", "1"), issue("4"), issue("3"), issue("2"), issue("1")], null, ["4>5", "3>5", "2>5", "1>5"]],
+  ["a relation that skips a column crosses it under its cards", [issue("3", "2", "1"), issue("2", "1"), issue("1")], null, ["2>3", "1>3", "1>2"]],
+  ["two relations that cross keep apart", [issue("D", "B"), issue("C", "A"), issue("A"), issue("B")], null, ["B>D", "A>C"]],
+  ["a loop of two goes round below the cards", [issue("2", "1"), issue("1", "2")], null, ["1>2", "2>1"]],
+  ["a loop of three goes round below the cards, back over two columns", [issue("3", "2"), issue("2", "1"), issue("1", "3")], null, ["2>3", "1>2", "3>1"]],
+  ["another space's blocker has a line too", [issue("3", "2"), web("2")], null, ["2>3"]],
+  ["the design's sample issues", DESIGN, null, ["13>19", "12>15", "12>16", "14>16", "15>17", "16>17", "16>18", "17>20", "18>20"]],
+  ["a search that hides one end leaves that relation out", [issue("3", "2", "1"), issue("2", "1"), issue("1")], ["3", "2"], ["2>3"]],
+];
+for (const [what, all, finds, expected] of LINKS) {
+  test(`in the Dependencies tab, ${what}, each line on its own, from the blocker's right edge into the blocked card's left`, () => {
+    const own = all.filter(({ labels }: any) => labels.includes("Space/api"));
+    const found = finds === null ? own : own.filter(({ id }: any) => finds.includes(id));
+    const { cards, free, links } = graphOf(found, all, "Space/api", WIDE) as { cards: (Box & Card)[]; free: (Box & Card)[]; links: Link[] };
+    assert.deepEqual(links.map(({ from, to }) => `${from}>${to}`), expected);
+    const boxes = [...cards, ...free];
+    const card = (id: string) => cards.find(({ issue }) => issue.id === id)!;
+    const ports = new Map<string, number[]>();
+    const port = (key: string, y: number) => ports.set(key, [...(ports.get(key) ?? []), y]);
+
+    for (const { from, to, segments, end } of links) {
+      const [blocker, blocked] = [card(from), card(to)];
+      const name = `${from}>${to}`;
+      assert.ok(segments.every((box) => (box.width === 2 && box.height > 2) || (box.height === 2 && box.width > 2)), `${name} is only thin boxes`);
+      segments.slice(1).forEach((box, at) => {
+        assert.notEqual(horizontal(box), horizontal(segments[at]!), `${name} turns at each joint`);
+        assert.ok(overlap(box, segments[at]!), `${name} is joined end to end`);
+      });
+      const [first, last] = [segments[0]!, segments.at(-1)!];
+      assert.ok(horizontal(first) && first.left === blocker.left + blocker.width, `${name} leaves the blocker's right edge`);
+      assert.ok(horizontal(last) && last.left + last.width === blocked.left, `${name} comes into the blocked card's left edge`);
+      assert.deepEqual(end, { left: blocked.left - 6, top: last.top + 1 - 3 }, `${name} ends in a square against the blocked card, on its line`);
+      port(`${from} right`, first.top + 1);
+      port(`${to} left`, last.top + 1);
+      for (const box of [...segments, { ...end, width: 6, height: 6 }]) {
+        assert.ok(boxes.every((one) => !overlap(box, one)), `${name} goes through no card`);
+      }
+    }
+    for (const [edge, ys] of ports) {
+      const { top, height } = card(edge.split(" ")[0]!);
+      assert.equal(new Set(ys).size, ys.length, `the ports on ${edge} are each at a height of its own`);
+      assert.ok(ys.every((y) => (y - top) % 16 === 0 && y >= top + 16 && y <= top + height - 16), `the ports on ${edge} are 16 apart, and the card is tall enough for them`);
+    }
+    links.forEach((one, at) => {
+      for (const other of links.slice(at + 1)) {
+        for (const a of one.segments) {
+          for (const b of other.segments) {
+            const same = horizontal(a) === horizontal(b) && (horizontal(a) ? a.top === b.top && shared(a.left, a.left + a.width, b.left, b.left + b.width) > 0 : a.left === b.left && shared(a.top, a.top + a.height, b.top, b.top + b.height) > 0);
+            assert.ok(!same, `${one.from}>${one.to} and ${other.from}>${other.to} share no stretch of line`);
+          }
+        }
+      }
+    });
+  });
+}
+
 test("the cards are 112 by 48, in columns 160 apart and rows 64 apart, under headings 28 above them, with No relations below the graph", () => {
   const all = [issue("4"), issue("3", "1"), issue("2", "1"), issue("1")];
   const { columns, cards, free, freeTop, width, height } = graphOf(all, all, "Space/api", WIDE);

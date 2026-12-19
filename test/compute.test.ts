@@ -13,7 +13,7 @@ const RUNS = path.join(import.meta.dirname, "../herdr/mods/hive/runs.ts");
 const FILE = path.join(homedir(), ".hive/compute.jsonl");
 const HOUR = 3600;
 
-test("until a run is counted, hive compute says that there is none, in any folder, and the Tests tab has none", () => {
+test("until a run is counted, hive compute says that there is none, in any folder, and the Tests view has none", () => {
   const { status, stdout } = spawnSync(process.execPath, [CLI, "compute"], { cwd: tmpdir(), encoding: "utf8" });
   assert.deepEqual([status, stdout], [0, "No run of the tests has been counted yet. From now on, each hive test is.\n"]);
   assert.deepEqual(usage(), { since: null, hours: 0, runs: 0, waited: 0, rent: 0, name: null, machines: [], last: [], ran: [] });
@@ -75,7 +75,7 @@ for (const [what, text, rows] of NAMES) {
   });
 }
 
-test("the Tests tab has every run since the first, by machine, with the last 24 hours and the CPU seconds a run, and the runs of the last 5 days, and leaves out damaged lines", () => {
+test("the Tests view has every run since the first, by machine, with the last 24 hours and the CPU seconds a run, and the runs of the last 5 days, and leaves out damaged lines", () => {
   const now = new Date(2026, 11, 14, 9, 0);
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * HOUR * 1000).toISOString();
   const used = (hoursAgo: number, cpu: number, on?: string, more: object = {}) => JSON.stringify({ time: at(hoursAgo), repo: "api", on, seconds: 60, cpu, ...more });
@@ -119,7 +119,7 @@ test("the Tests tab has every run since the first, by machine, with the last 24 
   });
 });
 
-test("the Tests tab has the runs of this computer as one machine, with its name, also those that are stored under that name", (t) => {
+test("the Tests view has the runs of this computer as one machine, with its name, also those that are stored under that name", (t) => {
   const now = new Date(2026, 11, 14, 9, 0);
   const name = path.join(homedir(), ".hive/name");
   mkdirSync(path.dirname(FILE), { recursive: true });
@@ -137,7 +137,7 @@ test("the Tests tab has the runs of this computer as one machine, with its name,
   assert.deepEqual(used.ran.map(({ on }) => on), [null, "mini-1", null, null]);
 });
 
-test("the Tests tab has the 15 runs that ended last, newest first, wherever their lines are, and counts them all, and those of them all that waited 3 seconds or more", () => {
+test("the Tests view has the 15 runs that ended last, newest first, wherever their lines are, and counts them all, and those of them all that waited 3 seconds or more", () => {
   const ended = (minute: number) => new Date(2026, 11, 14, 8, minute).toISOString();
   const minutes = [9, 3, 16, 0, 12, 7, 1, 14, 5, 10, 2, 15, 8, 4, 13, 6, 11];
   mkdirSync(path.dirname(FILE), { recursive: true });
@@ -148,7 +148,7 @@ test("the Tests tab has the 15 runs that ended last, newest first, wherever thei
   assert.deepEqual(last.map(({ time, repo }) => [time, repo]), [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map((minute) => [ended(minute), `repo-${minute}`]));
 });
 
-test("when the runs can't be read, the Tests tab's script says why", () => {
+test("when the runs can't be read, the Tests view's script says why", () => {
   rmSync(FILE, { force: true });
   mkdirSync(FILE, { recursive: true });
   const { status, stderr } = spawnSync(process.execPath, [RUNS], { encoding: "utf8" });
