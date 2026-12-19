@@ -14,7 +14,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { HiveError } from "./error.ts";
-import { FactoryError, readFactory } from "./factory.ts";
+import { FactoryError, graphOf, readFactory } from "./factory.ts";
+import type { FactoryGraph } from "./factory.ts";
 import { checkoutOf } from "./store.ts";
 import { worktreesOf } from "./worktree.ts";
 
@@ -59,7 +60,11 @@ export function spaceLabel(checkout: string): string {
 
 /** The folder of the factory that the space of the repo that `checkout` is of names: for a bare name, the space's own when it has one of the name, or else one that hive ships, and for hive:<name> or space:<name>, only that source's. It throws a HiveError that says what to do when spaceOf does, when the space names no factory that either has, or when the space's own can't be used, in whose place hive uses none of its own. */
 export function factoryOf(checkout: string): string {
-  const space = spaceOf(checkout);
+  return factoryOfSpace(spaceOf(checkout));
+}
+
+/** The folder of the factory that the space in `space` names, as factoryOf gives it, and throws as it does but for what spaceOf throws. */
+export function factoryOfSpace(space: string): string {
   const { name, folder, own } = factoryIn(space);
   try {
     readFactory(folder);
@@ -78,6 +83,77 @@ export function whoseFactory(folder: string): string {
   const space = path.dirname(parent);
   if (path.basename(parent) === "factories" && path.dirname(space) === path.join(homedir(), ".hive/spaces")) return `the space ${path.basename(space)}'s factory ${name}`;
   return `the factory in ${full}`;
+}
+
+/** A space in ~/.hive/spaces, as `hive factories` lists it. */
+export interface SpaceListing {
+  name: string;
+  folder: string;
+  /** The factory that its hive.yaml names, when that resolves to one that the space or hive has. */
+  uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
+  /** Why no card of the space starts, as factoryOf says it, when one doesn't. */
+  problem?: string;
+  /** The space's own factories, then hive's. */
+  factories: FactoryListing[];
+}
+
+/** A factory that a space can name. */
+export interface FactoryListing {
+  name: string;
+  whose: "space" | "hive";
+  folder: string;
+  called: string;
+  /** Whether it is the one that the space uses. */
+  used: boolean;
+  /** Only on one of the space's own that has the name of one that hive ships, which a bare name then doesn't reach. */
+  hides?: true;
+  /** When it can be used. */
+  graph?: FactoryGraph;
+  /** When it can't, all that is wrong with it. */
+  problems?: string[];
+}
+
+/** Each space in ~/.hive/spaces, by name: the folders there whose names don't start with a dot. None when there is no ~/.hive/spaces. It throws a HiveError when the spaces can't be read, but not for a space that can't be used, which says why in its problem. */
+export function listSpaces(): SpaceListing[] {
+  const all = path.join(homedir(), ".hive/spaces");
+  const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true).sort();
+  return names.map((name) => {
+    const space = path.join(all, name);
+    let uses: SpaceListing["uses"];
+    try {
+      const { written, name: bare, folder, own } = factoryIn(space);
+      uses = { written, name: bare, whose: own ? "space" : "hive", folder, called: whoseFactory(folder) };
+    } catch (error) {
+      if (!(error instanceof HiveError)) throw error;
+    }
+    let problem: string | undefined;
+    try {
+      factoryOfSpace(space);
+    } catch (error) {
+      if (!(error instanceof HiveError)) throw error;
+      problem = error.message;
+    }
+    const shipped = factories();
+    const listing = (name: string, whose: "space" | "hive"): FactoryListing => {
+      const folder = whose === "space" ? path.join(space, "factories", name) : path.join(FACTORIES, name);
+      const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: uses?.folder === folder };
+      if (whose === "space" && shipped.includes(name)) entry.hides = true;
+      try {
+        entry.graph = graphOf(readFactory(folder));
+      } catch (error) {
+        if (!(error instanceof FactoryError)) throw error;
+        entry.problems = error.problems;
+      }
+      return entry;
+    };
+    return {
+      name,
+      folder: space,
+      ...(uses === undefined ? {} : { uses }),
+      ...(problem === undefined ? {} : { problem }),
+      factories: [...ownFactories(space).map((one) => listing(one, "space")), ...shipped.map((one) => listing(one, "hive"))],
+    };
+  });
 }
 
 /** The names of the factories that hive ships. */
@@ -126,7 +202,7 @@ function ifThere<T>(read: () => T): T | null {
 }
 
 /** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its other keys are no concern of hive's yet. */
-function factoryIn(space: string): { name: string; folder: string; own: boolean } {
+function factoryIn(space: string): { written: string; name: string; folder: string; own: boolean } {
   const file = path.join(space, "hive.yaml");
   const unusable = (why: string) => new HiveError(`${file} ${why}. It has to name the factory that the cards of the space's repos go through, in a line such as:\n  factory: <factory>\n${listed(space)}`);
   const text = ifThere(() => readFileSync(file, "utf8"));
@@ -140,8 +216,8 @@ function factoryIn(space: string): { name: string; folder: string; own: boolean 
   const { factory } = Object(data) as Record<string, unknown>;
   if (typeof factory !== "string" || factory.trim() === "") throw unusable("names no factory");
   // Only a name in one of the lists will do, so that no path is one.
-  const own = (name: string) => ({ name, folder: path.join(space, "factories", name), own: true });
-  const shipped = (name: string) => ({ name, folder: path.join(FACTORIES, name), own: false });
+  const own = (name: string) => ({ written: factory, name, folder: path.join(space, "factories", name), own: true });
+  const shipped = (name: string) => ({ written: factory, name, folder: path.join(FACTORIES, name), own: false });
   const colon = factory.indexOf(":");
   if (colon === -1) {
     if (ownFactories(space).includes(factory)) return own(factory);
