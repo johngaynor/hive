@@ -60,7 +60,7 @@ test("with no factory given, a card goes through the one that the repo's space n
   writeFileSync(path.join(space, "hive.yaml"), "factory: another\n");
   const { status, stderr } = hive(checkout, "run", "Three");
   assert.equal(status, 1);
-  assert.match(stderr, /names the factory another, which hive doesn't have/);
+  assert.match(stderr, /names the factory another, which neither the space nor hive has/);
   assert.equal(claude.calls().length, 2, "no session starts");
 });
 

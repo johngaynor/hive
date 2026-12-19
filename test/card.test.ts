@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { afterStarts, breakDown, closeIssue, fromOfCase, putInIssue, readCard, statusTypesOf } from "../src/card.ts";
+import { afterStarts, breakDown, closeIssue, endsOf, fromOfCase,putInIssue, readCard, statusTypesOf } from "../src/card.ts";
 import type { Slice } from "../src/card.ts";
 import { HiveError } from "../src/error.ts";
 import { checkKey, openIssues, teamOf, type OpenIssue } from "../src/trackers/linear.ts";
@@ -625,6 +625,24 @@ for (const [what, answers, why, changes] of NOT_KEPT) {
       return true;
     });
     assert.deepEqual(changesOf(gh.calls().map(({ args }) => ({ query: givenIn(args).query! }))), changes);
+  });
+}
+
+/** Each row is why GitHub says that an issue is closed, which is null when it is open, and how the issue stands for a card that waits for it. */
+const ENDS: [reason: string | null, end: string][] = [
+  [null, "open"],
+  ["COMPLETED", "done"],
+  ["NOT_PLANNED", "dropped"],
+  ["DUPLICATE", "dropped"],
+];
+
+for (const [reason, end] of ENDS) {
+  test(`a GitHub issue that is ${reason === null ? "open" : `closed as ${reason}`} is ${end} for a card that waits for it`, async (t) => {
+    const told = { number: 12, title: "Fix the timer", closed: reason !== null };
+    const gh = fakeGhIssues(t, [ghIssue(told), JSON.stringify({ data: { repository: { issue: { stateReason: reason } } } })]);
+    assert.deepEqual(await endsOf([{ id: "id-12", name: "#12", title: told.title, link: GITHUB }]), [end]);
+    const asked = gh.calls().map(({ args }) => givenIn(args).query!.includes("stateReason"));
+    assert.deepEqual(asked, reason === null ? [false] : [false, true], "only a closed one is asked for why");
   });
 }
 

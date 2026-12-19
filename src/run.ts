@@ -62,9 +62,9 @@ export function position(factory: Factory, { start = factory.first, handoffs }: 
 
   const last = handoffs.at(-1);
   if (last === undefined) return { next: start };
-  // Until the issues that its cards are in are closed, it waits for them as at its end, on its pull request.
+  // Until the issues that its cards are in are closed, it waits for them as at its end, on its pull request. It stays there once they are all done, until the watch has a note on it.
   if (waitsFor({ handoffs }) !== null) return { next: END };
-  if (last.needsHuman && last.answers.length === 0) return { next: last.step, gate: QUESTION };
+  if (last.needsHuman && last.answers.length === 0 && last.note === undefined) return last.waited?.fixed ? { next: END } : { next: last.step, gate: QUESTION };
   // A step that failed runs again, and so does one the human has answered or wants changed, or the watch has a note on.
   if (last.next === null || last.note !== undefined || !last.answers.every(approves)) return { next: last.step };
   return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length], slices: last.slices };
@@ -93,7 +93,7 @@ export function sentFor({ handoffs }: Run): Note | undefined {
  * hive has each put in an issue, and nothing has been said to it since. Then
  * there is nothing for the human to do while the fix is made, so the card waits
  * for those issues at its end, on its pull request, until the watch has seen
- * them all closed.
+ * them all closed as done, or one closed with nothing merged.
  */
 export function waitsFor({ handoffs }: Pick<Run, "handoffs">): IssueName[] | null {
   const last = handoffs.at(-1);
@@ -104,6 +104,15 @@ export function waitsFor({ handoffs }: Pick<Run, "handoffs">): IssueName[] | nul
     if (!issues.some(({ link }) => link === put.issue.link)) issues.push(put.issue);
   }
   return issues.length === 0 ? null : issues;
+}
+
+/**
+ * The index of the hand-off whose wait last ended with each issue done, or -1
+ * when none did. What the watch did for a failed check before that doesn't count
+ * any more, since the fix has merged since.
+ */
+export function fixedAt({ handoffs }: Pick<Run, "handoffs">): number {
+  return handoffs.findLastIndex(({ waited }) => waited?.fixed);
 }
 
 /** Each of `issues` by its name, title and link, as `LAB-21 Fix the timer test, <link>`, joined with `and`. */

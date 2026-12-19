@@ -79,6 +79,12 @@ export interface Tracker {
    */
   statusTypes?(links: string[]): Promise<Map<string, string>>;
   /**
+   * Asks how the closed issue that `link` leads to was closed. Gives null in
+   * place of a promise when it isn't a link to one of this tracker's. Throws as
+   * read does. A tracker with statusTypes leaves this out, since those say it.
+   */
+  closedAs?(link: URL): Promise<ClosedAs> | null;
+  /**
    * Asks who moved the issue that `link` leads to to its present status, when
    * that is one of those that are to do, as Todo is. Gives null in place of a
    * promise when it isn't a link to one of this tracker's. Throws as read does. A
@@ -102,6 +108,9 @@ export interface Tracker {
    */
   dependents(issue: Issue): Promise<(IssueName & Pick<Issue, "home"> & { parked: string | null })[]>;
 }
+
+/** How an issue was closed: as done, or with nothing merged, such as when it was canceled or is a duplicate. */
+export type ClosedAs = "done" | "dropped";
 
 /** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
 export type Mover = "owner" | "other" | "unnamed" | null;

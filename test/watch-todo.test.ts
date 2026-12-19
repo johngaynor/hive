@@ -244,6 +244,16 @@ test("an issue in Todo is started once over two passes",async (t) => {
   assert.equal(worktreesOf(checkout).worktrees.filter(({ folder }) => folder.includes("lab-5")).length, 1);
 });
 
+test("a pass starts an issue in Todo in the factory of the space's own that the space names", async (t) => {
+  const { checkout, watch, said } = todoRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: small\n", factories: ["small"] });
+  fakeTodo(t, [{ told: FREE }]);
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
+  assert.equal(readRun(folderOf(checkout, cardName("LAB-5 Free card")))!.factory, path.join(space, "factories/small"));
+});
+
 test("of two issues in Todo, a pass starts the one with the space's label, and says nothing of the one with another space's label", async (t) => {
   const { checkout, watch, said } = todoRepo(t);
   const { asked, changes } = fakeTodo(t, [{ told: FREE }, { told: { number: 7, title: "Elsewhere", state: "unstarted", labels: [{ name: "other", group: "Space" }] } }]);
@@ -313,7 +323,7 @@ test("while hive can't tell the space's factory, the watch starts no issue in To
         rmSync(other, { recursive: true });
         writeFileSync(path.join(acme, "hive.yaml"), "factory: defualt\n");
       },
-      "hive.yaml names the factory defualt, which hive doesn't have",
+      "hive.yaml names the factory defualt, which neither the space nor hive has",
     ],
   ];
   for (const [i, [make, why]] of states.entries()) {

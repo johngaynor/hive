@@ -34,7 +34,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { cardsFrom, hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
-import { NotACard, askOnIssue, beginAgain, closeIssue, closedBefore, closedOf, headOf, readCard, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo, whoPutThere } from "./card.ts";
+import { NotACard, askOnIssue, beginAgain, closeIssue, closedBefore, endsOf, headOf, readCard, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo, whoPutThere } from "./card.ts";
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { HIVE, codeIn, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
@@ -50,7 +50,7 @@ import { linesOf, noteDid, stepsLogged } from "./log.ts";
 import { filesChanged, hasOrigin, latestOf, onlyMergedSince, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
-import { MOST_TIMES, QUESTION, answerGate, isFinished, issuesShown, position, ranTooOften, resumeRun, sentFor, waitsFor } from "./run.ts";
+import { MOST_TIMES, QUESTION, answerGate, fixedAt, isFinished, issuesShown, position, ranTooOften, resumeRun, sentFor, waitsFor } from "./run.ts";
 import { factoryOf, spaceLabel } from "./space.ts";
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
@@ -522,7 +522,8 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
 
   if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
   const issues = waitsFor(run);
-  if (issues !== null) return seeToWait(watch, card, run, pull, issues, stop);
+  const waiting = issues === null ? null : await seeToWait(watch, card, run, pull, issues, stop);
+  if (waiting !== null) return waiting;
   noteUpdated(card, run, pull);
   if (pull.checks !== "none") watch.uncheckedSaid.delete(card.folder);
   const updated = sayUpdated(run, pull);
@@ -538,8 +539,9 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     if (update.stands !== undefined) return inHand(update.stands);
     const { why: notUpdated } = update;
     const also = notUpdated === undefined ? "" : `, and ${firstLine(notUpdated)}`;
+    const since = fixedAt(run);
     const before = run.handoffs.some(
-      ({ note: earlier }, i) => earlier?.problem === note.problem && earlier.commit === note.commit && !run.handoffs.slice(i + 1).some(({ settled }) => settled),
+      ({ note: earlier }, i) => i >= since && earlier?.problem === note.problem && earlier.commit === note.commit && !run.handoffs.slice(i + 1).some(({ settled }) => settled),
     );
     if (before) return needsYou(`its pull request still ${note.problem}, ${pull.url}${also}. ${failed ?? `${last.step} said: ${firstLine(last.text)}`}`);
     if (triedTooOften(run)) return needsYou(`its pull request ${note.problem}, ${pull.url}${also}, and ${MOST_TIMES} tries haven't put it right`);
@@ -571,18 +573,20 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
 /**
  * How a card stands that waits for `issues`, the ones that the cards of its
  * last step were put in, and leaves its pull request alone meanwhile. Once they
- * are all closed, it notes that on the hand-off, with a line at its start that
+ * are all closed as done, it notes that on the hand-off, and gives null, since
+ * the pull request is then to be seen to like any other. As soon as one is closed
+ * with nothing merged, it notes that, with a line at the hand-off's start that
  * says so, and asks the human on the card's issue, as at any question. When they
  * can't be read, it keeps waiting, and says why once, until that changes.
  */
-async function seeToWait(watch: Watch, card: Worktree, run: Run, pull: Pull, issues: IssueName[], stop?: AbortSignal): Promise<Status> {
+async function seeToWait(watch: Watch, card: Worktree, run: Run, pull: Pull, issues: IssueName[], stop?: AbortSignal): Promise<Status | null> {
   const { inHand } = standsOf(card);
   const names = (some: IssueName[]) => some.map(({ name }) => name).join(" and ");
   const are = (some: IssueName[]) => (some.length === 1 ? "is" : "are");
   const waiting = (open: IssueName[], but = "") => inHand(`waits for ${issuesShown(open)}, before its failed check on ${pull.url} is seen to${but}`);
-  let closed: IssueName[];
+  let ends: Awaited<ReturnType<typeof endsOf>>;
   try {
-    closed = await closedOf(issues);
+    ends = await endsOf(issues);
     watch.waitsSaid.delete(card.folder);
   } catch (error) {
     if (stop !== undefined && (await isStopped(stop))) return waiting(issues); // That may be all that was wrong.
@@ -594,22 +598,28 @@ async function seeToWait(watch: Watch, card: Worktree, run: Run, pull: Pull, iss
     }
     return waiting(issues, `, but hive can't tell whether ${issues.length === 1 ? "it is" : "they are"} closed: ${firstLine(why)}`);
   }
-  const open = issues.filter(({ link }) => !closed.some((one) => one.link === link));
-  if (open.length > 0) return waiting(open);
-
-  const line = `${issuesShown(closed)} ${are(closed)} closed, which this card waited for, so hive asks you now. Whether a fix merged isn't looked at, so see whether the failed check on ${pull.url} still fails.`;
+  const [open, dropped] = [issues.filter((_, i) => ends[i] === "open"), issues.filter((_, i) => ends[i] === "dropped")];
+  const closed = issues.filter((_, i) => ends[i] !== "open");
   const last = run.handoffs.at(-1)!;
+  if (dropped.length === 0) {
+    if (open.length > 0) return waiting(open);
+    changeRun(card, run, () => (last.waited = { closed, fixed: true }));
+    return last.waited === undefined ? waiting(issues) : null; // Another hive has the card, or ran it meanwhile.
+  }
+
+  const were = `${dropped.length === 1 ? "was" : "were"} closed with nothing merged`;
+  const line = `${issuesShown(dropped)} ${were}, which this card waited for, so hive asks you now. See whether the failed check on ${pull.url} still fails.`;
   changeRun(card, run, () => {
     last.waited = { closed };
     last.text = `${line}\n\n${last.text}`;
   });
-  if (last.waited === undefined) return waiting(issues); // Another hive has the card, or ran it meanwhile.
+  if (last.waited === undefined) return waiting(issues); // As above.
   const asked = structuredClone(run);
   const lines = await askOnIssue(asked, QUESTION);
   changeRun(card, run, () => Object.assign(run, asked));
-  watch.on.chained?.(`${nameOf(card)} asks you, since ${names(closed)} ${are(closed)} closed, which it waited for.`);
+  watch.on.chained?.(`${nameOf(card)} asks you, since ${names(dropped)} ${were}, which it waited for.`);
   for (const said of lines) watch.on.chained?.(said);
-  noteDid(watch.repo, { name: issueOf(run), text: `Asks you, since ${names(closed)} ${are(closed)} closed, which it waited for` });
+  noteDid(watch.repo, { name: issueOf(run), text: `Asks you, since ${names(dropped)} ${were}, which it waited for` });
   return stopOf(watch, card, run).waits!;
 }
 
@@ -846,8 +856,9 @@ function changeRun(card: Worktree, run: Run, change: () => void): void {
 /**
  * Has GitHub bring the branch of a pull request with a failed check up to date
  * when it is behind its base, since the fix may have merged there. It does so
- * once for each commit, and not for the commit that came of it. Gives back how
- * the card stands while that is under way. With no `stands`, the card is to go
+ * once for each commit, and not for the commit that came of it, and once more
+ * when the fix that the card waited for has merged since. Gives back how the card
+ * stands while that is under way. With no `stands`, the card is to go
  * back, and `why` is what kept the branch from being updated, if anything did.
  * Auto-merge stays as it is, which is off unless the default branch requires a
  * check and the pull request isn't the human's to merge: the card's own changes
@@ -857,7 +868,7 @@ function changeRun(card: Worktree, run: Run, change: () => void): void {
 async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal): Promise<{ stands?: string; why?: string }> {
   const { url, base, commit, failed } = pull;
   const waits = () => ({ stands: `waits for the new checks on ${url}${sayUpdated(run, pull)}` });
-  const before = run.updated;
+  const before = updatedOf(run);
   if (before?.became === commit) return {};
   if (before?.commit === commit) {
     if (before.why !== undefined) return { why: before.why };
@@ -894,6 +905,11 @@ async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, s
   }
 }
 
+/** The last update of the pull request's branch, unless a fix that the card waited for has merged since. Nothing is updated during that wait, so the number of hand-offs tells. */
+function updatedOf(run: Run): Updated | undefined {
+  return run.updated !== undefined && run.updated.after > fixedAt(run) ? run.updated : undefined;
+}
+
 /** Notes which commit came of the last update of the pull request's branch, once GitHub shows it. */
 function noteUpdated(card: Worktree, run: Run, { commit }: Pull): void {
   const { updated } = run;
@@ -902,7 +918,8 @@ function noteUpdated(card: Worktree, run: Run, { commit }: Pull): void {
 }
 
 /** What to add to how a card stands while its pull request waits for an update by the watch, or for the checks on what came of it, or an empty text. */
-function sayUpdated({ updated }: Run, { base, commit, checks }: Pull): string {
+function sayUpdated(run: Run, { base, commit, checks }: Pull): string {
+  const updated = updatedOf(run);
   if (updated === undefined || updated.why !== undefined || checks === "passed" || (commit !== updated.commit && commit !== updated.became)) return "";
   return ` (the watch updated its branch with ${base}, since a check failed: ${updated.failed.join(", ")})`;
 }

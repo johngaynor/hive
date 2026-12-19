@@ -3,17 +3,20 @@
 import { execFileSync } from "node:child_process";
 import { HiveError } from "../error.ts";
 import { hasLine } from "./tracker.ts";
-import type { Issue, IssueName, Tracker } from "./tracker.ts";
+import type { ClosedAs, Issue, IssueName, Tracker } from "./tracker.ts";
 
 export const github: Tracker = {
   example: "https://github.com/acme/api/issues/12",
   keys: [],
   place: "repo",
   readsLabels: false, // GitHub has no groups of labels.
-  read({ hostname, pathname }) {
-    const [, owner, repo, number] = /^\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)\/?$/.exec(pathname) ?? [];
-    if (!/^(www\.)?github\.com$/.test(hostname) || number === undefined) return null;
-    return readIssue(number, "-f", `owner=${owner}`, "-f", `repo=${repo}`);
+  read(link) {
+    const at = partsOf(link);
+    return at && readIssue(at.number, ...at.repo);
+  },
+  closedAs(link) {
+    const at = partsOf(link);
+    return at && closedAs(at.number, ...at.repo);
   },
   readNamed(name) {
     const [, number] = /^#(\d+)$/.exec(name) ?? [];
@@ -94,6 +97,9 @@ const QUERY = `query ($owner: String!, $repo: String!, $number: Int!) {
 }
 ${NAME}
 fragment blockers on Issue { blockedBy(first: 50) { nodes { ...name } } }`;
+const REASON = `query ($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) { issue(number: $number) { stateReason } }
+}`;
 /** One page of the issues that an issue blocks: the first page, or the one after the cursor `after`. */
 const DEPENDENTS = `query ($id: ID!, $after: String) {
   node(id: $id) {
@@ -186,6 +192,20 @@ function repoIn<T>(answer: string): T {
   const { repository } = (JSON.parse(answer) as { data: { repository: T & Allowed & { nameWithOwner: string } } }).data;
   if (canManage(repository)) return repository;
   throw new HiveError(`The account gh is signed in as can't manage the issues of ${repository.nameWithOwner}, so hive makes and changes none there. It needs at least the role Triage in that repo. To see which account it is: gh auth status`);
+}
+
+/** The number of the issue that `link` leads to, and the arguments that tell gh of its repo, or null when it isn't a link to an issue on GitHub. */
+function partsOf({ hostname, pathname }: URL): { number: string; repo: string[] } | null {
+  const [, owner, repo, number] = /^\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)\/?$/.exec(pathname) ?? [];
+  if (!/^(www\.)?github\.com$/.test(hostname) || number === undefined) return null;
+  return { number, repo: ["-f", `owner=${owner}`, "-f", `repo=${repo}`] };
+}
+
+/** How the closed issue `number` was closed, in the repo that the arguments `repo` tell gh of. GitHub's other reasons are NOT_PLANNED and DUPLICATE. */
+async function closedAs(number: string, ...repo: string[]): Promise<ClosedAs> {
+  const answer = gh("read why the issue is closed", CAN_SEE, ...graphql(REASON), ...repo, "-F", `number=${number}`);
+  const { issue } = (JSON.parse(answer) as { data: { repository: { issue: { stateReason: string | null } } } }).data.repository;
+  return issue.stateReason === "COMPLETED" ? "done" : "dropped";
 }
 
 /** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */

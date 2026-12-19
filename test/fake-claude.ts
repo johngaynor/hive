@@ -718,13 +718,14 @@ export function leaveSpace(checkout: string): void {
   rmSync(path.join(home, ".hive/spaces", ownSpace(checkout)), { recursive: true });
 }
 
-/** Puts the repo with its main folder in `checkout` in the space called `name`, whose hive.yaml says `file`, or isn't there when that is null. The space is made in the tests' own home folder, and goes when the test ends. Gives back its folder. */
-export function inSpace(t: TestContext, checkout: string, { name = "acme", file = "factory: default\n" }: { name?: string; file?: string | null } = {}): string {
+/** Puts the repo with its main folder in `checkout` in the space called `name`, whose hive.yaml says `file`, or isn't there when that is null. The space has a factory of its own by each name in `factories`, a copy of hive's default. The space is made in the tests' own home folder, and goes when the test ends. Gives back its folder. */
+export function inSpace(t: TestContext, checkout: string, { name = "acme", file = "factory: default\n", factories = [] }: { name?: string; file?: string | null; factories?: string[] } = {}): string {
   const space = path.join(home, ".hive/spaces", name);
   t.after(() => rmSync(space, { recursive: true, force: true }));
   mkdirSync(path.join(space, "repos"), { recursive: true });
   symlinkSync(checkout, path.join(space, "repos", path.basename(path.dirname(checkout)))); // Each clonedRepo is called repo, and only the folder it is in has a name of its own.
   if (file !== null) writeFileSync(path.join(space, "hive.yaml"), file);
+  for (const factory of factories) cpSync(path.join(import.meta.dirname, "../factories/default"), path.join(space, "factories", factory), { recursive: true });
   return space;
 }
 
