@@ -8,12 +8,12 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf, routinesOf } from "../herdr/mods/hive/cards.ts";
-import type { Dispatcher, Routines } from "../herdr/mods/hive/cards.ts";
+import type { Dispatcher, Notifier, Routines } from "../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
 import { SessionError } from "../src/claude.ts";
 import { END, readRoutine } from "../src/factory.ts";
 import { appendLine, logStep, logTests } from "../src/log.ts";
-import { DISPATCHING, OWN, dispatcherFile } from "../src/reach.ts";
+import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
 import { routines } from "../src/routine.ts";
 import { MOST_TIMES } from "../src/run.ts";
@@ -36,7 +36,7 @@ function cardAt(checkout: string, name: string, handoffs: Handoff[]) {
 }
 
 /** What cards.ts prints when it is given these folders. */
-const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher };
+const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher; notifier: Notifier };
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -554,7 +554,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const read = (...folders: string[]) => printed<ReturnType<typeof cardsOf> & { version: string }>(...folders);
   const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8")) as { version: string };
   const all = read(path.join(nowhere, "gone"), nowhere, folder);
-  const { repo, cards, watch, start, version, dispatcher } = all;
+  const { repo, cards, watch, start, version, dispatcher, notifier } = all;
   assert.equal(Object.hasOwn(all, "web"), false, "nothing of hive web");
   assert.equal(repo, checkout);
   assert.deepEqual(start, ["node", path.join(import.meta.dirname, "../src/cli.ts"), "run"]);
@@ -562,7 +562,8 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
+  assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../src/cli.ts"), "notifier"], folder: dispatcher.folder });
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -627,38 +628,45 @@ test("the panel has the label of the repo's space, from a card's worktree too, a
   assert.deepEqual(label(), [null, null]);
 });
 
-test("the panel has the repo's cards also when it can't be told whether there is a dispatcher, and then why", (t) => {
-  const { checkout } = clonedRepo(t);
-  cardAt(checkout, "A card", []);
-  const file = dispatcherFile("lock");
-  mkdirSync(file, { recursive: true }); // No file, so it can't be read.
-  t.after(() => rmSync(path.dirname(file), { recursive: true }));
-  const { cards, dispatcher } = printed<ReturnType<typeof cardsOf>>(checkout);
-  assert.deepEqual(cards.map(({ title }) => title), ["A card"]);
-  assert.deepEqual(dispatcher, { problem: "EISDIR: illegal operation on a directory, read" });
-});
+/** Each row is a service of which this computer has one, the file of its lock, what that lock says, and what its command says when another runs. */
+const ONE_EACH: [service: "dispatcher" | "notifier", file: () => string, says: string, refused: RegExp][] = [
+  ["dispatcher", () => dispatcherFile("lock"), DISPATCHING, /^A dispatcher is running already on this computer/],
+  ["notifier", () => notifierFile("lock"), NOTIFYING, /^A notifier is running already on this computer/],
+];
+for (const [service, fileOf, says, refused] of ONE_EACH) {
+  test(`the panel has the repo's cards also when it can't be told whether there is a ${service}, and then why`, (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", []);
+    const file = fileOf();
+    mkdirSync(file, { recursive: true }); // No file, so it can't be read.
+    t.after(() => rmSync(path.dirname(file), { recursive: true }));
+    const read = printed<ReturnType<typeof cardsOf>>(checkout);
+    assert.deepEqual(read.cards.map(({ title }) => title), ["A card"]);
+    assert.deepEqual(read[service], { problem: "EISDIR: illegal operation on a directory, read" });
+  });
 
-test("the panel says whether this computer has a dispatcher, and how to start one", (t) => {
-  const file = dispatcherFile("lock");
-  mkdirSync(path.dirname(file), { recursive: true });
-  t.after(() => rmSync(path.dirname(file), { recursive: true }));
-  const running = () => printed().dispatcher.running;
-  writeFileSync(file, "999999 Sun Dec 13 10:00:00 2026");
-  assert.equal(running(), null, "one that was killed left its lock");
+  test(`the panel says whether this computer has a ${service}, and how to start one`, (t) => {
+    const file = fileOf();
+    mkdirSync(path.dirname(file), { recursive: true });
+    t.after(() => rmSync(path.dirname(file), { recursive: true }));
+    const running = () => printed()[service].running;
+    writeFileSync(file, "999999 Sun Dec 13 10:00:00 2026");
+    assert.equal(running(), null, "one that was killed left its lock");
 
-  const free = lock(file, DISPATCHING)!;
-  const now = running();
-  assert.equal(now?.pid, process.pid);
-  assert.ok(Math.abs(Date.now() - now.since) < 10_000);
+    const free = lock(file, says)!;
+    const now = running();
+    assert.equal(now?.pid, process.pid);
+    assert.ok(Math.abs(Date.now() - now.since) < 10_000);
 
-  // The command is the one for a dispatcher, since this one is turned away.
-  const { start, folder } = printed().dispatcher;
-  const { status, stderr } = spawnSync(start[0]!, start.slice(1), { cwd: folder, encoding: "utf8", timeout: 30_000 });
-  assert.equal(status, 1);
-  assert.match(stderr, /^A dispatcher is running already on this computer/);
-  free();
-  assert.equal(running(), null);
-});
+    // The command is the one for this service, since this one is turned away.
+    const { start, folder } = printed()[service];
+    const { status, stderr } = spawnSync(start[0]!, start.slice(1), { cwd: folder, encoding: "utf8", timeout: 30_000 });
+    assert.equal(status, 1);
+    assert.match(stderr, refused);
+    free();
+    assert.equal(running(), null);
+  });
+}
 
 test("the panel says whether the repo has a watch, and how to start one", (t) => {
   fakeGh(t);

@@ -2,7 +2,7 @@
 // icons say when hovered, and what the Services tab says of what runs. It
 // imports nothing of Herdr's, so that the tests can run it.
 
-/** One row, with room above and below it for the button. Folded, room for three icons of 16, one above the other, with 8 between them and 10 above and below, which leaves the two that there are with room around them. It is the same in every state. */
+/** One row, with room above and below it for the button. Folded, room for three icons of 16, one above the other, with 8 between them and 10 above and below, for the watch, the dispatcher and the notifier. It is the same in every state. */
 export function heightOf(narrow) {
   return narrow ? 84 : 36;
 }
@@ -58,13 +58,23 @@ export function watchLine(at, presses, now) {
  * was given, if any.
  */
 export function dispatcherLine(dispatcher, presses, now, { cant, name } = {}) {
+  return computerLine("dispatcher", dispatcher, presses, now, cant, "its tests to stop", `off, so hive test runs the tests at once on ${name ?? "this Mac"}`);
+}
+
+/** The notifier's status, as the Services tab has it, in the form that dispatcherLine gives. */
+export function notifierLine(notifier, presses, now, { cant } = {}) {
+  return computerLine("notifier", notifier, presses, now, cant, "its read of the bot to end", "off, so nothing reads what is sent to the bot");
+}
+
+/** The status of `of`, a service of which the computer has one, in the form that watchLine gives. `waits` is what it waits for before it ends, and `off` what is said while it doesn't run. */
+function computerLine(of, at, presses, now, cant, waits, off) {
   const none = { button: null, can: false, fault: false };
-  if (dispatcher === undefined) return { ...none, color: "dim", words: "Looking…", below: null };
-  const { running, problem } = dispatcher;
-  if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the dispatcher: ${problem}`, fault: true };
-  if (running) return runsLine(running, presses, now, `running since ${whenOf(running.since, now)}`, "its tests to stop"); // It can run for days.
-  if (isStarting("dispatcher", presses, now)) return STARTING;
-  return { color: "dim", words: `off, so hive test runs the tests at once on ${name ?? "this Mac"}`, button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
+  if (at === undefined) return { ...none, color: "dim", words: "Looking…", below: null };
+  const { running, problem } = at;
+  if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the ${of}: ${problem}`, fault: true };
+  if (running) return runsLine(running, presses, now, `running since ${whenOf(running.since, now)}`, waits); // It can run for days.
+  if (isStarting(of, presses, now)) return STARTING;
+  return { color: "dim", words: off, button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
 }
 
 /** The status of a watch or a dispatcher that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
@@ -106,6 +116,14 @@ export function dispatcherTip(at, name) {
   if (at.problem) return at.problem;
   if (at.running) return `Since ${startOf(at)}`;
   return `hive test runs the tests at once on ${name ?? "this Mac"} until it runs.${at.cant ? ` ${at.cant}` : ""}`;
+}
+
+/** What hovering the notifier's icon says after how it stands, as dispatcherTip does. */
+export function notifierTip(at) {
+  if (at === null) return "";
+  if (at.problem) return at.problem;
+  if (at.running) return `Since ${startOf(at)}`;
+  return `The bot's chats are read by nothing until it runs.${at.cant ? ` ${at.cant}` : ""}`;
 }
 
 /** When what runs was started, such as 14:02, and whether that was outside Herdr. */

@@ -1,5 +1,5 @@
 // The settings dialog, which the gear at the end of the row of tabs opens. It has
-// a section for Linear, one for Claude and one for the layout.
+// a section for Linear, one for Claude, one for the layout and one for Telegram.
 //
 // Linear's sets the team of the space you are in, by the team's key, such as
 // LAB, for the Issues tab. issues.js keeps it. A key that Linear has no team of
@@ -54,6 +54,17 @@
 // Layout's is a choice of Vibe or Work for the sidebar, one for this computer,
 // whatever space you are in. layout.js keeps it, and applies it at once.
 //
+// Telegram's saves the token of hive's bot as the Linear key is saved, in the
+// keychain item hive-telegram, once Telegram's getMe has taken it, and removes it.
+// It says whether a token is set, and which chat hive notifier has paired, as
+// keys.ts reads them. Pair, Unpair and Test message run `hive notifier pair`,
+// `unpair` and `test`, of the hive that keys.ts names, and show what that said,
+// which is red when it failed, such as with no token or no chat paired. They
+// never get the token, which hive reads from the keychain. While the code that
+// Pair showed waits, the dialog has keys.ts look every 3 seconds whether a chat
+// has paired, which asks the keychain nothing, and once one has, says so in place
+// of the code.
+//
 // Herdr shows the dialog above everything, as this mod once more, and closes it
 // on Esc or a click beside it.
 import { div } from "gpui-kit";
@@ -85,7 +96,19 @@ const KEYS = {
     name: "Admin", item: "hive-anthropic-admin", box: "settings-admin-key", saving: "Saving the key…",
     about: "An Admin API key from the Claude Console, under Admin keys, to show what your organization has spent on the API this month, also outside hive. hive uses it for nothing else, and no agent gets it.",
   },
+  telegram: {
+    name: "Telegram", called: "Telegram bot's token", item: "hive-telegram", box: "settings-telegram-token", saving: "Checking the token with Telegram…",
+    about: "The token of a bot of your own, which @BotFather in Telegram gives when you make one. hive checks it with Telegram, and then keeps it in place of the one before. hive notifier, which Services starts, reads what is sent to the bot, and no agent gets the token.",
+  },
 };
+/** How long a run of `hive notifier pair`, `unpair` or `test` gets, in milliseconds. It gives the keychain 30 seconds and Telegram 30, and then has to say so. */
+const NOTIFIER_MS = 70_000;
+/** How often the dialog looks whether a chat has paired, while it shows a code, in milliseconds. */
+const PAIRED_MS = 3_000;
+/** The buttons of the Telegram section that run `hive notifier`, by what each is given, with their label. */
+const NOTIFIER_BUTTONS = { pair: "Pair", unpair: "Unpair", test: "Test message" };
+/** What is said while `hive notifier` does each of them. */
+const NOTIFIER_SAYS = { pair: "Making a code…", unpair: "Unpairing the chat…", test: "Sending the test message…" };
 /** The monthly credit and its day, each by its name here: what the dialog calls it, what spend.ts is given it with, the id of its box, and what is said above that. */
 const CREDITS = {
   credit: {
@@ -180,12 +203,17 @@ const SEVERAL = [
   account(null, null, "claude isn't installed, or isn't on your PATH"),
 ];
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, some have one of the agents' account, which is else the one that claude is signed in to, as Settings has it, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. */
+/** The hive that keys.ts names, and what `hive notifier pair` says and what it says with no token, for STATES. */
+const HIVE = ["node", "/Users/you/hive/src/cli.ts"];
+const PAIRING = "Send this code to the bot in Telegram, from the chat that is to be paired:\n  K7QX3M9P\nThe first chat that sends it is paired, and it works only once. A new node /Users/you/hive/src/cli.ts notifier pair replaces it.";
+const NO_TOKEN = "HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, in an item called hive-telegram. Make a bot with @BotFather in Telegram, then save its token in the keychain with this, which asks for it:\n  security add-generic-password -U -s hive-telegram -a \"$USER\" -w";
+
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, some have one of the agents' account, which is else the one that claude is signed in to, as Settings has it, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. `notifier` is as in Settings. */
 const STATES = [
   { space: null, say: null, billing: UNREAD, account: UNREAD_ACCOUNT, apiKey: UNREAD_API_KEY, keys: null, layout: "work", usage: null },
-  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false, apiKeys: ["default", "work"] }, apiKey: { on: { name: "default", missing: false }, busy: false, say: null }, account: { on: { folder: SEVERAL[1].name, signIn: null }, busy: true, say: { text: "Setting it to out…", bad: false } }, usage: SEVERAL, picked: SEVERAL[1].name },
-  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, admin: { set: true }, environment: true, apiKeys: [] }, apiKey: { on: { name: "work", missing: true }, busy: false, say: null }, account: { on: { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }, busy: false, say: null }, usage: ONE, spend: { reading: true } },
-  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, admin: { set: true }, environment: true, apiKeys: ["default", "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-others-here", "work"] }, apiKey: { on: { name: "default", missing: false }, busy: true, say: { text: "Setting it to work…", bad: false } }, removals: { "hive-linear": removing("Linear key"), "hive-anthropic": removing("API key default"), "hive-anthropic/work": refused("API key work", "security: SecKeychainItemDelete: User interaction is not allowed."), "hive-anthropic-admin": removing("Admin key") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } } },
+  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false, apiKeys: ["default", "work"], telegram: { set: true }, paired: null, hive: HIVE }, apiKey: { on: { name: "default", missing: false }, busy: false, say: null }, account: { on: { folder: SEVERAL[1].name, signIn: null }, busy: true, say: { text: "Setting it to out…", bad: false } }, usage: SEVERAL, picked: SEVERAL[1].name, notifier: { busy: false, say: { text: PAIRING, bad: false } } },
+  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false }, telegram: { text: "Telegram refused the bot's token: Unauthorized. Make a new one with @BotFather, and save it in place of the old one.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, admin: { set: true }, environment: true, apiKeys: [], telegram: { set: false }, paired: null, hive: HIVE }, apiKey: { on: { name: "work", missing: true }, busy: false, say: null }, account: { on: { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }, busy: false, say: null }, usage: ONE, spend: { reading: true }, notifier: { busy: false, say: { text: NO_TOKEN, bad: true } } },
+  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true }, telegram: { text: KEYS.telegram.saving, bad: false } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, admin: { set: true }, environment: true, apiKeys: ["default", "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-others-here", "work"], telegram: { set: true }, paired: "123456789", hive: HIVE }, apiKey: { on: { name: "default", missing: false }, busy: true, say: { text: "Setting it to work…", bad: false } }, removals: { "hive-linear": removing("Linear key"), "hive-anthropic": removing("API key default"), "hive-anthropic/work": refused("API key work", "security: SecKeychainItemDelete: User interaction is not allowed."), "hive-anthropic-admin": removing("Admin key"), "hive-telegram": removing("Telegram bot's token") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } }, notifier: { busy: true, say: { text: NOTIFIER_SAYS.test, bad: false } } },
   { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, account: { on: null, busy: false, say: { text: "/Users/you/.hive/account has something other than the name of a folder in it, so hive can't tell which account its agents run on.", bad: true } }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
   { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
   { space: "api", say: null, credits: { busy: true }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z", used: 1234 }, credit: { dollars: 200, day: 15 } } },
@@ -228,10 +256,16 @@ export class Settings {
   creditBusy = false;
   /** What the dialog last put in each box of CREDITS, which it puts the kept value in place of, but not what was typed. */
   creditFilled = { credit: "", day: "" };
+  /** Whether Pair, Unpair or Test message runs, and what the last of them said, or null. Only one runs at a time. */
+  notifier = { busy: false, say: null };
+  /** Whether the code that Pair showed waits for a chat to send it. */
+  pairing = false;
+  /** Whether keys.ts is looking whether a chat has paired. */
+  lookingPaired = false;
 
   constructor(cx) {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
-    this.keyBoxes = { linear: keyBox(), anthropic: keyBox(), admin: keyBox() };
+    this.keyBoxes = { linear: keyBox(), anthropic: keyBox(), admin: keyBox(), telegram: keyBox("Paste a bot's token to set or replace it") };
     /** The box for the name of the API key in `keyBoxes.anthropic`. */
     this.keyName = InputState.new({ placeholder: "Name, such as work" });
     this.creditBoxes = Object.fromEntries(Object.entries(CREDITS).map(([name, { placeholder }]) => [name, InputState.new({ placeholder })]));
@@ -255,14 +289,15 @@ export class Settings {
     this.askKeys(cx);
     this.askAccount(cx);
     this.askApiKey(cx);
+    cx.timer.every(PAIRED_MS, (cx) => this.lookPaired(cx));
   }
 
   draw(t) {
     const of = (say, text) => (say?.of === text ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits };
-    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx) };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier };
+    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx) };
     return page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
   }
 
@@ -273,7 +308,7 @@ export class Settings {
   }
 
   samples(t) {
-    const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, lay() {}, pickAccount() {}, setCredit() {} };
+    const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, lay() {}, pickAccount() {}, setCredit() {}, notify() {} };
     return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does)));
   }
 
@@ -484,7 +519,7 @@ export class Settings {
     const say = (text, bad) => {
       this.keySays[key] = { of: all, text, bad };
     };
-    const wrong = (name === undefined ? null : wrongName(name)) ?? (sent.trim() === "" ? "The box is empty. Paste a key to save it." : null);
+    const wrong = (name === undefined ? null : wrongName(name)) ?? (sent.trim() === "" ? `The box is empty. Paste a ${key === "telegram" ? "token" : "key"} to save it.` : null);
     if (wrong !== null) {
       say(wrong, true);
       return cx.notify();
@@ -513,11 +548,50 @@ export class Settings {
     });
   }
 
-  /** Takes a key, linear or admin, out of the keychain. It shows as set until it is gone. Another key can be removed meanwhile, so this changes nothing of that one. */
+  /** Has `hive notifier` do `command`, pair, unpair or test, and shows what it said, in red when it failed. Then it reads again which chat is paired. After a Pair that worked, the dialog looks for the chat that sends the code, until one has paired. */
+  runNotifier(command, cx) {
+    const hive = this.keys?.hive;
+    if (this.notifier.busy || !Array.isArray(hive)) return; // A click can come before the buttons are drawn as dimmed.
+    this.notifier = { busy: true, say: { text: NOTIFIER_SAYS[command], bad: false } };
+    if (command !== "pair") this.pairing = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let say;
+      try {
+        const { code, stdout, stderr } = await exec(hive[0], [...hive.slice(1), "notifier", command], { timeout: NOTIFIER_MS });
+        say = code === 0 ? { text: stdout.trim(), bad: false } : { text: stderr.trim() || `hive notifier ${command} ended with ${code}`, bad: true };
+      } catch (error) {
+        say = { text: `hive notifier ${command} couldn't run: ${error.message}`, bad: true };
+      }
+      this.pairing = command === "pair" && !say.bad;
+      const paired = await readPaired();
+      if (paired !== undefined) this.keys = { ...this.keys, paired };
+      this.notifier = { busy: false, say };
+      cx.notify();
+    });
+  }
+
+  /** While the code that Pair showed waits, has keys.ts say whether a chat has paired. Once one has, the code goes, and the chat shows as paired. */
+  lookPaired(cx) {
+    if (!this.pairing || this.notifier.busy || this.lookingPaired) return;
+    this.lookingPaired = true;
+    cx.spawn(async (cx) => {
+      const paired = await readPaired();
+      this.lookingPaired = false;
+      if (paired == null || !this.pairing || this.notifier.busy) return; // A button pressed meanwhile says what is so.
+      this.pairing = false;
+      this.keys = { ...this.keys, paired };
+      this.notifier = { busy: false, say: null };
+      cx.notify();
+    });
+  }
+
+  /** Takes a key, linear, admin or telegram, out of the keychain. It shows as set until it is gone. Another key can be removed meanwhile, so this changes nothing of that one. */
   remove(key, cx) {
-    const { item, name } = KEYS[key];
+    const { item } = KEYS[key];
+    const called = calledOf(key);
     if (this.removals[item]?.busy) return; // A click can come before the button is drawn as dimmed.
-    this.removals[item] = removing(`${name} key`);
+    this.removals[item] = removing(called);
     cx.notify();
     cx.spawn(async (cx) => {
       let stands = { set: false };
@@ -525,7 +599,7 @@ export class Settings {
       try {
         await runKeys("remove", item);
       } catch (error) {
-        removal = refused(`${name} key`, error.message);
+        removal = refused(called, error.message);
         // One that couldn't be removed may be there still, or not.
         stands = await runKeys().then(JSON.parse).catch((error) => unknown(error.message)).then((keys) => keys[key]);
       }
@@ -691,6 +765,19 @@ export function readable(text) {
   return unreadable;
 }
 
+/** What the dialog calls `key` in a removal, such as Linear key. */
+const calledOf = (key) => KEYS[key].called ?? `${KEYS[key].name} key`;
+
+/** The chat that keys.ts says is paired, or null, or undefined when it can't say. */
+async function readPaired() {
+  try {
+    const { paired } = JSON.parse(await runKeys("--paired"));
+    return typeof paired === "string" || paired === null ? paired : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A removal of `key`, such as `Linear key`, that goes on, and one that failed. Functions, so that STATES can use them. */
 function removing(key) {
   return { busy: true, say: { text: `Removing the ${key}…`, bad: false } };
@@ -704,8 +791,8 @@ function refused(key, why) {
 const reason = (code, stderr) => stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`;
 
 /** A box for a key, which hides what is in it. */
-function keyBox() {
-  const box = InputState.new({ placeholder: "Paste a key to set or replace it" });
+function keyBox(placeholder = "Paste a key to set or replace it") {
+  const box = InputState.new({ placeholder });
   box.set_masked(true);
   return box;
 }
@@ -732,7 +819,7 @@ async function handOver(key, text, name) {
 
 /** How every key stands when the same is wrong with each. A function, so that STATES can use it. */
 function unknown(problem) {
-  return { linear: { problem }, admin: { problem }, apiKeys: { problem } };
+  return { linear: { problem }, admin: { problem }, apiKeys: { problem }, telegram: { problem } };
 }
 
 /** What is said of the API spend this month, as `spend` is in Settings, or null for no line. That is the spend of the API key that hive's agents are billed to when spend.ts names one, and else the organization's. `now` is when it is drawn. */
@@ -763,7 +850,7 @@ export function money(cents, short = false) {
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
 
-function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false } }, { close, save, saveKey, bill, workOn, payWith, remove, removeApiKey, lay, pickAccount, setCredit }) {
+function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null } }, { close, save, saveKey, bill, workOn, payWith, remove, removeApiKey, lay, pickAccount, setCredit, notify }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -829,7 +916,33 @@ function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves 
       .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")]))
       .child(heading(t, "Layout").pt(12))
       .child(div().text_color(t.muted).child("How the sidebar looks on this computer, in every space. Vibe has hive's Tests, Services, Usage and Machines. Work has none of those, and only a cell for this Mac at the bottom. It changes at once."))
-      .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(LAYOUTS).map(([name, label]) => choice(t, `settings-layout-${name}`, label, name === layout, false, (cx) => lay(name, cx))))));
+      .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(LAYOUTS).map(([name, label]) => choice(t, `settings-layout-${name}`, label, name === layout, false, (cx) => lay(name, cx)))))
+      .child(heading(t, "Telegram").pt(12))
+      .children(savePart("telegram"))
+      .children(telegramLines(t, keys, removals, notifier, remove, notify)));
+}
+
+/** How the bot's token stands, with a Remove token button when it is set, what is said of its removal, which chat is paired, the buttons that run `hive notifier`, and what the last of them said. `keys` is what keys.ts said, or null before that, and `removals` and `notifier` are as in Settings. */
+function telegramLines(t, keys, removals, notifier, remove, notify) {
+  const token = keys?.telegram;
+  const line = said(t, tokenStanding(token));
+  const removal = removals[KEYS.telegram.item];
+  const can = !notifier.busy && Array.isArray(keys?.hive);
+  const paired = keys?.paired;
+  return [
+    token?.set ? h_flex().flex_none().gap(8).items_center().child(line.flex_1().min_w(0)).child(button(t, "settings-remove-telegram", "Remove token", removal?.busy, (cx) => remove("telegram", cx))) : line,
+    ...(removal === undefined ? [] : [said(t, removal.say)]),
+    ...(paired === undefined ? [] : [said(t, { text: paired === null ? "No chat is paired with the bot." : `The chat ${paired} is paired with the bot.`, bad: false })]),
+    h_flex().flex_none().gap(8).items_center().children(Object.entries(NOTIFIER_BUTTONS).map(([command, label]) => button(t, `settings-notifier-${command}`, label, !can, (cx) => notify(command, cx)))),
+    ...(notifier.say === null ? [] : [said(t, notifier.say)]),
+  ];
+}
+
+/** What is said of the bot's token. `token` is how keys.ts says that it stands, or undefined before that. */
+function tokenStanding(token) {
+  if (token === undefined) return { text: "Looking for the bot's token in the keychain…", bad: false };
+  if (token.problem !== undefined) return { text: `hive can't tell whether the keychain has the bot's token: ${token.problem}`, bad: true };
+  return { text: token.set ? "The bot's token is set, in the keychain item hive-telegram." : "No bot's token is set yet.", bad: false };
 }
 
 /** An account in the Usage part: its name, when it has one, and its figures, or why it has none. `on` is the account that the Usage section shows, which is marked as a choice that is on, or undefined when there is nothing to pick. One with a name can then be picked, with a click. */
@@ -886,8 +999,11 @@ const entry = (t, box, id, button, label, busy, save, ...before) => h_flex().fle
     .on_click((_event, cx) => save(cx)).child(label));
 
 /** The button that removes a key, dimmed while that goes on. `removal` is as in Settings. */
-const removeButton = (t, id, removal, remove) => div().id(id).flex_none().px(12).py(4).rounded(6).border_1().border_color(t.border).text_color(t.foreground).cursor_pointer().opacity(removal?.busy ? 0.5 : 1)
-  .hover((s) => s.bg(t.hover)).on_click((_event, cx) => remove(cx)).child("Remove");
+const removeButton = (t, id, removal, remove) => button(t, id, "Remove", removal?.busy, remove);
+
+/** A button with a border, dimmed when it can't be pressed now. */
+const button = (t, id, label, dimmed, click) => div().id(id).flex_none().px(12).py(4).rounded(6).border_1().border_color(t.border).text_color(t.foreground).cursor_pointer().opacity(dimmed ? 0.5 : 1)
+  .hover((s) => s.bg(t.hover)).on_click((_event, cx) => click(cx)).child(label);
 
 /** How a key stands, with a Remove button when it is set, and what is said of its removal. */
 function keyLines(t, key, keys, removals, remove) {

@@ -1,15 +1,16 @@
 // The Services tab, over the side that your terminals are on. It has a row for
 // the watch, which says whether the repo you are in has a watch, since when, and
 // when it last looked, and then a row for the dispatcher, which says whether this
-// computer has one, and since when. Each has Start or Stop for its service alone,
-// and watching.js has their words, and when each can be pressed. There is one
-// dispatcher for the computer, so its row is the same in every space.
+// computer has one, and since when, and then the same for the notifier. Each has
+// Start or Stop for its service alone, and watching.js has their words, and when
+// each can be pressed. There is one dispatcher and one notifier for the computer,
+// so their rows are the same in every space.
 //
 // Under the rows is one list of what the repo's watches and the dispatcher did,
-// as cards.ts reads it, the newest first across both. Each line has the icon of
-// the service that did it, the ones the sidebar's Services section has, and is
-// dimmed while that service is off. That section, which services.js draws, has
-// one button for the watch and the dispatcher.
+// as cards.ts reads it, the newest first across both. The notifier notes nothing
+// there. Each line has the icon of the service that did it, the ones the
+// sidebar's Services section has, and is dimmed while that service is off. That
+// section, which services.js draws, has one button for all three services.
 //
 // Over the list, a toggle shows Both, or only the Watch's lines, or only the
 // Dispatcher's. It is Both each time Herdr starts, and stays as chosen while you
@@ -22,13 +23,14 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, spaces, window } from "herdr";
 import { panel } from "./dashboard.js";
 import { ELSEWHERE, opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
+import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen } from "./seen.js";
 import { choice, small } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { hereName } from "./tests.js";
 import { asked, show, shown } from "./views.js";
 import { startWatch, stopWatch } from "./watch.js";
-import { NO_REPO, STARTS_MS, STOPS_MS, dispatcherLine, keyOf, watchLine, whenOf } from "./watching.js";
+import { NO_REPO, STARTS_MS, STOPS_MS, dispatcherLine, keyOf, notifierLine, watchLine, whenOf } from "./watching.js";
 
 /** The part of the layout that it is. */
 const PART = "services-tab";
@@ -36,6 +38,7 @@ const PART = "services-tab";
 const DRAWS_MS = 10_000;
 const WATCH = { title: "Watch", tips: { Start: "Run hive watch in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
 const DISPATCHER = { title: "Dispatcher", tips: { Start: "Run hive dispatcher in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
+const NOTIFIER = { title: "Notifier", tips: { Start: "Run hive notifier in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const NOW = new Date(2026, 0, 5, 14, 31).getTime();
@@ -82,22 +85,22 @@ const DISPATCHED = [
 ].map(([name, text], i) => ({ time: new Date(NOW - 60_000 - i * 120_000).toISOString(), name, text }));
 const NONE = { starts: {}, stops: {} };
 const IDLE = { running: null };
-const watched = (watch, dispatcher = IDLE) => ({ repo: "/code/api", watch: { running: RUNS, looked: NOW - 20_000, start: [], ...watch }, dispatcher });
+const watched = (watch, dispatcher = IDLE, notifier = IDLE) => ({ repo: "/code/api", watch: { running: RUNS, looked: NOW - 20_000, start: [], ...watch }, dispatcher, notifier });
 const stopped = (seconds, why) => ({ starts: {}, stops: { [keyOf(RUNS)]: { at: NOW - seconds * 1000, why } } });
-// Herdr's check gives all the samples together little time, so each has a state that no other has. The watch and the dispatcher run as the same process in them, so that a Stop shows in both rows.
+// Herdr's check gives all the samples together little time, so each has a state that no other has. The watch, the dispatcher and the notifier run as the same process in them, so that a Stop shows in each row.
 const SAMPLES = [
   [{}, NONE],
-  [{ repo: null, watch: null, dispatcher: IDLE }, NONE, { cant: ELSEWHERE }],
-  [{ repo: null, watch: null, noRepo: NO_REPO, dispatcher: { problem: "node ended with 1" } }, NONE],
-  [{ repo: "/code/api", watch: null, problem: "this space is on another computer", dispatcher: { running: RUNS } }, NONE],
+  [{ repo: null, watch: null, dispatcher: IDLE, notifier: IDLE }, NONE, { cant: ELSEWHERE }],
+  [{ repo: null, watch: null, noRepo: NO_REPO, dispatcher: { problem: "node ended with 1" }, notifier: { problem: "EISDIR: illegal operation on a directory, read" } }, NONE],
+  [{ repo: "/code/api", watch: null, problem: "this space is on another computer", dispatcher: { running: RUNS }, notifier: { running: RUNS } }, NONE],
   [watched({ looked: null }), NONE],
-  [watched({}, { running: RUNS }), stopped(1)],
-  [watched({}, { running: RUNS }), stopped(30)],
-  [watched({}, { running: RUNS }), stopped(1, "Couldn't stop it: kill EPERM")],
+  [watched({}, { running: RUNS }, { running: RUNS }), stopped(1)],
+  [watched({}, { running: RUNS }, { running: RUNS }), stopped(30)],
+  [watched({}, { running: RUNS }, { running: RUNS }), stopped(1, "Couldn't stop it: kill EPERM")],
   [watched({ running: null, looked: null }), NONE, { name: "john-ms-m5m" }],
   [watched({ did: [...DID, ...OLD] }, { ...IDLE, did: DISPATCHED }), NONE],
   [watched({ running: null, did: DID.slice(0, 1) }, { running: RUNS, did: DISPATCHED.slice(0, 1) }), NONE],
-  [watched({ running: null }), { starts: { "/code/api": NOW - 1000, dispatcher: NOW - 1000 }, stops: {} }],
+  [watched({ running: null }), { starts: { "/code/api": NOW - 1000, dispatcher: NOW - 1000, notifier: NOW - 1000 }, stops: {} }],
   [watched({ did: DID }, { ...IDLE, did: DISPATCHED }), NONE, undefined, "watch"],
   [watched({ did: DID.slice(0, 3) }, { running: RUNS, did: [] }), NONE, undefined, "dispatcher"],
 ];
@@ -133,18 +136,18 @@ export class ServicesView {
       this.show = show;
       cx.notify();
     };
-    return page(t, at, linesOf(at, presses(), Date.now(), here()), Date.now(), { watch: pressWatch, dispatcher: pressDispatcher, show: choose }, this.show);
+    return page(t, at, linesOf(at, presses(), Date.now(), here()), Date.now(), { watch: pressWatch, dispatcher: pressDispatcher, notifier: pressNotifier, show: choose }, this.show);
   }
 }
 
-/** What is so of this computer for the dispatcher: why it can't be started from here, if it can't, and the computer's name. */
+/** What is so of this computer for the dispatcher and the notifier: why they can't be started from here, if they can't, and the computer's name. */
 function here() {
   return { cant: opensIn().cant, name: hereName() };
 }
 
-/** How the watch and the dispatcher stand, in the form that watchLine gives. */
+/** How the watch, the dispatcher and the notifier stand, in the form that watchLine gives. */
 function linesOf(at, pressed, now, here) {
-  return { watch: watchLine(at, pressed, now), dispatcher: dispatcherLine(at.dispatcher, pressed, now, here) };
+  return { watch: watchLine(at, pressed, now), dispatcher: dispatcherLine(at.dispatcher, pressed, now, here), notifier: notifierLine(at.notifier, pressed, now, here) };
 }
 
 /** Starts a watch over the repo, or stops the one it has, unless that was pressed a moment ago, since a click can come before the button is drawn as dimmed. */
@@ -165,11 +168,21 @@ function pressWatch(cx) {
 /** Starts a dispatcher, or stops the one that runs, as pressWatch does the watch. */
 function pressDispatcher(cx) {
   const { dispatcher } = seen();
-  const { button, can } = dispatcherLine(dispatcher, presses(), Date.now(), here());
+  pressComputer(cx, dispatcher, dispatcherLine(dispatcher, presses(), Date.now(), here()), startDispatcher, stopDispatcher);
+}
+
+/** Starts a notifier, or stops the one that runs, as pressDispatcher does the dispatcher. */
+function pressNotifier(cx) {
+  const { notifier } = seen();
+  pressComputer(cx, notifier, notifierLine(notifier, presses(), Date.now(), here()), startNotifier, stopNotifier);
+}
+
+/** Starts or stops `at`, a service of which the computer has one, as its `line` says, with `start` and `stop`. */
+function pressComputer(cx, at, { button, can }, start, stop) {
   if (!can) return;
-  if (button === "Start") startDispatcher(dispatcher);
+  if (button === "Start") start(at);
   else cx.spawn(async (cx) => {
-    await stopDispatcher(dispatcher.running); // Why it couldn't is among the presses.
+    await stop(at.running); // Why it couldn't is among the presses.
     cx.notify();
   });
   cx.notify();
@@ -191,6 +204,7 @@ function page(t, at, lines, now, clicks = {}, chosen = "both") {
   return v_flex().id("services").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
     .child(statusRow(t, "watches", WATCH, lines.watch, clicks.watch))
     .child(statusRow(t, "dispatchers", DISPATCHER, lines.dispatcher, clicks.dispatcher))
+    .child(statusRow(t, "notifiers", NOTIFIER, lines.notifier, clicks.notifier))
     .when(did.length > 0, (el) => el.child(toggle(t, chosen, clicks.show))
       .child(kept.length > 0 ? didList(t, "services-did", kept, now)
         : div().id("services-did-none").px(16).text_size(12).text_color(t.dim).child(`Nothing from the ${chosen} yet.`)));
