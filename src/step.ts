@@ -74,11 +74,13 @@ export type CardPut =
 
 /**
  * What came of the start of the card of an issue that hive made: it started at
- * the step `started`, something else such as a watch started it first, or it
+ * the step `started`, with the line `runs` that says where it runs and through
+ * whose factory, something else such as a watch started it first, or it
  * couldn't be started, with why, and its worktree when it got one. Not there
- * until the start was tried. Once it is there, the start isn't tried again.
+ * until the start was tried. Once it is there, the start isn't tried again. One
+ * saved before hive kept `runs` has none.
  */
-export type CardStart = { started: string } | { elsewhere: true } | { why: string; folder?: string };
+export type CardStart = { started: string; runs?: string | undefined } | { elsewhere: true } | { why: string; folder?: string };
 
 /** Whether hive has seen to all of the card: it is put in an issue, or left in the hand-off, and the card of an issue that it made was started, or that was tried. */
 export function isSeenTo({ put }: CaseCard): boolean {
@@ -186,7 +188,7 @@ function cardShown({ title, text, put }: CaseCard, head: string, label: string):
 /** The lines that say what came of the start of the card of `issue`, or how to start it when hive didn't try. */
 function startShown({ link }: IssueName, start: CardStart | undefined, hint: string): string[] {
   if (start === undefined) return [`To start its card: hive run ${link}`];
-  if ("started" in start) return [`Its card has started at ${start.started}, in a hive of its own.`];
+  if ("started" in start) return [`Its card has started at ${start.started}, in a hive of its own.`, ...(start.runs === undefined ? [] : [start.runs])];
   if ("elsewhere" in start) return ["Something else, such as hive watch, has started its card already, so hive leaves it to that."];
   const why = start.why.replace(/\s+/g, " ");
   if (start.folder === undefined) return [`hive couldn't start its card. ${why}`, `To start it${hint}: hive run ${link}`];

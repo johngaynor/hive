@@ -394,7 +394,7 @@ async function startIssueCard(from: string, { issue }: Pick<NewIssue, "issue">, 
 async function startStepsCard(folder: string, made: Pick<NewIssue, "issue">, label: string): Promise<CardStart> {
   try {
     const started = await startIssueCard(worktreesOf(folder).repo, made, label);
-    if (started.became === "started") return { started: started.step };
+    if (started.became === "started") return { started: started.step, runs: started.said[0] }; // The first that begin says is where the card runs.
     if (started.became === "elsewhere") return { elsewhere: true };
     return { why: started.why, ...(started.folder === undefined ? {} : { folder: started.folder }) };
   } catch (error) {

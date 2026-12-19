@@ -74,7 +74,7 @@ test("the issue that hive makes of the pr step's card for a failed check has its
 
   const last = readRun(folder)!.handoffs.at(-1)!;
   assert.ok(last.needsHuman, "the first card still waits for the human");
-  assert.ok(last.text.endsWith(`hive made it an issue: #21 ${card.title}, ${ghLink(21)}\nIt has no label, since there is no label Flow/research there, and hive makes none.\nIts card has started at research, in a hive of its own.`), last.text);
+  assert.ok(last.text.endsWith(`hive made it an issue: #21 ${card.title}, ${ghLink(21)}\nIt has no label, since there is no label Flow/research there, and hive makes none.\nIts card has started at research, in a hive of its own.\nThe card runs in ${started}, on the branch card/${path.basename(started)}, through hive's factory default.`), last.text);
 
   writeFileSync(go, "");
   await until("the new card's hive has stopped", () => !isLocked(started), 30);
