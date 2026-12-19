@@ -9,6 +9,7 @@ import { existsSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readRepo } from "./commands.ts";
+import { copyDesigns } from "./design.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
@@ -58,13 +59,14 @@ export function makeWorktree(checkout: string, card: string): Worktree {
 
   attempt("Couldn't fetch from origin", () => fetch(checkout)); // The agents compare their work with origin's branches as they are here.
   const latest = latestOf(checkout);
-  readRepo(checkout, latest); // No step could start with what hive can't take, so nothing is made then.
+  const { design } = readRepo(checkout, latest); // No step could start with what hive can't take, so nothing is made then.
 
   // The branch is made first, on its own: once that works, the branch and the folder are this card's to clear away.
   attempt(`Couldn't make the branch ${branch}`, () => git(checkout, "branch", "--no-track", branch, latest.commit));
   attempt(`Couldn't make a worktree at ${folder}`, () => {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
+      copyDesigns(folder, design); // So that the repo's designs are there before the first step looks.
     } catch (error) {
       const clear = [
         () => git(checkout, "worktree", "remove", "--force", folder),

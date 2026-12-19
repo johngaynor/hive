@@ -30,6 +30,19 @@ test("a card starts from the latest of origin's default branch, and leaves the c
   assert.equal(makeWorktree(folder, "Another card").folder, beside, "a card started from a card's worktree goes beside it");
 });
 
+test("a card's worktree gets a copy of each design that the repo names and that is saved, which git leaves alone", (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml", "design:\n  system: https://claude.ai/artifacts/system\n  prototypes: https://claude.ai/artifacts/prototypes\n");
+  const saved = path.join(checkout, ".git/hive-design/prototypes/project");
+  mkdirSync(saved, { recursive: true });
+  writeFileSync(path.join(saved, "A.dc.html"), "<html>A</html>");
+
+  const { folder } = makeWorktree(checkout, CARD);
+  assert.equal(readFileSync(path.join(folder, ".hive-design/prototypes/project/A.dc.html"), "utf8"), "<html>A</html>");
+  assert.equal(existsSync(path.join(folder, ".hive-design/system")), false, "a design that isn't saved isn't copied");
+  assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+});
+
 /** Each row fetches from origin, and gives back the commit that it then has. */
 const FETCHES: [what: string, fetch: (checkout: string) => Promise<string>][] = [
   ["a card starts from the latest", async (checkout) => git(makeWorktree(checkout, CARD).folder, "rev-parse", "HEAD")],
