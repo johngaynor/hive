@@ -202,7 +202,49 @@ for (const [watching, dispatching, words, dispatcherWords] of DREW) {
     assert.equal("alpha" in ids.get("services-did"), false, "the list itself isn't dimmed");
 
     world.kept["hive-seen"] = seen([], []);
-    assert.deepEqual([says("watches"), says("dispatchers"), draw().ids.has("services-did")], [words, dispatcherWords, false]);
+    assert.deepEqual([says("watches"), says("dispatchers"), draw().ids.has("services-did"), draw().ids.has("services-show")], [words, dispatcherWords, false, false]);
+  });
+}
+
+/** Each row is what the watch and the dispatcher did, the choices clicked in turn, and then the lines of `LISTED` that show, or the one line that says there are none. */
+const CHOSEN: [what: string, did: object[], dispatched: object[], clicks: string[], listed: number[], none?: string][] = [
+  ["Both, after Watch", DID, DISPATCHED, ["watch", "both"], [0, 1, 2, 3]],
+  ["Watch", DID, DISPATCHED, ["watch"], [0, 2]],
+  ["Dispatcher", DID, DISPATCHED, ["dispatcher"], [1, 3]],
+  ["Dispatcher, which has done nothing", DID, [], ["dispatcher"], [], "Nothing from the dispatcher yet."],
+  ["Watch, which has done nothing", [], DISPATCHED, ["watch"], [], "Nothing from the watch yet."],
+];
+for (const [what, did, dispatched, clicks, listed, none] of CHOSEN) {
+  test(`the toggle over the Services tab's list starts at Both, and with ${what} chosen it lists only that, lit, also after going to another tab or space`, async (t) => {
+    const { draw } = await tab(t, { ...runs(ago(20)), watch: { ...runs(ago(20)).watch, did }, dispatcher: { ...IDLE, did: dispatched } });
+    const lit = () => {
+      const { ids } = draw();
+      return ["both", "watch", "dispatcher"].filter((choice) => ids.get(`services-show-${choice}`).fill === "selected");
+    };
+    assert.deepEqual(lit(), ["both"]);
+    for (const choice of clicks) {
+      const cx = context();
+      draw().ids.get(`services-show-${choice}`).click({}, cx);
+      assert.equal(cx.notified, 1);
+    }
+    const shows = () => {
+      const { ids } = draw();
+      if (none !== undefined) {
+        assert.equal(ids.has("services-did"), false);
+        return read(ids.get("services-did-none")).texts.map(({ text, color }) => [text, color]);
+      }
+      const lines = listed.map((_, i) => ids.get(`services-did-line-${i}`));
+      assert.equal(ids.has(`services-did-line-${listed.length}`), false);
+      return lines.map((line) => [read(line).texts.map(({ text }) => text), fileOf(line), "alpha" in line ? line.alpha : undefined]);
+    };
+    const expected = none !== undefined ? [[none, "dim"]] : listed.map((i) => [LISTED[i]![0], LISTED[i]![1], LISTED[i]![1] === "mods/hive/eye.svg" ? undefined : 0.45]);
+    const chosen = clicks.at(-1)!;
+    assert.deepEqual([lit(), shows()], [[chosen], expected]);
+
+    world.tabs = [{ id: "t2", active: true }];
+    assert.deepEqual([lit(), shows()], [[chosen], expected]);
+    world.spaces = [{ id: "s1", name: "api", active: false, tabs: world.tabs }, { id: "s2", name: "web", active: true, tabs: [{ id: "t3", active: true }] }];
+    assert.deepEqual([lit(), shows()], [[chosen], expected]);
   });
 }
 
