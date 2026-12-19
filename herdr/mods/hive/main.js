@@ -191,7 +191,8 @@ function word(width) {
  * The row under the word: the line, with a bee on it for each machine that runs
  * tests and each run in the queue, and the version, as `pixelsOf` gives it, with
  * its shadow, which ends where the word of this width does. With no version, the
- * line is as wide as the word.
+ * line is as wide as the word. The bee of a running test beats its wings, since
+ * its picture is a GIF, which Herdr plays with no timer here and no redraw.
  */
 function row(pixels, width) {
   const running = machines().filter(({ state }) => state === "busy").length;
@@ -199,7 +200,17 @@ function row(pixels, width) {
   const rectangles = pixels === null ? [] : rectanglesOf(pixels, width).rectangles;
   return div().id("version").relative().flex_none().mt(GAP).w(width).h(height)
     .child(div().absolute().left(line.left).top(line.top).w(line.width).h(line.height).bg(line.color))
-    .children(bees.map((bee) => div().absolute().left(bee.left).top(bee.top).w(bee.size).h(bee.size)
-      .child(image(`mods/hive/bee-${bee.wings}.svg`).w(bee.size).h(bee.size))))
+    .children(bees.map(beeOn))
     .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.color)));
+}
+
+/**
+ * A bee on the line, as `lineOf` gives it. A GIF has a clear pixel of the bee on
+ * each side, which is cut off, as in the pixel hive, since Herdr blends the edge
+ * of an image with what it keeps beside it, which can show as a thin line.
+ */
+function beeOn(bee) {
+  const edge = bee.picture.endsWith(".gif") ? bee.size / 16 : 0;
+  return div().absolute().left(bee.left).top(bee.top).w(bee.size).h(bee.size).overflow_hidden()
+    .child(image(`mods/hive/${bee.picture}`).absolute().left(-edge).top(-edge).w(bee.size + 2 * edge).h(bee.size + 2 * edge));
 }

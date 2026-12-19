@@ -117,6 +117,8 @@ const LINE = 4;
 const BEE = 16;
 const FIRST = 4;
 const STEP = 20;
+/** The picture of a bee with its wings up, which beat, or flat, which stay still. */
+const PICTURES = { up: "bee-beat.gif", flat: "bee-flat.svg" };
 
 /**
  * The line under a word of this width, which ends GAP before the version that
@@ -125,6 +127,11 @@ const STEP = 20;
  * then wings flat for each that is `waiting`, as many whole ones as fit. The tops
  * are from the top of the row, so a bee's top is above it, in GAP. The height is
  * the row's, as `rectanglesOf` has it.
+ *
+ * Each bee has the picture to draw it from: a running one's is bee-beat.gif,
+ * whose wings beat by themselves, as Herdr plays it, with no redraw. It is twice
+ * as big as the bee, with a clear pixel of the bee on each side to cut off, as
+ * the pixel hive's GIFs are. A waiting one's is bee-flat.svg, which is still.
  */
 export function lineOf(pixels, width, running, waiting) {
   const scale = width / WORD.width;
@@ -134,6 +141,6 @@ export function lineOf(pixels, width, running, waiting) {
   return {
     height: (ROW + SHADOW) * scale, // As high as the version, with its shadow, so that the row is as high with no version.
     line: { left: 0, top: (ROW - LINE) * scale, width: length * scale, height: LINE * scale, color: SHADE },
-    bees: wings.map((wing, i) => ({ left: (FIRST + STEP * i) * scale, top: (ROW - LINE - BEE) * scale, size: BEE * scale, wings: wing })),
+    bees: wings.map((wing, i) => ({ left: (FIRST + STEP * i) * scale, top: (ROW - LINE - BEE) * scale, size: BEE * scale, wings: wing, picture: PICTURES[wing] })),
   };
 }
