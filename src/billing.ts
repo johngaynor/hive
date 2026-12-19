@@ -89,6 +89,44 @@ export function readApiKey(): string {
   return name;
 }
 
+/** Has `~/.hive/api-key` pick the API key called `name`, from the next agent that starts. It throws a HiveError when `name` can't be one, or the file can't be saved, and the file is then as it was. */
+export function saveApiKey(name: string): void {
+  const file = apiKeyFile();
+  // What it was given isn't passed on, since it may be a key.
+  if (!isKeyName(name)) throw new HiveError(`The API key isn't changed, since what was given can't be the name of one: a name has only letters, digits, ., _ and -, up to 64 of them.`);
+  try {
+    hiveFolder();
+    save(file, `${name}\n`);
+  } catch (error) {
+    throw new HiveError(`Which API key hive's agents are billed to can't be saved in ${file}: ${(error as Error).message}`);
+  }
+}
+
+/** The API key that `~/.hive/api-key` picks, by its name, and whether the keychain has no item for it. */
+export interface ApiKeyPick {
+  name: string;
+  missing: boolean;
+}
+
+/** What `security` ends with when there is no such item. */
+const NO_ITEM = 44;
+
+/** Whether the keychain has no item for the API key called `name`. It asks only for the item, never for its key. When it can't tell, it says no, since an agent that starts then says why. */
+export async function apiKeyMissing(name: string, stop?: AbortSignal): Promise<boolean> {
+  try {
+    await promisify(execFile)("security", ["find-generic-password", "-s", keyItem(name)], { timeout: PATIENCE, signal: stop });
+    return false;
+  } catch (error) {
+    return (error as { code?: unknown }).code === NO_ITEM;
+  }
+}
+
+/** The API key that `~/.hive/api-key` picks, and whether it is missing. It throws a HiveError when the file can't tell. */
+export async function readApiKeyPick(): Promise<ApiKeyPick> {
+  const name = readApiKey();
+  return { name, missing: await apiKeyMissing(name) };
+}
+
 /** Whether `text` has only characters that a key can have, and at least one. */
 export function isKey(text: string): boolean {
   return /^[\x21-\x7e]+$/.test(text);

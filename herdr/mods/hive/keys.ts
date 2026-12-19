@@ -4,6 +4,10 @@
 // Linear, the one for Anthropic and the Anthropic Admin key, each as `{ set }`, or
 // as `{ problem }` when it can't tell, and as `environment` whether LINEAR_API_KEY
 // is set. For that it reads no key: it asks only for the item that would hold one.
+// As `apiKeys`, it prints the name of each Anthropic API key in the keychain,
+// default for the item hive-anthropic and <name> for hive-anthropic/<name>, or
+// `{ problem }`. It finds them in what `security dump-keychain` prints without
+// -d, which is the items' names and no secret.
 //
 // Given `remove` and the name of one of the three items, it takes that item out of
 // the keychain instead, under every account name, and prints nothing. When it
@@ -26,7 +30,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { ANTHROPIC_ITEM, isKey } from "../../../src/billing.ts";
+import { ANTHROPIC_ITEM, DEFAULT_KEY, isKey, isKeyName } from "../../../src/billing.ts";
 import { HiveError } from "../../../src/error.ts";
 import { hiveFolder } from "../../../src/store.ts";
 import { LINEAR_ITEM, checkKey, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
@@ -69,13 +73,37 @@ async function ask(command: string, item: string, timeout: number): Promise<Stan
     await promisify(execFile)("security", [command, "-s", item], { timeout });
     return { set: true };
   } catch (error) {
-    const { code, killed, stderr } = error as { code?: string | number | null; killed?: boolean; stderr?: string };
-    if (code === NO_ITEM) return { set: false };
-    if (code === "ENOENT") return { problem: "there is no security command, which only macOS has" };
-    if (killed) return { problem: `it gave no answer in ${PATIENCE / 1000} seconds` };
-    const said = stderr?.split("\n").map((line) => line.trim()).find(Boolean);
-    return { problem: said ?? `security ended with ${code}` };
+    if ((error as { code?: unknown }).code === NO_ITEM) return { set: false };
+    return { problem: problemOf(error) };
   }
+}
+
+/** What went wrong with a run of `security`, as `error` says it. */
+function problemOf(error: unknown): string {
+  const { code, killed, stderr } = error as { code?: string | number | null; killed?: boolean; stderr?: string };
+  if (code === "ENOENT") return "there is no security command, which only macOS has";
+  if (killed) return `it gave no answer in ${PATIENCE / 1000} seconds`;
+  const said = stderr?.split("\n").map((line) => line.trim()).find(Boolean);
+  return said ?? `security ended with ${code}`;
+}
+
+/** The names of the Anthropic API keys in the keychain, default first and then the others in order, each once. It never asks for a key: without -d, `security dump-keychain` prints only what each item is called. */
+async function apiKeys(): Promise<string[] | { problem: string }> {
+  let listed: string;
+  try {
+    ({ stdout: listed } = await promisify(execFile)("security", ["dump-keychain"], { timeout: PATIENCE, maxBuffer: 256 * 1024 * 1024 }));
+  } catch (error) {
+    return { problem: problemOf(error) };
+  }
+  const names = new Set<string>();
+  for (const [, item] of listed.matchAll(/^\s*"svce"<blob>="([^"]*)"\s*$/gm)) {
+    if (item === ANTHROPIC_ITEM) names.add(DEFAULT_KEY);
+    const name = item!.startsWith(`${ANTHROPIC_ITEM}/`) ? item!.slice(ANTHROPIC_ITEM.length + 1) : null;
+    // hive-anthropic/default is no key's item, since default's is hive-anthropic.
+    if (name !== null && name !== DEFAULT_KEY && isKeyName(name)) names.add(name);
+  }
+  const others = [...names].filter((name) => name !== DEFAULT_KEY).sort();
+  return names.has(DEFAULT_KEY) ? [DEFAULT_KEY, ...others] : others;
 }
 
 const standingOf = (item: string) => ask("find-generic-password", item, PATIENCE);
@@ -96,8 +124,8 @@ async function standings(): Promise<object> {
   } catch {
     // How the keys stand can be told all the same. The next save says what is wrong with the folder.
   }
-  const [linear, anthropic, admin] = await Promise.all(ITEMS.map(standingOf));
-  return { linear, anthropic, admin, environment: hasKeyInEnvironment() };
+  const [[linear, anthropic, admin], names] = await Promise.all([Promise.all(ITEMS.map(standingOf)), apiKeys()]);
+  return { linear, anthropic, admin, environment: hasKeyInEnvironment(), apiKeys: names };
 }
 
 function clear(): void {

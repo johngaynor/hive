@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { whoPays } from "../src/billing.ts";
-import { API_KEY, KEY, fakeKeychain, setAccount, setBilling, setEnv } from "./fake-claude.ts";
+import { API_KEY, KEY, fakeKeychain, setAccount, setApiKey, setBilling, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
 const ACCOUNT_SCRIPT = "/home/herdr/mods/hive/account.ts";
@@ -18,20 +18,25 @@ const KEYS = (more: object = {}) => ({ code: 0, stdout: `${JSON.stringify({ line
 /** What account.ts answers when hive's agents work on the account of `folder`, or on claude's own when that is null. */
 const ON = (folder: string | null, signIn: string | null = null) => ({ code: 0, stdout: `${JSON.stringify({ folder, signIn })}\n`, stderr: "" });
 
-/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts and account.ts are asked is kept out of `world`. They have answered `keys` and `account`, or wait for `answerKeys` and `answerAccount` when that is null. */
-async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null)) {
+const API_KEY_SCRIPT = "/home/herdr/mods/hive/api-key.ts";
+/** What api-key.ts answers when hive's agents are billed to the API key called `name`, and whether the keychain has no item for it. */
+const PAYS = (name: string, missing = false) => ({ code: 0, stdout: `${JSON.stringify({ name, missing })}\n`, stderr: "" });
+
+/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts, account.ts and api-key.ts are asked is kept out of `world`. They have answered `keys`, `account` and `apiKey`, or wait for `answerKeys`, `answerAccount` and `answerApiKey` when that is null. */
+async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default")) {
   newWorld(more);
   fakeHerdr();
   const { Settings } = await import("../herdr/mods/hive/settings.js");
   const opened = context();
   const settings = new Settings(opened);
   opened.open = false;
-  const asked = world.asked.splice(1, 2);
-  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]]]);
-  const [answerKeys, answerAccount] = world.reads.splice(1, 2);
+  const asked = world.asked.splice(1, 3);
+  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]], ["node", [API_KEY_SCRIPT]]]);
+  const [answerKeys, answerAccount, answerApiKey] = world.reads.splice(1, 3);
   if (keys !== null) answerKeys(keys);
   if (account !== null) answerAccount(account);
-  return { settings, opened, answerKeys, answerAccount };
+  if (apiKey !== null) answerApiKey(apiKey);
+  return { settings, opened, answerKeys, answerAccount, answerApiKey };
 }
 
 const OK = (key: string, name: string) => ({ code: 0, stdout: JSON.stringify({ team: { key, name } }), stderr: "" });
@@ -123,7 +128,7 @@ for (const [was, other, spaces] of CHOICES) {
 
     world.reads.shift()(BILLED(was));
     await Promise.all(opened.spawned);
-    assert.equal(opened.later.notified, 3, "the dialog is drawn again after each of its three reads");
+    assert.equal(opened.later.notified, 4, "the dialog is drawn again after each of its four reads");
     const before = billing(settings);
     assert.deepEqual([before.on, before.dimmed, before.red], [[was], [false, false], []]);
     assert.ok(before.texts.some((text) => /cards and routines on this computer, from their next step on, and not chats/.test(text)));
@@ -284,6 +289,128 @@ for (const [what, [first, ...rest], on, red, shared] of ACCOUNT_TROUBLE) {
   });
 }
 
+/** The dialog's part for the API keys: each choice by its name, with those that are on, whether all are dimmed, what is said in red, and what is said between its heading and Usage. */
+function apiKeys(settings: any) {
+  const { texts, ids } = read(settings.draw(THEME));
+  const choices: any[] = [];
+  while (ids.has(`settings-api-key-${choices.length}`)) choices.push(ids.get(`settings-api-key-${choices.length}`));
+  const name = ({ tip }: { tip: string }) => tip.split(", in the keychain item ")[0]!;
+  const at = (text: string) => texts.findIndex((one) => one.text === text);
+  return {
+    names: choices.map(name),
+    tips: choices.map(({ tip }) => tip),
+    on: choices.filter((choice) => "fill" in choice).map(name),
+    dimmed: choices.map(({ alpha }) => alpha === 0.5),
+    red: texts.filter(({ color }) => color === "ansi1").map(({ text }) => text),
+    /** What the part says below its own line, other than the names. */
+    said: texts.slice(at("API keys") + 2, at("Usage")).filter(({ text }) => !choices.map(name).includes(text)).map(({ text, color }) => [text, color]),
+    /** Clicks on the choice called `key` as it is drawn now. */
+    click: (key: string) => {
+      const cx = context();
+      choices.find((choice) => name(choice) === key).click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+  };
+}
+
+/** Each row is the names that keys.ts finds, what api-key.ts says is picked, the names of the choices, the one that is marked, the one to click, and what api-key.ts is then given, or null when it isn't run. */
+const KEY_PICKS: [names: string[], pick: string, choices: string[], on: string, click: string, given: string[] | null][] = [
+  [["default"], "default", ["default"], "default", "default", null],
+  [["default", "work"], "default", ["default", "work"], "default", "work", ["--name", "work"]],
+  [["default", "work"], "work", ["default", "work"], "work", "default", ["--name", "default"]],
+  [["work"], "work", ["work"], "work", "work", null],
+  [["default"], "new", ["default", "new"], "new", "new", null], // Added since the keys were read.
+];
+for (const [names, pick, choices, on, click, given] of KEY_PICKS) {
+  test(`with the API keys ${names.join(" and ")} and ${pick} picked, ${on} is marked, and a click on ${click} ${given === null ? "does nothing" : `gives api-key.ts ${given.join(" ")}`}`, async () => {
+    // What another part of the panel was last told may be old, so it isn't marked.
+    const { settings, opened, answerApiKey } = await open({ kept: { "hive-api-key": { name: "old", missing: false } } }, KEYS({ apiKeys: names }), ON(null), null);
+    world.reads.shift()(BILLED("api"));
+    await setImmediate();
+    const waiting = apiKeys(settings);
+    assert.deepEqual([waiting.on, waiting.dimmed.every(Boolean)], [[], true], "nothing is marked before the read ends");
+    waiting.click(waiting.names[0]!);
+    assert.equal(world.asked.length, 1, "a click does nothing before the read ends");
+
+    answerApiKey(PAYS(pick));
+    await Promise.all(opened.spawned);
+    const before = apiKeys(settings);
+    assert.deepEqual([before.names, before.on, before.dimmed.some(Boolean), before.red], [choices, [on], false, []]);
+    assert.deepEqual(before.tips, choices.map((name) => `${name}, in the keychain item ${name === "default" ? "hive-anthropic" : `hive-anthropic/${name}`}`));
+    assert.deepEqual(world.kept["hive-api-key"], { name: pick, missing: false });
+
+    const { spawned } = before.click(click);
+    assert.deepEqual(world.asked.slice(1), given === null ? [] : [["node", [API_KEY_SCRIPT, ...given], { timeout: 40_000 }]]);
+    if (given === null) return;
+    before.click(click); // It can come before the choices are drawn as dimmed.
+    assert.equal(world.asked.length, 2);
+    const saving = apiKeys(settings);
+    assert.deepEqual([saving.on, saving.dimmed.every(Boolean), saving.said], [[on], true, [[`Setting it to ${click}…`, "muted"]]], "the old one is on until the new one is saved");
+    world.reads.shift()(PAYS(given[1]!));
+    await Promise.all(spawned);
+    const after = apiKeys(settings);
+    assert.deepEqual([after.on, after.dimmed.some(Boolean), after.red, after.said], [[click], false, [], []]);
+    assert.deepEqual(world.kept["hive-api-key"], { name: click, missing: false });
+  });
+}
+
+const ADD_KEY = 'security add-generic-password -U -s hive-anthropic/<name> -a "$USER" -w';
+/** What the dialog says when the key called default is picked and missing. */
+const DEFAULT_MISSING = [`The API key that hive's agents are billed to, default, isn't in the macOS keychain, so no agent of hive's starts in API mode. Pick another key in the settings, under Claude, or add it with: security add-generic-password -U -s hive-anthropic -a "$USER" -w`, "ansi1"];
+/** Each row is what keys.ts answers, or null while it hasn't, and what the API keys part then says in place of the names. The key called default is picked, and missing. */
+const KEY_LISTS: [what: string, answer: object | null, said: string[][]][] = [
+  ["keys.ts hasn't answered", null, [["Looking for your API keys…", "muted"], DEFAULT_MISSING]],
+  ["there is no key", KEYS({ apiKeys: [] }), [[`There is no API key yet. Save one under Anthropic key below, or add one with a name of your own with: ${ADD_KEY}`, "muted"], DEFAULT_MISSING]],
+  ["the keys can't be listed", KEYS({ apiKeys: { problem: "It is locked." } }), [["hive can't list your API keys: It is locked.", "ansi1"], DEFAULT_MISSING]],
+  ["keys.ts fails", FAILED("no"), [["hive can't list your API keys: no", "ansi1"], DEFAULT_MISSING]],
+];
+for (const [what, answer, said] of KEY_LISTS) {
+  test(`when ${what}, the API keys part says so, with no choice`, async () => {
+    const { settings, opened } = await open({}, answer, ON(null), PAYS("default", true));
+    world.reads.shift()(BILLED("api"));
+    if (answer === null) await setImmediate(); // keys.ts goes on.
+    else await Promise.all(opened.spawned);
+    const shown = apiKeys(settings);
+    assert.deepEqual([shown.names, shown.said], [[], said]);
+  });
+}
+
+/** Each row is what api-key.ts answers, in turn, to the read as the dialog opens, to a click on work, and to the read after that, and then what is marked, what is said in red, and what the sidebar is told. */
+const KEY_TROUBLE: [what: string, answers: object[], on: string[], red: RegExp[], shared: object | null][] = [
+  ["the read fails", [FAILED("no")], [], [/^no$/], null],
+  ["the save fails", [PAYS("default"), FAILED("no"), PAYS("default")], ["default"], [/^no$/], { name: "default", missing: false }],
+  ["the save fails, and so does the read after it", [PAYS("default"), FAILED("no"), FAILED("nor this")], [], [/^no$/], null],
+  ["the picked key is missing", [PAYS("gone", true)], [], [/^The API key that hive's agents are billed to, gone, isn't in the macOS keychain, so no agent of hive's starts in API mode\..* security add-generic-password -U -s hive-anthropic\/gone -a "\$USER" -w$/], { name: "gone", missing: true }],
+];
+for (const [what, [first, ...rest], on, red, shared] of KEY_TROUBLE) {
+  test(`when ${what}, the dialog says so of the API key in red, marks ${on[0] ?? "nothing"}, and another can be picked`, async () => {
+    // What was shared of the API key is old.
+    const { settings, opened } = await open({ kept: { "hive-api-key": { name: "work", missing: false } } }, KEYS({ apiKeys: ["default", "work"] }), ON(null), first);
+    world.reads.shift()(BILLED("api"));
+    await Promise.all(opened.spawned);
+    if (rest.length > 0) {
+      const { spawned } = apiKeys(settings).click("work");
+      for (const answer of rest) {
+        world.reads.shift()(answer);
+        await setImmediate(); // The next read starts once this one has failed.
+      }
+      await Promise.all(spawned);
+    }
+    const now = apiKeys(settings);
+    assert.deepEqual([now.names, now.on, now.dimmed, now.red.length], [["default", "work"], on, [false, false], red.length]);
+    red.forEach((says, i) => assert.match(now.red[i]!, says));
+    assert.deepEqual(world.kept["hive-api-key"], shared);
+
+    const { spawned } = now.click("work");
+    assert.deepEqual(world.asked.at(-1).slice(0, 2), ["node", [API_KEY_SCRIPT, "--name", "work"]]);
+    world.reads.shift()(PAYS("work"));
+    await Promise.all(spawned);
+    assert.deepEqual([apiKeys(settings).on, apiKeys(settings).red], [["work"], []]);
+    assert.deepEqual(world.kept["hive-api-key"], { name: "work", missing: false });
+  });
+}
+
 const SET = (name: string) => [`The ${name} key is set in the macOS keychain.`, "muted"];
 const UNSET = (name: string) => [`No ${name} key is set in the macOS keychain.`, "muted"];
 const UNKNOWN = (name: string, why: string) => [`hive can't tell whether the ${name} key is in the macOS keychain: ${why}`, "ansi1"];
@@ -303,7 +430,7 @@ const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, a
 ];
 for (const [what, space, answer, linear, anthropic, admin] of KEY_LINES) {
   test(`the Linear and the Claude section each say how their key stands when ${what}`, async () => {
-    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null);
+    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null, null);
     /** The headings, the controls, and what is said of the keys, from the top. */
     const shown = () =>
       read(settings.draw(THEME)).texts
@@ -432,7 +559,8 @@ for (const key of ALL) for (const [how, save] of SAVES) {
     assert.deepEqual([settings.keyBoxes[key].value(), settings.keyBoxes[other].value()], ["", SAVED[other].pasted]);
     assert.deepEqual(shows(), { said: [SET(name), REMOVE, ...readingIf(key)], dimmed: false });
     assert.deepEqual(shows(other), { said: untouched, dimmed: false });
-    assert.deepEqual(world.asked.slice(3).map((asked: unknown[]) => asked.slice(0, 2)), key === "admin" ? [["node", [SPEND_SCRIPT]]] : [], "the spend is read once an Admin key is saved");
+    const then = { linear: [], anthropic: [["node", [API_KEY_SCRIPT]]], admin: [["node", [SPEND_SCRIPT]]] }[key];
+    assert.deepEqual(world.asked.slice(3).map((asked: unknown[]) => asked.slice(0, 2)), then, "the spend is read once an Admin key is saved, and whether the default API key is missing once Anthropic's is");
     assert.ok(!JSON.stringify(world.asked).includes(pasted), "the key is in no command's arguments");
   });
 }
@@ -532,7 +660,7 @@ for (const [key, item, removing, left] of REMOVES) {
     assert.deepEqual(after.said, left);
     assert.deepEqual(after.opacity, Object.fromEntries(others.map((one) => [one, 1])));
     assert.deepEqual(after.spend, key === "admin" ? [] : [LINE], "the spend goes with the Admin key");
-    assert.equal(world.asked.length, 1, "nothing more is run");
+    assert.deepEqual(world.asked.slice(1).map((asked: unknown[]) => asked.slice(0, 2)), key === "anthropic" ? [["node", [API_KEY_SCRIPT]]] : [], "nothing more is run, but for whether the default API key is missing once Anthropic's is removed");
     assert.equal(later.notified, 1);
   });
 }
@@ -695,15 +823,15 @@ const MISSING = "echo 'security: The specified item could not be found in the ke
 const LOCKED = `echo '${API_KEY}'; echo 'security: User interaction is not allowed.' >&2; exit 36`;
 const NO_SECURITY = { problem: "there is no security command, which only macOS has" };
 
-/** Each row is what `security` does for Linear's item, for Anthropic's and for the Admin key's, or null when there is none, what LINEAR_API_KEY is, and what keys.ts prints. */
+/** Each row is what `security` does for Linear's item, for Anthropic's and for the Admin key's, or null when there is none, what LINEAR_API_KEY is, and what keys.ts prints. The keychain lists no item. */
 const KEYCHAINS: [what: string, security: [linear: string, anthropic: string, admin: string] | null, set: string | undefined, prints: object][] = [
-  ["only Linear's key is there", [THERE, MISSING, MISSING], undefined, { linear: { set: true }, anthropic: { set: false }, admin: { set: false }, environment: false }],
-  ["only Anthropic's key is there, and LINEAR_API_KEY is blank", [MISSING, THERE, MISSING], " ", { linear: { set: false }, anthropic: { set: true }, admin: { set: false }, environment: false }],
-  ["only the Admin key is there", [MISSING, MISSING, THERE], undefined, { linear: { set: false }, anthropic: { set: false }, admin: { set: true }, environment: false }],
-  ["no key is there, and LINEAR_API_KEY is set", [MISSING, MISSING, MISSING], KEY, { linear: { set: false }, anthropic: { set: false }, admin: { set: false }, environment: true }],
-  ["only Linear's item can't be read", [LOCKED, THERE, THERE], undefined, { linear: { problem: "security: User interaction is not allowed." }, anthropic: { set: true }, admin: { set: true }, environment: false }],
-  ["security fails and says nothing", ["exit 1", MISSING, MISSING], undefined, { linear: { problem: "security ended with 1" }, anthropic: { set: false }, admin: { set: false }, environment: false }],
-  ["there is no security, and LINEAR_API_KEY is set", null, KEY, { linear: NO_SECURITY, anthropic: NO_SECURITY, admin: NO_SECURITY, environment: true }],
+  ["only Linear's key is there", [THERE, MISSING, MISSING], undefined, { linear: { set: true }, anthropic: { set: false }, admin: { set: false }, environment: false, apiKeys: [] }],
+  ["only Anthropic's key is there, and LINEAR_API_KEY is blank", [MISSING, THERE, MISSING], " ", { linear: { set: false }, anthropic: { set: true }, admin: { set: false }, environment: false, apiKeys: [] }],
+  ["only the Admin key is there", [MISSING, MISSING, THERE], undefined, { linear: { set: false }, anthropic: { set: false }, admin: { set: true }, environment: false, apiKeys: [] }],
+  ["no key is there, and LINEAR_API_KEY is set", [MISSING, MISSING, MISSING], KEY, { linear: { set: false }, anthropic: { set: false }, admin: { set: false }, environment: true, apiKeys: [] }],
+  ["only Linear's item can't be read", [LOCKED, THERE, THERE], undefined, { linear: { problem: "security: User interaction is not allowed." }, anthropic: { set: true }, admin: { set: true }, environment: false, apiKeys: [] }],
+  ["security fails and says nothing", ["exit 1", MISSING, MISSING], undefined, { linear: { problem: "security ended with 1" }, anthropic: { set: false }, admin: { set: false }, environment: false, apiKeys: [] }],
+  ["there is no security, and LINEAR_API_KEY is set", null, KEY, { linear: NO_SECURITY, anthropic: NO_SECURITY, admin: NO_SECURITY, environment: true, apiKeys: NO_SECURITY }],
 ];
 for (const [what, security, set, prints] of KEYCHAINS) {
   test(`keys.ts says which keys there are, and none of any key, when ${what}`, (t) => {
@@ -713,12 +841,40 @@ for (const [what, security, set, prints] of KEYCHAINS) {
     setEnv(t, "LINEAR_API_KEY", set);
     if (security !== null) {
       const items = ["hive-linear", "hive-anthropic", "hive-anthropic-admin"].map((item, i) => `"find-generic-password -s ${item}") ${security[i]};;`);
-      writeFileSync(path.join(folder, "security"), `#!/bin/sh\ncase "$*" in\n${items.join("\n")}\n*) echo "It was asked $*" >&2; exit 2;;\nesac\n`, { mode: 0o755 });
+      writeFileSync(path.join(folder, "security"), `#!/bin/sh\ncase "$*" in\n${items.join("\n")}\n"dump-keychain") ;;\n*) echo "It was asked $*" >&2; exit 2;;\nesac\n`, { mode: 0o755 });
     }
     const { code, stdout, stderr } = runScript("keys.ts");
     assert.deepEqual([code, stderr], [0, ""]);
     assert.deepEqual(JSON.parse(stdout), prints);
     for (const key of [API_KEY, KEY]) assert.ok(!stdout.includes(key));
+  });
+}
+
+/** What `security dump-keychain` prints of an item whose service is `item`, with what it prints of a key only with -d, which keys.ts isn't to pass on. */
+const LISTED = (item: string) => `keychain: "/Users/me/Library/Keychains/login.keychain-db"\nversion: 512\nclass: "genp"\nattributes:\n    0x00000007 <blob>="${item}"\n    "acct"<blob>="me"\n    "svce"<blob>="${item}"\n    "type"<uint32>=<NULL>\n`;
+/** Each row is what the keychain lists, how `security dump-keychain` ends, and the API keys that keys.ts then prints. */
+const API_KEY_LISTS: [what: string, items: string[], end: string, apiKeys: object][] = [
+  ["the default key, named ones under two accounts, and other items", ["hive-linear", "hive-anthropic/work", "hive-anthropic-admin", "hive-anthropic", "hive-anthropic/alpha", "hive-anthropic/work", "other-anthropic/x"], "exit 0", ["default", "alpha", "work"]],
+  ["items whose names can't be those of keys", ["hive-anthropic/has space", "hive-anthropic/", "hive-anthropic/a/b", "hive-anthropic/default", "hive-anthropic/ok"], "exit 0", ["ok"]],
+  ["no API key", ["hive-linear", "hive-anthropic-admin"], "exit 0", []],
+  ["an item, and a keychain that can't be read", ["hive-anthropic"], "echo 'security: SecKeychainCopyAccess: User interaction is not allowed.' >&2; exit 36", { problem: "security: SecKeychainCopyAccess: User interaction is not allowed." }],
+];
+for (const [what, items, end, apiKeys] of API_KEY_LISTS) {
+  test(`keys.ts lists the API keys by name, and none of any key, when the keychain has ${what}`, (t) => {
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    setEnv(t, "PATH", folder); // Nothing else is on it, so that the real one can't be asked.
+    setEnv(t, "LINEAR_API_KEY", undefined);
+    const listing = path.join(folder, "listing");
+    const log = path.join(folder, "asked");
+    writeFileSync(listing, `${items.map(LISTED).join("")}data:\n"${API_KEY}"\n`);
+    // It prints a key for each item that is asked for, and the key with the listing, though the real one does only with -w or -d.
+    writeFileSync(path.join(folder, "security"), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n"find-generic-password -s "*) echo '${API_KEY}';;\n"dump-keychain") /bin/cat "${listing}"; ${end};;\n*) echo "It was asked $*" >&2; exit 2;;\nesac\n`, { mode: 0o755 });
+    const { code, stdout, stderr } = runScript("keys.ts");
+    assert.deepEqual([code, stderr], [0, ""]);
+    assert.deepEqual(JSON.parse(stdout).apiKeys, apiKeys);
+    assert.ok(!stdout.includes(API_KEY));
+    assert.doesNotMatch(readFileSync(log, "utf8"), / -[dw]\b/, "it never asks for a key");
   });
 }
 
@@ -877,7 +1033,8 @@ const CLEARS: [when: string, args: string[], folder: boolean][] = [
   ["a key is about to be written", ["--ready", "linear"], true],
 ];
 for (const [when, args, folder] of CLEARS) {
-  test(`a key that a crash left in its file is deleted when ${when}${folder ? ", and only you can open the folder" : ""}`, () => {
+  test(`a key that a crash left in its file is deleted when ${when}${folder ? ", and only you can open the folder" : ""}`, (t) => {
+    keychainOf(t, []); // So that the real one isn't asked.
     mkdirSync(HANDOVER, { recursive: true });
     chmodSync(HANDOVER, 0o755);
     writeFileSync(path.join(HANDOVER, "linear"), PASTED);
@@ -900,6 +1057,10 @@ function keychainOf(t: TestContext, entries: string[]) {
   for (const entry of entries) writeFileSync(path.join(kept, entry), "");
   writeFileSync(path.join(folder, "security"), `#!/bin/sh
 echo "$*" >> "${log}"
+if [ "$*" = dump-keychain ]; then
+  for entry in "${kept}/"*; do [ -e "$entry" ] && echo "    \\"svce\\"<blob>=\\"$(/usr/bin/basename "$entry" | /usr/bin/cut -d ' ' -f 1)\\""; done
+  exit 0
+fi
 for entry in "${kept}/$3 "*; do
   [ -e "$entry" ] || { ${MISSING}; }
   case "$1 $2 $entry" in
@@ -929,7 +1090,7 @@ for (const [what, item, entries, left, stderr, linear, anthropic, admin] of REMO
     const keychain = keychainOf(t, entries);
     assert.deepEqual(runScript("keys.ts", "remove", item), { code: stderr === "" ? 0 : 1, stdout: "", stderr });
     assert.deepEqual(keychain.left(), left);
-    assert.deepEqual(JSON.parse(runScript("keys.ts").stdout), { linear: { set: linear }, anthropic: { set: anthropic }, admin: { set: admin }, environment: false });
+    assert.deepEqual(JSON.parse(runScript("keys.ts").stdout), { linear: { set: linear }, anthropic: { set: anthropic }, admin: { set: admin }, environment: false, apiKeys: anthropic ? ["default"] : [] });
   });
 }
 
@@ -1017,6 +1178,71 @@ for (const [what, has, args, says] of ACCOUNT_REFUSED) {
     assert.doesNotMatch(stderr, /^ +at /m, "no stack trace");
     if (has === null) assert.ok(statSync(ACCOUNT_FILE).isDirectory());
     else assert.equal(readFileSync(ACCOUNT_FILE, "utf8"), has);
+  });
+}
+
+const runApiKey = (...args: string[]) => runScript("api-key.ts", ...args);
+const API_KEY_FILE = path.join(HIVE, "api-key");
+const DEFAULT_KEY = "sk-ant-default";
+
+test("the API key that the panel's script picks is the one that hive's next agent is billed to, and it asks the keychain for no key", async (t) => {
+  const asked = fakeKeychain(t, { "hive-anthropic": DEFAULT_KEY, "hive-anthropic/work": API_KEY });
+  setBilling(t, "api");
+  setApiKey(t, null);
+  rmSync(API_KEY_FILE, { force: true });
+  assert.deepEqual(runApiKey(), PAYS("default"), "with no file");
+  for (const [name, key] of [["work", API_KEY], ["default", DEFAULT_KEY]] as const) {
+    assert.deepEqual(runApiKey("--name", name), PAYS(name));
+    assert.deepEqual(runApiKey(), PAYS(name), "it says the same when it only reads");
+    assert.equal(readFileSync(API_KEY_FILE, "utf8"), `${name}\n`);
+    const before = asked().length;
+    assert.equal((await whoPays()).key, key);
+    assert.ok(asked().slice(before).every((line) => line.endsWith(" -w")), "only the agent's start asks for the key");
+  }
+  assert.ok(asked().filter((line) => !line.endsWith(" -w")).length > 0);
+});
+
+/** Each row is what is wrong, what ~/.hive/api-key has, or null when it is a folder, what the script is given, and what it says. */
+const API_KEY_REFUSED: [what: string, has: string | null, args: string[], says: RegExp][] = [
+  ["the name to pick is a path", "work\n", ["--name", "../x"], /^The API key isn't changed, since what was given can't be the name of one/],
+  ["the name to pick has a space, as a key could", "work\n", ["--name", `${API_KEY} x`], /^The API key isn't changed/],
+  ["the name to pick is empty", "work\n", ["--name", ""], /^The API key isn't changed/],
+  ["no name is given", "work\n", ["--name"], /--name <name>/],
+  ["it is given something else", "work\n", [API_KEY], /--name <name>/],
+  ["the file has a key", `${API_KEY} x\n`, [], /\.hive\/api-key has something other than the name of a key/],
+  ["the file can't be read", null, [], /can't be read from \/.*\.hive\/api-key: EISDIR/],
+  ["the file can't be saved", null, ["--name", "work"], /can't be saved in \/.*\.hive\/api-key: /],
+];
+for (const [what, has, args, says] of API_KEY_REFUSED) {
+  test(`when ${what}, the panel's script for the API key says so, and the file stays as it was`, (t) => {
+    const asked = fakeKeychain(t, { "hive-anthropic/work": API_KEY });
+    setApiKey(t, has);
+    if (has === null) mkdirSync(API_KEY_FILE);
+    const { code, stdout, stderr } = runApiKey(...args);
+    assert.deepEqual([code, stdout], [1, ""]);
+    assert.match(stderr, says);
+    assert.doesNotMatch(stderr, /^ +at /m, "no stack trace");
+    assert.ok(!stderr.includes(API_KEY), "what it was given isn't passed on");
+    assert.deepEqual(asked(), []);
+    if (has === null) assert.ok(statSync(API_KEY_FILE).isDirectory());
+    else assert.equal(readFileSync(API_KEY_FILE, "utf8"), has);
+  });
+}
+
+/** Each row is how `security` ends when it is asked for the item of the key that is picked, and whether the panel's script then says that the key is missing. */
+const KEY_ITEMS: [what: string, end: string, missing: boolean][] = [
+  ["there", `echo '${API_KEY}'`, false],
+  ["missing", MISSING, true],
+  ["locked", LOCKED, false], // It can't tell, and the agent that starts says why.
+];
+for (const [what, end, missing] of KEY_ITEMS) {
+  test(`when the item of the API key that is picked is ${what}, the panel's script says ${missing ? "" : "not "}that it is missing, and none of the key`, (t) => {
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    setEnv(t, "PATH", folder); // Nothing else is on it, so that the real one can't be asked.
+    writeFileSync(path.join(folder, "security"), `#!/bin/sh\ncase "$*" in\n"find-generic-password -s hive-anthropic/work") ${end};;\n*) echo "It was asked $*" >&2; exit 2;;\nesac\n`, { mode: 0o755 });
+    setApiKey(t, "work\n");
+    assert.deepEqual(runApiKey(), PAYS("work", missing));
   });
 }
 
