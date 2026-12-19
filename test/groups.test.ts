@@ -198,6 +198,27 @@ for (const [what, labels, label, own] of OWN) {
   });
 }
 
+/** Each row is the labels of an issue, the space's label, and the label it is marked as missing, or null when it isn't marked. */
+const NO_SPACE: [what: string, labels: string[], label: string | null, missing: string | null][] = [
+  ["no labels", [], "Space/api", "Space/api"],
+  ["only labels of other groups", ["Area/ui", "Bug"], "Space/api", "Space/api"],
+  ["the space's label", ["Space/api"], "Space/api", null],
+  ["both the space's label and another's", ["Space/web", "Space/api"], "Space/api", null],
+  ["no labels, when the space's label isn't known", [], null, null],
+];
+for (const [what, labels, label, missing] of NO_SPACE) {
+  test(`an issue with ${what} is ${missing === null ? "not " : ""}marked as having no space, in every section of both tabs`, () => {
+    // 2 is a parent, blocked by 3, which 4 blocks and is ready to start: so 2 is in the parents' section, 3 in Blocked and 4 in all the others. Its sub-issue 1 isn't looked at.
+    const all = [labelled("4", "Backlog", labels), labelled("3", "Todo", labels, "4"), labelled("2", "Todo", labels, "3"), { ...subIssue("2", "1"), labels: ["Space/api"] }];
+    const marks = (rows: { issue: { id: string }; noSpace: string | null }[]) => rows.filter(({ issue }) => issue.id !== "1").map(({ noSpace }) => noSpace);
+    const groups = groupsOf(all, [], label);
+    assert.deepEqual(groups.flatMap(({ rows }: { rows: [] }) => marks(rows)), [missing, missing, missing]);
+    const chains = chainsOf(all, all, [], label);
+    assert.deepEqual(chains.map(({ name }: { name: string }) => name), ["Ready to start", "Blocked", "Unblocked", PARENTS]);
+    for (const { name, rows } of chains) assert.ok(marks(rows).length > 0 && marks(rows).every((mark) => mark === missing), name);
+  });
+}
+
 const API = ["Space/api"];
 const WEB = ["Space/web"];
 /** Each row is the team's whole list, of which the space api lists its own, and the sections that it shows. */
