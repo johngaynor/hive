@@ -38,12 +38,14 @@ export interface Run {
   toldNoNeedsHuman?: boolean;
 }
 
-/** An update of a pull request's branch for a failed check, with its base merged in. It is saved before GitHub is asked, so that no commit gets a second one. */
+/** An update of a pull request's branch for a failed check, or for being behind, with its base merged in. It is saved before GitHub is asked, so that no commit gets a second one. */
 export interface Updated {
-  /** The pull request's newest commit when the check failed. */
+  /** The pull request's newest commit when the check failed, or when it was behind. */
   commit: string;
-  /** The names of the checks that failed. */
+  /** The names of the checks that failed, none when it was behind. */
   failed: string[];
+  /** Whether it was for a pull request whose checks passed, which GitHub held back only for being behind its base. */
+  behind?: true;
   /** How many hand-offs there were then. With more, a new commit may be a step's. */
   after: number;
   /** The commit that came of it, once a watch has seen that. */
