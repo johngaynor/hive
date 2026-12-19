@@ -19,7 +19,7 @@ Check a factory and print its steps:
 hive show factories/default
 ```
 
-Put your repo in [a space](#spaces), which names the factory that its cards go through. Then run a card, from any checkout of the repo:
+Put your repo in [a space](#spaces), which names the factory that its cards go through. Then run a card, from any checkout of the repo, or from [its space's folder](#spaces):
 
 ```sh
 hive run "Add a --json flag"
@@ -213,13 +213,13 @@ Some things hold however the card was broken down:
 
 ### Watching the cards
 
-Nothing starts the watch for you, unless you have it [start at login](#a-watch-that-starts-at-login). Leave this open in a terminal, from any checkout of the repo, or [start it from Herdr](#your-cards-in-herdr):
+Nothing starts the watch for you, unless you have it [start at login](#a-watch-that-starts-at-login). Leave this open in a terminal, from any checkout of the repo or [its space's folder](#spaces), or [start it from Herdr](#your-cards-in-herdr):
 
 ```sh
 hive watch
 ```
 
-`hive watching`, from any checkout of the repo, says whether a watch runs for it, and changes nothing. It prints one of four things, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues` that have the label of the repo's space and that nothing blocks, with which team and which label, as in `Space/hive`; that a watch runs but starts none of that team's issues in Todo, and why, since hive can't tell the factory from the repo's [space](#spaces); that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. In the second, `hive run <card>` starts nothing either until the space is put right. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
+`hive watching`, from any checkout of the repo or its space's folder, says whether a watch runs for it, and changes nothing. It prints one of four things, and ends with 0: that a watch runs and starts the issues in Todo of the Linear team that the repo's `hive.yaml` names in `issues` that have the label of the repo's space and that nothing blocks, with which team and which label, as in `Space/hive`; that a watch runs but starts none of that team's issues in Todo, and why, since hive can't tell the factory from the repo's [space](#spaces); that a watch runs but starts no issue by its status, since `hive.yaml` names no Linear team; or that no watch runs. In the last two, nothing starts an issue in Todo, so a card is started with `hive run`. In the second, `hive run <card>` starts nothing either until the space is put right. [A chat in Herdr](#your-cards-in-herdr) asks it before it makes a card.
 
 It looks at every card of the repo once a minute, and prints how they stand whenever that changes, with those that need you first.
 For each card's pull request, it does what GitHub's answer calls for:
@@ -1149,7 +1149,7 @@ The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for 
 
 A routine is a task that hive has an agent do on a repo and that ends in a report. It runs from no card, has no issue and no branch, and changes nothing in your checkout. It can also give you a card for what is to be done about what it found, which hive makes an issue in Linear or on GitHub and starts [when the repo says where](#where-a-routines-card-goes). The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
 
-From any checkout of the repo, list the routines, or do one:
+From any checkout of the repo, or [its space's folder](#spaces), list the routines, or do one:
 
 ```sh
 hive do
@@ -1363,9 +1363,13 @@ ln -s ~/code/api ~/.hive/spaces/acme/repos/
 
 To put another repo in it, make one more link in its `repos`.
 
+- **The space's folder is the place to run hive from.** In `~/.hive/spaces/acme`, `hive run <card>`, `hive watch`, `hive watching` and `hive do <routine>` act on the space's one repo as they would in its main folder, also in a chat. A card started there gets its worktree and branch in that repo. For now this works only for a space with one repo:
+  - **A space with more than one repo is refused,** by each of these commands, with exit 1. hive names each repo, by its link and its main folder, makes nothing, and says to run the command from the main folder of the repo that you mean.
+  - **A space with no repo is refused too,** and so is one whose links all lead to no git checkout, such as to a folder that is gone. hive names each such link, and gives the `ln -s "<repo's main folder>" "<space>/repos/"` line that adds one.
+
 - **No card starts in a repo that is in no space, or in more than one,** however it is started: with `hive run`, with or without a factory, as a sub-issue, by a merge, from Todo, by a routine or with the Dashboard's Start. hive then makes no worktree and no branch, and says what to do. `hive run` exits with 1.
 - **A card that is under way needs no space.** When its repo is taken out of its space, `hive resume`, `hive answer` and `hive stop` work as before, and so does the watch that carries the card on or sends it back. Only what the card would start, such as its sub-issues, then doesn't start.
-- **`hive run <card>` goes through the space's factory,** from the repo's main folder and from any of its worktrees. So does Start in [Herdr](#your-cards-in-herdr), so does [the card that a routine makes](#where-a-routines-card-goes), and so does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself go as their own sections here say.
+- **`hive run <card>` goes through the space's factory,** from the repo's main folder, from any of its worktrees, and from the space's folder. So does Start in [Herdr](#your-cards-in-herdr), so does [the card that a routine makes](#where-a-routines-card-goes), and so does `hive watch` when it starts an issue [from Todo](#what-todo-starts). For now nothing else does: the other cards that hive starts by itself go as their own sections here say.
 - **`factory` is the name of a folder in hive's own `factories/`,** and not a path. Other keys in this `hive.yaml` change nothing. It isn't the [`hive.yaml` at a repo's root](#more-commands-for-the-agents), which has other keys.
 - **The space gets the label `Space/<name>` in Linear,** after the name of its folder, in the team that a repo's own `hive.yaml` names in `issues`. An issue in Todo needs it for the watch to start it, and the watch makes it, with its group, when the team has none, as [What Todo starts](#what-todo-starts) says.
 - **The file is read each time a card starts,** from your disk, so a change to it counts for the next card. A card that has started stays with its factory.
