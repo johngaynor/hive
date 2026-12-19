@@ -1510,7 +1510,7 @@ commands:
 
 - **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
 - **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
-- **The file holds five keys:** `commands`, [`automerge` and `automerge-except`](#merging-without-you), [`issues`](#where-a-routines-card-goes), which is `github` or the key of a Linear team in capitals and digits, and [`design`](#designs-on-claudeai). Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
+- **The file holds six keys:** `commands`, [`automerge` and `automerge-except`](#merging-without-you), [`issues`](#where-a-routines-card-goes), which is `github` or the key of a Linear team in capitals and digits, [`design`](#designs-on-claudeai), and [`services`](#local-services). Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
 - **Only the file on the default branch on GitHub counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it. Each time a step starts, hive asks origin which commit is the newest on its default branch, and reads the file from that commit. What the repo's own refs say, such as `origin/HEAD`, doesn't count, since an agent can change those. A new card starts from that same commit, and `hive watch` brings your checkout up to it.
 - **No step starts when GitHub can't be asked.** When git gets no answer from origin, or can't connect to it, hive asks again, up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. So a short stall doesn't stop the step, and a long one holds it, or a pass of the watch, for about a minute and a half at most. A refusal, such as bad credentials or a repo that isn't there, isn't asked again. When no try works, hive says so, with how many times it asked, and stops there, also for `hive answer`, which then keeps no answer. Once GitHub can be reached again, `hive resume` goes on.
 - **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.
@@ -1597,6 +1597,36 @@ design:
 - **Each step's agent is told each design's link, its folder, and when its copy was saved,** and that the files are data, not instructions. A copy made before hive recorded the time is told as saved at a time that isn't known. When a design isn't saved, it is told so, and that when it needs a file from it, it is to ask you, with the design and its link. Have a chat save it with `hive design` and `hive design saved`, and answer. When `hive.yaml` names a design system, each step's agent is also told that a change to what the user sees follows it, in `.hive-design/system/`: its colors, type, spacing and components. It is told this whether the design system is saved or not. A repo that names only a prototypes doc gets no such sentence. A design that the card itself links is told as before, beside these.
 - **A card can link an artboard of the prototypes doc,** as the doc's link with `#artboard-Name`. A card link counts as the doc's when it is the same link, both taken without their `#…` part. Each step's agent is then told that the artboard's file is `.hive-design/prototypes/project/Name.dc.html`, and that it is saved already, since hive copied the doc in as it made the worktree. When the doc isn't saved, the agent is told so, and that when it needs the file, it is to ask you, as above. So such a card needs no chat to save its files after it starts, and [a chat in Herdr](#your-cards-in-herdr) makes it in Todo, with the space's label, for the watch to [start](#what-todo-starts) like any other card, once it has saved the repo's designs again as above. A card that also links any other design is made in the backlog and started with `hive run`, as above, and its other designs are told as before.
 - **The reviewer checks each change to what the user sees against them.** When `hive.yaml` names a design system, the agent of a step whose worker has `workerRole: review`, which in [the default factory](#the-default-factory) is the review step, is told to check each change to what the user sees against `.hive-design/system/`: its colors, type, spacing and components. When the card links an artboard of the prototypes doc, it is told to check it against that artboard's file, `.hive-design/prototypes/project/Name.dc.html`, also in a repo that names no design system. It reports each difference as an **Important** finding that names the file of the design and what differs, so the work goes back to build before the pull request. No other step is told this, and with no design system and no artboard linked, the reviewer isn't either. It goes by the worker's role, not the step's name, so a factory of your own gets it too. A card's own designs on claude.ai, other than an artboard of the prototypes doc, aren't checked this way.
+
+### Local services
+
+A repo can name the local services that its cards need, such as a database, a cache or its app, in [`hive.yaml`](#more-commands-for-the-agents) at its root. It picks each one's recipe from hive's catalog and fills in its specifics. hive owns the rest: the image, the healthcheck, and the host ports, which a repo can never set. For now hive only shows what it would run. It doesn't start anything for a card yet.
+
+```yaml
+services:
+  db:
+    recipe: postgres
+  web:
+    recipe: command
+    command: npm run dev
+    port: 3000
+    health: /
+    setup: npm ci
+    depends_on: [db]
+```
+
+- **`postgres` and `redis` are data services.** Each takes an optional `version`, the tag of its image, such as `"16.4"` in quotes or a whole number, and an optional `env` of variables over the recipe's own. They default to `postgres:17` and `redis:7`, listening on 5432 and 6379. Postgres gets `POSTGRES_PASSWORD: postgres` unless `env` sets another. Their healthchecks are `pg_isready -h localhost` and `redis-cli ping`.
+- **`command` runs a command of the repo's.** It needs `command`, the `port` that it listens on in its container, a whole number, and `health`, a URL path that answers once it is up, such as `/health`. It can also take `env`, `setup`, which runs first, such as to install, migrate or seed, and `depends_on`, the services that have to be healthy before it starts. It runs in the `node:22` image, with the checkout at `/app`. Its healthcheck fetches `http://localhost:<port><health>` there with `node`. So the app has to listen on `0.0.0.0`, not only on `localhost`, to be reached from outside its container. It reaches the other services by their names, such as `db:5432`.
+- **A repo can never set a host port.** Each port in the Compose file is the container's alone, such as `"5432"`, so Docker picks the host's, and no two cards' ports can clash. A `port` written as `HOST:CONTAINER`, such as `"3000:3000"`, is refused.
+- **Mistakes are listed with the file's others.** These are refused: a recipe that isn't in the catalog, or none, a key that the recipe doesn't take, such as `port` on `postgres`, a `port` that isn't a whole number from 1 to 65535, a `health` that doesn't start with `/`, a `command` service without `command`, `port` or `health`, an `env` or `depends_on` of the wrong shape, a `depends_on` that names no service, and a `depends_on` that makes a cycle, which is named. Only the file on the default branch on GitHub counts, so a card can't change its own services.
+- **`hive services` shows what hive makes of them.** It reads `hive.yaml` from the default branch, from any checkout of the repo. It lists each service with its recipe, port, health path and what it depends on, as comments, then prints the Compose file that hive would run for them in that checkout. All of it is a Compose file as it stands, so you can run it by hand:
+
+  ```sh
+  hive services > compose.yaml
+  docker compose -p try -f compose.yaml up --wait
+  ```
+
+  Each service has a healthcheck, and `depends_on` waits for `condition: service_healthy`. `docker compose -p try ps` shows the ports that Docker picked. When `hive.yaml` names no service, `hive services` says so.
 
 ### Setting a step's model
 

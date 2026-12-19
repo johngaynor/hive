@@ -31,6 +31,7 @@ import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./run.ts";
 import type { Stop } from "./run.ts";
+import { RECIPES, composeFile, serviceLines } from "./services.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
@@ -94,6 +95,8 @@ const USAGE = `Usage:
   hive design saved <system|prototypes>
                               Record that a chat has just saved that design's files, from the link that the repo's hive.yaml names.
                               Each card's worktree made from then on gets a copy of them
+  hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
+                              then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive web [<repo folder>...]
                               Serve a page for your phone, on this computer alone, until you stop it. It shows whether the dispatcher runs,
                               and for each of these repos, or the one you are in, whether its watch runs and how its cards stand
@@ -142,6 +145,7 @@ try {
   else if (command === "watching" && args.length === 0) say(watching());
   else if (command === "design" && args.length === 0) say(design());
   else if (command === "design" && args[0] === "saved" && args.length === 2) say(designSaved(args[1]!));
+  else if (command === "services" && args.length === 0) say(services());
   else if (command === "web") await web(args);
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
@@ -508,6 +512,17 @@ function designSaved(kind: string): string {
   if (!isSaved(folder)) throw new HiveError(`No file of the ${kind} design is saved in ${folder}. Save its files there first, then run this again.`);
   const { at } = recordSaved(repo, kind as DesignKind, link);
   return `Recorded that the ${kind} design, ${link}, was saved in ${folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
+}
+
+/** Lists the services that the hive.yaml of the repo this is in names, as comments, then the Compose file that would run them in this checkout, so that all of it can be saved as that file. */
+function services(): string {
+  const here = checkout();
+  const { repo } = worktreesOf(here);
+  const { services: named } = readRepo(repo);
+  if (Object.keys(named).length === 0) return `The hive.yaml of ${repo} names no service. Name each one under services, with its recipe: ${RECIPES.join(", ")}.`;
+  const lines = serviceLines(named).map((line) => `#   ${line}`);
+  const note = "# The Compose file that hive would run for them, with each host port left to Docker:";
+  return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here).trimEnd()].join("\n");
 }
 
 async function watch(): Promise<void> {
