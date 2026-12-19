@@ -31,11 +31,24 @@ export interface Figure extends Part {
   label: string;
 }
 
-/** A machine in the grid. Its memory has a meter that is full to `share` percent, or words in its place. */
+/** A bar of a cell's chart, as high as `share` percent, in the colour of how it stands, or the usual one with none. */
+export interface Bar {
+  share: number;
+  stands?: Stands;
+}
+
+/**
+ * A machine in the grid. Under its name and processors is a chart of how busy
+ * they were, a bar for each reading, the oldest first. Its memory has a meter
+ * that is full to `share` percent, or words in its place. `note`, if any, is
+ * under the meter.
+ */
 export interface Cell {
   name: Part;
   processors: Figure;
+  bars: Bar[];
   memory: (Figure & { share: number }) | Part;
+  note?: Part;
 }
 
 export interface Section {
@@ -109,10 +122,10 @@ function service(name: string, since: number | null, now: number): Row {
 function machineRows({ here, workers }: Machines, now: number): Required<Pick<Section, "cells" | "rows">> {
   const others = workers === null || "problem" in workers ? [] : workers.machines;
   const own: Cell = "problem" in here
-    ? { name: title(short(here.name)), processors: NO_PROCESSORS, memory: { ...part(NONE, "quiet"), label: "Memory unknown", share: 0 } }
-    : loadCell(here.name, here.reading);
+    ? { name: title(short(here.name)), processors: NO_PROCESSORS, bars: barsOf(here.history), memory: { ...part(NONE, "quiet"), label: "Memory unknown", share: 0 } }
+    : loadCell(here.name, here.reading, here.history);
   return {
-    cells: [own, ...others.map(({ name, reading }) => (reading === null ? unreachableCell(name) : loadCell(name, reading)))],
+    cells: [own, ...others.map(({ name, reading, history }) => (reading === null ? unreachableCell(name, history) : loadCell(name, reading, history)))],
     rows: [...("problem" in here ? [line(`This computer can't be read: ${here.problem}`, "stuck")] : []), ...workersNote(workers, now)],
   };
 }
@@ -126,16 +139,32 @@ const NO_PROCESSORS: Figure = { ...title(NONE, "quiet"), label: "Processors unkn
 /** Without the account that you@mini.local starts with, as in the panel, since a narrow cell would cut off the rest. */
 const short = (name: string): string => name.split("@").at(-1)!;
 
-const unreachableCell = (name: string): Cell => ({ name: title(short(name), "quiet"), processors: NO_PROCESSORS, memory: part("Unreachable", "stuck") });
+/** A machine that can't be reached keeps its chart and its last memory, greyed. One with none kept has the word in place of its meter. */
+function unreachableCell(name: string, history: Load[]): Cell {
+  const own = { name: title(short(name), "quiet"), processors: NO_PROCESSORS, bars: barsOf(history, "quiet") };
+  const last = history.at(-1);
+  if (last === undefined) return { ...own, memory: part("Unreachable", "stuck") };
+  const says = `${Math.round(last.memory)}%`;
+  return { ...own, memory: { ...part(says, "quiet"), label: `Memory ${says} when last read`, share: last.memory }, note: part("Unreachable", "stuck") };
+}
+
+/** A bar for each reading, in the colour of its figure, or all in `stands`. */
+function barsOf(history: Load[], stands?: Stands): Bar[] {
+  return history.map(({ cpu }) => {
+    const own = stands ?? tone(cpu);
+    return own === undefined ? { share: cpu } : { share: cpu, stands: own };
+  });
+}
 
 /** How busy a machine is. A figure is high from the same share on as in the panel, which cells.js has: a Mac says by its pressure how high its memory is, and another machine has only how much is in use. */
-function loadCell(name: string, { cpu, memory, pressure }: Load): Cell {
+function loadCell(name: string, { cpu, memory, pressure }: Load, history: Load[]): Cell {
   const high = pressure === "warning" || pressure === "critical";
   const memoryStands = pressure === null ? tone(memory) : pressure === "critical" ? "stuck" : pressure === "warning" ? "needs" : undefined;
   const [processorsSay, memorySays] = [cpu, memory].map((share) => `${Math.round(share)}%`) as [string, string];
   return {
     name: title(short(name)),
     processors: { ...title(processorsSay, tone(cpu)), label: `Processors ${processorsSay}` },
+    bars: barsOf(history),
     memory: { ...part(memorySays, memoryStands), label: `Memory ${memorySays}${high ? `, pressure ${pressure}` : ""}`, share: memory },
   };
 }
