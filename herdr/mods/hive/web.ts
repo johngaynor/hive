@@ -1,5 +1,5 @@
 // Prints whether hive web runs on this computer and answers, and what its page
-// shows, as JSON, for the Web tab to draw. It goes by the lock that a hive web
+// shows, as JSON, for the Web view to draw. It goes by the lock that a hive web
 // holds, and then asks it what its page asks, so one that hangs doesn't pass for
 // one that works.
 

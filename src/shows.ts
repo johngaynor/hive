@@ -1,11 +1,11 @@
 // What hive web's page shows, as a description of its sections, rows and cells: all the
 // words, their order, and how each stands. The page draws it with HTML, and the
-// Web tab with Herdr's elements. Neither has a word or an order of its own, so
+// Web view with Herdr's elements. Neither has a word or an order of its own, so
 // the two can't drift apart.
 
 import type { Reading } from "./web.ts";
 
-/** How something stands, which the page and the tab each have a colour for. */
+/** How something stands, which the page and the view each have a colour for. */
 export type Stands = "on" | "quiet" | "needs" | "stuck";
 
 /** Words on a line. With no `stands` they are plain text. */
