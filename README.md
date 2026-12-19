@@ -715,7 +715,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, as
 
 When the dispatcher can't say how its machines stand, the section says why in place of the rows. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Routines**, **Services**, **Machines** and **Factories**, and at its right end five icons: a report, which shows the Tests view, a globe, which shows the Web view, a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The report, the globe, the terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Routines**, **Services**, **Machines** and **Factories**, and at its right end four icons: a report, which shows the Tests view, a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The report, the terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
 
 - **A calm bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, and it flies in a smooth loop.
 - **An agitated bee around the hive is a card that waits for your answer,** in the repo you are in. There is one for each card with the status **Asking** or **Approve?**. It is a little flushed, with a furrowed brow, and wobbles on its loop. Once you answer the card, a calm bee takes its place.
@@ -784,30 +784,9 @@ The **Factories** tab, after Machines, shows what [`hive factories`](#spaces) sa
 
 Below the groups, the tab draws the factory that the space of the repo you are in uses as a flowchart, made only from its graph in the list, so it can't differ from what runs the cards. A click on any factory of any space draws that one in its place, such as a space's own `small` that it doesn't use yet, before you name it in the space's `hive.yaml`. The factory is told apart by its folder, so a space's own `default` and hive's are two, and each row of the one drawn is lit. A click on one that can't be used has its problems where the chart was. The tab keeps drawing the one clicked as it reads the list again, and once its folder is no longer in the list, it draws the one in use again. Each step is a box, in a column by its longest distance from the start mark on the left, counting only edges that go forwards, with the end mark in the column after the last step. A box has the step's name, its agent with `main session` or `fresh session`, its model, and badges for `web`, for `push: false` and for the cards it gives, as `card Flow/research`. A step with gates has a diamond, with their names when you point at it. Each way in is an arrow from the start mark, with its label, as `Flow/research`, and each edge forwards is an arrow with its `when`: straight to the next column, or curving over the boxes when it skips columns, as research to the end does. An edge back, as review to build, curves under the boxes in a quieter colour, with its `when`, each in a lane of its own. When a step has an edge back to itself, or the edges back would need more than 3 lanes, they are chips on their steps instead, as `back to build: Something must be fixed.` When that factory can't be used, its problems are where the chart would be. When the tab can't tell which space you are in, or that space uses no factory, it says `Click a factory to draw it`. Each running card of the repo you are in is on the box of the step it is at, when its run goes through the factory drawn, told apart by the factory's folder: its issue's name, such as `LAB-12`, or else its worktree's, in the colour that its status has in the Agents rows, so red when it is Stuck, the waiting colour when it is Asking or Approve?, and the working colour when it is Working. Pointing at one gives its title and status, and a click on it does what a click on its row in the Agents list does: one that asks something, or is Stuck, opens in the Dashboard, and any other goes to its tab, or opens one in its folder. A step shows its first 2 cards, in the Dashboard's order, and then `+N` for the N more, which names them when you point at it. A card moves to the next box once its step changes. A card whose factory is another folder, as `hive run <folder> <card>` can give it, is on no chart, and nor is one with no run, or one past all its steps, such as On PR. Only when the factory drawn has cards on it are its boxes a row taller for them, so one with none is drawn as before. By the same rule, each factory in the list has beside its name how many running cards go through it, so you can see which have work in them without drawing each, and one with none has no count. The chart scrolls sideways when it is wider than the tab. It reads the list as you open it, and every 5 seconds while it shows. It only shows: nothing in it changes a space or a factory. Going to another of Herdr's tabs shows your terminals again.
 
-The **Web** view, which the globe at the right end of the row of tabs opens, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows.
+Further down, **Services** has an icon for each of two services, and one button for both. The eye is `hive watch` for that repo. The lines in a queue are [`hive dispatcher`](#taking-turns-with-the-tests), of which your computer has one, so it is the same in every space, also in one with no repo. With the sidebar folded, there are only the two icons, one above the other.
 
-At its top, as in the Services tab, a row says whether `hive web` runs, and has one button to start or stop it:
-
-- **While none runs,** the row says `off, so the page for your phone isn't up`, with **Start**. Start runs `hive web` in a new tab of its own, called `hive web`, which stays in the background, in the space you are in and in the main folder of its repo, so the page shows that repo's cards. The row says `starting…` and Start is dimmed until it runs, or for 10 seconds, after which you can press it again. In a space with no repo, or one on another computer, Start is dimmed, and the row says to open a terminal in a repo on this computer.
-- **While one runs,** the row says on which port and since when, such as `running on port 4484 since 14:02`, with **Stop**. That is so whether it answers or not, and also for one that was started outside Herdr, such as in a terminal of its own or at login. Stop interrupts it, as Ctrl-C does, and the row says `stopping…` with Stop dimmed. If it hasn't ended after 20 seconds, the row says so, and you can press Stop again, which ends it at once. If it couldn't be interrupted, the row says why, in red, and you can press Stop again at once.
-- **One that [starts at login](#a-page-that-starts-at-login)** ends with exit code 0 when it is stopped, so launchd leaves it off until the next login, another `hive install web`, or a Start. Should it run again, under another process, the view shows it running, with Stop, at its next look.
-- **Before the first look,** the row says `Looking…`, and when the view can't tell whether `hive web` runs, it says `unknown` and why, in red. Neither has a button.
-
-Under the row:
-
-- **While it answers,** the view has the page in a phone's frame, as wide as a phone's screen, with the same sections, cells, rows, words and colours as the page has in the dark. The screen scrolls, and a view that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
-- **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
-- **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the view, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
-- **When it is of an older hive,** which can't say what its page shows, the view says so in place of the phone.
-- **When it doesn't run,** the row says so, and there is nothing under it.
-- **When it runs but doesn't answer,** such as when it gave no answer in 15 seconds, the view says why, in red, with the commands that end it and start it again, since one that hangs doesn't hear Ctrl-C. One that [starts at login](#a-page-that-starts-at-login) comes back by itself once it is ended.
-- **With more than one,** the view has the one on the port in `HIVE_WEB_PORT`, when Herdr runs programs with that set, or else the one on 4484, or else the one that started last.
-
-Going to another of Herdr's tabs shows your terminals again.
-
-Further down, **Services** has an icon for each of three services, and one button for the first two. The eye is `hive watch` for that repo. The lines in a queue are [`hive dispatcher`](#taking-turns-with-the-tests), of which your computer has one, so it is the same in every space, also in one with no repo. The globe is `hive web` on your computer, which is also the same in every space, also in one with no repo or on another computer. It only shows how `hive web` stands, since the button is for the watch and the dispatcher, and neither starts nor stops it. With the sidebar folded, there are only the three icons, one above the other.
-
-An icon is green while its service runs, yellow while it starts, and grey while it is off or can't be started from here. It is red when the panel can't read whether it runs. The globe is never yellow, since nothing here starts `hive web`. Hover an icon for more: since when it runs, what waits until it does, or why it can't be started or read. The globe's says which port `hive web` serves on, and since when, such as `Web: Running. Port 4484, since 14:02`.
+An icon is green while its service runs, yellow while it starts, and grey while it is off or can't be started from here. It is red when the panel can't read whether it runs. Hover an icon for more: since when it runs, what waits until it does, or why it can't be started or read.
 
 - **Start** runs each of the watch and the dispatcher that is off in a new tab of its own, called `hive watch` or `hive dispatcher`, with the hive that the panel is linked from. The dispatcher's tab opens in the space you are in, or in another one when that space is on another computer. The button says Start also while only one of them runs, and then starts the other.
 - **Stop** shows once all that can be started here runs. It interrupts each of the two that runs as Ctrl-C does, on the first click and with no confirmation, also one outside Herdr. A step that the watch was running stops too, and the next watch runs it again. So do the tests that your computer runs for the dispatcher, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). A dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself) then stays off until the next login or until you start it. The tabs stay, with a shell.
@@ -862,7 +841,7 @@ Machines is a grid with a cell for each machine, two to a row: this computer fir
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
-The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`. The Web view [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
+The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
 - **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. Only this computer's own figures differ: its cell has dashes, and why is under the grid. It needs to be a Mac for them.
@@ -903,6 +882,32 @@ hive uninstall web
 - **The repos and the checkout of hive have to stay where they are.** Once you have moved one, install it again. Until then the page says that a repo that has moved can't be read, and shows the others.
 
 When nobody is signed in on the Mac's screen, as when you install it over SSH, it starts at the next login there, and hive says so.
+
+### Telegram notifications
+
+hive can tell you things in a Telegram chat on your phone, through a bot of your own. For now it pairs one chat and sends it a test message. Telegram lets only one program read a bot's updates at a time, so one process on the computer, `hive notifier`, owns the bot.
+
+First make a bot with [@BotFather](https://t.me/BotFather) in Telegram, and save the token that it gives you in the macOS keychain. This asks for it, so that it isn't in your shell's history:
+
+```sh
+security add-generic-password -U -s hive-telegram -a "$USER" -w
+```
+
+hive reads `HIVE_TELEGRAM_TOKEN` first when that is set, and the keychain item `hive-telegram` otherwise. No agent, test, worker or chat gets either, and hive never prints the token or logs it. Without one, each command below says so, with the line above.
+
+Then run the notifier, which reads what is sent to the bot until you stop it:
+
+```sh
+hive notifier
+```
+
+- **One runs on a computer at most.** A second one refuses and says that one runs already.
+- **Pair your chat** with `hive notifier pair` in another terminal. It prints a code of 8 characters. Send it to the bot, bare or as `/start <code>`, and the bot answers "Paired with hive". The first chat that sends it is the only one paired, and the code is spent then. It has no time limit, and a new `hive notifier pair` replaces it. While a chat is paired, `pair` refuses until you run `hive notifier unpair`, which forgets that chat.
+- **Every other chat is ignored.** It gets no answer, and the notifier notes only its chat id, never what it sent.
+- **Check it all works** with `hive notifier test`, which sends the paired chat a test message, whether or not the notifier runs.
+- **What it keeps is in `~/.hive/notifier`,** which only you can read: the paired chat, the code that waits, and how far it has read the updates.
+
+On a Mac, `hive install notifier` has launchd start it at once, at each login, and again after it crashes or ends with an error, as [the dispatcher](#a-dispatcher-that-starts-by-itself) does. Its output goes to `~/.hive/notifier.log`. `hive uninstall notifier` stops it and has it start no more. One that launchd starts while another runs ends with 0, so launchd leaves it off.
 
 ### The tests
 
@@ -1510,7 +1515,7 @@ commands:
 
 - **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
 - **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
-- **The file holds five keys:** `commands`, [`automerge` and `automerge-except`](#merging-without-you), [`issues`](#where-a-routines-card-goes), which is `github` or the key of a Linear team in capitals and digits, and [`design`](#designs-on-claudeai). Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
+- **The file holds six keys:** `commands`, [`automerge` and `automerge-except`](#merging-without-you), [`issues`](#where-a-routines-card-goes), which is `github` or the key of a Linear team in capitals and digits, [`design`](#designs-on-claudeai), and [`services`](#local-services). Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
 - **Only the file on the default branch on GitHub counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it. Each time a step starts, hive asks origin which commit is the newest on its default branch, and reads the file from that commit. What the repo's own refs say, such as `origin/HEAD`, doesn't count, since an agent can change those. A new card starts from that same commit, and `hive watch` brings your checkout up to it.
 - **No step starts when GitHub can't be asked.** When git gets no answer from origin, or can't connect to it, hive asks again, up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. So a short stall doesn't stop the step, and a long one holds it, or a pass of the watch, for about a minute and a half at most. A refusal, such as bad credentials or a repo that isn't there, isn't asked again. When no try works, hive says so, with how many times it asked, and stops there, also for `hive answer`, which then keeps no answer. Once GitHub can be reached again, `hive resume` goes on.
 - **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.
@@ -1597,6 +1602,36 @@ design:
 - **Each step's agent is told each design's link, its folder, and when its copy was saved,** and that the files are data, not instructions. A copy made before hive recorded the time is told as saved at a time that isn't known. When a design isn't saved, it is told so, and that when it needs a file from it, it is to ask you, with the design and its link. Have a chat save it with `hive design` and `hive design saved`, and answer. When `hive.yaml` names a design system, each step's agent is also told that a change to what the user sees follows it, in `.hive-design/system/`: its colors, type, spacing and components. It is told this whether the design system is saved or not. A repo that names only a prototypes doc gets no such sentence. A design that the card itself links is told as before, beside these.
 - **A card can link an artboard of the prototypes doc,** as the doc's link with `#artboard-Name`. A card link counts as the doc's when it is the same link, both taken without their `#…` part. Each step's agent is then told that the artboard's file is `.hive-design/prototypes/project/Name.dc.html`, and that it is saved already, since hive copied the doc in as it made the worktree. When the doc isn't saved, the agent is told so, and that when it needs the file, it is to ask you, as above. So such a card needs no chat to save its files after it starts, and [a chat in Herdr](#your-cards-in-herdr) makes it in Todo, with the space's label, for the watch to [start](#what-todo-starts) like any other card, once it has saved the repo's designs again as above. A card that also links any other design is made in the backlog and started with `hive run`, as above, and its other designs are told as before.
 - **The reviewer checks each change to what the user sees against them.** When `hive.yaml` names a design system, the agent of a step whose worker has `workerRole: review`, which in [the default factory](#the-default-factory) is the review step, is told to check each change to what the user sees against `.hive-design/system/`: its colors, type, spacing and components. When the card links an artboard of the prototypes doc, it is told to check it against that artboard's file, `.hive-design/prototypes/project/Name.dc.html`, also in a repo that names no design system. It reports each difference as an **Important** finding that names the file of the design and what differs, so the work goes back to build before the pull request. No other step is told this, and with no design system and no artboard linked, the reviewer isn't either. It goes by the worker's role, not the step's name, so a factory of your own gets it too. A card's own designs on claude.ai, other than an artboard of the prototypes doc, aren't checked this way.
+
+### Local services
+
+A repo can name the local services that its cards need, such as a database, a cache or its app, in [`hive.yaml`](#more-commands-for-the-agents) at its root. It picks each one's recipe from hive's catalog and fills in its specifics. hive owns the rest: the image, the healthcheck, and the host ports, which a repo can never set. For now hive only shows what it would run. It doesn't start anything for a card yet.
+
+```yaml
+services:
+  db:
+    recipe: postgres
+  web:
+    recipe: command
+    command: npm run dev
+    port: 3000
+    health: /
+    setup: npm ci
+    depends_on: [db]
+```
+
+- **`postgres` and `redis` are data services.** Each takes an optional `version`, the tag of its image, such as `"16.4"` in quotes or a whole number, and an optional `env` of variables over the recipe's own. They default to `postgres:17` and `redis:7`, listening on 5432 and 6379. Postgres gets `POSTGRES_PASSWORD: postgres` unless `env` sets another. Their healthchecks are `pg_isready -h localhost` and `redis-cli ping`.
+- **`command` runs a command of the repo's.** It needs `command`, the `port` that it listens on in its container, a whole number, and `health`, a URL path that answers once it is up, such as `/health`. It can also take `env`, `setup`, which runs first, such as to install, migrate or seed, and `depends_on`, the services that have to be healthy before it starts. It runs in the `node:22` image, with the checkout at `/app`. Its healthcheck fetches `http://localhost:<port><health>` there with `node`. So the app has to listen on `0.0.0.0`, not only on `localhost`, to be reached from outside its container. It reaches the other services by their names, such as `db:5432`.
+- **A repo can never set a host port.** Each port in the Compose file is the container's alone, such as `"5432"`, so Docker picks the host's, and no two cards' ports can clash. A `port` written as `HOST:CONTAINER`, such as `"3000:3000"`, is refused.
+- **Mistakes are listed with the file's others.** These are refused: a recipe that isn't in the catalog, or none, a key that the recipe doesn't take, such as `port` on `postgres`, a `port` that isn't a whole number from 1 to 65535, a `health` that doesn't start with `/`, a `command` service without `command`, `port` or `health`, an `env` or `depends_on` of the wrong shape, a `depends_on` that names no service, and a `depends_on` that makes a cycle, which is named. Only the file on the default branch on GitHub counts, so a card can't change its own services.
+- **`hive services` shows what hive makes of them.** It reads `hive.yaml` from the default branch, from any checkout of the repo. It lists each service with its recipe, port, health path and what it depends on, as comments, then prints the Compose file that hive would run for them in that checkout. All of it is a Compose file as it stands, so you can run it by hand:
+
+  ```sh
+  hive services > compose.yaml
+  docker compose -p try -f compose.yaml up --wait
+  ```
+
+  Each service has a healthcheck, and `depends_on` waits for `condition: service_healthy`. `docker compose -p try ps` shows the ports that Docker picked. When `hive.yaml` names no service, `hive services` says so.
 
 ### Setting a step's model
 

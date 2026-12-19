@@ -20,6 +20,7 @@ import { CLI, LIMIT, LOST, NAMED, WAITS, answerAt, dispatcherIn, hasBegun, isGoi
 import type { Computer } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
+import { fakeTelegram } from "./fake-telegram.ts";
 import { remember } from "./leftovers.ts";
 
 /** What the panel's Stop runs, with the pid. */
@@ -140,7 +141,7 @@ async function remove({ home, env, kind }: Mac): Promise<{ status: number | null
   return { status: status as number | null, stdout, stderr };
 }
 
-/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only the dispatcher's and hive web's are told by a variable that launchd started it. */
+/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only the dispatcher's, hive web's and the notifier's are told by a variable that launchd started it. */
 const agentOf = ({ home, login }: Mac, name: string, command: string, folder: string, keepAlive: string) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -156,7 +157,7 @@ const agentOf = ({ home, login }: Mac, name: string, command: string, folder: st
 <key>EnvironmentVariables</key>
 <dict>
 <key>SHELL</key>
-<string>${login}</string>${name === "dispatcher" || name === "web" ? "\n<key>HIVE_FROM_LAUNCHD</key>\n<string>1</string>" : ""}
+<string>${login}</string>${name === "dispatcher" || name === "web" || name === "notifier" ?"\n<key>HIVE_FROM_LAUNCHD</key>\n<string>1</string>" : ""}
 </dict>
 <key>WorkingDirectory</key>
 <string>${folder}</string>
@@ -407,6 +408,41 @@ test("a dispatcher that runs already goes on after hive install dispatcher and h
   assert.equal(dispatcherOf()?.pid, own.process.pid);
   assert.deepEqual(await remove(mini), { status: 0, stdout: "The dispatcher doesn't start by itself any more. One that launchd didn't start still runs, and goes on.\n", stderr: "" });
   assert.equal(dispatcherOf()?.pid, own.process.pid);
+});
+
+test("hive install notifier has launchd start the notifier now, at login and when it ends with an error, and hive uninstall notifier removes it", async (t) => {
+  const mini = mac(t, "notifier");
+  const { status, stdout, stderr } = mini.hive("install", "notifier");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.match(stdout, /^The notifier has started, /);
+  assert.ok(stdout.includes(path.join(mini.home, ".hive/notifier.log")), stdout);
+  assert.equal(readFileSync(mini.plist, "utf8"), agentOf(mini, "notifier", "notifier", mini.home, AFTER_ERROR));
+  assert.deepEqual(mini.changes(), [`bootstrap ${DOMAIN} ${mini.plist}`]);
+  assert.deepEqual(await remove(mini), { status: 0, stdout: "The notifier has stopped, and doesn't start by itself any more.\n", stderr: "" });
+  assert.ok(!existsSync(mini.plist));
+  assert.deepEqual(mini.changes(), [`bootstrap ${DOMAIN} ${mini.plist}`, `bootout ${serviceOf("notifier")}`]);
+  const again = mini.hive("uninstall", "notifier");
+  assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No notifier is installed on this computer, so there is none to remove.\n"]);
+});
+
+test("a notifier that runs already goes on after hive install notifier and hive uninstall notifier, which say so, and the one that launchd starts ends with 0", async (t) => {
+  const mini = mac(t, "notifier");
+  const telegram = fakeTelegram(t);
+  const own = spawn(process.execPath, [CLI, "notifier"], { cwd: mini.home, env: { ...mini.env, ...telegram.env }, stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => void own.kill("SIGKILL"));
+  let said = "";
+  for (const output of [own.stdout, own.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  await until("the notifier reads the updates", () => said.includes("Ctrl-C") || own.exitCode !== null);
+  assert.equal(own.exitCode, null, said);
+
+  const installed = mini.hive("install", "notifier");
+  assert.deepEqual([installed.status, installed.stderr], [0, ""]);
+  assert.match(installed.stdout, /^A notifier runs already on this computer, so that one goes on\. /);
+  assert.deepEqual(await launch(mini).ended, [0, null]);
+  assert.deepEqual(await remove(mini), { status: 0, stdout: "The notifier doesn't start by itself any more. One that launchd didn't start still runs, and goes on.\n", stderr: "" });
+  assert.equal(own.exitCode, null);
+  own.kill("SIGTERM");
+  assert.deepEqual(await once(own, "close"), [130, null]);
 });
 
 const stopInPanel = (pid: number) => assert.equal(spawnSync(process.execPath, [STOP, String(pid)]).status, 0);

@@ -1,15 +1,13 @@
 // The Services section of the sidebar: one row with an icon for the watch of the
-// repo you are in, one for this computer's dispatcher and one for its hive web,
-// and one button for the first two. Start runs each of those that is off in a tab
-// of its own, and Stop interrupts each that runs, as Ctrl-C does. The icon of
-// hive web only shows how it stands, since the button neither starts nor stops
-// it. Folded, it is only the three icons, one above the other. switch.js draws
-// the icons and the button, and watching.js has what the icons say and how high
-// this is.
+// repo you are in and one for this computer's dispatcher, and one button for
+// both. Start runs each of those that is off in a tab of its own, and Stop
+// interrupts each that runs, as Ctrl-C does. Folded, it is only the two icons,
+// one above the other. switch.js draws the icons and the button, and
+// watching.js has what the icons say and how high this is.
 //
-// main.js reads all three along with the cards. The section goes only by its own
+// main.js reads both along with the cards. The section goes only by its own
 // button. The Services tab goes by what was pressed here too, since
-// watch.js and dispatcher.js start and stop for all three.
+// watch.js and dispatcher.js start and stop for both.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run } from "herdr";
@@ -18,12 +16,11 @@ import { seen, tabOf } from "./seen.js";
 import { small, statusIcon } from "./switch.js";
 import { hereName } from "./tests.js";
 import { startWatch, stopWatch } from "./watch.js";
-import { STARTS_MS, dispatcherTip, heightOf, keyOf, tipOf, webTip } from "./watching.js";
+import { STARTS_MS, dispatcherTip, heightOf, keyOf, tipOf } from "./watching.js";
 
 /** Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it, when the button does. */
 const WATCH = { title: "Watch", icon: "eye", tip: tipOf, command: "hive watch" };
 const DISPATCHER = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcherTip(at, hereName()), command: "hive dispatcher" };
-const WEB = { title: "Web", icon: "globe", tip: webTip };
 
 /**
  * The services, the watch first. `at` is what was last read of it: null before
@@ -31,11 +28,10 @@ const WEB = { title: "Web", icon: "globe", tip: webTip };
  * isn't known, `away` when that is only since the space is on another computer,
  * and `cant` when it can't be started from here. `of` tells what Start starts
  * from what else it can, since each repo has a watch of its own. `start` and
- * `stop` do it, and `stop` gives back why it couldn't, or null. hive web has
- * neither, since the button is not for it.
+ * `stop` do it, and `stop` gives back why it couldn't, or null.
  */
 function services() {
-  const { repo, noRepo, watch, problem, away, dispatcher, web } = seen();
+  const { repo, noRepo, watch, problem, away, dispatcher } = seen();
   return [
     {
       words: WATCH,
@@ -50,11 +46,6 @@ function services() {
       of: "dispatcher",
       start: () => startDispatcher(dispatcher),
       stop: stopDispatcher,
-    },
-    {
-      words: WEB,
-      at: web === undefined ? null : { running: web.running, problem: web.problem },
-      of: "web",
     },
   ];
 }
@@ -143,18 +134,18 @@ function section(t, narrow, both, clicks = {}) {
       .child(small(t, `services-${label.toLowerCase()}`, label, ...(can ? [tipFor(label, these), (_event, cx) => clicks[label](these, cx)] : []))));
 }
 
-/** What `herdr-app check` draws, the watch, the dispatcher and then hive web, so that a mistake in any of the states fails it. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, the watch and then the dispatcher, so that a mistake in any of the states fails it. They are few, since the check stops a drawing that takes too long. */
 const [API, SINCE] = ["/code/api", new Date(2026, 0, 5, 14, 2).getTime()];
 const SAMPLES = [
-  [null, null, null],
-  [{ repo: API }, {}, {}],
-  [{ repo: API, starting: true }, { cant: ELSEWHERE }, { running: { since: SINCE, port: 4484 }, tab: "t1" }],
-  [{ repo: API, running: { since: SINCE }, tab: "t1" }, { running: { since: SINCE }, tab: null }, { running: { since: SINCE, port: 4484 }, tab: null }],
-  [{ repo: null }, { problem: "node ended with 1" }, { problem: "node ended with 1" }],
+  [null, null],
+  [{ repo: API }, {}],
+  [{ repo: API, starting: true }, { cant: ELSEWHERE }],
+  [{ repo: API, running: { since: SINCE }, tab: "t1" }, { running: { since: SINCE }, tab: null }],
+  [{ repo: null }, { problem: "node ended with 1" }],
 ];
 
 export function samples(t) {
-  const sample = ([watch, dispatcher, web], narrow, name) => div().id(`services-sample-${name}`).h(heightOf(narrow)).flex_none()
-    .child(section(t, narrow, [{ words: WATCH, at: watch }, { words: DISPATCHER, at: dispatcher }, { words: WEB, at: web }]));
+  const sample = ([watch, dispatcher], narrow, name) => div().id(`services-sample-${name}`).h(heightOf(narrow)).flex_none()
+    .child(section(t, narrow, [{ words: WATCH, at: watch }, { words: DISPATCHER, at: dispatcher }]));
   return [...SAMPLES.map((at, i) => sample(at, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
 }

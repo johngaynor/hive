@@ -6,10 +6,10 @@
 // the repo you are in, for the other sections. The repo is that of the terminal
 // you are in, or else of another one in the space. A space's own folder comes last, since it may be no checkout at
 // all. cards.ts works out how each card stands, with hive's own code, and reads
-// the version, and whether this computer's dispatcher and hive web run. Those
-// three are of no repo, so they are read also where the cards can't be.
+// the version, and whether this computer's dispatcher runs. Those
+// two are of no repo, so they are read also where the cards can't be.
 //
-// The layout has this mod nineteen times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod eighteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, with the
 // Block Chains and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
@@ -20,9 +20,9 @@
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
 // pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
-// machines.js draws, the Factories tab, which factories.js draws, the Web view, which web.js draws, and the row of tabs and
-// icons that switches between those eight and your terminals, which views.js draws.
-// The Tests view, the Web view, the terminals and the pixel hive have an icon there, and the others a tab.
+// machines.js draws, the Factories tab, which factories.js draws, and the row of tabs and
+// icons that switches between those seven and your terminals, which views.js draws.
+// The Tests view, the terminals and the pixel hive have an icon there, and the others a tab.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -43,7 +43,6 @@ import { Settings } from "./settings.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, samples as testsSamples, waiting } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
-import { WebView, samples as webSamples } from "./web.js";
 import { WorkSection, samples as workSamples } from "./work.js";
 import { applyLayout } from "./layout.js";
 import { GAP, SIDE, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "./wordmark.js";
@@ -69,7 +68,6 @@ const SECTIONS = {
   runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
   factories: (cx) => new FactoriesView(cx),
-  web: (cx) => new WebView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
 };
@@ -93,13 +91,13 @@ async function readCards(space) {
   return readIn(space ? folders(space) : []);
 }
 
-/** What is of no repo: the version, the dispatcher and hive web, or why those couldn't be read. */
+/** What is of no repo: the version and the dispatcher, or why those couldn't be read. */
 async function readRest() {
   try {
-    const { version, dispatcher, web } = await readIn([]);
-    return { version, dispatcher, web };
+    const { version, dispatcher } = await readIn([]);
+    return { version, dispatcher };
   } catch (error) {
-    return { dispatcher: { problem: error.message }, web: { problem: error.message } };
+    return { dispatcher: { problem: error.message } };
   }
 }
 
@@ -130,7 +128,7 @@ export default class Hive extends View {
     this.look(cx);
   }
 
-  /** Reads the repo's cards and watch, and this computer's dispatcher and hive web, and tells the other sections. */
+  /** Reads the repo's cards and watch, and this computer's dispatcher, and tells the other sections. */
   look(cx) {
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
     if (this.busy || hidden) return;
@@ -168,7 +166,7 @@ export default class Hive extends View {
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. The samples
     // share that time, so keep them few. A view of their own for each section isn't drawn there, so a mistake in one would pass.
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...workSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...routinesSamples(t), ...servicesTabSamples(t), ...runsSamples(t), ...machinesSamples(t), ...factoriesSamples(t), ...webSamples(t), ...viewsSamples(t), ...this.settings.samples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...workSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...routinesSamples(t), ...servicesTabSamples(t), ...runsSamples(t), ...machinesSamples(t), ...factoriesSamples(t),...viewsSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

@@ -50,7 +50,7 @@ export const claudeWith = (prompt, about) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMP
 
 \\$HIVE_CHAT_ABOUT\\"
   fi
-  unset HIVE_CHAT_PROMPT HIVE_CHAT_ABOUT
+  unset HIVE_CHAT_PROMPT HIVE_CHAT_ABOUT HIVE_TELEGRAM_TOKEN
   export HIVE_CHAT=1
   [ -z \\"\\$prompt\\" ] || set -- \\"--append-system-prompt=\\$prompt\\"
   exec claude --permission-mode=auto \\"\\$@\\"'"

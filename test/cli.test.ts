@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { parse } from "yaml";
 import { git, readRun } from "../src/store.ts";
 import { worktreesOf } from "../src/worktree.ts";
 import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, setEnv, swap } from "./fake-claude.ts";
@@ -218,11 +219,41 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory, hive design and hive design saved", () => {
+test("hive with no command lists hive stop, hive run with and without a factory, hive design, hive design saved and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
+
+/** Each row is the hive.yaml on origin's default branch, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service. */
+const SERVICES: [what: string, yaml: string, listed: string[], ports: Record<string, string[]> | null][] = [
+  ["no services", "commands: []", [], null],
+  [
+    "a database and an app that waits for it",
+    "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n",
+    ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"],
+    { db: ["5432"], web: ["3000"] },
+  ],
+];
+
+for (const [what, yaml, listed, ports] of SERVICES) {
+  test(`hive services goes by origin's hive.yaml, whatever the checkout's own says, when it names ${what}`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", yaml);
+    writeFileSync(path.join(checkout, "hive.yaml"), "services:\n  mine: {recipe: redis}\n"); // The checkout's own file doesn't count.
+    const { status, stdout, stderr } = hive(checkout, "services");
+    assert.equal(status, 0, stderr);
+    if (ports === null) {
+      assert.match(stdout, /^The hive\.yaml of .* names no service\. Name each one under services, with its recipe: postgres, redis, command\.\n$/);
+      return;
+    }
+    for (const line of listed) assert.ok(stdout.includes(`\n#   ${line}\n`), `${line} is listed: ${stdout}`);
+    assert.ok(!stdout.includes("mine"), stdout);
+    const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
+    assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: string[] }).ports])), ports);
+    assert.deepEqual(services.web.volumes, [{ type: "bind", source: checkout, target: "/app" }]);
+  });
+}
 
 const SYSTEM = "https://claude.ai/design/p/abc/artifact/system";
 const PROTOTYPES = "https://claude.ai/public/artifacts/xyz-123";
