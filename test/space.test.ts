@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -340,6 +341,20 @@ test("hive factories says for a person which factory each space uses, which of i
     `broken, in ${broken}\n  Uses hive's factory default\n  Its own factories:\n    small, which can't be used:\n      - factory.yaml: `,
   ])
     assert.ok(stdout.includes(part), `${part} is in ${stdout}`);
+});
+
+test("the Factories tab's factories.ts prints what hive factories --json does, for a space with factories of its own", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { factories: ["default", "small"] });
+  inSpace(t, checkout, { name: "broken", factories: ["small"] });
+  writeFileSync(path.join(SPACES, "broken/factories/small/factory.yaml"), "name: [small");
+  const panel = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/factories.ts")], { encoding: "utf8" });
+  assert.equal(panel.status, 0, panel.stderr);
+  const json = listed(t, "--json");
+  assert.equal(json.status, 0, json.stderr);
+  const said = JSON.parse(panel.stdout);
+  assert.deepEqual(said, JSON.parse(json.stdout));
+  assert.deepEqual(said.spaces.map(({ folder }: { folder: string }) => folder), [space, path.join(SPACES, "broken")]);
 });
 
 test("with no spaces, hive factories says so and exits with 0", (t) => {
