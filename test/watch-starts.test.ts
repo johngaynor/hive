@@ -45,7 +45,7 @@ for (const [what, issues, closed = false, tracker = LINEAR] of FREED) {
       const run = readRun(own)!;
       assert.equal(git(own, "branch", "--show-current"), `card/${cardOf(number)}`);
       assert.deepEqual([run.factory, run.card.split("\n")[0], run.handoffs.length], [factory, `${name(number)} Next card`, 1]);
-      assert.ok(said.includes(`${name(number)} has started, since ${name(12)} has merged and nothing blocks it any more. It runs in ${own}, on the branch card/${cardOf(number)}.`), said.join("\n"));
+      assert.ok(said.includes(`${name(number)} has started, since ${name(12)} has merged and nothing blocks it any more. It runs in ${own}, on the branch card/${cardOf(number)}, through the factory in ${factory}.`), said.join("\n"));
     }
     for (const { number } of moved) assert.ok(said.includes(`${name(number)} is now In Progress.`), said.join("\n"));
     assert.equal(said.length, issues.length + moved.length);
@@ -68,12 +68,12 @@ const PUT: [what: string, next: Told, starts: boolean][] = [
 
 for (const [what, next, starts] of PUT) {
   test(`a merge ${starts ? "starts" : "doesn't start"} an issue ${what}`, async (t) => {
-    const { checkout, watch, said, calls, go } = chain(t, [next]);
+    const { checkout, factory, watch, said, calls, go } = chain(t, [next]);
     await pass(watch);
     await go();
     const card = cardName("LAB-13 Next card");
     if (starts) {
-      assert.ok(said.includes(`LAB-13 has started, since LAB-12 has merged and nothing blocks it any more. It runs in ${folderOf(checkout, card)}, on the branch card/${card}.`), said.join("\n"));
+      assert.ok(said.includes(`LAB-13 has started, since LAB-12 has merged and nothing blocks it any more. It runs in ${folderOf(checkout, card)}, on the branch card/${card}, through the factory in ${factory}.`), said.join("\n"));
       assert.equal(calls().length, 1);
       return;
     }

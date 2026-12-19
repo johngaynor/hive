@@ -33,7 +33,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.equal(status, 0, stderr);
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
   assert.equal(git(folder, "branch", "--show-current"), "card/add-a-json-flag");
-  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/add-a-json-flag.\nRunning plan`), stdout);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/add-a-json-flag, through hive's factory default.\nRunning plan`), stdout);
   assert.ok(stdout.includes(" minutes.\n  I'll read the code.\n\n## plan\n\nText or a number?\n"), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer yes\n`), stdout);
   assert.equal(readRun(folder)!.start, "plan");
@@ -53,7 +53,7 @@ test("with no factory given, a card goes through the one that the repo's space n
   for (const [from, card, folder] of [[checkout, "One", one], [one, "Two", two]] as const) {
     const { status, stdout, stderr } = hive(from, "run", card);
     assert.equal(status, 0, stderr);
-    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${path.basename(folder)}.\nRunning plan`), stdout);
+    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${path.basename(folder)}, through hive's factory default.\nRunning plan`), stdout);
     assert.equal(readRun(folder)!.factory, FACTORY);
   }
 
@@ -69,8 +69,9 @@ test("a card goes through the factory that is given, also when the repo's space 
   const { checkout } = clonedRepo(t, { space: false });
   inSpace(t, checkout, { file: "factory: another\n" });
   const factory = copyOfDefault(t);
-  const { status, stderr } = hive(checkout, "run", factory, "A card");
+  const { status, stdout, stderr } = hive(checkout, "run", path.relative(checkout, factory), "A card");
   assert.equal(status, 0, stderr);
+  assert.ok(stdout.startsWith(`The card runs in ${checkout}-worktrees/a-card, on the branch card/a-card, through the factory in ${factory}.\n`), stdout);
   assert.equal(readRun(`${checkout}-worktrees/a-card`)!.factory, factory);
 });
 
@@ -87,7 +88,7 @@ test("a Linear issue with the label starts at research, and goes on from there w
 
   const { status, stdout, stderr } = hive(checkout, "run", FACTORY, "LAB-12");
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/lab-12-how-do-exports-work.\nRunning research, with foreman.`), stdout);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/lab-12-how-do-exports-work, through hive's factory default.\nRunning research, with foreman.`), stdout);
   assert.equal(readRun(folder)!.start, "research");
 
   // With no key, the card would fail if it read the issue again. Its questions can't go to the issue then, which it only says, as it does above, where this Linear gives no comment.

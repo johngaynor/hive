@@ -51,7 +51,7 @@ import { filesChanged, hasOrigin, latestOf, onlyMergedSince, readAt } from "./or
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, QUESTION, answerGate, isFinished, issuesShown, position, ranTooOften, resumeRun, sentFor, waitsFor } from "./run.ts";
-import { factoryOf, spaceLabel } from "./space.ts";
+import { factoryOf, spaceLabel, whoseFactory } from "./space.ts";
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
 import { isSeenTo } from "./step.ts";
@@ -1508,7 +1508,7 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName & { pa
     const { folder } = started.run;
     watch.todoSaid.delete(issue.name);
     watch.othersPut.delete(issue.name);
-    tell(watch, issue.name, `Started, since ${since}`, `${issue.name} has started, since ${since} and ${free}. It runs in ${folder}, on the branch ${started.branch}.`);
+    tell(watch, issue.name, `Started, since ${since}`, `${issue.name} has started, since ${since} and ${free}. It runs in ${folder}, on the branch ${started.branch}, through ${whoseFactory(started.run.factory)}.`);
     carryOn(watch, started.run, started.free, stop, async () => {
       if (card.begin !== undefined) watch.on.chained?.(await card.begin());
       return stop === undefined || !(await isStopped(stop));

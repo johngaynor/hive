@@ -103,7 +103,7 @@ test("what a card blocked that the watch of an older hive cleared away is starte
   assert.deepEqual([calls().map(({ cwd }) => cwd), readRun(own)!.factory], [[own], factory]);
   const lines = [
     "LAB-13 is now In Progress.",
-    `LAB-13 has started, since LAB-12 has merged and nothing blocks it any more. It runs in ${own}, on the branch card/lab-13-next-card.`,
+    `LAB-13 has started, since LAB-12 has merged and nothing blocks it any more. It runs in ${own}, on the branch card/lab-13-next-card, through the factory in ${factory}.`,
     "hive didn't start LAB-14 after LAB-12 merged, since it waits for LAB-9: https://linear.app/acme/issue/LAB-14",
   ];
   assert.deepEqual([...said].sort(), lines.sort());

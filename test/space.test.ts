@@ -105,8 +105,10 @@ for (const [what, factories, ...named] of LOOKUP) {
       writeFileSync(path.join(space, "hive.yaml"), `factory: ${name}\n`);
       const factory = own ? path.join(space, "factories", name) : path.join(path.dirname(FACTORY), name);
       assert.equal(factoryOf(checkout), factory);
-      const { status, stderr } = hive(checkout, "run", `Card ${i}`);
+      const { status, stdout, stderr } = hive(checkout, "run", `Card ${i}`);
       assert.equal(status, 0, stderr);
+      const whose = own ? "the space acme's" : "hive's";
+      assert.ok(stdout.startsWith(`The card runs in ${checkout}-worktrees/card-${i}, on the branch card/card-${i}, through ${whose} factory ${name}.\n`), stdout);
       started.push([path.join(`${checkout}-worktrees`, `card-${i}`), factory]);
       for (const [folder, factory] of started) assert.equal(readRun(folder)!.factory, factory);
     }
@@ -119,7 +121,7 @@ test("hive run from the folder of a space with one repo starts the card in that 
   const folder = path.join(`${checkout}-worktrees`, "a-card");
   const { status, stdout, stderr } = hive(ownSpaceFolder(checkout), "run", "A card");
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/a-card.\nRunning plan`), stdout);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/a-card, through hive's factory default.\nRunning plan`), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n`), stdout);
   assert.equal(git(folder, "branch", "--show-current"), "card/a-card");
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
