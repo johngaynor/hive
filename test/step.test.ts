@@ -84,6 +84,7 @@ test("any other agent may only read, and a step with more than one way on choose
   await runStep(factory, factory.steps.review!, newRun("Add a --json flag", claude.folder));
   const { args, message } = claude.calls()[0]!;
   assert.ok(message.includes("- build: Something must be fixed."));
+  assert.ok(message.indexOf("- build: Something must be fixed.") < message.indexOf("\n- **brief:** "), "the brief comes after where the card goes next");
   assert.ok(args.includes("--permission-mode=manual"));
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
@@ -676,6 +677,38 @@ for (const [what, status, cards, kept, added] of GIVES) {
     const handoff = await runStep(factory, { ...factory.steps.build!, card: "Flow/research" }, newRun("A card", claude.folder));
     assert.deepEqual([handoff.text, handoff.cards], [`${ASKED}${added}`, kept]);
     assert.deepEqual([handoff.needsHuman, handoff.next], [status === "needs-human", status === "done" ? "review" : null]);
+  });
+}
+
+const GATED = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+const BRIEF = "Export orders as CSV.\nThe button is there.\nShould the file have a header line?";
+/** Each row is how a step ends, at which step, the brief it gives, and the brief that its hand-off keeps. */
+const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: typeof GATED, given: string | undefined, kept: string | undefined][] = [
+  ["needs the human", "needs-human", factory.steps.build!, BRIEF, BRIEF],
+  ["is done at a step with a gate", "done", GATED, BRIEF, BRIEF],
+  ["is done at a step with no gate", "done", factory.steps.build!, BRIEF, undefined],
+  ["failed", "failed", GATED, BRIEF, undefined],
+  ["needs the human and gives no brief", "needs-human", factory.steps.build!, undefined, undefined],
+  ["needs the human and gives an empty brief", "needs-human", factory.steps.build!, " \n\n  ", undefined],
+  ["needs the human and gives seven lines with blank ones and spaces around them", "needs-human", factory.steps.build!, "\n  One  \n\nTwo\n Three\n\n\nFour \nFive\nSix\nSeven\n", "One\nTwo\nThree\nFour\nFive"],
+];
+for (const [what, status, step, given, kept] of BRIEFS) {
+  test(`a step that ${what} has ${kept === undefined ? "no brief" : "its brief"} in its hand-off`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status, handoff: "All of it.", ...(given !== undefined && { brief: given }) })]);
+    const handoff = await runStep(factory, step, newRun("A card", claude.folder));
+    assert.equal(handoff.brief, kept);
+    assert.equal("brief" in handoff, kept !== undefined);
+    assert.equal(handoff.text, "All of it.", "the hand-off is all there still");
+
+    const { args, message } = claude.calls()[0]!;
+    const schema = JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+    assert.deepEqual(schema.properties.brief, { type: "string" });
+    assert.ok(!schema.required.includes("brief"), "a step may leave it out");
+    const told = /\n- \*\*brief:\*\* (.*)/.exec(message);
+    assert.ok(told, "the step is told of the brief");
+    assert.ok(message.indexOf("\n- **handoff:** ") < told.index, "after the hand-off");
+    for (const text of [/At most 5 lines/, /what the card set out to do, what has happened so far, and what it needs from them/]) assert.match(told[1]!, text);
+    assert.match(told[1]!, step.gates.length > 0 ? /needs-human or done/ : /only when the status is needs-human/);
   });
 }
 

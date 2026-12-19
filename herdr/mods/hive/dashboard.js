@@ -1,9 +1,11 @@
 // The Dashboard, over the side that your terminals are on: all that the cards of
 // the repo you are in ask you. Each question starts closed, on its title and the
-// first line of what it asks. A click opens it to all of that, with a button for
-// the answer that its step recommends and a box for any other, and a click on its
-// title closes it again. How far each is open stays while the Dashboard redraws
-// and while another repo's questions show.
+// first line of what it asks. A click opens it to its step's brief, with a button
+// for the answer that its step recommends and a box for any other, and Show all
+// opens it to all that it asks, which Show less takes back to the brief. One with
+// no brief opens straight to all of it. A click on its title closes it again.
+// How far each is open stays while the Dashboard redraws and while another
+// repo's questions show.
 //
 // Below them, Also needs you has the cards that wait for you with no question:
 // See PR, No PR and Stuck. A card whose line names a pull request has Open PR,
@@ -55,12 +57,12 @@ export function openDashboard(folder) {
 }
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
-const ask = (key, quick, text) => ({ key, quick, text, command: ["node", "cli.ts", "answer"] });
+const ask = (key, quick, text, brief = null) => ({ key, quick, text, brief, command: ["node", "cli.ts", "answer"] });
 const resumes = (key) => ({ key, command: ["node", "cli.ts", "resume"] });
 const tells = (key) => ({ key, command: ["node", "cli.ts", "answer"] });
 const says = (text, session = "0a1b2c3d") => ({ step: "build", text, session });
 const CARDS = [
-  { id: "LAB-128", title: "Filter the orders", name: "filter", status: "Approve?", asks: ask("q1", "approve", "**Type:** feat\n\n- [ ] It filters.\n\nApprove the plan.") },
+  { id: "LAB-128", title: "Filter the orders", name: "filter", status: "Approve?", asks: ask("q1", "approve", "**Type:** feat\n\n- [ ] It filters.\n\nApprove the plan.", "The orders page gets a filter by status.\nThe plan has one slice, with a test of each status.\nApprove the plan, or say what to change.") },
   { id: null, title: "Export orders as CSV", name: "export", status: "Asking", asks: ask("q2", "yes", "Should the file have a header line?\n\nI recommend yes.") },
   { id: "LAB-131", title: "Sort the orders", name: "sort", status: "Stuck", text: "build failed: There is no orders table.", resume: resumes("r1"), answer: tells("r1"), said: says("There is no orders table.\n\n- The migration isn't on main.\n- `orders.ts` expects it.") },
 ].map((card) => ({ text: "", steps: ["plan", "build"], at: 0, since: 0, folder: `/code/${card.name}`, pid: null, cost: null, model: "", asks: null, link: null, resume: null, answer: null, said: null, ...card }));
@@ -101,9 +103,10 @@ const ALSO = { repo: "/code/api", cards: [CARDS[2], ...OTHERS] };
 const SAMPLES = [
   [{ ...ALSO, watch: { needs: NEEDS } }, {}],
   [API, {}], // Its questions are closed.
-  [{ ...API, cards: CARDS.slice(0, 2) }, { opened: new Map([["q1", "open"], ["q2", "open"]]) }],
+  [{ ...API, cards: CARDS.slice(0, 2) }, { opened: new Map([["q1", "brief"], ["q2", "all"]]) }], // One at its brief, and one with none, opened to all of it.
+  [{ ...API, cards: CARDS.slice(0, 1) }, { opened: new Map([["q1", "all"]]) }], // One with a brief, opened to all of it.
   [{ ...API, cards: CARDS.slice(0, 2) }, { sent: { q1: "approve", q2: "Name the columns" }, first: "/code/export" }],
-  [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), opened: new Map([["q2", "open"]]), first: "/code/sort" }],
+  [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), opened: new Map([["q2", "all"]]), first: "/code/sort" }],
   [{ ...API, cards: [], problem: "node ended with 1" }, {}],
   [{ repo: null, cards: [] }, {}],
   [{}, {}],
@@ -122,7 +125,7 @@ export class Dashboard {
   boxes = new Map();
   /** The answers that hive didn't get, by the key of their question, and why. */
   failures = new Map();
-  /** How far each question is open, by its key: "open" when it shows all that it asks. One that isn't here is closed, so a card's next question starts closed. They stay while another repo's questions show. */
+  /** How far each question is open, by its key: "brief" when it shows its step's brief, and "all" when it shows all that it asks. One that isn't here is closed, so a card's next question starts closed. They stay while another repo's questions show. */
   opened = new Map();
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
@@ -229,9 +232,9 @@ export class Dashboard {
     this.letGo(key, cx);
   }
 
-  /** Opens the question with this key to all that it asks, or closes it. */
-  open(key, open, cx) {
-    if (open) this.opened.set(key, "open");
+  /** Opens the question with this key as far as `stage` says, "brief" or "all", or closes it with null. */
+  open(key, stage, cx) {
+    if (stage !== null) this.opened.set(key, stage);
     else this.opened.delete(key);
     cx.notify();
   }
@@ -353,27 +356,33 @@ function typed(t, key, on, send) {
 /** The first line of what a card asks that has anything on it. */
 const firstLine = (text) => text.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "";
 
-/** A card, what it asks, and what you can answer. It starts closed, on its title and the first line of what it asks, and a click opens it to all of that. A click on its title closes it again. */
+/** A card, what it asks, and what you can answer. It starts closed, on its title and the first line of what it asks. A click opens it to its step's brief, and Show all to all that it asks, which Show less takes back to the brief. A question with no brief opens straight to all of it. A click on its title closes it again. */
 function question(t, card, on) {
   const { id, title, status, steps, at, since, asks } = card;
-  const { key } = asks;
+  const { key, brief } = asks;
   const answer = on.sent[key];
   const failure = on.failures.get(key);
-  const open = on.opened.get(key) === "open";
+  const stage = on.opened.get(key);
+  const open = stage !== undefined;
+  const all = stage === "all" || (open && !brief);
   const line = firstLine(asks.text);
   return panel(t, `question-${key}`)
-    .when(!open, (el) => el.cursor_pointer().tooltip("Open it").on_click((_event, cx) => on.open(key, true, cx)))
+    .when(!open, (el) => el.cursor_pointer().tooltip("Open it").on_click((_event, cx) => on.open(key, brief ? "brief" : "all", cx)))
     .child(h_flex().gap(8).items_center().text_size(12)
-      .when(open, (el) => el.id(`question-head-${key}`).cursor_pointer().tooltip("Close it").on_click((_event, cx) => on.open(key, false, cx)))
+      .when(open, (el) => el.id(`question-head-${key}`).cursor_pointer().tooltip("Close it").on_click((_event, cx) => on.open(key, null, cx)))
       .when(id !== null, (el) => el.child(div().flex_none().text_color(t.dim).child(id)))
       .child(div().id(`question-title-${key}`).flex_1().min_w(0).truncate().text_size(14).font_semibold().tooltip(title).child(title))
       .child(div().flex_none().text_color(t.dim).child(`${steps[at] ?? ""} · ${age(since)}`))
       .child(div().flex_none().font_semibold().text_color(t[COLORS[status]]).child(status)))
     .when(!open, (el) => el.child(div().id(`question-line-${key}`).w_full().truncate().text_color(t.muted).tooltip(line).child(line)))
-    .when(open, (el) => el.child(div().w_full().child(TextView.markdown(`question-text-${key}`, asks.text).raw_html(false).selectable(true))))
+    .when(open && !all, (el) => el.child(div().w_full().child(TextView.markdown(`question-brief-${key}`, brief).raw_html(false).selectable(true))))
+    .when(all, (el) => el.child(div().w_full().child(TextView.markdown(`question-text-${key}`, asks.text).raw_html(false).selectable(true))))
     .when(failure !== undefined, (el) => el.child(div().text_size(12).text_color(t.ansi1).child(failure.why)))
     .when(answer !== undefined, (el) => el.child(div().text_color(t.working).child(`Your answer is on its way: ${answer}`)))
-    .when(open && answer === undefined, (el) => el.child(reply(t, card, on)));
+    .when(open && answer === undefined, (el) => el.child(reply(t, card, on)))
+    .when(open && Boolean(brief), (el) => el.child(h_flex().child(all
+      ? small(t, `question-less-${key}`, "Show less", "Go back to its brief", (_event, cx) => on.open(key, "brief", cx))
+      : small(t, `question-all-${key}`, "Show all", "Show all that its step handed off", (_event, cx) => on.open(key, "all", cx)))));
 }
 
 function reply(t, card, on) {

@@ -116,6 +116,8 @@ export interface Asks {
   key: string;
   /** All that the step said, and after it what the gate asks, when it waits at one of the spec's. */
   text: string;
+  /** The step's brief of it, in at most five lines, or null when its hand-off has none, as one from before hive kept briefs. */
+  brief: string | null;
   /** The answer that goes with what the step recommends, or that approves. */
   quick: string;
   /** The command that answers it, in the card's folder, once the answer is added at its end. */
@@ -378,8 +380,8 @@ function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: 
   const said = last === undefined ? null : { step: last.step, text: last.text, session: last.session };
   const stuck = (text: string): Stand => ({ status: "Stuck", text, resume, answer, said });
   if (gate !== undefined) {
-    const { step, text, needsHuman, answers } = last!;
-    const asks = { key: [run.folder, run.started, run.handoffs.length, answers.length].join(" "), command: [...HIVE, "answer"] };
+    const { step, text, needsHuman, answers, brief = null } = last!;
+    const asks = { key: [run.folder, run.started, run.handoffs.length, answers.length].join(" "), brief, command: [...HIVE, "answer"] };
     if (needsHuman) return { status: "Asking", text: `${step} asks: ${firstLine(text)}`, asks: { ...asks, text, quick: "yes" } };
     const prompt = gate.when === undefined ? gate.prompt : `${gate.prompt}\nThis is asked when: ${gate.when}`;
     return { status: "Approve?", text: `after ${step}: ${gate.prompt}`, asks: { ...asks, text: `${text}\n\n${prompt}`, quick: "approve" } };
