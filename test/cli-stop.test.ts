@@ -8,8 +8,8 @@ import { promisify } from "node:util";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { readLog } from "../src/log.ts";
 import { holdOf, isLocked, readRun } from "../src/store.ts";
-import { clonedRepo, fakeClaude, until } from "./fake-claude.ts";
-import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
+import { SERVICES_YAML, clonedRepo, copyOfDefault, fakeClaude, fakeDocker, swap, until } from "./fake-claude.ts";
+import { CLI, FACTORY, asks, hive, workingClaude } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
 interface Interrupted {
@@ -79,3 +79,27 @@ for (const { at, git: words, began, log, goOn } of INTERRUPTED) {
     assert.ok(readFileSync(told, "utf8").includes(goOn[1] ?? "A card"));
   });
 }
+
+test("hive stop brings down the services that the step it stops had up, with their volumes, and removes the file that says where they were", async (t) => {
+  const factory = copyOfDefault(t);
+  swap(factory, "factory.yaml", "x-services: none\n", "x-services: data\n");
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml", SERVICES_YAML);
+  const docker = fakeDocker(t);
+  const { started } = workingClaude(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  const env = path.join(folder, ".hive-services.env");
+
+  // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
+  const running = spawn(process.execPath, [CLI, "run", factory, "A card"], { cwd: checkout, stdio: "ignore", detached: true });
+  await until("its agent is at work", () => existsSync(started));
+  remember();
+  const closed = once(running, "close", { signal: AbortSignal.timeout(10_000) });
+  closed.catch(() => {}); // What fails before it is awaited is what there is to say.
+  assert.ok(existsSync(env), "the services are up while the agent works");
+  const { stdout } = await promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
+  assert.match(stdout, /^The card has stopped\./);
+  await closed;
+  assert.equal(docker.calls().at(-1), "compose -p hive-a-card down -v");
+  assert.equal(existsSync(env), false);
+});

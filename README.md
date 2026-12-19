@@ -1605,7 +1605,7 @@ design:
 
 ### Local services
 
-A repo can name the local services that its cards need, such as a database, a cache or its app, in [`hive.yaml`](#more-commands-for-the-agents) at its root. It picks each one's recipe from hive's catalog and fills in its specifics. hive owns the rest: the image, the healthcheck, and the host ports, which a repo can never set. For now hive only shows what it would run. It doesn't start anything for a card yet.
+A repo can name the local services that its cards need, such as a database, a cache or its app, in [`hive.yaml`](#more-commands-for-the-agents) at its root. It picks each one's recipe from hive's catalog and fills in its specifics. hive owns the rest: the image, the healthcheck, and the host ports, which a repo can never set. A step of the factory [names which of them it needs](#bringing-up-a-steps-services), and hive brings those up for the card before the step's agent starts.
 
 ```yaml
 services:
@@ -1689,6 +1689,25 @@ It can still change files, run `hive test`, run `git restore` and `git rm`, and 
 - **It matters only for the main agent,** since any other can only read, whatever the key says.
 - **The repo can still allow such a command.** One that [its `hive.yaml` names](#more-commands-for-the-agents), such as a `git push`, runs in every step.
 - **It doesn't hold the tests.** The agent can write a test and run it, and [a test can do anything that you can](#what-an-agent-can-do).
+
+### Bringing up a step's services
+
+A step in `factory.yaml` can name the repo's [local services](#local-services) that it needs, as `x-services`, hive's own key as `x-model` is:
+
+```yaml
+build:
+  worker: foreman
+  x-services: data
+```
+
+It is `none`, the default, `data`, every service whose recipe is `postgres` or `redis`, `all`, or a list of the services' names, such as `[db, web]`. hive refuses a factory where it is anything else, and `hive show` says what each step that has some brings up. [The default factory](#the-default-factory) has `none` at research and plan, `data` at build, and `all` at review and pr, so that the stack stays up between those two.
+
+- **They come up before the step's agent starts.** hive runs `docker compose -p hive-<card> -f - up --wait` with the names, in the card's worktree, with [the Compose file](#local-services) on its stdin. `<card>` is the worktree's folder name, so each card has a Compose project of its own, and each container has the label `hive.worktree` with the worktree's path. A service that one of them `depends_on` comes up too.
+- **The agent is told where they are.** hive asks Docker for the port that it picked for each, and writes `DB_HOST=localhost` and `DB_PORT=55001`, and so on, to `.hive-services.env` at the root of the worktree. Git leaves that file alone, by the worktree's `info/exclude`. The agent's prompt names each service, its recipe and its address, and the file.
+- **A step that can't have them fails before its agent starts.** A list that names a service that `hive.yaml` doesn't fails with which, and a stack that doesn't come up healthy with what Docker said, once hive has brought down what came up.
+- **They stay up while the steps need the same.** The next step that needs the same services leaves them as they are. One that needs others has them brought down first, and one that needs none has them brought down.
+- **They go down when the run stops.** hive runs `docker compose -p hive-<card> down -v`, which takes their data with them, and removes `.hive-services.env`, when the run asks you something, waits at a gate, fails, crashes, ends, is broken down, or is stopped with `hive stop`. A hive that was killed leaves them up until the card's next step runs.
+- **No step runs Docker unless it needs a service.** A repo whose `hive.yaml` names none, and a step with `none`, run as they always have.
 
 ### Starting at another step by a label
 

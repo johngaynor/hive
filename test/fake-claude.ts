@@ -421,6 +421,25 @@ export function commands(t: TestContext, scripts: Record<string, string>): strin
   return folder;
 }
 
+/** A hive.yaml with a database, a cache, and an app that needs the database. */
+export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { recipe: redis }\n  web: { recipe: command, command: npm start, port: 3000, health: /, depends_on: [db] }\n";
+
+/**
+ * Puts a docker first on the PATH that notes each call's arguments, a line
+ * each, and keeps the Compose file that `up` is given. It says that db is on
+ * port 55001, cache on 55002 and any other on 55009. With `fails`, a call
+ * whose arguments have it fails, and says so as Docker would.
+ */
+export function fakeDocker(t: TestContext, fails?: { when: string; says: string }): { calls: () => string[]; compose: () => string } {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const [log, compose] = [path.join(folder, "log"), path.join(folder, "compose.yaml")];
+  const failing = fails === undefined ? "" : `case "$*" in *"${fails.when}"*) echo "${fails.says}" >&2; exit 1 ;; esac\n`;
+  const ports = `case "$*" in *" port db "*) echo 0.0.0.0:55001 ;; *" port cache "*) echo 0.0.0.0:55002 ;; *) echo 0.0.0.0:55009 ;; esac`;
+  commands(t, { docker: `echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}case "$*" in *" port "*) ${ports} ;; esac` });
+  return { calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []), compose: () => readFileSync(compose, "utf8") };
+}
+
 /** What a stand-in for just does first, for hive to see that its just test takes areas. */
 export const TAKES_AREAS = `[ "$1" != --dump ] || { echo '{"recipes":{"test":{"parameters":[{"kind":"star","name":"areas"}]}}}'; exit; }\n`;
 
