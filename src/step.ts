@@ -20,6 +20,8 @@ export interface Handoff {
   step: string;
   /** What the step hands on, what it asks the human, or why it failed. */
   text: string;
+  /** What the human needs to know at a glance, in at most five lines that aren't empty: what the card set out to do, what has happened so far, and what it needs from them. Only a step that stopped for the human, or that was done at a step with a gate, has one, and only when it gave one. */
+  brief?: string;
   /** Where the card goes next, or null when the step isn't done. */
   next: string | null;
   /** Whether it stopped to ask the human something. It runs again with their answer. */
@@ -142,8 +144,11 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     settings,
     doing,
   });
-  const { status, handoff, next = step.next[0]!.step, slices = [], cards = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; next?: string; slices?: Slice[]; cards?: CaseCard[] };
-  const ended: Handoff = { step: step.name, text: handoff.trim(), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
+  const { status, handoff, brief, next = step.next[0]!.step, slices = [], cards = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; next?: string; slices?: Slice[]; cards?: CaseCard[] };
+  // Only the human reads a brief, so it is kept only where they are asked something.
+  const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
+  const short = asks && brief !== undefined ? briefOf(brief) : "";
+  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
     return { ...ended, text: `${ended.text}${cardsShown(tidied, step.card)}`, cards: tidied };
@@ -155,6 +160,19 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   // The step runs again after that, and its agent sees what it handed off, so this tells it. The first line is what the watch shows.
   if (wrong !== null) return { ...ended, next: null, text: `hive can't make the slices that ${step.name} gave: ${wrong}.\n\n${ended.text}` };
   return { ...ended, next: END, slices: tidied };
+}
+
+/** The most lines that a brief keeps. */
+const BRIEF_LINES = 5;
+
+/** A step's brief as it is kept: its first five lines that aren't empty, each trimmed. */
+function briefOf(brief: string): string {
+  return brief
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .slice(0, BRIEF_LINES)
+    .join("\n");
 }
 
 /**
@@ -343,7 +361,9 @@ function answerShape(step: Step, canSlice: boolean): object {
   const slices = { type: "array", items: { type: "object", properties: slice, required: Object.keys(slice), additionalProperties: false } };
   const card = { title: CARD_TITLE, text: { type: "string", pattern: "\\S" }, case: ONE_LINE };
   const cards = { type: "array", maxItems: MOST_CARDS, items: { type: "object", properties: card, required: Object.keys(card), additionalProperties: false } };
-  return { type: "object", properties: { ...always, ...(canSlice && { slices }), ...(step.card !== "" && { cards }) }, required: Object.keys(always), additionalProperties: false };
+  // Any step can stop for the human, so any can give a brief, and none has to.
+  const brief = { type: "string" };
+  return { type: "object", properties: { ...always, brief, ...(canSlice && { slices }), ...(step.card !== "" && { cards }) }, required: Object.keys(always), additionalProperties: false };
 }
 
 function stepMessage(step: Step, card: string, handoffs: Handoff[], told: Told[], canSlice: boolean): string {
@@ -395,6 +415,8 @@ ${card}`,
     const ways = step.next.map(({ step: name, when }) => `  - ${name}: ${when}`).join("\n");
     parts[parts.length - 1] += `\n- **next:** Where the card goes next. Unless the step is done, it isn't used.\n${ways}`;
   }
+  const briefWhen = step.gates.length > 0 ? "Give it when the status is needs-human or done, since a human is asked about this step either way." : "Give it only when the status is needs-human. Otherwise leave it out.";
+  parts[parts.length - 1] += `\n- **brief:** For the human, who reads it first and the hand-off only when they want to, so that they can answer from it alone where they can. At most ${BRIEF_LINES} lines: what the card set out to do, what has happened so far, and what it needs from them. ${briefWhen}`;
   if (canSlice) parts[parts.length - 1] += `\n- **slices:** ${SLICES}`;
   if (step.card !== "") parts[parts.length - 1] += `\n- **cards:** ${CARDS}`;
   for (const gate of step.gates) {
