@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { GAP, HEIGHT, ROWS, TOP, WORD,pixelsOf, rectanglesOf } from "../herdr/mods/hive/wordmark.js";
+import { GAP, HEIGHT, ROWS, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "../herdr/mods/hive/wordmark.js";
 
 /** What the runs of pixels look like, a line of text for each row. */
 function painted(version: string): string[] {
@@ -127,6 +127,66 @@ for (const width of [WORD.width, 200]) {
     assert.ok(TOP + WORD.height * scale + GAP + height <= HEIGHT, "it fits in the header");
   });
 }
+
+// At a word 288 wide: the line's width, and the wings of the bees on it, given how many runs and how many wait.
+const LINES: [version: string | null, running: number, waiting: number, line: number, wings: string[]][] = [
+  ["0.0.0", 1, 1, 221, ["up", "flat"]],
+  ["0.0.0", 0, 0, 221, []],
+  ["0.0.0", 20, 5, 221, Array(11).fill("up")],
+  ["0.0.0", 3, 20, 221, [...Array(3).fill("up"), ...Array(8).fill("flat")]],
+  [null, 20, 0, 288, Array(14).fill("up")],
+];
+for (const [version, running, waiting, length, wings] of LINES) {
+  for (const width of [WORD.width, 200]) {
+    test(`beside the version ${version}, under a word ${width} wide, ${running} running and ${waiting} in the queue stand as ${wings.length} bees on a line ${length} wide`, () => {
+      const scale = width / WORD.width;
+      const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 1e-9, `${what} is ${actual}, not ${expected}`);
+      const pixels = version === null ? null : pixelsOf(version)!;
+      const { height, line, bees } = lineOf(pixels, width, running, waiting);
+      near(height, 18 * scale, "the row's height, which is the version's");
+      assert.equal(line.color, SHADE);
+      for (const [side, expected] of [["left", 0], ["top", 12], ["width", length], ["height", 4]] as const) near(line[side], expected * scale, `the line's ${side}`);
+      if (pixels !== null) {
+        const start = Math.min(...rectanglesOf(pixels, width).rectangles.map(({ left }) => left));
+        near(line.left + line.width + 8 * scale, start, "the end of the line and the gap");
+      }
+      assert.deepEqual(bees.map(({ wings }) => wings), wings);
+      bees.forEach((bee, i) => {
+        near(bee.left, (4 + 20 * i) * scale, `the left of bee ${i}`);
+        near(bee.top, -4 * scale, `the top of bee ${i}`);
+        near(bee.size, 16 * scale, `the size of bee ${i}`);
+        assert.ok(bee.left + bee.size <= line.left + line.width + 1e-9, `bee ${i} is whole on the line`);
+      });
+    });
+  }
+}
+
+test("the bees on the line have the design's shapes and colours, with their wings up or flat", () => {
+  const read = (name: string) => readFileSync(path.join(import.meta.dirname, `../herdr/mods/hive/${name}`), "utf8");
+  /** The squares of 1 of each colour, in a bee's box of 16 by 16. */
+  const squares = (paths: [color: string, d: string][]) => {
+    const box = Array.from({ length: 16 }, () => Array<string>(16).fill(""));
+    for (const [color, d] of paths) {
+      for (const found of d.matchAll(/M(-?\d+) (-?\d+)h(\d+)v(\d+)/g)) {
+        const [left, top, width, height] = found.slice(1).map(Number) as [number, number, number, number];
+        assert.ok(left >= 0 && top >= 0 && left + width <= 16 && top + height <= 16, "it is inside the box");
+        for (const row of box.slice(top, top + height)) row.fill(color, left, left + width);
+      }
+    }
+    return box;
+  };
+  const drawn = (svg: string) => {
+    assert.match(svg, /viewBox="0 0 16 16"/);
+    return squares([...svg.matchAll(/<path[^>]*?fill="([^"]+)"[^>]*?d="([^"]+)"/g)].map((found) => [found[1]!, found[2]!]));
+  };
+  // The card's paths, which are 4 too high for the box, moved 4 down.
+  const down = (d: string) => d.replace(/M(-?\d+) (-?\d+)/g, (_, x, y) => `M${x} ${Number(y) + 4}`);
+  const body: [string, string][] = [["#ffaf00", down("M2 4h2v4h-2zM0 8h4v4h-4zM8 4h4v8h-4z")], ["#875f00", down("M4 4h4v8h-4zM12 4h2v4h-2zM12 8h4v4h-4z")]];
+  const up = read("bee-up.svg");
+  assert.deepEqual(drawn(up), squares([...body, ["#e9e4dc", down("M6 0h4v4h-4z")], ["#e9e4dc", down("M4 -4h2v4h-2zM10 -4h2v4h-2z")]]));
+  assert.match(up, /class="h-wing"[^>]*d="M4 0h2v4h-2zM10 0h2v4h-2z"/, "the wings are marked");
+  assert.deepEqual(drawn(read("bee-flat.svg")), squares([...body, ["#e9e4dc", down("M4 0h8v4h-8z")]]));
+});
 
 test("the layout gives the wordmark and the version just the height they need", () => {
   const find = (node: any): any => (node.id === "hive" ? node : (node.children ?? []).map(find).find(Boolean));

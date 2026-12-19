@@ -1,6 +1,7 @@
-// The top of the sidebar: its sizes, and the version of hive under the word, as
-// pixels, since Herdr has no font like the word's. It imports nothing of
-// Herdr's, so that the tests can run it. main.js draws it.
+// The top of the sidebar: its sizes, the version of hive under the word, as
+// pixels, since Herdr has no font like the word's, and the line beside it with a
+// bee for each test run. It imports nothing of Herdr's, so that the tests can run
+// it. main.js draws it.
 
 /** The size of hive.svg, which fills the sidebar's own width of 320, with SIDE free on each side. */
 export const WORD = { width: 288, height: 112 };
@@ -108,4 +109,31 @@ export function rectanglesOf(pixels, width) {
   const shadows = pixels.shadows.map((line) => scaled(line, SHADE));
   const digits = pixels.runs.map((run) => scaled({ left: run.left * PIXEL, top: run.top * PIXEL, width: run.width * PIXEL, height: PIXEL }, COLORS[run.top]));
   return { height: (ROW + SHADOW) * scale, rectangles: [...shadows, ...digits] };
+}
+
+/** How high the line is, at the bottom of the row. */
+const LINE = 4;
+/** How big a bee on the line is, where the first one is, and how far each next one is from it. */
+const BEE = 16;
+const FIRST = 4;
+const STEP = 20;
+
+/**
+ * The line under a word of this width, which ends GAP before the version that
+ * `pixelsOf` gives, or where the word does when there is none, and the bees that
+ * stand on it, from its left: wings up for each of the runs that `running` counts,
+ * then wings flat for each that is `waiting`, as many whole ones as fit. The tops
+ * are from the top of the row, so a bee's top is above it, in GAP. The height is
+ * the row's, as `rectanglesOf` has it.
+ */
+export function lineOf(pixels, width, running, waiting) {
+  const scale = width / WORD.width;
+  const length = pixels === null ? WORD.width : WORD.width - SHADOW - pixels.width * PIXEL - GAP;
+  const room = Math.max(0, Math.floor((length - FIRST - BEE) / STEP) + 1);
+  const wings = [...Array(running).fill("up"), ...Array(waiting).fill("flat")].slice(0, room);
+  return {
+    height: (ROW + SHADOW) * scale, // As high as the version, with its shadow, so that the row is as high with no version.
+    line: { left: 0, top: (ROW - LINE) * scale, width: length * scale, height: LINE * scale, color: SHADE },
+    bees: wings.map((wing, i) => ({ left: (FIRST + STEP * i) * scale, top: (ROW - LINE - BEE) * scale, size: BEE * scale, wings: wing })),
+  };
 }
