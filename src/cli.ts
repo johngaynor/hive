@@ -27,7 +27,7 @@ import { plain } from "./plain.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
-import { MOST_TIMES, answerGate, isFinished, position, resumeRun, runCard } from "./run.ts";
+import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./run.ts";
 import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
@@ -766,7 +766,14 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     say(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
     const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
     say(commands(run.folder, ...replies));
-  } else if (stop === "end") say(`The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`);
+  } else if (stop === "end") {
+    const waits = waitsFor(run);
+    say(
+      waits === null
+        ? `The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`
+        : `The run ended after ${run.handoffs.at(-1)!.step}. It waits for ${issuesShown(waits)}, and hive watch goes on with it from here, and asks you once ${waits.length === 1 ? "that is" : "those are"} closed.`,
+    );
+  }
   else if (stop === "sliced") await makeSubIssues(run);
   else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no word from you in between. To have it go on all the same, or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
   else fail(`\nThe run stops here. To run ${next} again, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);

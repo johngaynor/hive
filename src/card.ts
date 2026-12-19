@@ -191,11 +191,60 @@ export async function replyToQuestion(run: Run): Promise<string | null> {
 }
 
 /**
+ * Marks the issue that a card came from as blocked by each of `blockers`, the
+ * issues that it waits for, where that is in the same tracker as they are. A
+ * card from no issue gets no relation, and nor does one whose issue is in
+ * another tracker than all of them, and nothing is asked then. A blocker that
+ * the issue has already isn't marked again. It never throws, and gives back why
+ * it couldn't mark one, if it couldn't.
+ */
+export async function blockOnIssues(card: string, blockers: IssueName[]): Promise<{ why?: string }> {
+  const source = sourceOf(card);
+  if (source === null || !URL.canParse(source.link)) return {};
+  const home = new URL(source.link).host;
+  const own = blockers.filter(({ link }) => URL.canParse(link) && new URL(link).host === home);
+  const asked = own.length === 0 ? null : withTracker(card, "block");
+  if (asked === null) return {};
+  const couldnt = (names: string, error: unknown) => `hive couldn't mark ${source.name} as blocked by ${names}, so mark it yourself: ${source.link}. ${oneLine(error)}`;
+  let found: { tracker: Tracker; issue: Issue };
+  try {
+    found = await asked.found();
+  } catch (error) {
+    return { why: couldnt(own.map(({ name }) => name).join(" and "), error) };
+  }
+  const failed: string[] = [];
+  for (const blocker of own) {
+    if (found.issue.blockers.some(({ id }) => id === blocker.id)) continue;
+    try {
+      await found.tracker.block(found.issue, blocker);
+    } catch (error) {
+      failed.push(couldnt(blocker.name, error));
+    }
+  }
+  return failed.length === 0 ? {} : { why: failed.join("\n") };
+}
+
+/** Those of `issues` that are closed, each read from its own tracker. Throws a HiveError that says why when one can't be read. */
+export async function closedOf(issues: IssueName[]): Promise<IssueName[]> {
+  const closed = await Promise.all(
+    issues.map(async (issue) => {
+      const link = URL.canParse(issue.link) ? new URL(issue.link) : null;
+      for (const tracker of link === null ? [] : TRACKERS) {
+        const reading = tracker.read(link!);
+        if (reading !== null) return (await reading).closed;
+      }
+      throw new HiveError(`hive can't tell whether ${issue.name} is closed, since it knows no tracker that has ${issue.link}`);
+    }),
+  );
+  return issues.filter((_, i) => closed[i]);
+}
+
+/**
  * The issue that a card came from, when that is in a tracker that can do `can`,
  * and how to read it. Which tracker that is goes by the link alone, so that no
  * other card sends a request, and nothing is read until `found` is called.
  */
-function withTracker(card: string, can: "ask" | "settle" | "start"): { source: { name: string; link: string }; found: () => Promise<{ tracker: Tracker; issue: Issue }> } | null {
+function withTracker(card: string, can: "ask" | "settle" | "start" | "block"): { source: { name: string; link: string }; found: () => Promise<{ tracker: Tracker; issue: Issue }> } | null {
   const source = sourceOf(card);
   if (source === null || !URL.canParse(source.link)) return null;
   for (const tracker of TRACKERS.filter((one) => one[can] !== undefined)) {
