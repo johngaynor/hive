@@ -19,7 +19,8 @@
 // The Dependencies tab has the same issues as small cards, each with only its
 // identifier and status, in columns by how many steps they wait for, as graph.js
 // places them, with another space's issue that blocks one of them, and those with
-// no relations at all in rows below. Pointing at a card shows its title, and a
+// no relations at all in rows below. A line in the dim colour, behind the cards,
+// joins each blocker to what it blocks. Pointing at a card shows its title, and a
 // click opens it in Linear.
 //
 // Each row of Ready to start has Start at its end, which agents.js runs. The row
@@ -201,11 +202,22 @@ export function dependenciesBody(t, state, search, _cards, _starts, width) {
   const heading = (text, { left, width: wide }, top) => div().absolute().left(left).top(top).w(wide).text_size(11).font_semibold().text_color(t.muted).truncate().child(text);
   return el.child(div().id("deps").flex_1().min_h(0).w_full().p(6).overflow_scroll()
     .child(div().relative().flex_none().w(graph.width).h(graph.height)
+      .children(graph.links.map((link) => connector(t, link, graph)))
       .children(graph.columns.map((column) => heading(column.heading, column, column.top)))
       .children(graph.cards.map((card) => depCard(t, card)))
       .when(graph.free.length > 0, (el) => el.child(heading("No relations", graph.free[0], graph.freeTop)))
       .children(graph.free.map((card) => depCard(t, card)))));
 }
+
+/** The line from a blocker to what it blocks, in the Dependencies tab, as graphOf works it out: its boxes, and the square at its end, in the dim colour. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
+function connector(t, { from, to, segments, end }, graph) {
+  const box = ({ left, top, width, height }) => div().absolute().left(left).top(top).w(width).h(height).bg(t.dim);
+  return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(graph.width).h(graph.height)
+    .children([...segments.map(box), box({ ...end, width: END, height: END })]);
+}
+
+/** How big the square is at the blocked end of a line, as graphOf has it. */
+const END = 6;
 
 /** A card of the Dependencies tab, at its place: the issue's identifier, and its status under it. Pointing at it shows its title, and names the space of another space's issue. A click opens it in Linear. */
 function depCard(t, { issue: { id, identifier, title, url, state }, space, left, top, width, height }) {

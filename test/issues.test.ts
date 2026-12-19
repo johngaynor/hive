@@ -230,6 +230,30 @@ test("the Dependencies tab, after Issues, places what the one read found as card
   assert.deepEqual(listed(), []);
 });
 
+test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour, behind the cards, and none to a card that the search hides", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+  const { pick, answer, draw, search } = await panel();
+  // LAB-5 waits for LAB-4 and for another space's LAB-3, and LAB-4 for LAB-2.
+  pick("Dependencies");
+  await answer(LISTS(LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")));
+  /** The ids of the graph's own elements, in the order they are drawn, and each element by its id. */
+  const drawn = () => {
+    const { ids } = draw();
+    return { order: ids.get("deps").kids[0].kids.filter((kid: object) => "elementId" in kid).map(({ elementId }: { elementId: string }) => elementId) as string[], ids };
+  };
+  const { order, ids } = drawn();
+  const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-5", "link-LAB-2-LAB-4"];
+  assert.deepEqual(order.filter((id) => id.startsWith("link-")), links);
+  for (const id of links) {
+    const { fills } = read(ids.get(id));
+    assert.ok(fills.length > 1 && fills.every((fill) => fill === "dim"), `${id} is drawn in the dim colour`);
+  }
+  assert.ok(order.indexOf(links.at(-1)!) < order.findIndex((id) => id.startsWith("dep-")), "the lines are behind the cards");
+
+  search("lab-5");
+  assert.deepEqual(drawn().order.filter((id) => id.startsWith("link-")), ["link-LAB-3-LAB-5"], "a card that the search hides has no line");
+});
+
 test("both tabs tag each issue with no Space label, and say that the watch won't start it from Todo until it has the space's", async () => {
   const { pick, draw } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
   const TIP = "The watch won't start it from Todo until it has the label Space/api";
