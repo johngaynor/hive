@@ -7,6 +7,9 @@ export function heightOf(narrow) {
   return narrow ? 84 : 36;
 }
 
+/** What cards.ts says of the folder of a space with several repos, for the samples that `herdr-app check` draws. */
+export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one repo, so hive can't tell which one this is for:\n  api → /code/api\n  web → /code/web\nhive works from a space's folder only when the space has one repo. Run this from the main folder of the repo that you mean.";
+
 /** How long Start reads as starting at most, in that section and those tabs. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
 /** How long the tabs give a watch, a dispatcher or a hive web to end, and the Dashboard a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
@@ -106,7 +109,7 @@ export function whenOf(time, now) {
 export function tipOf(at) {
   if (at === null) return "";
   if (at.problem) return at.problem;
-  if (at.repo === null) return "Open a terminal in a repo to watch it.";
+  if (at.repo === null) return at.noRepo ?? "Open a terminal in a repo to watch it."; // That is why the space can't be used, when its folder is that of a space with several repos or none.
   const name = at.repo.split("/").at(-1);
   if (at.running) return `${name}, since ${startOf(at)}`;
   return `The pull requests of ${name} wait until it runs.`;

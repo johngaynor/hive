@@ -30,6 +30,9 @@ for (const [what, at, tip, name] of DISPATCHER) {
   test(`hovering the icon says "${tip}" while the dispatcher ${what}`, () => assert.equal(dispatcherTip(at, name), tip));
 }
 
+/** What cards.ts says of the folder of a space that can't be used. */
+const NO_REPO = `The space /s has no repo.\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "/s/repos/"`;
+
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 const PID = { pid: 7, since: SINCE };
 const KEY = `7 ${SINCE}`;
@@ -59,6 +62,7 @@ const LINES: [what: string, at: object, presses: object, words: string, button?:
   ["couldn't be read", { repo: API, watch: null, problem: "node ended with 1" }, {}, "unknown", null, false, /^Couldn't read the watch: node ended with 1$/],
   ["couldn't be read at the first look", { repo: null, watch: null, problem: "node ended with 1" }, {}, "unknown", null, false, /^Couldn't read the watch: node ended with 1$/],
   ["has no repo", { repo: null, watch: null }, {}, "no repo", null, false, /^Open a terminal in a repo to watch it\.$/],
+  ["is of a space that can't be used", { repo: null, watch: null, noRepo: NO_REPO }, {}, "no repo", null, false, /^The space \/s has no repo\.\nTo add one/],
   ["is not known yet", {}, {}, "Looking…"],
 ];
 for (const [what, at, presses, words, button = null, can = false, below] of LINES) {
@@ -113,6 +117,7 @@ for (const [at, when] of WHENS) {
 const TIPS: [what: string, at: object | null, tip: string][] = [
   ["is not known yet", null, ""],
   ["has no repo", { repo: null }, "Open a terminal in a repo to watch it."],
+  ["is of a space that can't be used", { repo: null, noRepo: NO_REPO }, NO_REPO],
   ["is unknown", { repo: API, problem: "this space is on another computer" }, "this space is on another computer"],
   ["is off", { repo: API, running: null }, "The pull requests of api wait until it runs."],
   ["is starting", { repo: API, running: null, starting: true }, "The pull requests of api wait until it runs."],

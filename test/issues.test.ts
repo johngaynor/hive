@@ -314,6 +314,7 @@ test("an issue that Start all couldn't start says why in its own row, and the ne
 /** Each row is what the panel has read when no issue can be started, and what the dimmed Start and Start all say of that. */
 const CANT: [what: string, seen: object, tip: string][] = [
   ["there is no repo", { space: "s1", repo: null, cards: [], start: null }, "Open a terminal in a repo to see its cards."],
+  ["the space can't be used", { space: "s1", repo: null, cards: [], start: null, noRepo: "The space /s has no repo." }, "The space /s has no repo."],
   ["the cards couldn't be read", { space: "s1", repo: "/code/api", cards: [], problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["nothing is read yet", {}, "Looking for cards."],
   ["the cards are of the space you just left", { ...SEEN, space: "s2" }, "Looking for cards."],

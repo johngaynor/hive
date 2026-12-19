@@ -21,7 +21,7 @@ import type { Handoff } from "../src/step.ts";
 import { agentNote, fileOf, git, lock, lockRoutine, lockRun, lockTests, lockWatch, noteRoutine, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../src/worktree.ts";
-import { all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, setEnv } from "./fake-claude.ts";
+import { all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -512,8 +512,57 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, routines: { running: [], ended: [] }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [] }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
 });
+
+test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  t.after(lockRoutine(routineAt(checkout, "flaky-tests-1")));
+  const space = ownSpaceFolder(checkout);
+  assert.deepEqual(cardsOf([space]), { ...cardsOf([checkout]), space });
+  assert.equal(cardsOf([checkout]).space, null);
+  const routines = printed<{ routines: Routines }>(space).routines;
+  assert.equal(routines.running.length, 1);
+  assert.deepEqual(routines, printed<{ routines: Routines }>(checkout).routines);
+
+  const other = clonedRepo(t).checkout;
+  assert.deepEqual([cardsOf([other, space]).repo, cardsOf([space, other]).repo], [other, checkout]);
+});
+
+/** Each row is a space that the panel can't use from its folder, how it comes to that, and the parts of what the panel then says, given the space's folder and its repo's main folder. They are those of the same rows in space.test.ts. */
+const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[]][] = [
+  [
+    "two repos",
+    (t, space) => symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(space, "repos/api")),
+    (space, checkout) => [`The space ${space} has more than one repo`, "\n  api → ", `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
+  ],
+  [
+    "no links",
+    (_, space) => rmSync(path.join(space, "repos"), { recursive: true }),
+    (space) => [`The space ${space} has no repo`, `\n  ln -s "<repo's main folder>" "${space}/repos/"`],
+  ],
+  [
+    "an only link that leads nowhere",
+    (_, space, checkout) => {
+      const link = path.join(space, "repos", path.basename(path.dirname(checkout)));
+      rmSync(link);
+      symlinkSync(path.join(checkout, "gone"), link);
+    },
+    (space, checkout) => [`The space ${space} has no repo`, `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`, `\n  ln -s "<repo's main folder>" "${space}/repos/"`],
+  ],
+];
+for (const [what, make, says] of NO_ONE_REPO) {
+  test(`from the folder of a space with ${what}, the panel has no repo, and says why`, (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", []);
+    const space = ownSpaceFolder(checkout);
+    make(t, space, checkout);
+    const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
+    assert.deepEqual([rest.repo, rest.label, rest.cards, rest.watch, rest.start, rest.space], [null, null, [], null, null, space]);
+    for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
+  });
+}
 
 test("the panel has the label of the repo's space, from a card's worktree too, and none when the repo is in no space or in several", (t) => {
   const { checkout } = clonedRepo(t);

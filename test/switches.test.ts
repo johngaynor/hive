@@ -289,6 +289,7 @@ const LOOKS: [file: "dispatcher" | "watch" | "web", how: string, seen: object, c
   ["watch", "hasn't been looked at", {}, "dim", "Watch: Looking…. "],
   ["watch", "can't be read", UNREAD_WATCH, "ansi1", "Watch: Unknown. Error: broken"],
   ["watch", "has no repo", { repo: null, watch: null }, "dim", "Watch: No repo. Open a terminal in a repo to watch it."],
+  ["watch", "has a space that can't be used", { repo: null, watch: null, noRepo: "The space /s has no repo." }, "dim", "Watch: No repo. The space /s has no repo."],
   ["watch", "is in a space on another computer", THERE, "dim", "Watch: Unknown. this space is on another computer"],
   ["dispatcher", "runs", { dispatcher: dispatcher(RUNNING) }, "ansi2", "Dispatcher: Running. Since 14:02"],
   ["dispatcher", "runs while the space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING) }, "ansi2", "Dispatcher: Running. Since 14:02", { ...IN_TAB, spaces: [AWAY] }],
