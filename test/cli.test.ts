@@ -24,6 +24,30 @@ test("show prints where a card starts, by its label, the model of each step that
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n"), stdout);
 });
 
+test("show --mermaid prints every way in and every edge of the factory as a flowchart, and another flag is refused", () => {
+  const { status, stdout, stderr } = hive(FACTORY, "show", FACTORY, "--mermaid");
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.split("\n"), [
+    "flowchart LR",
+    '  start((start)) -->|"Flow/research"| research',
+    '  start -->|"any other card"| plan',
+    '  research -->|"The human approved something."| plan',
+    '  research -->|"The human approved nothing."| done((end))',
+    "  plan --> build",
+    "  build --> review",
+    '  review -->|"Nothing must be fixed."| pr',
+    '  review -->|"Something must be fixed."| build',
+    '  pr -->|"The pull request is open and has all of the work."| done',
+    '  pr -->|"You settled a conflict or fixed a failed check and have not pushed it."| review',
+    "",
+  ]);
+
+  const other = hive(FACTORY, "show", FACTORY, "--other");
+  assert.equal(other.status, 2);
+  assert.equal(other.stdout, "");
+  assert.match(other.stderr, /\n  hive show <factory> --mermaid\s+\S/);
+});
+
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
   const claude = fakeClaude(t, [event("assistant", { type: "text", text: "I'll read the code." }) + asks]);
   const { checkout } = clonedRepo(t);
@@ -194,31 +218,56 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory, and hive design", () => {
+test("hive with no command lists hive stop, hive run with and without a factory, hive design and hive design saved", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive design +\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/]) assert.match(stderr, form);
 });
 
 const SYSTEM = "https://claude.ai/design/p/abc/artifact/system";
 const PROTOTYPES = "https://claude.ai/public/artifacts/xyz-123";
+const AT = "2026-12-19T16:46:18.123Z";
 
-/** Each row is the design that origin's hive.yaml names, the kinds whose files are saved, and what hive design then says of each kind: its link and whether it is saved, or that it isn't named. */
-const DESIGNS: [what: string, yaml: string, saved: string[], told: Record<string, [link: string, saved: boolean] | null>][] = [
-  ["no design", "commands: []", [], { system: null, prototypes: null }],
-  ["only prototypes, with nothing saved", `design:\n  prototypes: ${PROTOTYPES}`, [], { system: null, prototypes: [PROTOTYPES, false] }],
-  ["both, with a file saved in system", `design:\n  system: ${SYSTEM}\n  prototypes: ${PROTOTYPES}`, ["system"], { system: [SYSTEM, true], prototypes: [PROTOTYPES, false] }],
+/** Saves a file of the design of that kind in the folder that all of the repo's worktrees share, as a chat would. */
+function saveDesignFile(checkout: string, kind: string): void {
+  mkdirSync(path.join(checkout, ".git/hive-design", kind, "project"), { recursive: true });
+  writeFileSync(path.join(checkout, ".git/hive-design", kind, "project/A.dc.html"), "<html>");
+}
+
+/** Each row is the design that origin's hive.yaml names, the kinds whose files are saved, what saved.json records, and what hive design then says of each kind: its link and what it says of its files, or that it isn't named. */
+const DESIGNS: [what: string, yaml: string, saved: string[], recorded: object | null, told: Record<string, [link: string, said: RegExp] | null>][] = [
+  ["no design", "commands: []", [], null, { system: null, prototypes: null }],
+  ["only prototypes, with nothing saved", `design:\n  prototypes: ${PROTOTYPES}`, [], null, { system: null, prototypes: [PROTOTYPES, /^ +Nothing is saved there yet\. Save its files there, then run hive design saved prototypes\./] }],
+  [
+    "both, with system saved and recorded for its link",
+    `design:\n  system: ${SYSTEM}\n  prototypes: ${PROTOTYPES}`,
+    ["system"],
+    { system: { link: SYSTEM, at: AT } },
+    { system: [SYSTEM, /^ +Its files were saved there on 2026-12-19 16:46 UTC\./], prototypes: [PROTOTYPES, /^ +Nothing is saved there yet\./] },
+  ],
+  [
+    "prototypes, saved and recorded for a link that hive.yaml no longer names",
+    `design:\n  prototypes: ${PROTOTYPES}`,
+    ["prototypes"],
+    { prototypes: { link: "https://claude.ai/public/artifacts/old", at: AT } },
+    { system: null, prototypes: [PROTOTYPES, /^ +Its files there aren't recorded as saved for this link\. Save them again, then run hive design saved prototypes\./] },
+  ],
+  [
+    "prototypes, saved with nothing recorded",
+    `design:\n  prototypes: ${PROTOTYPES}`,
+    ["prototypes"],
+    null,
+    { system: null, prototypes: [PROTOTYPES, /^ +Its files there aren't recorded as saved for this link\./] },
+  ],
 ];
 
-for (const [what, yaml, saved, told] of DESIGNS) {
-  test(`hive design lists the designs that hive.yaml names, with their folders and whether they are saved, when it names ${what}`, (t) => {
+for (const [what, yaml, saved, recorded, told] of DESIGNS) {
+  test(`hive design lists the designs that hive.yaml names, with their folders and when they were saved, when it names ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", yaml);
     writeFileSync(path.join(checkout, "hive.yaml"), `design:\n  system: https://claude.ai/artifacts/mine\n`); // The checkout's own file doesn't count.
-    for (const kind of saved) {
-      mkdirSync(path.join(checkout, ".git/hive-design", kind, "project"), { recursive: true });
-      writeFileSync(path.join(checkout, ".git/hive-design", kind, "project/A.dc.html"), "<html>");
-    }
+    for (const kind of saved) saveDesignFile(checkout, kind);
+    if (recorded !== null) writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify(recorded));
     const { status, stdout, stderr } = hive(checkout, "design");
     assert.equal(status, 0, stderr);
     if (Object.values(told).every((one) => one === null)) assert.match(stdout, /names no design/);
@@ -228,10 +277,43 @@ for (const [what, yaml, saved, told] of DESIGNS) {
         assert.ok(!stdout.includes(`${kind}:`) && !stdout.includes(folder), `${kind} isn't listed: ${stdout}`);
         continue;
       }
-      const [link, isSaved] = one;
+      const [link, says] = one;
       const [, said] = stdout.split(`  ${kind}: ${link}\n    save its files in ${folder}\n`);
       assert.ok(said !== undefined, `${kind} is listed with its link and folder: ${stdout}`);
-      assert.match(said, isSaved ? /^ +Its files are saved there\./ : /^ +Nothing is saved there yet\./);
+      assert.match(said, says);
     }
+  });
+}
+
+/** Each row is what origin's hive.yaml names, the kinds whose files are saved, the kind that hive design saved is given, and what it then says, or null where it records the link and the time. */
+const SAVES: [what: string, yaml: string, saved: string[], kind: string, refused: RegExp | null][] = [
+  ["a design that is named and saved", `design:\n  system: ${SYSTEM}\n  prototypes: ${PROTOTYPES}`, ["prototypes"], "prototypes", null],
+  ["a kind of design that hive doesn't know", `design:\n  prototypes: ${PROTOTYPES}`, ["prototypes"], "colours", /hive design saved takes system or prototypes, not colours/],
+  ["a design that hive.yaml doesn't name", `design:\n  prototypes: ${PROTOTYPES}`, ["system"], "system", /names no system design/],
+  ["a design with no file saved", `design:\n  prototypes: ${PROTOTYPES}`, [], "prototypes", /No file of the prototypes design is saved in /],
+];
+
+for (const [what, yaml, saved, kind, refused] of SAVES) {
+  test(`hive design saved, given ${what}, ${refused === null ? "records the link and the time" : "is refused and records nothing"}`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", yaml);
+    for (const one of saved) saveDesignFile(checkout, one);
+    const record = path.join(checkout, ".git/hive-design/saved.json");
+    const before = Date.now();
+    const { status, stdout, stderr } = hive(checkout, "design", "saved", kind);
+    if (refused !== null) {
+      assert.equal(status, 1, stdout);
+      assert.match(stderr, refused);
+      assert.equal(existsSync(record), false, "nothing is recorded");
+      return;
+    }
+    assert.equal(status, 0, stderr);
+    const { prototypes, ...others } = JSON.parse(readFileSync(record, "utf8")) as Record<string, { link: string; at: string }>;
+    assert.deepEqual(others, {}, "only the design that was saved is recorded");
+    assert.equal(prototypes!.link, PROTOTYPES);
+    const at = Date.parse(prototypes!.at);
+    assert.ok(at >= before - 1000 && at <= Date.now(), `the time is now: ${prototypes!.at}`);
+    assert.match(stdout, new RegExp(`Recorded that the prototypes design, ${PROTOTYPES}, was saved in .* on \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC\\.`));
+    assert.match(hive(checkout, "design").stdout, /Its files were saved there on \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   });
 }

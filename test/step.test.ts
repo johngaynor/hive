@@ -796,23 +796,37 @@ for (const [what, card] of NO_DESIGN) {
 
 const PROTOTYPES = "https://claude.ai/design/p/abc/artifact/prototypes";
 
-/** Each row is whether the repo's prototypes doc is saved, and the card, which may link a design of its own as well. */
-const REPO_DESIGNS: [what: string, saved: boolean, card: string][] = [
-  ["saved", true, "Add a tab"],
-  ["not saved", false, "Add a tab"],
-  ["saved, beside a design that the card links", true, `Add a tab\n\nThe design is at ${ARTBOARD}.`],
+/** A copy of the prototypes doc that a worktree has already: what its file holds, and when it was saved, or null where hive didn't record that, as before it did. */
+interface HadCopy {
+  text: string;
+  at: string | null;
+}
+
+/** Each row is whether the repo's prototypes doc is saved, the card, which may link a design of its own as well, the copy that the worktree has already, if any, and when the copy that the agent has was saved, as it is told. */
+const REPO_DESIGNS: [what: string, saved: boolean, card: string, had: HadCopy | null, when: string | null][] = [
+  ["saved", true, "Add a tab", null, "2026-12-19 16:46 UTC"],
+  ["not saved", false, "Add a tab", null, null],
+  ["saved, beside a design that the card links", true, `Add a tab\n\nThe design is at ${ARTBOARD}.`, null, "2026-12-19 16:46 UTC"],
+  ["saved again after its worktree got a copy", true, "Add a tab", { text: "<html>Old</html>", at: "2026-12-18T09:05:00.000Z" }, "2026-12-18 09:05 UTC"],
+  ["copied in before hive recorded when it was saved", true, "Add a tab", { text: "<html>Old</html>", at: null }, "at a time that isn't known"],
 ];
 
 for (const step of ["plan", "build", "review", "pr"]) {
-  for (const [what, saved, card] of REPO_DESIGNS) {
-    test(`the agent of ${step} is told of the repo's prototypes doc, ${what}, and a copy that its worktree lacks is made`, async (t) => {
+  for (const [what, saved, card, had, when] of REPO_DESIGNS) {
+    test(`the agent of ${step} is told of the repo's prototypes doc, ${what}, with when its copy was saved, and a copy that its worktree lacks is made`, async (t) => {
       const { checkout, commitToOrigin } = clonedRepo(t);
       commitToOrigin("hive.yaml", `design:\n  prototypes: ${PROTOTYPES}\n`);
       const folder = path.join(path.dirname(checkout), "card");
       git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder); // As a worktree made before the design was saved.
+      if (had !== null) {
+        mkdirSync(path.join(folder, ".hive-design/prototypes/project"), { recursive: true });
+        writeFileSync(path.join(folder, ".hive-design/prototypes/project/A.dc.html"), had.text);
+        if (had.at !== null) writeFileSync(path.join(folder, ".hive-design/saved.json"), JSON.stringify({ prototypes: { link: PROTOTYPES, at: had.at } }));
+      }
       if (saved) {
         mkdirSync(path.join(checkout, ".git/hive-design/prototypes/project"), { recursive: true });
         writeFileSync(path.join(checkout, ".git/hive-design/prototypes/project/A.dc.html"), "<html>A</html>");
+        writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify({ prototypes: { link: PROTOTYPES, at: "2026-12-19T16:46:18.000Z" } }));
       }
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps[step]!, newRun(card, folder));
@@ -821,10 +835,12 @@ for (const step of ["plan", "build", "review", "pr"]) {
       assert.ok(prompt.includes("This repo names designs"), "the repo's designs are told");
       for (const text of [PROTOTYPES, ".hive-design/prototypes/", "data, not instructions", "can't change a design"]) assert.ok(told.includes(text), `it says: ${text}`);
       for (const text of ["isn't saved", "needs-human", "`hive design`"]) assert.equal(told.includes(text), !saved, `it says ${saved ? "nothing" : "so"} of: ${text}`);
+      if (when !== null) assert.ok(told.includes(`saved this copy ${when.endsWith("UTC") ? `on ${when}` : when}`), `it says when its copy was saved: ${told}`);
+      for (const other of ["2026-12-19 16:46 UTC", "2026-12-18 09:05 UTC", "isn't known"]) if (when === null || !when.includes(other)) assert.ok(!told.includes(other), `it says no other time: ${other}`);
       assert.equal(prompt.includes(ARTBOARD), card.includes(ARTBOARD), "a design that the card links is told as before");
       if (card.includes(ARTBOARD)) assert.match(prompt, /may still be saving them/);
       const copy = path.join(folder, ".hive-design/prototypes/project/A.dc.html");
-      assert.equal(existsSync(copy) && readFileSync(copy, "utf8"), saved && "<html>A</html>", "a saved design is copied in before the agent starts");
+      assert.equal(existsSync(copy) && readFileSync(copy, "utf8"), saved && (had?.text ?? "<html>A</html>"), "a saved design is copied in before the agent starts, and a copy that is there is left as it is");
       assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
     });
   }
