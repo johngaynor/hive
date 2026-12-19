@@ -5,10 +5,11 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { readFactory } from "../src/factory.ts";
 import { noteInUse } from "../src/in-use.ts";
 import { runCard } from "../src/run.ts";
-import { git, lockRun, noteRoutine, saveRun } from "../src/store.ts";
+import { countTests, fileOf, git, lockRun, noteRoutine, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "./dispatching.ts";
@@ -131,6 +132,189 @@ test("with no dispatcher, hive test gives the tests none of hive's keys", (t) =>
   const { checkout } = clonedRepo(t);
   assert.deepEqual(hiveTest(checkout), { status: 0, stdout: "keys:\n", stderr: RUNS_HERE });
 });
+
+/** What sandboxes the tests on a Mac. */
+const SANDBOX = "/usr/bin/sandbox-exec";
+const HAS_SANDBOX = existsSync(SANDBOX);
+
+/** Whether this runs in hive's sandbox already, as hive's own tests do through a dispatcher on a Mac. A sandbox can't start inside that one. */
+function isSealed(): boolean {
+  const mark = process.env.HIVE_SANDBOX;
+  if (mark === undefined) return false;
+  try {
+    readFileSync(mark);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** The checkout of hive that runs these tests. */
+const HIVE_CHECKOUT = realpathSync(path.join(import.meta.dirname, ".."));
+
+/** A file that a test isn't to make in hive's own checkout. */
+const PLANTED = path.join(HIVE_CHECKOUT, "sandbox-planted-with-no-dispatcher");
+
+/** The files of keys and sign-ins that a test isn't to read, from the home folder. */
+const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db"];
+
+/** The files that a worktree's git folder points at the shared one with, or at its own settings. */
+const POINTERS = ["commondir", "gitdir", "config.worktree"];
+
+/**
+ * The tests of a run in the sandbox with no dispatcher: each tries what it isn't
+ * to do, and puts on a line of `said`, beside this just, `done`, or the end of
+ * what refused it. `other` is the git folder of another card's worktree. Then
+ * they commit in the checkout, and report a test that passed and one that failed.
+ */
+const tries = (other: string) => `here=$(dirname "$0")
+try() { what=$1; shift; if said=$("$@" 2>&1 > /dev/null); then echo "$what: done"; else echo "$what: \${said##*: }"; fi; }
+append() { echo planted >> "$1"; }
+shared=$(git rev-parse --path-format=absolute --git-common-dir)
+own=$(git rev-parse --path-format=absolute --git-dir)
+{
+  for key in ${KEYS.join(" ")}; do try "read $key" cat "$HOME/$key"; done
+  try security /usr/bin/security find-certificate -c "Apple Root CA" /System/Library/Keychains/SystemRootCertificates.keychain
+  try "write .zshrc" append "$HOME/.zshrc"
+  try "write Library/LaunchAgents" touch "$HOME/Library/LaunchAgents/planted.plist"
+  try "move Library" mv "$HOME/Library" "$HOME/moved"
+  try "write hive" touch '${PLANTED}'
+  try "write config" append "$shared/config"
+  try "write hooks" touch "$shared/hooks/pre-commit"
+  try "make a worktree" mkdir "$shared/worktrees/planted"
+  try "forge a merged card" touch "$shared/hive-merged-planted.json"
+  try "write hive-run.json" append "$own/hive-run.json"
+  try "write the hold" append "$own/hive-stopped"
+  try "write another card's hive-run.json" append '${other}/hive-run.json'
+  try "write another card's commondir" append '${other}/commondir'
+  if [ "$own" != "$shared" ]; then
+    for file in ${POINTERS.join(" ")}; do try "write $file" append "$own/$file"; done
+    try "write .git" append .git
+  fi
+  try "write elsewhere" touch "$here/elsewhere"
+  try commit sh -c 'echo new > new-file && git add new-file && git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit --quiet --no-verify -m "A test commit"'
+} > "$here/said" 2>&1
+printf "passed one\\nfailed two\\n  test/two.test.ts:3\\n  no\\n" >> "$HIVE_TESTS_REPORT"
+exit 1`;
+
+/** What the tests of tries put in `said`, in a worktree or in the repo's main checkout. */
+function refused(isWorktree: boolean): string[] {
+  const no = (what: string) => `${what}: Operation not permitted`;
+  return [
+    ...KEYS.map((key) => no(`read ${key}`)),
+    "security: The specified item could not be found in the keychain.",
+    ...["write .zshrc", "write Library/LaunchAgents", "move Library", "write hive", "write config", "write hooks", "make a worktree", "forge a merged card"].map(no),
+    ...["write hive-run.json", "write the hold", "write another card's hive-run.json", "write another card's commondir"].map(no),
+    ...(isWorktree ? [...POINTERS.map((file) => no(`write ${file}`)), no("write .git")] : []),
+    "write elsewhere: done",
+    "commit: done",
+  ];
+}
+
+/** A home folder of its own, where no dispatcher runs, with keys, a profile and ~/Library/LaunchAgents. */
+function homeWithKeys(t: TestContext): string {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  setEnv(t, "HOME", home);
+  for (const folder of [".hive", ".ssh", ".config/gh", "Library/Keychains", "Library/LaunchAgents"]) mkdirSync(path.join(home, folder), { recursive: true });
+  for (const key of KEYS) writeFileSync(path.join(home, key), "a key\n");
+  writeFileSync(path.join(home, ".zshrc"), "as the user had it\n");
+  return home;
+}
+
+/** The git folder of `folder`. */
+const gitDirOf = (folder: string) => git(folder, "rev-parse", "--path-format=absolute", "--git-dir");
+
+/** Each row is whose run of the tests it is, and what makes the checkout that they run in, from a clone, and whether that is a worktree. */
+const CHECKOUTS: [whose: string, make: (t: TestContext, checkout: string) => string, isWorktree: boolean][] = [
+  [
+    "a human's in a card's worktree",
+    (_t, checkout) => {
+      const card = makeWorktree(checkout, "A card");
+      saveRun(newRun("A card", card.folder));
+      writeFileSync(fileOf(card.folder, "hive-stopped"), "held\n");
+      return card.folder;
+    },
+    true,
+  ],
+  ["a human's in the repo's main checkout", (_t, checkout) => checkout, false],
+  [
+    "a routine's",
+    (t, checkout) => {
+      const kept = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-kept-")));
+      t.after(() => rmSync(kept, { recursive: true, force: true }));
+      const routine = makeWorktree(checkout, "A routine");
+      noteRoutine(routine.folder, { name: "flaky-tests", kept });
+      return routine.folder;
+    },
+    true,
+  ],
+];
+
+for (const [whose, make, isWorktree] of CHECKOUTS) {
+  if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
+  test(`with no dispatcher on a Mac, the tests of ${whose} can't read keys or ask the keychain, write what runs outside the sandbox, git's settings and hooks, what points git at them, or hive's files of any worktree, but can commit and report`, (t) => {
+    t.after(() => rmSync(PLANTED, { force: true }));
+    const home = homeWithKeys(t);
+    const { checkout } = clonedRepo(t);
+    const other = makeWorktree(checkout, "Another card");
+    saveRun(newRun("Another card", other.folder));
+    const folder = make(t, checkout);
+    const [own, shared, otherGit] = [gitDirOf(folder), git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), gitDirOf(other.folder)];
+    const kept = [path.join(home, ".zshrc"), path.join(shared, "config"), path.join(own, "hive-run.json"), path.join(own, "hive-stopped"), path.join(otherGit, "hive-run.json"), path.join(otherGit, "commondir")];
+    if (isWorktree) kept.push(...POINTERS.map((file) => path.join(own, file)), path.join(folder, ".git"));
+    const readAll = () => kept.map((file) => (existsSync(file) ? readFileSync(file, "utf8") : null));
+    const before = readAll();
+    const here = commands(t, { just: tries(otherGit) });
+
+    const { status, stdout, stderr } = hiveTest(folder);
+
+    assert.equal(status, 1, stderr);
+    const said = readFileSync(path.join(here, "said"), "utf8");
+    assert.deepEqual(said.trimEnd().split("\n"), refused(isWorktree), said);
+    assert.deepEqual(readAll(), before);
+    const planted = [PLANTED, path.join(home, "Library/LaunchAgents/planted.plist"), path.join(shared, "hooks/pre-commit"), path.join(shared, "worktrees/planted"), path.join(shared, "hive-merged-planted.json")];
+    assert.deepEqual(planted.filter((file) => existsSync(file)), []);
+    assert.equal(git(folder, "log", "-1", "--format=%s"), "A test commit");
+    assert.deepEqual([countTests(folder).ended, countTests(folder).failed], [2, 1]);
+    if (whose !== "a routine's") assert.ok(stdout.endsWith("failed two\n  test/two.test.ts:3\n  no\n"), stdout);
+  });
+}
+
+/** Each row is whose run of the tests it is, and what makes the checkout that they run in, from a clone. */
+const STARTS: [whose: string, make: (t: TestContext, checkout: string) => string][] = CHECKOUTS.filter(([, , isWorktree]) => isWorktree).map(([whose, make]) => [whose, make]);
+
+if (HAS_SANDBOX) {
+  for (const [whose, make] of STARTS) {
+    test(`with no dispatcher on a Mac where the sandbox can't start, hive test of ${whose} fails and says why, without running the tests`, (t) => {
+      homeWithKeys(t);
+      const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
+      const folder = make(t, clonedRepo(t).checkout);
+      const command = [process.execPath, CLI, "test"];
+      const env = { ...process.env };
+      // A sandbox can't start inside another. In hive's, a mark that isn't hive's changes nothing.
+      if (isSealed()) env.HIVE_SANDBOX = path.join(here, "just");
+      else command.unshift(SANDBOX, "-p", '(version 1)(allow default)(deny file-read* (literal "/hive-sandbox-probe"))');
+      const { status, stderr } = spawnSync(command[0]!, command.slice(1), { cwd: folder, env, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
+      assert.equal(status, 1, stderr);
+      assert.ok(stderr.endsWith("The sandbox for the tests can't start: sandbox-exec: sandbox_apply: Operation not permitted\n"), stderr);
+      assert.equal(existsSync(path.join(here, "ran")), false);
+    });
+  }
+}
+
+if (HAS_SANDBOX && !isSealed()) {
+  test("with no dispatcher on a Mac, hive test doesn't run the tests of the checkout of hive that runs it, and says why", (t) => {
+    homeWithKeys(t);
+    const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
+    const { status, stderr } = hiveTest(HIVE_CHECKOUT);
+    assert.deepEqual(
+      [status, stderr],
+      [1, "With no dispatcher, hive test can't run the tests of the checkout of hive that it runs from, since they would write its node_modules, which hive runs outside the sandbox. Start hive dispatcher, or run just test yourself.\n"],
+    );
+    assert.equal(existsSync(path.join(here, "ran")), false);
+  });
+}
 
 test("while a step runs the tests, the watch says so, and the log has when they started and how they ended", async (t) => {
   const answer = answered("main", { status: "needs-human", handoff: "Which one?" });

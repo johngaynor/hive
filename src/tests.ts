@@ -6,14 +6,16 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, ftruncateSync, lstatSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 import { headOf } from "./card.ts";
+import { HIVE } from "./code.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "./error.ts";
@@ -30,7 +32,7 @@ import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownNam
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
-import { countTests, fileOf, isLocked, lockTests, noteTester, noteTests, openOwn, readReport, readRun, reportTests, routineIn, testsReport } from "./store.ts";
+import { countTests, fileOf, git, isLocked, lockTests, noteTester, noteTests, openOwn, readReport, readRun, reportTests, routineIn, testsReport } from "./store.ts";
 import type { RoutineNote } from "./store.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -65,7 +67,9 @@ exit $code`;
  * Runs all the tests of `checkout`, with their output as it comes, or once they
  * have ended when an agent runs them, and gives back the exit code. After a run
  * that failed, the tests that did come last. While a dispatcher runs on this
- * computer, they go through that. Otherwise they run here at once. However long
+ * computer, they go through that. Otherwise they run here at once, on a Mac in
+ * hive's sandbox, as on a worker, and in the checkout of hive that runs this
+ * not at all. However long
  * a run takes, it goes on while its tests report, since a busy machine can make
  * any run a long one. It is ended, as failed, when no test has reported for 5
  * minutes, or when it hasn't ended a minute after its last test did. The
@@ -84,6 +88,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     if (why !== null) throw new HiveError(why);
   }
   if (routine !== null) return testForRoutine(checkout, routine);
+  if (dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   try {
@@ -481,19 +486,24 @@ async function testHere(folder: string, { out, areas = [] }: Own): Promise<Teste
   });
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. */
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. */
 async function testInto(folder: string, out: number | "inherit", areas: string[]): Promise<Tested> {
-  noteTests(folder, "running the tests", areas);
-  const report = testsReport(folder);
-  const watch = await watchRun(report, out);
-  const tests = spawn("/bin/sh", ["-c", MEASURED, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
-  watch.begin(tests);
-  let times = "";
-  tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
-  const tested = await end(tests, (signal) => stopUnder(tests, signal));
-  const overdue = await watch.end();
-  if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
-  return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
+  const { shell, script, done } = sandboxed(folder);
+  try {
+    noteTests(folder, "running the tests", areas);
+    const report = testsReport(folder);
+    const watch = await watchRun(report, out);
+    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
+    watch.begin(tests);
+    let times = "";
+    tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
+    const tested = await end(tests, (signal) => stopUnder(tests, signal));
+    const overdue = await watch.end();
+    if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
+    return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
+  } finally {
+    done();
+  }
 }
 
 /**
@@ -528,6 +538,80 @@ function stopUnder(shell: ChildProcess, signal: NodeJS.Signals): void {
   if (shell.exitCode !== null || shell.signalCode !== null) return;
   const { status } = spawnSync("pkill", [`-${signal.slice("SIG".length)}`, "-P", String(shell.pid)]);
   if (status !== 0) void setTimeout(20).then(() => stopUnder(shell, signal));
+}
+
+/** What sandboxes the tests on a Mac. */
+const SANDBOX = "/usr/bin/sandbox-exec";
+
+/** What sandbox.sh goes by that is the same wherever the tests run: the profile, and the checkout of hive that the tests aren't to write. */
+export function sandboxSettings(): string {
+  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\n`;
+}
+
+/** Why hive test doesn't run the tests of the checkout of hive that it runs from. */
+const OWN_CHECKOUT =
+  "With no dispatcher, hive test can't run the tests of the checkout of hive that it runs from, since they would write its node_modules, which hive runs outside the sandbox. Start hive dispatcher, or run just test yourself.";
+
+/** How a run of the tests in the checkout starts: with which shell and script, and what to call once it has ended. */
+interface Sandboxed {
+  shell: string;
+  script: string;
+  done: () => void;
+}
+
+/**
+ * How MEASURED runs for the checkout `folder`, as a worker does on its machine:
+ * in a sandbox of its own, on a Mac, where the tests also can't write what of
+ * git's folders could have git run a program, or that hive keeps, but for their
+ * report; in the sandbox that this is in already, where no other can start; or
+ * with none where there is no sandbox-exec. Throws why when the sandbox can't
+ * start otherwise, and in the checkout of hive that runs this, whose
+ * node_modules hive's tests write. In its own, HIVE_SANDBOX names a file that it
+ * hides, in a folder of its own until the run is done, as worker.sh has it.
+ */
+function sandboxed(folder: string): Sandboxed {
+  const unsandboxed = { shell: "/bin/sh", script: MEASURED, done: () => {} };
+  if (!existsSync(SANDBOX)) return unsandboxed;
+  const marks = mkdtempSync(path.join(tmpdir(), "hive-sandbox-"));
+  const done = () => rmSync(marks, { recursive: true, force: true });
+  try {
+    const mark = path.join(marks, "sealed");
+    writeFileSync(mark, "", { mode: 0o600 });
+    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(gitRules(folder))}\n${scriptText("sandbox.sh")}`;
+    const chosen = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_kind && echo "$sandboxing" || { echo "$said" >&2; exit 1; }`], { cwd: folder, encoding: "utf8", env: keylessEnv() });
+    if (chosen.status !== 0) throw new HiveError(`The sandbox for the tests can't start: ${chosen.stderr.trim() || `bash ended with ${chosen.status ?? chosen.signal}`}`);
+    if (chosen.stdout.trim() === "sealed") {
+      done();
+      return unsandboxed;
+    }
+    if (realpathSync(folder) === realpathSync(HIVE)) throw new HiveError(OWN_CHECKOUT);
+    return { shell: "/bin/bash", script: `${settings}\nsandbox_args\nexport HIVE_SANDBOX=$sealed\nexec "$sandbox" "\${args[@]}" /bin/sh -c ${quoted(MEASURED)} hive "$@"`, done };
+  } catch (error) {
+    done();
+    throw error;
+  }
+}
+
+/** The files that a worktree's git folder points at the shared one with, or at its own settings. */
+const POINTERS = ["commondir", "gitdir", "config.worktree"];
+
+/**
+ * What the tests of `folder` can't write in git's folders, as sandbox.sh takes it.
+ * Not git's settings and hooks, nor what says where git finds them: the other
+ * worktrees' git folders, those that are made later too, this one's pointers, and
+ * its .git. Nor any file of hive's, which all start so, of this checkout or of all.
+ * Only the report of their run, where they say how far they are.
+ */
+function gitRules(folder: string): string {
+  const [top = "", own = "", shared = ""] = git(folder, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").split("\n");
+  const rules = [`deny ${path.join(shared, "config")}`, `deny ${path.join(shared, "hooks")}`, `deny ${path.join(shared, "worktrees")}`];
+  if (own !== shared) {
+    const dotGit = path.join(top, ".git");
+    if (lstatSync(dotGit, { throwIfNoEntry: false })?.isFile()) rules.push(`deny ${dotGit}`);
+    rules.push(`allow ${own}`, ...POINTERS.map((file) => `deny ${path.join(own, file)}`), `deny-start ${path.join(own, "hive-")}`);
+  }
+  rules.push(`deny-start ${path.join(shared, "hive-")}`, `allow-file ${testsReport(folder)}`);
+  return rules.join("\n");
 }
 
 /** The processor time of what a shell has run, in seconds, from what its times says last, such as 0m1.20s 0m0.35s. */
