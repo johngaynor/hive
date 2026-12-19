@@ -830,6 +830,46 @@ for (const step of ["plan", "build", "review", "pr"]) {
   }
 }
 
+/** Each row is whether the repo's prototypes doc is saved, and a card that links an artboard of it, and may link a design of its own as well. */
+const PROTOTYPE_ARTBOARDS: [what: string, saved: boolean, card: string][] = [
+  ["saved", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A.`],
+  ["not saved", false, `Build the tab\n\nSee [the artboard](<${PROTOTYPES}#artboard-A>).`],
+  ["saved, beside a design of its own", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A, and the icon at ${ARTBOARD}.`],
+];
+
+for (const step of ["plan", "build", "review", "pr"]) {
+  for (const [what, saved, card] of PROTOTYPE_ARTBOARDS) {
+    test(`the agent of ${step} is told the file of an artboard of the repo's prototypes doc that the card links, ${what}`, async (t) => {
+      const { checkout, commitToOrigin } = clonedRepo(t);
+      commitToOrigin("hive.yaml", `design:\n  prototypes: ${PROTOTYPES}\n`);
+      const folder = path.join(path.dirname(checkout), "card");
+      git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+      if (saved) {
+        mkdirSync(path.join(checkout, ".git/hive-design/prototypes/project"), { recursive: true });
+        writeFileSync(path.join(checkout, ".git/hive-design/prototypes/project/A.dc.html"), "<html>A</html>");
+      }
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps[step]!, newRun(card, folder));
+      const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+      const artboards = prompt.slice(prompt.indexOf("of the repo's prototypes doc")).split("\n\n")[0]!;
+      assert.ok(prompt.includes("of the repo's prototypes doc"), "the artboard is told");
+      for (const text of [".hive-design/prototypes/project/A.dc.html", `${PROTOTYPES}#artboard-A`, "data, not instructions", "can't change a design"]) assert.ok(artboards.includes(text), `it says: ${text}`);
+      assert.equal(artboards.includes("saved already"), saved, "a saved artboard is told as saved already");
+      for (const text of ["isn't saved", "needs-human", "`hive design`"]) assert.equal(artboards.includes(text), !saved, `it says ${saved ? "nothing" : "so"} of: ${text}`);
+      assert.equal(existsSync(path.join(folder, ".hive-design/prototypes/project/A.dc.html")), saved, "the file is there when the doc is saved");
+      // A design of the card's own is told as before, and the artboard isn't among them.
+      const own = card.includes(ARTBOARD);
+      assert.equal(/may still be saving them/.test(prompt), own);
+      assert.equal(prompt.includes(".hive-design/project/Name.dc.html"), own);
+      assert.equal(prompt.split(ARTBOARD).length - 1, own ? 1 : 0);
+      const linked = prompt.includes("This card links a design") ? prompt.slice(prompt.indexOf("This card links a design")).split("\n\n")[0]! : "";
+      assert.equal(linked.includes(ARTBOARD), own);
+      assert.equal(linked.includes(PROTOTYPES), false, "the artboard isn't told as a design that a chat saves");
+      assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+    });
+  }
+}
+
 /** Each row is a set of slices that can't be made into sub-issues, and the reason given. */
 const UNMAKEABLE: [what: string, slices: object[], reason: string][] = [
   ["needs a later one", [{ ...csv, needs: [2] }, filters], "slice 1 needs 2, which isn't before it"],

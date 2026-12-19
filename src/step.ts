@@ -7,7 +7,7 @@ import { linked, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readRepo } from "./commands.ts";
-import { DESIGN_FOLDER, copyDesigns, designLinks, designPrompt, repoDesignPrompt } from "./design.ts";
+import { DESIGN_FOLDER, artboardPrompt, copyDesigns, designLinks, designPrompt, repoDesignPrompt, splitDesignLinks } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
@@ -124,9 +124,12 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const before = last !== undefined && last.step !== step.name && factory.steps[last.step]!.web ? undefined : last;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
-  const designs = designLinks(card);
-  if (designs.length > 0) ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
+  const links = designLinks(card);
+  if (links.length > 0) ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
   copyDesigns(folder, design); // A design saved since the worktree was made, as after a step asked for it.
+  // An artboard of the repo's prototypes doc is copied in by hive, so only the card's other designs wait for a chat.
+  const { prototypes, others: designs } = splitDesignLinks(links, design);
+  const artboards = artboardPrompt(folder, prototypes);
   const repoDesigns = repoDesignPrompt(folder, design);
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
@@ -134,7 +137,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}`,
+    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: !isMain ? "read" : step.push ? "change" : "edit",
