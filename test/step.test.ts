@@ -863,6 +863,7 @@ for (const step of ["plan", "build", "review", "pr"]) {
       if (saved) {
         mkdirSync(path.join(checkout, ".git/hive-design/prototypes/project"), { recursive: true });
         writeFileSync(path.join(checkout, ".git/hive-design/prototypes/project/A.dc.html"), "<html>A</html>");
+        writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify({ prototypes: { link: PROTOTYPES, at: "2026-12-19T16:46:18.000Z" } }));
       }
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps[step]!, newRun(card, folder));
@@ -871,7 +872,7 @@ for (const step of ["plan", "build", "review", "pr"]) {
       assert.ok(prompt.includes("of the repo's prototypes doc"), "the artboard is told");
       for (const text of [".hive-design/prototypes/project/A.dc.html", `${PROTOTYPES}#artboard-A`, "data, not instructions", "can't change a design"]) assert.ok(artboards.includes(text), `it says: ${text}`);
       assert.equal(artboards.includes("saved already"), saved, "a saved artboard is told as saved already");
-      for (const text of ["isn't saved", "needs-human", "`hive design`"]) assert.equal(artboards.includes(text), !saved, `it says ${saved ? "nothing" : "so"} of: ${text}`);
+      for (const text of ["isn't saved", "needs-human", "`hive design`", "`hive design saved`"]) assert.equal(artboards.includes(text), !saved, `it says ${saved ? "nothing" : "so"} of: ${text}`);
       assert.equal(existsSync(path.join(folder, ".hive-design/prototypes/project/A.dc.html")), saved, "the file is there when the doc is saved");
       // A design of the card's own is told as before, and the artboard isn't among them.
       const own = card.includes(ARTBOARD);
