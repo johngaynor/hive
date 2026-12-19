@@ -34,7 +34,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { cardsFrom, hasCard, howStand, makeSlices, startFree } from "./breakdown.ts";
-import { NotACard, beginAgain, closeIssue, closedBefore, headOf, readCard, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo, whoPutThere } from "./card.ts";
+import { NotACard, askOnIssue, beginAgain, closeIssue, closedBefore, closedOf, headOf, readCard, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo, whoPutThere } from "./card.ts";
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { HIVE, codeIn, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
@@ -50,10 +50,11 @@ import { linesOf, noteDid, stepsLogged } from "./log.ts";
 import { filesChanged, hasOrigin, latestOf, onlyMergedSince, readAt } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
-import { MOST_TIMES, answerGate, isFinished, position, ranTooOften, resumeRun, sentFor } from "./run.ts";
+import { MOST_TIMES, QUESTION, answerGate, isFinished, issuesShown, position, ranTooOften, resumeRun, sentFor, waitsFor } from "./run.ts";
 import { factoryOf, spaceLabel } from "./space.ts";
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
+import { isSeenTo } from "./step.ts";
 import type { Handoff, Note } from "./step.ts";
 import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, readSeen, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, StoppedBy, Updated } from "./store.ts";
@@ -105,6 +106,8 @@ export interface Watch {
   repliesSaid: Map<string, string>;
   /** Why the statuses of the cards' issues couldn't be read last, so that it isn't said again on every pass, or null once they can be. */
   statusesSaid: string | null;
+  /** Why it couldn't tell last whether the issues that each card waits for are closed, by its folder, so that it isn't said again on every pass. It goes once they can be read. */
+  waitsSaid: Map<string, string>;
   /** Why GitHub couldn't say last whether the default branch requires a check, so that it isn't said again on every pass, or null once it can. */
   requiredSaid: string | null;
   /** The cards whose pull request the watch would merge itself but for having no check, by folder, once that is said, so that it isn't said again on every pass. Each goes once its pull request has checks. */
@@ -136,7 +139,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
@@ -518,6 +521,8 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   if (pull === null) return failed === null ? needsYou(`ended after ${last.step}, with no pull request`) : stuck(failed);
 
   if (pull.state === "CLOSED") return needsYou(`its pull request was closed without merging, ${pull.url}`);
+  const issues = waitsFor(run);
+  if (issues !== null) return seeToWait(watch, card, run, pull, issues, stop);
   noteUpdated(card, run, pull);
   if (pull.checks !== "none") watch.uncheckedSaid.delete(card.folder);
   const updated = sayUpdated(run, pull);
@@ -561,6 +566,51 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   if (auto.merges) return mergeItself(watch, card, run, pull, soon);
   const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
+}
+
+/**
+ * How a card stands that waits for `issues`, the ones that the cards of its
+ * last step were put in, and leaves its pull request alone meanwhile. Once they
+ * are all closed, it notes that on the hand-off, with a line at its start that
+ * says so, and asks the human on the card's issue, as at any question. When they
+ * can't be read, it keeps waiting, and says why once, until that changes.
+ */
+async function seeToWait(watch: Watch, card: Worktree, run: Run, pull: Pull, issues: IssueName[], stop?: AbortSignal): Promise<Status> {
+  const { inHand } = standsOf(card);
+  const names = (some: IssueName[]) => some.map(({ name }) => name).join(" and ");
+  const are = (some: IssueName[]) => (some.length === 1 ? "is" : "are");
+  const waiting = (open: IssueName[], but = "") => inHand(`waits for ${issuesShown(open)}, before its failed check on ${pull.url} is seen to${but}`);
+  let closed: IssueName[];
+  try {
+    closed = await closedOf(issues);
+    watch.waitsSaid.delete(card.folder);
+  } catch (error) {
+    if (stop !== undefined && (await isStopped(stop))) return waiting(issues); // That may be all that was wrong.
+    const why = wrongWith(error);
+    if (watch.waitsSaid.get(card.folder) !== why) {
+      watch.waitsSaid.set(card.folder, why);
+      watch.on.chained?.(`hive couldn't tell whether ${names(issues)} ${are(issues)} closed, which ${nameOf(card)} waits for, so it waits on, and hive tries again on the next pass:\n${why}`);
+      noteDid(watch.repo, { name: issueOf(run), text: `Couldn't tell whether ${names(issues)} ${are(issues)} closed, which it waits for: ${firstLine(why)}` });
+    }
+    return waiting(issues, `, but hive can't tell whether ${issues.length === 1 ? "it is" : "they are"} closed: ${firstLine(why)}`);
+  }
+  const open = issues.filter(({ link }) => !closed.some((one) => one.link === link));
+  if (open.length > 0) return waiting(open);
+
+  const line = `${issuesShown(closed)} ${are(closed)} closed, which this card waited for, so hive asks you now. Whether a fix merged isn't looked at, so see whether the failed check on ${pull.url} still fails.`;
+  const last = run.handoffs.at(-1)!;
+  changeRun(card, run, () => {
+    last.waited = { closed };
+    last.text = `${line}\n\n${last.text}`;
+  });
+  if (last.waited === undefined) return waiting(issues); // Another hive has the card, or ran it meanwhile.
+  const asked = structuredClone(run);
+  const lines = await askOnIssue(asked, QUESTION);
+  changeRun(card, run, () => Object.assign(run, asked));
+  watch.on.chained?.(`${nameOf(card)} asks you, since ${names(closed)} ${are(closed)} closed, which it waited for.`);
+  for (const said of lines) watch.on.chained?.(said);
+  noteDid(watch.repo, { name: issueOf(run), text: `Asks you, since ${names(closed)} ${are(closed)} closed, which it waited for` });
+  return stopOf(watch, card, run).waits!;
 }
 
 /**
@@ -1143,11 +1193,11 @@ async function follow(watch: Watch, folder: string, hold: Hold, carried: ReturnT
   }
 }
 
-/** Tells each hand-off of the card that no watch has told of yet. While the card's hive may still be `going`, that leaves out a last one whose cards it hasn't put in issues yet, so that it is told of with their links. */
+/** Tells each hand-off of the card that no watch has told of yet. While the card's hive may still be `going`, that leaves out a last one whose cards it hasn't put in issues yet, or started the cards of, so that it is told of with their links and what came of the starts. */
 function tellHandoffs(watch: Watch, carried: ReturnType<typeof carriedIn>, going = false): void {
   const [note, run] = [carried.note(), carried.run()];
   if (note === null || run === null) return;
-  const unput = going && (run.handoffs.at(-1)?.cards ?? []).some(({ put }) => put === undefined);
+  const unput = going && (run.handoffs.at(-1)?.cards ?? []).some((card) => !isSeenTo(card));
   const upTo = run.handoffs.length - (unput ? 1 : 0);
   if (upTo <= note.told) return;
   const factory = readFactory(run.factory);
@@ -1208,6 +1258,8 @@ function whyBack(pull: Pull): string {
 /** How the run's last step ended, and where the card goes from there. */
 function howEnded(factory: Factory, run: Run): string {
   const { step, text, next: to, needsHuman } = run.handoffs.at(-1)!;
+  const waits = waitsFor(run);
+  if (waits !== null) return `${step} waits for ${waits.map(({ name }) => name).join(" and ")}`;
   if (needsHuman) return `${step} asks you`;
   if (to === null) return `${step} failed: ${firstLine(text)}`;
   const { next, gate, slices } = position(factory, run);

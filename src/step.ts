@@ -3,7 +3,7 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { linked } from "./card.ts";
+import { linked, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readRepo } from "./commands.ts";
@@ -44,6 +44,10 @@ export interface Handoff {
   resumed?: boolean;
   /** The question that hive posted on the card's issue as it stopped here, the last one when it stopped more than once. */
   question?: Question;
+  /** That hive has tried to mark the card's issue as blocked by the issues that its cards are in, as it waits for them, with why that failed, if it did. Not there until it was tried, and it is tried only once. */
+  blocking?: { why?: string };
+  /** That the watch has seen each issue that its cards are in closed, which ends the wait for them, so that the card asks the human. */
+  waited?: { closed: IssueName[] };
 }
 
 /** A card that a step's agent wrote for a case that failed, which hive puts in an issue where the repo says to, or else leaves for the human to make. */
@@ -63,10 +67,23 @@ export interface CaseCard {
  * for it, or with why it couldn't be put in one.
  */
 export type CardPut =
-  | { issue: IssueName; how: "made"; labelled: boolean; readsLabels: boolean }
+  | { issue: IssueName; how: "made"; labelled: boolean; readsLabels: boolean; start?: CardStart }
   | { issue: IssueName; how: "added" | "before" }
   | { printed: true }
   | { why: string };
+
+/**
+ * What came of the start of the card of an issue that hive made: it started at
+ * the step `started`, something else such as a watch started it first, or it
+ * couldn't be started, with why, and its worktree when it got one. Not there
+ * until the start was tried. Once it is there, the start isn't tried again.
+ */
+export type CardStart = { started: string } | { elsewhere: true } | { why: string; folder?: string };
+
+/** Whether hive has seen to all of the card: it is put in an issue, or left in the hand-off, and the card of an issue that it made was started, or that was tried. */
+export function isSeenTo({ put }: CaseCard): boolean {
+  return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
+}
 
 /** What a step asked, or a gate after it, as a comment on the card's issue. */
 export interface Question {
@@ -157,11 +174,23 @@ function cardShown({ title, text, put }: CaseCard, head: string, label: string):
     how === "made" ? `hive made it an issue: ${linked(issue)}`
     : how === "added" ? `hive added it as a comment to the open issue for its case: ${linked(issue)}`
     : `This run put the same case in an issue already, and nothing new failed since, so hive added nothing to it: ${linked(issue)}`;
+  const start = how === "made" ? put.start : undefined;
   const notes = [
     ...(how === "made" && !put.labelled ? [`It has no label, since there is no label ${label} there, and hive makes none.`] : []),
-    ...(how === "made" && !put.readsLabels ? [`hive reads no labels of such an issue, so its card starts at the factory's first step.`] : []),
+    // A card that hive started, or tried to, goes by the step's label. How to start it says the rest.
+    ...(how === "made" && !put.readsLabels && start === undefined ? [`hive reads no labels of such an issue, so its card starts at the factory's first step.`] : []),
   ];
-  return [`${head}, ${title}:`, where, ...notes, `To start its card: hive run ${issue.link}`].join("\n");
+  return [`${head}, ${title}:`, where, ...notes, ...startShown(issue, start, how === "made" ? startHint(put, label) : "")].join("\n");
+}
+
+/** The lines that say what came of the start of the card of `issue`, or how to start it when hive didn't try. */
+function startShown({ link }: IssueName, start: CardStart | undefined, hint: string): string[] {
+  if (start === undefined) return [`To start its card: hive run ${link}`];
+  if ("started" in start) return [`Its card has started at ${start.started}, in a hive of its own.`];
+  if ("elsewhere" in start) return ["Something else, such as hive watch, has started its card already, so hive leaves it to that."];
+  const why = start.why.replace(/\s+/g, " ");
+  if (start.folder === undefined) return [`hive couldn't start its card. ${why}`, `To start it${hint}: hive run ${link}`];
+  return [`Its card has its worktree, but hive couldn't run it there. ${why}`, "Once that is put right, go on with it:", `  cd "${start.folder}"`, "  hive resume"];
 }
 
 /** How many cards a step can give beside what it asks. */

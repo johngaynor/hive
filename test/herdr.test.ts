@@ -21,7 +21,7 @@ import type { Handoff } from "../src/step.ts";
 import { agentNote, fileOf, git, lock, lockRoutine, lockRun, lockTests, lockWatch, noteRoutine, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../src/worktree.ts";
-import { all, clonedRepo, commands, fakeGh, fakeLinear, ghPull, inSpace, leaveSpace, newRun, setEnv } from "./fake-claude.ts";
+import { all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, setEnv } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -41,6 +41,11 @@ const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) 
 
 const SLICE = { title: "First part", text: "Do it.", needs: [] };
 
+/** The issue that the pr step's card for a failed case was put in. */
+const FLAKY = { id: "id-21", name: "#21", title: "Fix the flaky test of the timer", link: ghLink(21) };
+/** The pr step's hand-off when its change doesn't explain a failed check, whose card is in FLAKY, so that the card waits for that. */
+const waiting = handoff("pr", null, { needsHuman: true, cards: [{ title: FLAKY.title, text: "It timed out.", case: "test/timer.test.ts > the timer ends", put: { issue: FLAKY, how: "made", labelled: true, readsLabels: false } }], blocking: {} });
+
 /** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, and the step that spoke last. The one whose factory can't be read is stuck with none. */
 const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null][] = [
   [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null],
@@ -53,6 +58,7 @@ const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resu
   [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", ["resume", "answer"], "plan"],
   [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan"],
   [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands.", [], null],
+  [[waiting], "On PR", `waits for #21 ${FLAKY.title}, ${FLAKY.link}, before its failed check is seen to. Only hive watch can say whether it is closed, and ask you once it is.`, [], null],
 ];
 for (const [handoffs, status, text, goesOn, saidBy] of STANDS) {
   test(`the panel says of a card that ${text}`, (t) => {
@@ -152,10 +158,12 @@ const PULLS: [handoffs: Handoff[], pull: object | string | null, status: string,
   [[opened], ghPull({ state: "CLOSED" }), "See PR", "its pull request was closed without merging, https://gh.test/1", "https://gh.test/1"],
   [[opened], "error connecting to api.github.com", "See PR", "GitHub couldn't be asked about its pull request: error connecting to api.github.com", null],
   [[handoff("review", END)], null, "No PR", "ended after review, with no pull request", null],
+  [[waiting], ghPull({ checks: [{ name: "tests", state: "FAILURE" }] }), "On PR", `waits for #21 ${FLAKY.title}, ${FLAKY.link}, before its failed check on https://gh.test/1 is seen to`, "https://gh.test/1"],
 ];
 for (const [handoffs, pull, status, text, link] of PULLS) {
   test(`the panel says what the watch saw of a card: ${text}`, async (t) => {
     const gh = fakeGh(t);
+    gh.tell([{ number: 21, title: FLAKY.title }]); // The issue that a card may wait for, which is open.
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", handoffs);
     if (pull !== null) gh.set({ "card/a-card": pull });

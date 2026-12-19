@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { emailIn, limitsIn } from "../herdr/mods/hive/limits.ts";
 import type { Reading } from "../herdr/mods/hive/limits.ts";
-import { fakeClaude, setEnv } from "./fake-claude.ts";
+import { API_KEY, fakeClaude, fakeKeychain, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fake-herdr.ts";
 
 const NOW = new Date(2026, 11, 14, 9, 30); // A Monday.
@@ -164,22 +164,28 @@ for (const [what, put, account] of ACCOUNT_FILES) {
   });
 }
 
-/** Each row is what ~/.hive/api-key is, what puts it so, and what the panel gets of the API key that hive's agents are billed to. */
-const API_KEY_FILES: [what: string, put: (file: string) => void, apiKey: Reading["apiKey"]][] = [
-  ["isn't there", () => {}, "default"],
-  ["is empty", (file) => writeFileSync(file, "\n"), "default"],
-  ["names a key", (file) => writeFileSync(file, "work\n"), "work"],
-  ["has a path", (file) => writeFileSync(file, "/tmp\n"), null],
-  ["can't be read", (file) => mkdirSync(file), null],
+/** Each row is what ~/.hive/api-key is, what puts it so, how hive's agents are billed, what the panel gets of the API key that they are billed to, and the items that the keychain is asked for. The keychain has the items hive-anthropic and hive-anthropic/work. */
+const API_KEY_FILES: [what: string, put: (file: string) => void, billing: string, apiKey: Reading["apiKey"], asked: string[]][] = [
+  ["isn't there", () => {}, "api", { name: "default", missing: false }, ["hive-anthropic"]],
+  ["is empty", (file) => writeFileSync(file, "\n"), "api", { name: "default", missing: false }, ["hive-anthropic"]],
+  ["names a key", (file) => writeFileSync(file, "work\n"), "api", { name: "work", missing: false }, ["hive-anthropic/work"]],
+  ["names a key that the keychain hasn't", (file) => writeFileSync(file, "gone\n"), "api", { name: "gone", missing: true }, ["hive-anthropic/gone"]],
+  ["names a key that the keychain hasn't, in Subscription mode", (file) => writeFileSync(file, "gone\n"), "subscription", { name: "gone", missing: false }, []],
+  ["has a path", (file) => writeFileSync(file, "/tmp\n"), "api", null, []],
+  ["can't be read", (file) => mkdirSync(file), "api", null, []],
 ];
-for (const [what, put, apiKey] of API_KEY_FILES) {
-  test(`when ~/.hive/api-key ${what}, the panel gets ${apiKey} for the API key, and the limits`, (t) => {
+for (const [what, put, billing, apiKey, items] of API_KEY_FILES) {
+  test(`when ~/.hive/api-key ${what}, the panel gets ${JSON.stringify(apiKey)} for the API key, and the limits, and none of any key`, (t) => {
     signedIn(t, used("me@acme.test", 20), {});
+    const asked = fakeKeychain(t, { "hive-anthropic": API_KEY, "hive-anthropic/work": API_KEY });
     mkdirSync(path.join(process.env.HOME!, ".hive"), { recursive: true });
-    writeFileSync(path.join(process.env.HOME!, ".hive/billing"), "api\n");
+    writeFileSync(path.join(process.env.HOME!, ".hive/billing"), `${billing}\n`);
     put(path.join(process.env.HOME!, ".hive/api-key"));
+    const { stdout } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/limits.ts")], { encoding: "utf8" });
     const got = read();
-    assert.deepEqual([got.apiKey, got.billing, got.accounts.map(({ name }) => name)], [apiKey, "api", ["me@acme.test"]]);
+    assert.deepEqual([got.apiKey, got.billing, got.accounts.map(({ name }) => name)], [apiKey, billing, ["me@acme.test"]]);
+    assert.ok(!stdout.includes(API_KEY));
+    assert.deepEqual(asked(), [...items, ...items].map((item) => `find-generic-password -s ${item}`), "for each of the two reads, the item and never its key");
   });
 }
 
@@ -203,9 +209,12 @@ type Chosen = NonNullable<Reading["account"]> | null;
 const OWN: Chosen = { folder: null, signIn: null };
 const IN = (folder: string): Chosen => ({ folder, signIn: null });
 const SIGN_IN = "CLAUDE_CONFIG_DIR=~/.hive/accounts/gone claude auth login";
+/** The API key that limits.ts gives when it is the one called `name`, and whether the keychain has no item for it. */
+const PAYS = (name: string, missing = false): Reading["apiKey"] => ({ name, missing });
+const DEFAULT = PAYS("default");
 
 /** What limits.ts prints of accounts that have used this much of both limits, of the agents' account, and of the API key that they are billed to in API mode. The first is signed in to by claude itself and the folder `again`, the second by the folders `b` and `b2`, and the next by `folder-2` and so on. */
-function printed(billing: string | null, accounts: Record<string, number | null>, account = OWN, apiKey: string | null = "default") {
+function printed(billing: string | null, accounts: Record<string, number | null>, account = OWN, apiKey: Reading["apiKey"] = DEFAULT) {
   const limit = (used: number | null) => (used === null ? null : { used, resets: "3pm", resetsAt: new Date(2100, 0, 1).getTime() });
   const folders = (i: number) => [[null, "again"], ["b", "b2"]][i] ?? [`folder-${i}`];
   const all = Object.entries(accounts).map(([name, used], i) => ({ name: name || null, folders: folders(i), limits: { asOf: Date.now(), fiveHour: limit(used), weekly: limit(used) }, problem: null }));
@@ -222,7 +231,7 @@ const TO = (name: string) => `hive's agents are billed to the Claude subscriptio
 const KEY_TIP = (name: string, item: string) => `hive's agents are billed to the Anthropic API key ${name}, in the keychain item ${item}, not to your Claude subscription.`;
 const LONG_NAME = "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures";
 /** Each row is how hive's agents are billed, their account, what the section says of it and in which colour, what its tooltip has, and the API key that ~/.hive/api-key picks, "default" when that isn't given. */
-const BILLINGS: [billing: string | null, account: Chosen, says: string, color: string, tip: string, apiKey?: string | null][] = [
+const BILLINGS: [billing: string | null, account: Chosen, says: string, color: string, tip: string, apiKey?: Reading["apiKey"]][] = [
   ["subscription", OWN, "Agents: me@acme.test", "muted", TO("me@acme.test")],
   ["subscription", IN("b"), "Agents: b@acme.test", "muted", TO("b@acme.test")],
   ["subscription", IN("b2"), "Agents: b@acme.test", "muted", TO("b@acme.test")],
@@ -232,14 +241,16 @@ const BILLINGS: [billing: string | null, account: Chosen, says: string, color: s
   ["subscription", null, "Account not known", "ansi1", "It isn't known which account hive's agents work on."],
   ["api", OWN, "Agents: API default", "muted", KEY_TIP("default", "hive-anthropic")],
   ["api", IN("b"), "Agents: API default", "muted", KEY_TIP("default", "hive-anthropic")],
-  ["api", OWN, "Agents: API work", "muted", KEY_TIP("work", "hive-anthropic/work"), "work"],
-  ["api", OWN, `Agents: API ${LONG_NAME}`, "muted", KEY_TIP(LONG_NAME, `hive-anthropic/${LONG_NAME}`), LONG_NAME],
+  ["api", OWN, "Agents: API work", "muted", KEY_TIP("work", "hive-anthropic/work"), PAYS("work")],
+  ["api", OWN, `Agents: API ${LONG_NAME}`, "muted", KEY_TIP(LONG_NAME, `hive-anthropic/${LONG_NAME}`), PAYS(LONG_NAME)],
+  ["api", OWN, "Agents: API work missing", "ansi1", `The API key that hive's agents are billed to, work, isn't in the macOS keychain, so no agent of hive's starts in API mode. Pick another key in the settings, under Claude, or add it with: security add-generic-password -U -s hive-anthropic/work -a "$USER" -w`, PAYS("work", true)],
+  ["subscription", OWN, "Agents: me@acme.test", "muted", TO("me@acme.test"), PAYS("work", true)],
   ["api", OWN, "Key not known", "ansi1", "It isn't known which Anthropic API key hive's agents are billed to, since ~/.hive/api-key can't be read, or holds something other than the name of a key.", null],
   ["subscription", OWN, "Agents: me@acme.test", "muted", TO("me@acme.test"), null],
   [null, OWN, "Billing not known", "ansi1", "It isn't known how hive's agents are billed."],
 ];
-for (const [billing, account, says, color, tip, apiKey = "default"] of BILLINGS) {
-  test(`with the billing ${billing}, the agents' account ${account === null ? "not known" : account.folder ?? "claude's own"}, the API key ${apiKey ?? "not known"} and two accounts, the one section is the first account's, says ${says}, and stays one section high`, async () => {
+for (const [billing, account, says, color, tip, apiKey = DEFAULT] of BILLINGS) {
+  test(`with the billing ${billing}, the agents' account ${account === null ? "not known" : account.folder ?? "claude's own"}, the API key ${apiKey === null ? "not known" : `${apiKey.name}${apiKey.missing ? " missing" : ""}`} and two accounts, the one section is the first account's, says ${says}, and stays one section high`, async () => {
     const { section, start } = await open();
     assert.deepEqual(billed(section), [], "nothing is said before the first read ends");
     world.reads.shift()(printed(billing, { "me@acme.test": 20, "b@acme.test": 40 }, account, apiKey));
@@ -270,10 +281,10 @@ for (const [billing, account, says, color, tip, apiKey = "default"] of BILLINGS)
   });
 }
 
-test("in API mode, the line stays Agents: API until the key is first read", async () => {
-  const { section, start } = await open({ "hive-billing": "api" });
+test("in API mode, the line stays Agents: API until the key is first read, whatever Herdr kept of it", async () => {
+  const { section, start } = await open({ "hive-billing": "api", "hive-api-key": PAYS("old", true) });
   assert.deepEqual(billed(section), [{ text: "Agents: API", color: "muted" }]);
-  world.reads.shift()(printed("api", { "me@acme.test": 20 }, OWN, "work"));
+  world.reads.shift()(printed("api", { "me@acme.test": 20 }, OWN, PAYS("work")));
   await Promise.all(start.spawned);
   assert.deepEqual(billed(section), [{ text: "Agents: API work", color: "muted" }]);
 });
@@ -363,11 +374,11 @@ test("the section reads the API spend every 15 minutes, and shows at once what t
 });
 
 /** Each row is what the section reads the billing and the key as, after the first read, and whether it then reads the spend again. */
-const PAYERS: [what: string, billing: string | null, apiKey: string | null, again: boolean][] = [
-  ["another key is picked in ~/.hive/api-key", "api", "work", true],
-  ["~/.hive/billing is set to subscription", "subscription", "default", true],
-  ["nothing changes", "api", "default", false],
-  ["the billing can't be read", null, "default", false],
+const PAYERS: [what: string, billing: string | null, apiKey: Reading["apiKey"], again: boolean][] = [
+  ["another key is picked in ~/.hive/api-key", "api", PAYS("work"), true],
+  ["~/.hive/billing is set to subscription", "subscription", DEFAULT, true],
+  ["nothing changes", "api", DEFAULT, false],
+  ["the billing can't be read", null, DEFAULT, false],
 ];
 for (const [what, billing, apiKey, again] of PAYERS) {
   test(`when ${what}, the section's next read ${again ? "has the spend read again, with no figure until then" : "doesn't have the spend read again"}`, async () => {
@@ -386,9 +397,9 @@ for (const [what, billing, apiKey, again] of PAYERS) {
     const scripts = world.asked.slice(asked).map((one: [string, string[]]) => one[1][0]!.split("/").pop());
     assert.deepEqual(scripts, again ? ["limits.ts", "spend.ts"] : ["limits.ts"]);
     if (!again || billing !== "api") return;
-    world.reads.shift()(SPENT(500, null, apiKey));
+    world.reads.shift()(SPENT(500, null, apiKey!.name));
     await Promise.all(later.spawned);
-    assert.deepEqual(spending(section).beside, [`Agents: API ${apiKey}`, "$5.00"]);
+    assert.deepEqual(spending(section).beside, [`Agents: API ${apiKey!.name}`, "$5.00"]);
   });
 }
 
@@ -420,16 +431,42 @@ test("a click in the settings changes what the section says at once, and so does
   }
 });
 
-/** The settings dialog, once it has read the billing, the keys and the agents' account. */
-async function dialog() {
+/** The settings dialog, once it has read the billing, the keys, of which the API keys are those called `names`, the agents' account and the API key, which is `apiKey`. */
+async function dialog(billing = "subscription", names = ["default"], apiKey = DEFAULT) {
   const { Settings } = await import("../herdr/mods/hive/settings.js");
   const cx = context();
   const settings = new Settings(cx);
-  world.reads.shift()({ code: 0, stdout: "subscription\n", stderr: "" });
-  world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false }), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: `${billing}\n`, stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false, apiKeys: names }), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify(OWN), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify(apiKey), stderr: "" });
   await Promise.all(cx.spawned);
   return settings;
+}
+
+/** Each row is what the dialog reads of the API key as it opens, the key that is then clicked, or null for none, what api-key.ts answers to that, and what the section then says, in which colour. */
+const KEY_CLICKS: [what: string, read: Reading["apiKey"], click: number | null, answer: Reading["apiKey"], says: string, color: string][] = [
+  ["a click on work", DEFAULT, 1, PAYS("work"), "Agents: API work", "muted"],
+  ["a click on default once work is missing", PAYS("work", true), 0, DEFAULT, "Agents: API default", "muted"],
+  ["a dialog that finds the key missing", PAYS("work", true), null, null, "Agents: API work missing", "ansi1"],
+];
+for (const [what, read, click, answer, says, color] of KEY_CLICKS) {
+  test(`after ${what} in the settings, the section says ${says} at once`, async () => {
+    const { section, start } = await open();
+    world.reads.shift()(printed("api", { "me@acme.test": 20 }));
+    await Promise.all(start.spawned);
+    assert.deepEqual(billed(section), [{ text: "Agents: API default", color: "muted" }]);
+    const settings = await dialog("api", ["default", "work"], read);
+    if (click !== null) {
+      const cx = context();
+      drawn(settings.draw(THEME)).ids.get(`settings-api-key-${click}`).click({}, cx);
+      assert.equal(ran("api-key.ts"), 2);
+      world.reads.shift()({ code: 0, stdout: JSON.stringify(answer), stderr: "" });
+      await Promise.all(cx.spawned);
+    }
+    assert.deepEqual(billed(section), [{ text: says, color }]);
+    assert.equal(ran("limits.ts"), 1, "the section hasn't read again");
+  });
 }
 
 /** The names and figures that the section draws wide, and what its narrow tooltip says of them. */

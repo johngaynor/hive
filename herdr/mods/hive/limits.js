@@ -7,8 +7,9 @@
 // the section shows it at once.
 // The section also says how hive's agents are billed, in Subscription mode to
 // which account, whichever one the bars are of, and in API mode to which key, by
-// its name. settings.js shares the billing and the account, so that a choice
-// made in the settings shows at once. limits.ts reads all of it. This
+// its name, in red when the keychain has no such key. settings.js shares the
+// billing, the account and the key, so that a choice made in the settings shows
+// at once. limits.ts reads all of it. This
 // only draws it.
 // With Billing API, it shows the API spend this month of the key that pays beside
 // the billing, with the settings' whole line in the tooltip, which names the key.
@@ -19,7 +20,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
 import { isWork } from "./layout.js";
-import { agentsAccount, billing, missing, money, readable, runSpend, spendLine, tellAccount, tellBilling } from "./settings.js";
+import { agentsAccount, billing, keyItem, missing, missingKey, money, pickedKey, readable, runSpend, spendLine, tellAccount, tellApiKey, tellBilling } from "./settings.js";
 import { noteOf, row, shown, spend, tellSpend, tellUsage } from "./usage.js";
 
 const MINUTE = 60_000;
@@ -40,14 +41,15 @@ const NOT_KNOWN = { text: "Billing not known", tip: "It isn't known how hive's a
 const ACCOUNT_NOT_KNOWN = { text: "Account not known", tip: "It isn't known which account hive's agents work on. The settings, behind the gear, say why.", bad: true };
 const KEY_NOT_KNOWN = { text: "Key not known", tip: "It isn't known which Anthropic API key hive's agents are billed to, since ~/.hive/api-key can't be read, or holds something other than the name of a key. With no such file, they are billed to the key in the keychain item hive-anthropic.", bad: true };
 
-/** What the section says of how hive's agents are billed with the billing `mode`, or null when it says nothing. In Subscription mode, that has the name of the account they work on, which is `chosen` as account.ts gives it, or null when that isn't known. In API mode, it has `apiKey`, the name of the key that they are billed to as limits.ts gives it, null when that isn't known, and undefined before it is first read. `accounts` are those that the section read, the first undefined before that. `long` says that the text has a name in it, and is cut to fit. `key` is the name of the key that it names, whose spend alone can show beside it. */
+/** What the section says of how hive's agents are billed with the billing `mode`, or null when it says nothing. In Subscription mode, that has the name of the account they work on, which is `chosen` as account.ts gives it, or null when that isn't known. In API mode, it has the name of the key that they are billed to, which is `apiKey` as pickedKey has it, null when that isn't known, and undefined before it is first read. `accounts` are those that the section read, the first undefined before that. `long` says that the text has a name in it, and is cut to fit. `key` is the name of the key that it names when the keychain has it, whose spend alone can show beside it. */
 function billedTo(mode, accounts, chosen, apiKey) {
   if (mode === undefined) return null;
   if (mode === "api") {
     if (apiKey === undefined) return BILLED.api;
     if (apiKey === null) return KEY_NOT_KNOWN;
-    const item = apiKey === "default" ? "hive-anthropic" : `hive-anthropic/${apiKey}`;
-    return { text: `Agents: API ${apiKey}`, tip: `hive's agents are billed to the Anthropic API key ${apiKey}, in the keychain item ${item}, not to your Claude subscription.`, long: true, key: apiKey };
+    const { name, missing } = apiKey;
+    if (missing) return { text: `Agents: API ${name} missing`, tip: missingKey(name), bad: true, long: true };
+    return { text: `Agents: API ${name}`, tip: `hive's agents are billed to the Anthropic API key ${name}, in the keychain item ${keyItem(name)}, not to your Claude subscription.`, long: true, key: name };
   }
   if (mode !== "subscription") return NOT_KNOWN;
   if (accounts[0] === undefined) return BILLED.subscription; // What Herdr kept of the account from its last run may be old.
@@ -68,21 +70,22 @@ const SAMPLES = [
   [account({ asOf: Infinity, fiveHour: limit(76, "3:40pm"), weekly: limit(100, "Dec 21 12:30pm") }, null, "someone.with.a.long.name@a-long-company-name.example.com"), "subscription"],
   [account(null, "claude isn't installed, or isn't on your PATH", "second")],
   [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" }, key: "default" }],
-  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z" }, key: "work" }, OWN, "work"],
+  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z" }, key: "work" }, OWN, { name: "work", missing: false }],
 ];
 /** Those that a narrow section draws as it does one of the others. The check stops a drawing that takes too long, so they are only drawn wide. */
 const WIDE_SAMPLES = [
   [undefined],
   [account({ asOf: 0, fiveHour: limit(40, "3pm", 0), weekly: limit(2, "Sun 9am") }), "subscription", null, { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }],
   [account(null), "subscription", null, null],
-  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: null }, key: "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures" }, OWN, "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures"],
+  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: null }, key: "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures" }, OWN, { name: "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures", missing: false }],
   [account(null), "api", null, OWN, null],
+  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", null, OWN, { name: "work", missing: true }],
 ];
 
 export class LimitsSection {
   accounts = [undefined]; // One that isn't known yet.
-  /** The name of the API key that hive's agents are billed to in API mode, as limits.ts last read it: null when that isn't known, and undefined before the first read. Only this section shows it, so it isn't shared. */
-  apiKey = undefined;
+  /** Whether limits.ts has been read once, before which what Herdr kept of the API key from its last run may be old. */
+  keyRead = false;
   /** Whether the layout has been asked for the section's height, which it may have from an older hive that grew it with each account. */
   sized = false;
   busy = false;
@@ -145,14 +148,16 @@ export class LimitsSection {
       } catch (error) {
         this.accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
       }
-      // Once the billing has changed in another way than in the settings, or the key that pays has, the spend is read again, as it is now that of another. When the billing isn't known, no spend shows.
-      const changed = this.apiKey !== undefined && mode !== null && (mode !== billing() || (mode === "api" && apiKey !== this.apiKey));
-      this.apiKey = apiKey;
+      // Once the billing has changed in another way than in the settings, or the key that pays has, or whether the keychain has it, the spend is read again, as it is now that of another. When the billing isn't known, no spend shows.
+      const was = pickedKey();
+      const changed = this.keyRead && mode !== null && (mode !== billing() || (mode === "api" && (apiKey?.name !== was?.name || apiKey?.missing !== was?.missing)));
+      this.keyRead = true;
       this.busy = false;
       if (!this.sized) run("layout.resize", { id: "hive-limits", px: HEIGHT });
       this.sized = true;
       tellBilling(mode);
       tellAccount(chosen);
+      if (mode !== "subscription") tellApiKey(apiKey); // limits.ts asks the keychain only in API mode, and the settings read whether the key is missing whatever the mode.
       tellUsage(this.accounts);
       if (changed) this.readSpend(cx);
       cx.notify();
@@ -171,13 +176,13 @@ export class LimitsSection {
     const account = shown(this.accounts);
     // Before the first read, no billing means only that it hasn't been read.
     const mode = billing() ?? (account === undefined ? undefined : null);
-    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode, spend(), billedTo(mode, this.accounts, agentsAccount(), this.apiKey)));
+    return v_flex().size_full().overflow_hidden().child(section(t, narrow, account, 0, mode, spend(), billedTo(mode, this.accounts, agentsAccount(), this.keyRead ? pickedKey() : undefined)));
   }
 }
 
 /** Folded, only one with no figures and one with both are drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
-  const draw = (narrow, id, [account, mode, spent = null, chosen = OWN, apiKey = "default"]) => section(t, narrow, account, id, mode, spent, billedTo(mode, [account], chosen, apiKey));
+  const draw = (narrow, id, [account, mode, spent = null, chosen = OWN, apiKey = { name: "default", missing: false }]) => section(t, narrow, account, id, mode, spent, billedTo(mode, [account], chosen, apiKey));
   const wide = [...SAMPLES, ...WIDE_SAMPLES].map((sample, i) => draw(false, `sample-${i}`, sample));
   // One with both figures and the billing, and one with no figures and a problem.
   const narrow = [2, 3].map((i) => draw(true, `sample-narrow-${i}`, SAMPLES[i]));
