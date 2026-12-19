@@ -2,7 +2,8 @@
 // first, each with its steps, the model of the step it is on, how it stands and
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
-// in the Dashboard, and one on a stuck card why it is stuck. The Block Chains tab beside it lists the open issues of the
+// in the Dashboard, and one on a stuck card why it is stuck. openCard does
+// that, for a click on a card in the Factories chart too. The Block Chains tab beside it lists the open issues of the
 // space's Linear team by what blocks them, with those that are ready to start at the top, the Issues tab after that
 // by status, and the Dependencies tab last as cards in columns by how many steps they wait. issues.js reads and draws
 // all three.
@@ -271,14 +272,14 @@ function besideLights() {
 
 /** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
 function row(t, card, idWidth, withSteps, { presses, stop }) {
-  const { id, title, folder, status, since, steps, at, cost, asks } = card;
+  const { id, title, folder, status, since, steps, at, cost } = card;
   const text = lineOf(card);
   const tab = tabFor(card);
   const color = t[COLORS[status]];
   const { can, why } = stopOf(card, presses);
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
-    .on_click(() => (asks || status === "Stuck" ? openDashboard(folder) : goTo(card)))
+    .on_click(() => openCard(card))
     .when(idWidth > 0, (el) => el.child(div().id(`id-${folder}`).flex_none().w(idWidth).font_family(MONO).text_color(t.dim).child(id ?? "")))
     .child(v_flex().flex_1().min_w(0)
       .child(div().id(`title-${folder}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title))
@@ -294,6 +295,12 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
     .child(v_flex().flex_none().w(46).items_end().text_size(11).text_color(t.dim)
       .child(div().child(age(since)))
       .when(cost !== null, (el) => el.child(div().id(`cost-${folder}`).tooltip("What its steps have cost so far, as Claude Code works it out").child(money(cost)))));
+}
+
+/** What a click on a card does, as `shownAs` in answers.js gives it: one that asks something, or is stuck, shows in the Dashboard, and any other goes to its tab, or opens one in its folder. The Factories chart's cards do the same. */
+export function openCard(card) {
+  if (card.asks || card.status === "Stuck") openDashboard(card.folder);
+  else goTo(card);
 }
 
 function money(dollars) {
