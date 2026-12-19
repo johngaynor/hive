@@ -1,5 +1,5 @@
 // The word hive at the top of the sidebar, as wide as that is, over the version
-// of the hive that the panel is linked from. wordmark.js has their sizes.
+// of the hive that the panel is linked from. wordmark.js has their sizes, and the version's colours.
 //
 // This also reads the cards, the watch and the routines, running and ended, of
 // the repo you are in, for the other sections. The repo is that of the terminal
@@ -68,11 +68,6 @@ const SECTIONS = {
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
 };
-
-/** The orange of hive.svg's middle, for the version under it. */
-const ORANGE = "#ffaf00";
-/** The colour of the word's shadow in hive.svg, for the version's. */
-const SHADE = "#af8700";
 
 /** Where the repo may be, the likeliest first. */
 function folders(space) {
@@ -196,5 +191,5 @@ function word(width) {
 function number(pixels, width) {
   const { height, rectangles } = rectanglesOf(pixels, width);
   return div().id("version").relative().flex_none().mt(GAP).w(width).h(height)
-    .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.shadow ? SHADE : ORANGE)));
+    .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.color)));
 }
