@@ -539,7 +539,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -827,18 +827,35 @@ function holding(t: TestContext, folder: string, name: (pid: number) => string) 
 }
 
 /** The routines that the panel can start in a repo, as hive do lists them, and the command that starts one. */
-const CAN = routines().map(readRoutine).map(({ name, description }) => ({ name, description }));
+const CAN = routines().map(readRoutine).map(({ name, description, step }) => ({ name, description, card: step.card !== "" }));
 const DO = ["node", path.join(import.meta.dirname, "../src/cli.ts"), "do"];
 
-test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, and the command that starts one", async (t) => {
+test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, whether it gives a card, and the command that starts one", async (t) => {
   const { checkout } = clonedRepo(t);
   const { can, start } = await routinesOf(checkout);
-  assert.deepEqual(can.map(({ name }) => name), ["flaky-tests", "security"]);
+  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["flaky-tests", true], ["security", true]]);
   assert.deepEqual(can, CAN);
   assert.match(can[0]!.description, /^Runs the repo's tests many times /);
   assert.deepEqual(start, DO);
-  assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null });
+  assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
 });
+
+/** Each row is the hive.yaml on origin's default branch, or null for none, and where the panel says that a routine's card goes. */
+const ISSUES: [what: string, file: string | null, issues: string | null][] = [
+  ["a team's key", "issues: LAB\n", "LAB"],
+  ["github", "issues: github\n", "github"],
+  ["no issues", "commands: []\n", null],
+  ["an unusable one", "issues: lab\n", null],
+  ["none", null, null],
+];
+for (const [what, file, issues] of ISSUES) {
+  test(`the panel reads where a routine's card goes from the hive.yaml on origin's default branch, as last fetched, with ${what}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin(...(file === null ? [] : ["hive.yaml", file]));
+    git(checkout, "fetch", "--quiet", "origin");
+    assert.equal((await routinesOf(checkout)).issues, issues);
+  });
+}
 
 const worker = (name: string, checkout: string | null): WorkerState => ({ name, state: checkout === null ? "idle" : "busy", why: null, since: 5, checkout });
 
@@ -856,7 +873,7 @@ test("the panel has each of two routines that run at once, until its hive is kil
     { name: "flaky-tests", pid: other.pid, ended: 1, waiting: 0 },
   ]);
   for (const { since } of running) assert.ok(Math.abs(since - began) < 10_000, String(since));
-  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running, ended: [], can: CAN, start: DO }, "it is printed so, from any checkout of the repo");
+  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running, ended: [], can: CAN, start: DO, issues: null }, "it is printed so, from any checkout of the repo");
 
   other.kill("SIGKILL");
   await once(other, "exit");

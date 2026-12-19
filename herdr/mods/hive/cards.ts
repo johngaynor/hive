@@ -1,6 +1,7 @@
 // Prints how each card of a repo stands, the label in Linear of its space, whether the repo has a watch, the
 // command that starts a card in it, which routines run on it and which ended,
-// which can be started there and the command that does it, this computer's
+// which can be started there, whether each gives a card, where its hive.yaml
+// says such a card goes, and the command that does it, this computer's
 // dispatcher and what it did, its hive web, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last three. Of the
@@ -12,11 +13,13 @@ import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "nod
 import { homedir } from "node:os";
 import path from "node:path";
 import { headOf, sourceOf } from "../../../src/card.ts";
+import { COMMANDS_FILE, parseHiveFile } from "../../../src/commands.ts";
 import { readEnded } from "../../../src/ended.ts";
 import type { EndedRoutine } from "../../../src/ended.ts";
 import { END, readFactory, readRoutine } from "../../../src/factory.ts";
 import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/log.ts";
 import type { Did, Entry } from "../../../src/log.ts";
+import { readAt } from "../../../src/origin.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { dispatcherOf } from "../../../src/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/run.ts";
@@ -154,10 +157,12 @@ export interface Routines {
   running: RunningRoutine[];
   /** Those that ended, with a report or without one, the newest first. */
   ended: EndedRoutine[];
-  /** Each routine that hive do lists, in its order, with what it does. None with no checkout. */
-  can: { name: string; description: string }[];
+  /** Each routine that hive do lists, in its order, with what it does, and whether its step gives a card. None with no checkout. */
+  can: { name: string; description: string; card: boolean }[];
   /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. It is of the hive that the panel is linked from. */
   start: string[] | null;
+  /** Where a routine's card is made an issue, such as `github` or the key of a team, as the repo's hive.yaml says on origin's default branch as last fetched. Null when it names no place, or that can't be read or used, and with no checkout. */
+  issues: string | null;
 }
 
 export interface Dispatcher {
@@ -216,30 +221,43 @@ function cardsIn(checkout: string) {
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
 const ASKS = 2000;
 
-/** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, and the command that starts one. With no checkout, there are none. The dispatcher is asked only when one runs. */
+/** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, the command that starts one, and where a routine's card goes. With no checkout, there are none. The dispatcher is asked only when one runs. */
 export async function routinesOf(checkout: string | null): Promise<Routines> {
   const { repo, worktrees } = checkout === null ? { repo: null, worktrees: [] } : worktreesOf(checkout);
   const ended = repo === null ? [] : readEnded(repo);
   const can = repo === null ? [] : routinesToStart();
   const start = repo === null ? null : [...HIVE, "do"];
+  const issues = repo === null ? null : issuesOf(repo);
   const found = worktrees.flatMap(({ folder }) => {
     const routine = unlessGone(() => routineRunning(folder));
     return routine === null ? [] : [{ folder, ...routine }];
   });
-  if (found.length === 0) return { running: [], ended, can, start };
+  if (found.length === 0) return { running: [], ended, can, start, issues };
   const testing = await standsHere(ASKS).then((stands) => stands?.running ?? [], () => null);
   const running = found.flatMap(({ folder, name, pid, since }) => unlessGone(() => {
     const ended = readRuns(folder).ended.length;
     return { name, pid, since: since.getTime(), ended, waiting: testing && waitingIn(folder, testing) };
   }) ?? []);
-  return { running, ended, can, start };
+  return { running, ended, can, start, issues };
 }
 
-/** Each routine that hive do lists, in its order, with what it does. One that can't be read is left out, as hive do would say why when it is started. */
+/** Each routine that hive do lists, in its order, with what it does and whether it gives a card. One that can't be read is left out, as hive do would say why when it is started. */
 function routinesToStart(): Routines["can"] {
   return routines().flatMap((folder) => {
     const routine = unlessGone(() => readRoutine(folder));
-    return routine === null ? [] : [{ name: routine.name, description: routine.description }];
+    return routine === null ? [] : [{ name: routine.name, description: routine.description, card: routine.step.card !== "" }];
+  });
+}
+
+/**
+ * Where the repo's hive.yaml says a routine's card goes, in the commit that origin's default branch was on when it was
+ * last fetched, as refs/remotes/origin/HEAD names it. Origin isn't asked, as the panel asks no network. Null when that
+ * names no place, or when there is no such ref or file, or the file can't be used, as hive do would then say.
+ */
+function issuesOf(repo: string): string | null {
+  return unlessGone(() => {
+    const file = readAt(repo, "refs/remotes/origin/HEAD", COMMANDS_FILE);
+    return file === null ? null : parseHiveFile(file).issues;
   });
 }
 
