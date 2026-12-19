@@ -126,7 +126,7 @@ test("hive stop holds a card that waits for the issues that its failed cases wer
 
   const resumed = hive(folder, "resume").stdout;
   assert.ok(
-    resumed.includes(`The run ended after pr. It waits for LAB-21 ${timer.title}, ${timer.link}, and LAB-22 ${clock.title}, ${clock.link}, and hive watch goes on with it from here, and asks you once those are closed.\n`),
+    resumed.includes(`The run ended after pr. It waits for LAB-21 ${timer.title}, ${timer.link}, and LAB-22 ${clock.title}, ${clock.link}, and hive watch goes on with it once those are closed as done, and asks you if one is closed with nothing merged.\n`),
     resumed,
   );
   assert.equal(holdOf(folder).isOn(), false);

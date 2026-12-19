@@ -1,5 +1,6 @@
 // The word hive at the top of the sidebar, as wide as that is, over the version
-// of the hive that the panel is linked from. wordmark.js has their sizes.
+// of the hive that the panel is linked from, beside a line with a bee on it for each test run that
+// is running or in the queue. wordmark.js has their sizes, and the version's colours.
 //
 // This also reads the cards, the watch and the routines, running and ended, of
 // the repo you are in, for the other sections. The repo is that of the terminal
@@ -36,13 +37,13 @@ import { tell } from "./seen.js";
 import { ServicesSection, samples as servicesSamples } from "./services.js";
 import { Settings } from "./settings.js";
 import { closeIdle } from "./tabs.js";
-import { TestsSection, samples as testsSamples } from "./tests.js";
+import { TestsSection, machines, samples as testsSamples, waiting } from "./tests.js";
 import { ViewsHead, samples as viewsSamples } from "./views.js";
 import { WatchView, samples as watchesSamples } from "./watches.js";
 import { WebView, samples as webSamples } from "./web.js";
 import { WorkSection, samples as workSamples } from "./work.js";
 import { applyLayout } from "./layout.js";
-import { GAP, SIDE, TOP, WORD, pixelsOf, rectanglesOf } from "./wordmark.js";
+import { GAP, SIDE, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "./wordmark.js";
 
 const READ_MS = 5000;
 /** Below this width the sidebar is folded, and there is no room for any words. */
@@ -68,11 +69,6 @@ const SECTIONS = {
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
 };
-
-/** The orange of hive.svg's middle, for the version under it. */
-const ORANGE = "#ffaf00";
-/** The colour of the word's shadow in hive.svg, for the version's. */
-const SHADE = "#af8700";
 
 /** Where the repo may be, the likeliest first. */
 function folders(space) {
@@ -181,8 +177,7 @@ export default class Hive extends View {
     const width = Math.min(WORD.width, this.width - 2 * SIDE);
     const pixels = pixelsOf(this.version);
     return v_flex().id("top").size_full().overflow_y_scrollbar()
-      .when(!narrow, (el) => el.px(SIDE).child(word(width))
-        .when(pixels !== null, (el) => el.child(number(pixels, width))));
+      .when(!narrow, (el) => el.px(SIDE).child(word(width)).child(row(pixels, width)));
   }
 }
 
@@ -192,9 +187,19 @@ function word(width) {
     .child(image("mods/hive/hive.svg").w(width).h(width * WORD.height / WORD.width));
 }
 
-/** The version, as `pixelsOf` gives it, with its shadow, which ends where the word of this width does. */
-function number(pixels, width) {
-  const { height, rectangles } = rectanglesOf(pixels, width);
+/**
+ * The row under the word: the line, with a bee on it for each machine that runs
+ * tests and each run in the queue, and the version, as `pixelsOf` gives it, with
+ * its shadow, which ends where the word of this width does. With no version, the
+ * line is as wide as the word.
+ */
+function row(pixels, width) {
+  const running = machines().filter(({ state }) => state === "busy").length;
+  const { height, line, bees } = lineOf(pixels, width, running, waiting());
+  const rectangles = pixels === null ? [] : rectanglesOf(pixels, width).rectangles;
   return div().id("version").relative().flex_none().mt(GAP).w(width).h(height)
-    .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.shadow ? SHADE : ORANGE)));
+    .child(div().absolute().left(line.left).top(line.top).w(line.width).h(line.height).bg(line.color))
+    .children(bees.map((bee) => div().absolute().left(bee.left).top(bee.top).w(bee.size).h(bee.size)
+      .child(image(`mods/hive/bee-${bee.wings}.svg`).w(bee.size).h(bee.size))))
+    .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.color)));
 }

@@ -65,6 +65,17 @@ test("only a card that a hive runs can be stopped, and one click on Stop runs it
   assert.deepEqual(world.runs, []);
 });
 
+test("with no repo, the panel says why the space can't be used, when cards.ts says so, and else to open a terminal in a repo", async () => {
+  const { draw } = await panel();
+  const unreadNote: (at: any) => string | null = (await import("../herdr/mods/hive/agents.js")).unreadNote;
+  const noRepo = `The space /s has no repo.\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "/s/repos/"`;
+  world.kept["hive-seen"] = { repo: null, cards: [], noRepo };
+  assert.ok(draw().texts.some(({ text }: { text: string }) => text === noRepo));
+  assert.equal(unreadNote({ repo: null, noRepo }), noRepo);
+  assert.equal(unreadNote({ repo: null, noRepo: null }), "Open a terminal in a repo to see its cards.");
+  assert.equal(unreadNote({ repo: null }), "Open a terminal in a repo to see its cards.");
+});
+
 test("Stop can't be pressed again until the card runs anew", async () => {
   const { see, draw, can, click, end } = await panel(working());
   const before = draw();

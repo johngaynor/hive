@@ -15,7 +15,7 @@ import { small } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { startWatch, stopWatch } from "./watch.js";
-import { STARTS_MS, STOPS_MS, keyOf, watchLine, whenOf } from "./watching.js";
+import { NO_REPO, STARTS_MS, STOPS_MS, keyOf, watchLine, whenOf } from "./watching.js";
 
 /** How often it is drawn again while it shows, as when the watch last looked is in seconds. */
 const LOOKED_MS = 10_000;
@@ -65,6 +65,7 @@ const stopped = (seconds, why) => ({ starts: {}, stops: { [keyOf(RUNS)]: { at: N
 const SAMPLES = [
   [{}, NONE],
   [{ repo: null, watch: null }, NONE],
+  [{ repo: null, watch: null, noRepo: NO_REPO }, NONE],
   [{ repo: "/code/api", watch: null, problem: "this space is on another computer" }, NONE],
   [watched({ looked: null }), NONE],
   [watched({}), stopped(1)],

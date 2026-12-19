@@ -19,6 +19,7 @@ const STANDS = "hive-machines";
 const READINGS = "hive-readings";
 const HERE = "hive-here";
 const NAME = "hive-name";
+const WAITING = "hive-waiting";
 const READ_MS = 2000;
 const ASK_MS = 5000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
@@ -96,6 +97,15 @@ function tellName(name = null) {
   if (name !== hereName()) setShared(NAME, name);
 }
 
+/** How many test runs wait in the dispatcher's queue, for the line under the word. None until that is known, or when the dispatcher can't say. */
+export function waiting() {
+  return shared(WAITING) ?? 0;
+}
+
+function tellWaiting(count = 0) {
+  if (count !== waiting()) setShared(WAITING, count);
+}
+
 export class TestsSection {
   at = null;
   drawn = "";
@@ -150,7 +160,8 @@ export function samples(t) {
 
 /**
  * Reads tests.ts, and shares how the machines stand, this computer and its
- * name, for the pixel hive, the grid, the Work block and the Machines tab. It
+ * name, for the pixel hive, the grid, the Work block and the Machines tab, and
+ * how many runs wait, for the line under the word. It
  * gives what tests.ts said, with `problem` when the dispatcher couldn't say or
  * the read failed. The Tests section reads it, and the Work block while that is on.
  */
@@ -164,6 +175,7 @@ export async function readTests() {
     at = { problem: error.message };
   }
   tell(at?.rows);
+  tellWaiting(at?.waiting);
   return at;
 }
 
