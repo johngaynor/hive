@@ -113,7 +113,7 @@ test("each folder in ~/.hive/accounts is one more account, after the usual one",
 
 test("an account that several folders are signed in to is there once", (t) => {
   signedIn(t, used("me@acme.test", 20), { again: used("me@acme.test", 20), other: used("b@acme.test", 40) });
-  assert.deepEqual(read().accounts.map(({ name }) => name), ["me@acme.test", "b@acme.test"]);
+  assert.deepEqual(read().accounts.map(({ name, folders }) => [name, folders]), [["me@acme.test", [null, "again"]], ["b@acme.test", ["other"]]]);
 });
 
 test("an account that can't be read, or is signed out, goes by its folder's name, and the others still show", (t) => {
@@ -128,7 +128,7 @@ test("an account that can't be read, or is signed out, goes by its folder's name
 test("the panel is told when there is no claude", (t) => {
   home(t);
   setEnv(t, "PATH", "/usr/bin:/bin");
-  assert.deepEqual(read().accounts, [{ name: null, limits: null, problem: "claude isn't installed, or isn't on your PATH" }]);
+  assert.deepEqual(read().accounts, [{ name: null, folders: [null], limits: null, problem: "claude isn't installed, or isn't on your PATH" }]);
 });
 
 /** Each row is what ~/.hive/billing is, what puts it so, and what the panel gets. */
@@ -147,6 +147,42 @@ for (const [what, put, billing] of FILES) {
   });
 }
 
+/** Each row is what ~/.hive/account is, what puts it so, and what the panel gets of the agents' account. */
+const ACCOUNT_FILES: [what: string, put: (file: string) => void, account: Reading["account"]][] = [
+  ["isn't there", () => {}, { folder: null, signIn: null }],
+  ["names a folder", (file) => writeFileSync(file, "b\n"), { folder: "b", signIn: null }],
+  ["names a folder that is missing", (file) => writeFileSync(file, "my work\n"), { folder: "my work", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/'my work' claude auth login" }],
+  ["has a path", (file) => writeFileSync(file, "/tmp\n"), null],
+  ["can't be read", (file) => mkdirSync(file), null],
+];
+for (const [what, put, account] of ACCOUNT_FILES) {
+  test(`when ~/.hive/account ${what}, the panel gets ${JSON.stringify(account)} for the agents' account, and the limits`, (t) => {
+    signedIn(t, used("me@acme.test", 20), { b: used("b@acme.test", 40) });
+    put(path.join(process.env.HOME!, ".hive/account"));
+    const got = read();
+    assert.deepEqual([got.account, got.billing, got.accounts.map(({ name }) => name)], [account, "subscription", ["me@acme.test", "b@acme.test"]]);
+  });
+}
+
+/** Each row is what ~/.hive/api-key is, what puts it so, and what the panel gets of the API key that hive's agents are billed to. */
+const API_KEY_FILES: [what: string, put: (file: string) => void, apiKey: Reading["apiKey"]][] = [
+  ["isn't there", () => {}, "default"],
+  ["is empty", (file) => writeFileSync(file, "\n"), "default"],
+  ["names a key", (file) => writeFileSync(file, "work\n"), "work"],
+  ["has a path", (file) => writeFileSync(file, "/tmp\n"), null],
+  ["can't be read", (file) => mkdirSync(file), null],
+];
+for (const [what, put, apiKey] of API_KEY_FILES) {
+  test(`when ~/.hive/api-key ${what}, the panel gets ${apiKey} for the API key, and the limits`, (t) => {
+    signedIn(t, used("me@acme.test", 20), {});
+    mkdirSync(path.join(process.env.HOME!, ".hive"), { recursive: true });
+    writeFileSync(path.join(process.env.HOME!, ".hive/billing"), "api\n");
+    put(path.join(process.env.HOME!, ".hive/api-key"));
+    const got = read();
+    assert.deepEqual([got.apiKey, got.billing, got.accounts.map(({ name }) => name)], [apiKey, "api", ["me@acme.test"]]);
+  });
+}
+
 /** What spend.ts prints when there is no Admin key. */
 const NO_ADMIN_KEY = { code: 0, stdout: `${JSON.stringify({ spend: null })}\n`, stderr: "" };
 
@@ -162,39 +198,64 @@ async function open(kept: object = {}, spent: object = NO_ADMIN_KEY) {
   return { section, start };
 }
 
-/** What limits.ts prints of accounts that have used this much of both limits. */
-function printed(billing: string | null, accounts: Record<string, number | null>) {
+type Chosen = NonNullable<Reading["account"]> | null;
+/** The agents' account when it is the one that claude is signed in to, and when it is that of a folder. */
+const OWN: Chosen = { folder: null, signIn: null };
+const IN = (folder: string): Chosen => ({ folder, signIn: null });
+const SIGN_IN = "CLAUDE_CONFIG_DIR=~/.hive/accounts/gone claude auth login";
+
+/** What limits.ts prints of accounts that have used this much of both limits, of the agents' account, and of the API key that they are billed to in API mode. The first is signed in to by claude itself and the folder `again`, the second by the folders `b` and `b2`, and the next by `folder-2` and so on. */
+function printed(billing: string | null, accounts: Record<string, number | null>, account = OWN, apiKey: string | null = "default") {
   const limit = (used: number | null) => (used === null ? null : { used, resets: "3pm", resetsAt: new Date(2100, 0, 1).getTime() });
-  const all = Object.entries(accounts).map(([name, used]) => ({ name, limits: { asOf: Date.now(), fiveHour: limit(used), weekly: limit(used) }, problem: null }));
-  return { code: 0, stdout: JSON.stringify({ billing, accounts: all }), stderr: "" };
+  const folders = (i: number) => [[null, "again"], ["b", "b2"]][i] ?? [`folder-${i}`];
+  const all = Object.entries(accounts).map(([name, used], i) => ({ name: name || null, folders: folders(i), limits: { asOf: Date.now(), fiveHour: limit(used), weekly: limit(used) }, problem: null }));
+  return { code: 0, stdout: JSON.stringify({ billing, account, apiKey, accounts: all }), stderr: "" };
 }
 
 /** What a section says of the billing, with its colour, wherever it says it. */
-const billed = (section: any) => drawn(section.draw(THEME, false)).texts.filter(({ text }) => /^Agents: |^Billing /.test(text));
+const billed = (section: any) => drawn(section.draw(THEME, false)).texts.filter(({ text }) => /^Agents: |^Billing |^Account |^Key /.test(text));
+/** The names and figures that the section draws wide, without what it says of the billing. */
+const figures = (section: any) => drawn(section.draw(THEME, false)).texts.map(({ text }) => text).filter((text) => /%$|@/.test(text) && !text.startsWith("Agents: "));
 
-/** Each row is how hive's agents are billed, what the section says of it and in which colour, and what its tooltip says. */
-const BILLINGS: [billing: string | null, says: string, color: string, tip: RegExp][] = [
-  ["subscription", "Agents: subscription", "muted", /hive's agents are billed to your Claude subscription\./],
-  ["api", "Agents: API", "muted", /hive's agents are billed to your Anthropic API key, not to your Claude subscription\./],
-  [null, "Billing not known", "ansi1", /It isn't known how hive's agents are billed\./],
+const TO = (name: string) => `hive's agents are billed to the Claude subscription of ${name}.`;
+/** What the tooltip says of the API key called `name`, in the keychain item `item`. */
+const KEY_TIP = (name: string, item: string) => `hive's agents are billed to the Anthropic API key ${name}, in the keychain item ${item}, not to your Claude subscription.`;
+const LONG_NAME = "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures";
+/** Each row is how hive's agents are billed, their account, what the section says of it and in which colour, what its tooltip has, and the API key that ~/.hive/api-key picks, "default" when that isn't given. */
+const BILLINGS: [billing: string | null, account: Chosen, says: string, color: string, tip: string, apiKey?: string | null][] = [
+  ["subscription", OWN, "Agents: me@acme.test", "muted", TO("me@acme.test")],
+  ["subscription", IN("b"), "Agents: b@acme.test", "muted", TO("b@acme.test")],
+  ["subscription", IN("b2"), "Agents: b@acme.test", "muted", TO("b@acme.test")],
+  ["subscription", IN("again"), "Agents: me@acme.test", "muted", TO("me@acme.test")],
+  ["subscription", IN("new"), "Agents: new", "muted", TO("new")], // Made since the accounts were read.
+  ["subscription", { folder: "gone", signIn: SIGN_IN }, "Agents: gone missing", "ansi1", SIGN_IN],
+  ["subscription", null, "Account not known", "ansi1", "It isn't known which account hive's agents work on."],
+  ["api", OWN, "Agents: API default", "muted", KEY_TIP("default", "hive-anthropic")],
+  ["api", IN("b"), "Agents: API default", "muted", KEY_TIP("default", "hive-anthropic")],
+  ["api", OWN, "Agents: API work", "muted", KEY_TIP("work", "hive-anthropic/work"), "work"],
+  ["api", OWN, `Agents: API ${LONG_NAME}`, "muted", KEY_TIP(LONG_NAME, `hive-anthropic/${LONG_NAME}`), LONG_NAME],
+  ["api", OWN, "Key not known", "ansi1", "It isn't known which Anthropic API key hive's agents are billed to, since ~/.hive/api-key can't be read, or holds something other than the name of a key.", null],
+  ["subscription", OWN, "Agents: me@acme.test", "muted", TO("me@acme.test"), null],
+  [null, OWN, "Billing not known", "ansi1", "It isn't known how hive's agents are billed."],
 ];
-for (const [billing, says, color, tip] of BILLINGS) {
-  test(`with the billing ${billing} and two accounts, the one section is the first account's, says ${says}, and stays one section high`, async () => {
+for (const [billing, account, says, color, tip, apiKey = "default"] of BILLINGS) {
+  test(`with the billing ${billing}, the agents' account ${account === null ? "not known" : account.folder ?? "claude's own"}, the API key ${apiKey ?? "not known"} and two accounts, the one section is the first account's, says ${says}, and stays one section high`, async () => {
     const { section, start } = await open();
     assert.deepEqual(billed(section), [], "nothing is said before the first read ends");
-    world.reads.shift()(printed(billing, { "me@acme.test": 20, "b@acme.test": 40 }));
+    world.reads.shift()(printed(billing, { "me@acme.test": 20, "b@acme.test": 40 }, account, apiKey));
     await Promise.all(start.spawned);
 
     const wide = drawn(section.draw(THEME, false));
     assert.deepEqual(billed(section), [{ text: says, color }]);
-    assert.match(wide.ids.get("limits-billing-0").tip, tip);
+    assert.ok(wide.ids.get("limits-billing-0").tip.includes(tip), wide.ids.get("limits-billing-0").tip);
     assert.equal(wide.ids.has("limits-1"), false);
-    assert.deepEqual(wide.texts.map(({ text }) => text).filter((text) => /%$|@/.test(text)), ["me@acme.test", "20%", "20%"]);
+    assert.deepEqual(figures(section), ["me@acme.test", "20%", "20%"]);
 
     const { ids } = drawn(section.draw(THEME, true));
-    assert.match(ids.get("limits-0").tip, tip);
-    assert.match(ids.get("limits-0").tip, /me@acme\.test.*5-hour: 20%.*Weekly: 20%/);
-    assert.doesNotMatch(ids.get("limits-0").tip, /b@acme\.test|40%/);
+    const usage = ids.get("limits-0").tip.replace(wide.ids.get("limits-billing-0").tip, "");
+    assert.notEqual(usage, ids.get("limits-0").tip, "the narrow tooltip has the same");
+    assert.match(usage, /me@acme\.test.*5-hour: 20%.*Weekly: 20%/);
+    assert.doesNotMatch(usage, /b@acme\.test|40%/);
     assert.equal(ids.has("limits-1"), false);
 
     // A read that finds the same, and one with more accounts, change nothing of its height.
@@ -202,12 +263,28 @@ for (const [billing, says, color, tip] of BILLINGS) {
     for (const accounts of reads) {
       const later = context();
       start.timers[0]!.tick(later);
-      world.reads.shift()(printed(billing, accounts));
+      world.reads.shift()(printed(billing, accounts, account));
       await Promise.all(later.spawned);
     }
     assert.deepEqual(world.runs, [["layout.resize", { id: "hive-limits", px: 64 }]]);
   });
 }
+
+test("in API mode, the line stays Agents: API until the key is first read", async () => {
+  const { section, start } = await open({ "hive-billing": "api" });
+  assert.deepEqual(billed(section), [{ text: "Agents: API", color: "muted" }]);
+  world.reads.shift()(printed("api", { "me@acme.test": 20 }, OWN, "work"));
+  await Promise.all(start.spawned);
+  assert.deepEqual(billed(section), [{ text: "Agents: API work", color: "muted" }]);
+});
+
+test("the line stays Agents: subscription until the accounts are read, whatever Herdr kept of the agents' account, and when claude's own account has no email", async () => {
+  const { section, start } = await open({ "hive-billing": "subscription", "hive-account": { folder: "gone", signIn: SIGN_IN } });
+  assert.deepEqual(billed(section), [{ text: "Agents: subscription", color: "muted" }]);
+  world.reads.shift()(printed("subscription", { "": null, "b@acme.test": 40 }));
+  await Promise.all(start.spawned);
+  assert.deepEqual(billed(section), [{ text: "Agents: subscription", color: "muted" }]);
+});
 
 /** What spend.ts prints when the organization has spent `cents` this month, by figures from `refreshedAt`. */
 const SPENT = (cents: number, refreshedAt: string | null) => ({ code: 0, stdout: `${JSON.stringify({ spend: { cents, refreshedAt } })}\n`, stderr: "" });
@@ -249,7 +326,7 @@ for (const [what, billing, answer, figure] of SPENDS) {
       return;
     }
     const [short, line] = figure;
-    assert.deepEqual(shown.beside, ["Agents: API", short]);
+    assert.deepEqual(shown.beside, ["Agents: API default", short]);
     assert.equal(shown.tip, line);
     assert.ok(shown.narrow.endsWith(` ${line}.`), `the narrow tooltip ends with it: ${shown.narrow}`);
   });
@@ -259,7 +336,7 @@ test("the section reads the API spend every 15 minutes, and shows at once what t
   const { section, start } = await open({}, SPENT(1234, null));
   world.reads.shift()(printed("api", { "me@acme.test": 20 }));
   await Promise.all(start.spawned);
-  assert.deepEqual(spending(section).beside, ["Agents: API", "$12.34"]);
+  assert.deepEqual(spending(section).beside, ["Agents: API default", "$12.34"]);
 
   const { ms, tick } = start.timers[1]!;
   assert.equal(ms, 15 * 60_000);
@@ -268,7 +345,7 @@ test("the section reads the API spend every 15 minutes, and shows at once what t
   assert.equal(world.asked.at(-1)[1][0].split("/").pop(), "spend.ts");
   world.reads.shift()(SPENT(5000, null));
   await Promise.all(later.spawned);
-  assert.deepEqual(spending(section).beside, ["Agents: API", "$50.00"]);
+  assert.deepEqual(spending(section).beside, ["Agents: API default", "$50.00"]);
 
   const asked = world.asked.length;
   world.visible = false;
@@ -277,7 +354,7 @@ test("the section reads the API spend every 15 minutes, and shows at once what t
   world.visible = true;
   const { tellSpend } = await import("../herdr/mods/hive/usage.js");
   tellSpend({ spend: { cents: 99, refreshedAt: null } }); // As the settings do once spend.ts has read the spend of a new Admin key.
-  assert.deepEqual(spending(section).beside, ["Agents: API", "$0.99"]);
+  assert.deepEqual(spending(section).beside, ["Agents: API default", "$0.99"]);
   tellSpend(null); // As they do once the Admin key is removed.
   assert.equal(spending(section).beside, null);
   assert.equal(world.asked.length, asked, "the section hasn't read again");
@@ -287,23 +364,18 @@ test("a click in the settings changes what the section says at once, and so does
   const { section, start } = await open();
   world.reads.shift()(printed("subscription", { "me@acme.test": 20 }));
   await Promise.all(start.spawned);
-  const { Settings } = await import("../herdr/mods/hive/settings.js");
-  const dialog = context();
-  const settings = new Settings(dialog);
-  world.reads.shift()({ code: 0, stdout: "subscription\n", stderr: "" });
-  world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false }), stderr: "" }); // The settings read the keys too.
-  await Promise.all(dialog.spawned);
+  const settings = await dialog();
   const click = context();
   drawn(settings.draw(THEME)).ids.get("settings-billing-api").click({}, click);
   world.reads.shift()({ code: 0, stdout: "api\n", stderr: "" });
   await Promise.all(click.spawned);
-  assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: API"]);
+  assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: API default"]);
   assert.equal(world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/limits.ts")).length, 1, "the section hasn't read again");
 
   const [{ ms, tick }] = start.timers as [(typeof start.timers)[number]];
   assert.equal(ms, 2 * 60_000);
   for (const [answer, says] of [
-    [printed("subscription", { "me@acme.test": 20 }), "Agents: subscription"],
+    [printed("subscription", { "me@acme.test": 20 }), "Agents: me@acme.test"],
     [{ code: 1, stdout: "", stderr: "Error: no\n" }, "Billing not known"], // An old mode would pass for the one now.
   ] as const) {
     const later = context();
@@ -314,22 +386,25 @@ test("a click in the settings changes what the section says at once, and so does
   }
 });
 
-/** The settings dialog, once it has read the billing and the keys. */
+/** The settings dialog, once it has read the billing, the keys and the agents' account. */
 async function dialog() {
   const { Settings } = await import("../herdr/mods/hive/settings.js");
   const cx = context();
   const settings = new Settings(cx);
   world.reads.shift()({ code: 0, stdout: "subscription\n", stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false }), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify(OWN), stderr: "" });
   await Promise.all(cx.spawned);
   return settings;
 }
 
-/** The names and figures that the section draws wide, and what its narrow tooltip says. */
+/** The names and figures that the section draws wide, and what its narrow tooltip says of them. */
 function shows(section: any) {
-  const wide = drawn(section.draw(THEME, false)).texts.map(({ text }) => text).filter((text) => /%$|@/.test(text));
-  return { wide, tip: drawn(section.draw(THEME, true)).ids.get("limits-0").tip as string };
+  return { wide: figures(section), tip: (drawn(section.draw(THEME, true)).ids.get("limits-0").tip as string).split(" hive's agents")[0]! };
 }
+
+/** How often the panel has run the script `name`. */
+const ran = (name: string) => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith(`/${name}`)).length;
 
 /** Of each account's row in the dialog's Usage part, whether it can be clicked and whether it is marked. */
 function rows(settings: any) {
@@ -357,10 +432,27 @@ test("a click on the second account in the settings has the section show it at o
   assert.deepEqual(wide, ["b@acme.test", "40%", "40%"]);
   assert.match(tip, /b@acme\.test.*5-hour: 40%.*Weekly: 40%/);
   assert.doesNotMatch(tip, /me@acme\.test|20%/);
-  assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: subscription"], "the billing line stays");
+  assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: me@acme.test"], "the billing line stays");
+  assert.deepEqual([world.kept["hive-account"], ran("account.ts")], [OWN, 1], "the agents' account stays, and was only read");
   assert.equal(world.kept[PICK], "b@acme.test");
   assert.deepEqual(rows(settings), [[true, false], [true, true]]);
-  assert.equal(world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/limits.ts")).length, 1, "the section hasn't read again");
+  assert.equal(ran("limits.ts"), 1, "the section hasn't read again");
+});
+
+test("a click on the second account as the agents' has the section name it at once, and the bars stay", async () => {
+  const { section, start } = await open();
+  world.reads.shift()(printed("subscription", { "me@acme.test": 20, "b@acme.test": 40 }));
+  await Promise.all(start.spawned);
+  const settings = await dialog();
+  const click = context();
+  drawn(settings.draw(THEME)).ids.get("settings-account-1").click({}, click);
+  assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: me@acme.test"], "not before it is saved");
+  world.reads.shift()({ code: 0, stdout: JSON.stringify(IN("b")), stderr: "" });
+  await Promise.all(click.spawned);
+  assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: b@acme.test"]);
+  assert.deepEqual(shows(section).wide, ["me@acme.test", "20%", "20%"]);
+  assert.deepEqual([world.kept[PICK], rows(settings)], [undefined, [[true, true], [true, false]]]);
+  assert.equal(ran("limits.ts"), 1, "the section hasn't read again");
 });
 
 /** Each row is the pick that Herdr kept from its last run, the accounts read, which one the section shows and with what figure, and of each dialog row whether it can be clicked and is marked. */

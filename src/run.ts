@@ -1,17 +1,21 @@
 // Takes a card through a factory, from wherever it has got to, to wherever the
 // steps' hand-offs and the human's answers lead.
 
-import { askOnIssue } from "./card.ts";
-import type { Slice } from "./card.ts";
+import path from "node:path";
+import { askOnIssue, evenCase, fromOfCase, putInIssue } from "./card.ts";
+import type { NewIssue, Slice } from "./card.ts";
+import { readRepo } from "./commands.ts";
 import { HiveError } from "./error.ts";
 import { END } from "./factory.ts";
 import type { Factory, Gate, Step } from "./factory.ts";
 import { logStep } from "./log.ts";
-import { runStep } from "./step.ts";
-import type { Handoff, Note } from "./step.ts";
+import { cardsShown, isSeenTo, runStep } from "./step.ts";
+import type { CardPut, CardStart, CaseCard, Handoff, Note } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { holdOf, saveRun } from "./store.ts";
 import type { Run } from "./store.ts";
+import type { IssueName } from "./trackers/tracker.ts";
+import { worktreesOf, wrongWith } from "./worktree.ts";
 
 /** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, it keeps going round, or the human stopped it between two steps. */
 export type Stop = "end" | "sliced" | "failed" | "gate" | "looping" | "stopped";
@@ -85,7 +89,7 @@ export function sentFor({ handoffs }: Run): Note | undefined {
 export async function runCard(
   factory: Factory,
   run: Run,
-  on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void; asked?: (line: string) => void } = {},
+  on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void; asked?: (line: string) => void; startCard?: StartCard } = {},
 ): Promise<Stop> {
   const hold = holdOf(run.folder);
   for (;;) {
@@ -94,6 +98,7 @@ export async function runCard(
       const last = run.handoffs.at(-1)!;
       // A gate that was asked about already, as before a resume, isn't asked about again.
       if (last.question?.answers !== last.answers.length) {
+        await putCards(factory, run, on.startCard); // What a hive that was stopped meanwhile left, so that the question has the links.
         const lines = await askOnIssue(run, gate);
         saveRun(run);
         for (const line of lines) on.asked?.(line);
@@ -116,7 +121,89 @@ export async function runCard(
     });
     saveRun({ ...run, handoffs: [...run.handoffs, handoff] }); // First, so that when it fails, `run` still says what was kept.
     run.handoffs.push(handoff);
+    await putCards(factory, run, on.startCard);
     on.handoff?.(handoff);
     if (handoff.next === null && !handoff.needsHuman) return "failed";
   }
+}
+
+/**
+ * Puts each card of the run's last hand-off that hasn't been seen to yet in an
+ * issue, in the place that the repo's hive.yaml names: a comment on the open
+ * issue for its case, or a new one. A case that this run put in an issue already,
+ * with no new failure that the watch saw since, goes to that issue with nothing
+ * added. Where the repo names no place, or the card can't be put in an issue, it
+ * stays in the hand-off as it is, with why in the second case. It notes what
+ * became of each card in the hand-off, shows that at its end, and saves the run
+ * after each, so that a hive that is stopped meanwhile does the rest and repeats
+ * nothing. With `start`, it starts the card of each issue that it made, at the
+ * step that the step's label leads to, and notes what came of that too, as it
+ * does for a card whose issue a hive that was stopped meanwhile made. It never
+ * throws.
+ */
+async function putCards(factory: Factory, run: Run, start?: StartCard): Promise<void> {
+  const handoff = run.handoffs.at(-1);
+  const left = handoff?.cards?.filter((card) => !isSeenTo(card)) ?? [];
+  if (handoff === undefined || left.length === 0) return;
+  const cards = handoff.cards!;
+  const label = factory.steps[handoff.step]?.card ?? "";
+  const shown = cardsShown(cards, label);
+  // The agent's own text, before the cards. Were it changed some other way, the cards are left at its end as they are.
+  const own = handoff.text.endsWith(shown) ? handoff.text.slice(0, handoff.text.length - shown.length) : null;
+  const note = (card: CaseCard, put: CardPut) => {
+    card.put = put;
+    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}`;
+    saveRun(run);
+  };
+
+  /** Where the cards go, as the repo has it: the place, with null when there is none, and the repo's name. Read once, and only for a card that isn't put yet. */
+  let where: { place: string | null; repo: string } | { why: string } | undefined;
+  const whereTo = () => {
+    try {
+      where ??= { place: readRepo(run.folder).issues, repo: path.basename(worktreesOf(run.folder).repo) };
+    } catch (error) {
+      where = { why: wrongWith(error) };
+    }
+    return where;
+  };
+  for (const card of left) {
+    if (card.put === undefined) note(card, await putCard(run, card, label, whereTo()));
+    const put = card.put!;
+    if (start === undefined || !("how" in put) || put.how !== "made" || put.start !== undefined) continue;
+    note(card, { ...put, start: await start(put, label).catch((error: unknown) => ({ why: wrongWith(error) })) });
+  }
+}
+
+/** Puts the card in an issue where `where` says, and gives back what became of it. */
+async function putCard(run: Run, card: CaseCard, label: string, where: { place: string | null; repo: string } | { why: string }): Promise<CardPut> {
+  if ("why" in where) return { why: where.why };
+  const { place, repo } = where;
+  if (place === null) return { printed: true };
+  const before = putBefore(run, card.case);
+  if (before !== null) return { issue: before, how: "before" };
+  try {
+    const put = await putInIssue(place, { title: card.title, text: card.text, label, from: fromOfCase(repo, card.case) });
+    return put.isNew ? { issue: put.issue, how: "made", labelled: put.labelled, readsLabels: put.readsLabels } : { issue: put.issue, how: "added" };
+  } catch (error) {
+    return { why: wrongWith(error) };
+  }
+}
+
+/**
+ * Starts the card of the issue that hive has just made of a step's card, at the
+ * step that `label` leads to, whether or not the issue has it, in a hive of its
+ * own that goes on once this one has ended. Gives back what came of it, and
+ * never throws.
+ */
+export type StartCard = (made: Pick<NewIssue, "issue" | "labelled" | "readsLabels">, label: string) => Promise<CardStart>;
+
+/** The issue that an earlier hand-off of the run put a card for the same case in, when the watch has seen no new failure since, or else null. */
+function putBefore({ handoffs }: Run, testCase: string): IssueName | null {
+  const even = evenCase(testCase);
+  for (const handoff of handoffs.slice(0, -1).toReversed()) {
+    if (handoff.note !== undefined) return null; // The watch sent the card back after it, for what failed since.
+    const put = handoff.cards?.find((card) => evenCase(card.case) === even && card.put !== undefined && "issue" in card.put)?.put;
+    if (put !== undefined && "issue" in put) return put.issue;
+  }
+  return null;
 }

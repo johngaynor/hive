@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -11,6 +11,7 @@ import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Slice } from "../src/card.ts";
 import { readDid } from "../src/log.ts";
+import type { CaseCard } from "../src/step.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import "./leftovers.ts";
@@ -118,7 +119,15 @@ export interface Told {
   subIssues?: Told[];
   /** Its labels in Linear, each with the group that it is in, if any. */
   labels?: { name: string; group?: string }[];
+  /** The moves of it in Linear's history, the oldest first, each to a status of that type and by that user, or by no one that Linear names when that is null. By default the owner of hive's key moved it to the status it has. */
+  moves?: [to: string, by: string | null][];
+  /** Who made it in Linear, or no one that Linear names, as an integration, when that is null. By default the owner of hive's key. */
+  creator?: string | null;
 }
+
+/** The user that hive's Linear key belongs to, and another one. */
+export const ME = "me";
+export const SOMEONE = "someone";
 
 /** The link of an issue in the repo acme/api, or in the one that is called `repo` when that isn't the one that most are in. */
 export function ghLink(number: number, repo = "home"): string {
@@ -158,9 +167,13 @@ function stateOf(type: string): { name: string; type: string } {
 }
 
 /** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. It blocks nothing. */
-export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [] }: Told): object {
+export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [], moves, creator = ME }: Told): object {
   const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
+  const type = typeOfTold({ number, title, closed, ...(state === undefined ? {} : { state }) });
+  const history = (moves ?? [[type, ME]]).map(([to, by], i) => ({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), actor: by && { id: by }, toState: { type: to } }));
   return {
+    creator: creator && { id: creator },
+    history: all(history),
     id: `id-${number}`,
     team: { id: team },
     identifier: `LAB-${number}`,
@@ -242,10 +255,18 @@ export function statusAnswer(query: string, variables: unknown, typeOf: (name: s
 /** The type of the status that an issue has in Linear. */
 const typeOfTold = ({ closed, state }: Told) => state ?? (closed ? "completed" : "started");
 
-/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. Nothing is to be archived. */
+/** What Linear answers to a query for the team LAB, or for labels by their name, of which the workspace has one in the group Space, so that the watch finds the label of any space there. It is null when the query is neither. */
+export function spaceLabelAnswer(query: string, variables?: Record<string, string>): object | null {
+  if (query.includes("teams(")) return { data: { teams: { nodes: [{ id: "team-lab", key: "LAB", name: "Lab" }] } } };
+  if (!query.includes("issueLabels(")) return null;
+  const name = variables?.name ?? "";
+  return { data: { issueLabels: { nodes: [{ id: `label-${name}`, name, isGroup: false, parent: { name: "Space" }, team: null }] } } };
+}
+
+/** What Linear answers to each query as it tells of an issue, whose team has two states of each type, and then moves it. It gives the states of the type asked for, or completed ones. Nothing is to be archived. The team has the label of any space, as spaceLabelAnswer has it. The owner of hive's key is ME. */
 export function closing(told: Told, states = STATES): (query: string, variables?: Record<string, string>) => object {
-  return (query, variables) => statusAnswer(query, variables, (name) => (name === `LAB-${told.number}` ? typeOfTold(told) : undefined)) ?? ({
-    data: query.includes("completedAt") ? { issues: all([]) } : query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { issue: linearIssue(told) },
+  return (query, variables) => statusAnswer(query, variables, (name) => (name === `LAB-${told.number}` ? typeOfTold(told) : undefined)) ?? spaceLabelAnswer(query, variables) ?? ({
+    data: query.includes("completedAt") ? { issues: all([]) } : query.startsWith("mutation") ? { issueUpdate: { success: true } } : /team\(/.test(query) ? { team: { states: { nodes: states[variables?.type ?? "completed"] } } } : { viewer: { id: ME }, issue: linearIssue(told) },
   });
 }
 
@@ -308,16 +329,21 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
     if (told === undefined || variables.issue !== undefined) return closing(issues[0]!)(query, variables);
     const blocked = known.filter(({ blockers = [] }) => blockers.some((blocker) => blocker.number === number));
     const relations = [{ type: "related", relatedIssue: { ...OTHER, team: { id: "home" } } }, ...blocked.map((issue) => ({ type: "blocks", relatedIssue: linearIssue(now(issue)) }))];
-    return { data: { issue: { ...linearIssue(now(withMade(told))), relations: all(relations) } } };
+    return { data: { viewer: { id: ME }, issue: { ...linearIssue(now(withMade(told))), relations: all(relations) } } };
   });
   return { requests, changes: () => changesIn(requests) };
 }
 
-/** Puts a macOS keychain first on the PATH that holds `key`. Gives back what it was asked, a line for each time. */
-export function fakeKeychain(t: TestContext, key: string): () => string[] {
+/** Puts a macOS keychain first on the PATH that holds `key` in every item, or when `key` is a map, the key of each item that it has, and no other item. Gives back what it was asked, a line for each time. */
+export function fakeKeychain(t: TestContext, key: string | Record<string, string>): () => string[] {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const log = path.join(folder, "asked");
-  writeFileSync(path.join(folder, "security"), `#!/bin/sh\necho "$*" >> "${log}"\necho '${key}'\n`, { mode: 0o755 });
+  // As security does, it ends with 44 when it has no such item.
+  const answer =
+    typeof key === "string"
+      ? `echo '${key}'\n`
+      : `case "$3" in\n${Object.entries(key).map(([item, value]) => `  '${item}') echo '${value}';;\n`).join("")}  *) echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2; exit 44;;\nesac\n`;
+  writeFileSync(path.join(folder, "security"), `#!/bin/sh\necho "$*" >> "${log}"\n${answer}`, { mode: 0o755 });
   setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
   t.after(() => rmSync(folder, { recursive: true }));
   return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
@@ -332,6 +358,15 @@ export function setBilling(t: TestContext, text: string | null): void {
   mkdirSync(path.dirname(file), { recursive: true });
   if (text === null) rmSync(file, { force: true });
   else writeFileSync(file, text);
+  t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
+}
+
+/** Has `~/.hive/api-key` say `text` until the test ends, or not be there when that is null. */
+export function setApiKey(t: TestContext, text: string | null): void {
+  const file = path.join(home, ".hive/api-key");
+  mkdirSync(path.dirname(file), { recursive: true });
+  rmSync(file, { recursive: true, force: true });
+  if (text !== null) writeFileSync(file, text);
   t.after(() => rmSync(file, { recursive: true, force: true })); // A test can put a folder there.
 }
 
@@ -429,10 +464,15 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * As in linearWith, an issue blocks those that name it in their `blockers`, and
  * once it is closed, it is closed wherever it is named. `closes` is the id of
  * each that it was asked to close. It makes sub-issues as linearWith does, and
- * `makes` is what each of those, and each blocking link, was asked for with.
+ * an issue that is part of none, from 21 on, in acme/api, which has no labels
+ * and no open issue that hive made. `makes` is what each issue that it made,
+ * and each blocking link, was asked for with.
  * Every branch requires a check by a ruleset, until `rule` says what GitHub
  * gives of a branch's rulesets and of its protection, where a string is an error
  * to fail with. `ruleAsks` is the path of each time that it was asked for either.
+ * Its calls are safe to run at once, as the watch does for its cards: each
+ * change is made under a lock, and each file is written whole, so that a read
+ * never sees it half-written.
  */
 export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; updates: () => string[]; tell: (issues: Told[]) => void; closes: () => string[]; makes: () => object[]; rule: (rules: object[] | string, protection?: object | string) => void; ruleAsks: () => string[] } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
@@ -445,16 +485,21 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
   const updates = () => readFileSync(updated, "utf8").split("\n").slice(0, -1);
   const merges = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { asked: string; at: number }) : []);
   const makes = () => (existsSync(made) ? readFileSync(made, "utf8").trim().split("\n").map((line) => JSON.parse(line) as object) : []);
-  const set = (pulls: Record<string, object | string>) => writeFileSync(file, JSON.stringify(pulls));
+  // A gh may read the file while a test writes it, so it is written beside it and moved into place whole.
+  const save = (to: string, text: string) => {
+    writeFileSync(`${to}.${process.pid}`, text);
+    renameSync(`${to}.${process.pid}`, to);
+  };
+  const set = (pulls: Record<string, object | string>) => save(file, JSON.stringify(pulls));
   const closes = () => readFileSync(closed, "utf8").split("\n").slice(0, -1);
   const tell = (known: Told[]) => {
     const blockedBy = (blocker: Told) => known.filter(({ blockers = [] }) => blockers.some(({ number }) => number === blocker.number));
     const answers = Object.fromEntries(known.map((told) => [`id-${told.number}`, ghIssue(told, blockedBy(told))]));
-    writeFileSync(issues, JSON.stringify({ answers, done: known.filter((told) => told.closed).map(({ number }) => `id-${number}`) }));
+    save(issues, JSON.stringify({ answers, done: known.filter((told) => told.closed).map(({ number }) => `id-${number}`) }));
   };
   const branch = path.join(folder, "branch.json");
   const ruleLog = path.join(folder, "rule-asks.txt");
-  const rule = (rules: object[] | string, protection: object | string = UNPROTECTED) => writeFileSync(branch, JSON.stringify({ rules, protection }));
+  const rule = (rules: object[] | string, protection: object | string = UNPROTECTED) => save(branch, JSON.stringify({ rules, protection }));
   const ruleAsks = () => readFileSync(ruleLog, "utf8").split("\n").slice(0, -1);
   set({});
   tell([]);
@@ -467,6 +512,27 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
     `#!${process.execPath}
 const fs = require("node:fs");
 const [pr, command, which, ...options] = process.argv.slice(2);
+// The watch runs a gh for each card at once, so a change is made under a lock, which is freed however this ends.
+const lock = () => {
+  const held = ${JSON.stringify(path.join(folder, "lock"))};
+  const until = Date.now() + 10000;
+  for (;;) {
+    try {
+      fs.mkdirSync(held);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    if (Date.now() > until) throw new Error("this gh waited 10 seconds for the lock " + held + ", which another gh holds");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+  process.on("exit", () => fs.rmSync(held, { recursive: true, force: true }));
+};
+// A read with no lock may come at any time, so a file is written beside it and moved into place whole.
+const save = (file, text) => {
+  fs.writeFileSync(file + "." + process.pid, text);
+  fs.renameSync(file + "." + process.pid, file);
+};
 const compared = /^repos\\/{owner}\\/{repo}\\/compare\\/(.+)\\.\\.\\.(.+)$/.exec(command);
 if (pr === "api" && compared !== null) {
   const pulls = Object.values(JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8")));
@@ -486,9 +552,31 @@ if (pr === "api" && ofBranch !== null) {
 }
 if (pr === "api") {
   const given = Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+  const home = { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE" };
+  // The repo has no open issue that hive made, and no label at all.
+  if (given.query.includes("issues(states: OPEN")) {
+    console.log(JSON.stringify({ data: { repository: { ...home, issues: { nodes: [], pageInfo: { hasNextPage: false } } } } }));
+    process.exit();
+  }
+  if (given.query.includes("label(name:")) {
+    console.log(JSON.stringify({ data: { repository: { ...home, label: null } } }));
+    process.exit();
+  }
+  if (given.query.includes("createIssue(") && given.parent === undefined) {
+    const { query, ...asked } = given;
+    fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");
+    const known = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
+    const number = Math.max(20, ...Object.keys(known.answers).map((id) => Number(id.slice(3)))) + 1;
+    const issue = { __typename: "Issue", id: "id-" + number, number, title: asked.title, url: "https://github.com/acme/api/issues/" + number, state: "OPEN", body: asked.text, blockedBy: { nodes: [] }, repository: { id: "home", viewerPermission: "WRITE" }, parent: null, subIssues: { nodes: [] } };
+    known.answers[issue.id] = JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", issueOrPullRequest: issue }, node: { blocking: { nodes: [], pageInfo: { hasNextPage: false } } } } });
+    fs.writeFileSync(${JSON.stringify(issues)}, JSON.stringify(known));
+    console.log(JSON.stringify({ data: { createIssue: { issue } } }));
+    process.exit();
+  }
   if (/(createIssue|addBlockedBy)\\(/.test(given.query)) {
     const { query, ...asked } = given;
     fs.appendFileSync(${JSON.stringify(made)}, JSON.stringify(asked) + "\\n");
+    lock();
     const known = JSON.parse(fs.readFileSync(${JSON.stringify(issues)}, "utf8"));
     const change = (id, by) => {
       const { data } = JSON.parse(known.answers[id]);
@@ -511,7 +599,7 @@ if (pr === "api") {
       change(issue.parent.id, ({ subIssues }) => subIssues.nodes.find(({ id }) => id === issue.id).blockedBy.nodes.push(blocker));
       console.log("{}");
     }
-    fs.writeFileSync(${JSON.stringify(issues)}, JSON.stringify(known));
+    save(${JSON.stringify(issues)}, JSON.stringify(known));
     process.exit();
   }
   if (given.query.startsWith("mutation")) {
@@ -526,6 +614,7 @@ if (pr === "api") {
   console.log(JSON.stringify(answer, (_, value) => (closed.includes(value?.id) ? { ...value, state: "CLOSED" } : value)));
   process.exit();
 }
+if (pr === "pr" && command === "merge") lock();
 const pulls = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8"));
 if (pr === "pr" && command === "merge") {
   fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ asked: [which, ...options].join(" "), at: Date.now() }) + "\\n");
@@ -537,7 +626,7 @@ if (pr === "pr" && command === "merge") {
   if (options.includes("--auto")) pull.autoMergeRequest = { mergeMethod: "SQUASH" };
   else if (options.includes("--disable-auto")) pull.autoMergeRequest = null;
   else pull.state = "MERGED";
-  fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify(pulls));
+  save(${JSON.stringify(file)}, JSON.stringify(pulls));
   process.exit();
 }
 if (pr === "pr" && command === "update-branch") {
@@ -685,7 +774,7 @@ export function tamperedRepo(t: TestContext, tamper: (folder: string, latest: st
 }
 
 /** What claude prints when the session `session` ends with `answer`, having cost `cost` dollars in all. */
-export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[] } | { report: string; card?: { title: string; text: string } | null }, cost = 0): string {
+export function answered(session: string, answer: { status: "done" | "needs-human" | "failed"; handoff: string; next?: string; slices?: Slice[]; cards?: CaseCard[] } | { report: string; card?: { title: string; text: string } | null }, cost = 0): string {
   return JSON.stringify({ type: "result", session_id: session, total_cost_usd: cost, result: "", structured_output: answer });
 }
 
@@ -716,6 +805,9 @@ export function swap(folder: string, file: string, from: string, to: string): vo
   assert.ok(text.includes(from), `${file} has ${from} to swap`);
   writeFileSync(path.join(folder, file), text.replace(from, to));
 }
+
+/** Who can read, write and open a file or folder, such as 0o600. */
+export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
 /** A run that nothing has happened in yet. */
 export function newRun(card: string, folder: string): Run {

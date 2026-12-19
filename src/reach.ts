@@ -1,9 +1,11 @@
 // How hive test and the workers reach the dispatcher: where its files are, how to
 // ask it something, and the lines that tell of a run.
 //
-// Its token lets whoever has it run any code on each machine that has a worker.
-// So it is only ever read from its file and sent to the dispatcher, and is in no
-// argument, environment or output.
+// It has two tokens. The workers' lets whoever has it take runs and report on
+// them, and each worker's computer has a copy. Its own lets whoever has it run any
+// code on each machine that has a worker, so it never leaves the dispatcher's
+// computer, and works only from there. Both are only ever read from their files
+// and sent to the dispatcher, and are in no argument, environment or output.
 
 import { existsSync, readFileSync } from "node:fs";
 import { request } from "node:http";
@@ -31,7 +33,8 @@ export const PORT = 4483;
  *
  * hive test has no such number, and one may wait while hive is updated. So `GET`
  * and `DELETE /runs/<id>` are never to change either, nor is what it is told of a
- * run in any way that an older one can't read. Nor has a dispatcher such a number
+ * run in any way that an older one can't read. An older one sends the workers'
+ * token, so those two take either. Nor has a dispatcher such a number
  * for hive test. So one that can run only some areas of the tests says so in each
  * answer about a run, in the header AREAS, and hive test goes by that.
  */
@@ -63,8 +66,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only the token. */
-export function dispatcherFile(name: "lock" | "token" | "port" | "runs.db" | "runs" | "did.jsonl"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. */
+export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -80,21 +83,21 @@ export interface Dispatcher {
   token: string;
 }
 
-/** The dispatcher that runs on this computer, or null when none does, or it can't take a run yet. */
+/** The dispatcher that runs on this computer, with its own token, or null when none does, or it can't take a run yet. One of an older hive has only the workers' token, and takes that for all. */
 export function dispatcherHere(): Dispatcher | null {
   const file = dispatcherFile("port");
   if (!existsSync(file) || !isHeld(dispatcherFile("lock"), DISPATCHING)) return null;
   try {
-    return { host: HOST, port: Number(readFileSync(file, "utf8")), token: tokenHere() };
+    return { host: HOST, port: Number(readFileSync(file, "utf8")), token: tokenHere("own-token") || tokenHere() };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return null; // It has just ended.
   }
 }
 
-/** The token that this computer has, or nothing when it has none. */
-export function tokenHere(): string {
-  const file = dispatcherFile("token");
+/** The token that this computer has in that file, which is the workers' unless another is named, or nothing when it has none. */
+export function tokenHere(name: "token" | "own-token" = "token"): string {
+  const file = dispatcherFile(name);
   return existsSync(file) ? readFileSync(file, "utf8").trim() : "";
 }
 
@@ -159,7 +162,7 @@ export function addressFile(): string {
   return path.join(homedir(), ".hive", "address");
 }
 
-/** The IP address that the dispatcher of this computer is to listen on, as its file has it now, or null for every network when there is none. It throws a HiveError when the file has anything else or can't be read, since it must not listen on every network then. */
+/** The IP address that the dispatcher of this computer is to listen on, as its file has it now, or null when there is none, for HOST alone. It throws a HiveError when the file has anything else or can't be read, since it must not listen on every network then. */
 export function ownAddress(): string | null {
   const file = addressFile();
   let address: string;
@@ -170,8 +173,8 @@ export function ownAddress(): string | null {
     throw new HiveError(`The address to listen on can't be read from ${file}: ${(error as Error).message}`);
   }
   if (address === "") return null;
-  if (isIP(address) === 0) throw new HiveError(`The dispatcher can't listen on ${address}, which is in ${file}, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen on every network.`);
-  if (isOneOf(address, ["0.0.0.0", "::"])) throw new HiveError(`${address}, which is in ${file}, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen on every network.`);
+  if (isIP(address) === 0) throw new HiveError(`The dispatcher can't listen on ${address}, which is in ${file}, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
+  if (isOneOf(address, ["0.0.0.0", "::"])) throw new HiveError(`${address}, which is in ${file}, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
   return isOneOf(address, [HOST]) ? HOST : address;
 }
 
@@ -211,7 +214,7 @@ export function ask({ host, port, token }: Dispatcher, method: "GET" | "POST" | 
  */
 export type Line = { waiting: true } | { place: number } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number } | { failed: string; why?: string[] } | { unstarted: string };
 
-/** What the dispatcher answers to `GET /state`, as JSON. Only hive on the dispatcher's own computer asks for it, and no worker. */
+/** What the dispatcher answers to `GET /state`, as JSON. Only hive on the dispatcher's own computer can ask for it, and no worker. */
 export interface State {
   workers: WorkerState[];
   /** The checkout of each run that waits, in the order in which they would go out now. */

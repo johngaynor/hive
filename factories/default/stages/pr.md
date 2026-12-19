@@ -58,11 +58,29 @@ This step runs again when the watch saw something wrong with the open pull reque
 
 **A check failed.** Read the end of the failed job's log, with `gh run view <run> --log-failed`, and find in it the cases that failed. Then judge which of these the failure is:
 
-- **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `hive test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks. Push nothing yet: the review step checks the fix first, so hand off with it next.
-- **It does not.** It is a flaky case, or one broken before the card, so change nothing and push nothing for it. Hand off as needs-human, with the pull request and the check, the case and why the change does not explain it, and leave the pull request open, as it is. A flaky case is fixed on a card of its own, never in this card's pull request.
-- **You cannot tell.** Hand off the same way, changing and pushing nothing, saying why you cannot tell, as when the job's log names no case.
+- **The change explains the failure.** The job's log points at what the card changed. Fix it in the same pull request: find out why, fix what the card's change broke, and change a test only when the card's change changed what that test checks. Run `hive test` and see it pass. Commit the fix on the card's branch, by the repo's rules for commits, without skipping its commit hooks. Push nothing yet: the review step checks the fix first, so hand off with it next. Give no card. When the change explains only some of the cases that failed, fix those and name the others in your hand-off: the check runs again on the fix, and this step with it when they still fail.
+- **It does not.** It is a flaky case, or one broken before the card, so change nothing and push nothing for it. Hand off as needs-human, with the pull request and the check, the case and why the change does not explain it, and leave the pull request open, as it is. A flaky case is fixed on a card of its own, never in this card's pull request, so give one card for each case that failed and that the change does not explain, as below.
+- **You cannot tell.** Hand off as needs-human too, with the pull request, the check, and the case when you know it, changing and pushing nothing, saying why you cannot tell, as when the job's log names no case. Give no card.
 
 When you can't fix it, hand off as failed, with the check, the case and what you tried, and leave the pull request open.
+
+### The card for a case that the change does not explain
+
+Don't look for the cause of the failure, and give none, neither in the hand-off nor in the card. Whoever works on the card does that.
+
+The card's title says which test is to be fixed. Its text has, in this order:
+
+1. The check that failed, by its name.
+2. The case: the test's file and its full name, just as the log prints it, with the file's path from the repo's root.
+3. What the failure printed, shortened, in a code block.
+4. The commit that the check ran on.
+5. Why the card's change does not explain it, with what that change is in a few words, since whoever works on the new card doesn't see it.
+
+**Shorten what the failure printed,** but keep what someone needs to look for the cause with nothing else to go by: the message, what was expected and what came, and the lines of the stack that are in the repo.
+
+**The card's issue can be public.** So write each path from the repo's root, and leave out a home folder, a user name and the name of a machine, also where a failure printed them.
+
+**hive files the card itself** once you have handed off, where the repo says to: it makes an issue of it, or adds it as a comment to the open issue that hive made for the same case before, and puts the link at the end of your hand-off. So don't ask the human to file it. Where the repo doesn't say, hive puts the card there as it is, for the human to make an issue of. Either way, give the card in full, and the case just as the log prints it, since hive finds the open issue by the case.
 
 ### Back from the review step
 
@@ -79,6 +97,7 @@ When the branch had no pull request yet, as for a conflict before the first push
 
 - **With a fix for the review step to check,** hand off what was wrong, the commits of the fix, and what each changed. For a merge, name the files that conflicted and say how you settled each. The review step comes next.
 - **With everything pushed,** hand off the link to the pull request, what is left to the human in it, and Try it in short form. When the watch sent the card back, open with what was wrong and what you did about it. Don't say who merges it: that is the human's, or GitHub's or hive's watch's once the checks have passed, and you can't tell which.
+- **With a failed check that the change does not explain,** hand off as needs-human, as section 4 says, with the cards in `cards`, where the end of this step has a place for them. Ask the human what to do with the pull request meanwhile, with what you recommend first.
 
 ## If something goes wrong
 

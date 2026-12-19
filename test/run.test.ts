@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
+import { chmodSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { fromOfCase } from "../src/card.ts";
 import { END, readFactory } from "../src/factory.ts";
 import { MOST_TIMES, answerGate, approves, position, runCard } from "../src/run.ts";
-import type { Handoff } from "../src/step.ts";
-import { readRun } from "../src/store.ts";
+import type { StartCard } from "../src/run.ts";
+import { cardsShown } from "../src/step.ts";
+import type { CardStart, CaseCard, Handoff } from "../src/step.ts";
+import { fileOf, readRun, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import type { Factory } from "../src/factory.ts";
-import { answered, fakeClaude, newRun } from "./fake-claude.ts";
+import { KEY, STATES, answered, clonedRepo, fakeClaude, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -47,6 +52,16 @@ test("a card goes from its plan to its pull request, and stops only where a step
   told(1, "## 1. plan (asked the human)\n\nText or a number?\n\n**The human answered:** A number.", "It stopped to ask the human, who has answered.");
   told(5, "## 3. build\n\nBuilt.", "## 4. review\n\nNo test.", "This step has run once on this card already.");
   told(7, "## 7. pr (could not be done)\n\nNot signed in.");
+});
+
+test("only the user can read or write the run, also when a hive that was killed left a part of one that all can read", async (t) => {
+  const { folder } = fakeClaude(t, [asks]);
+  const file = fileOf(folder);
+  writeFileSync(`${file}.new`, "{");
+  chmodSync(`${file}.new`, 0o644);
+  assert.equal(await runCard(factory, newRun("A card", folder)), "gate");
+  assert.equal(modeOf(file), 0o600);
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ text }) => text), ["Text or a number?"]);
 });
 
 test("a gate in the spec asks after its step every time, and only approving goes on", async (t) => {
@@ -213,3 +228,318 @@ for (const [what, differs] of GONE) {
     assert.throws(() => position(factory, { ...newRun("A card", "."), ...differs }), /no step ship any more/);
   });
 }
+
+/** The card of a Linear issue, LAB-12, whose question goes there. */
+const LINEAR_CARD = "LAB-12 Fix a typo in the README\n\nLink: https://linear.app/acme/issue/LAB-12\n\nIt says teh.";
+const TIMER: CaseCard = { title: "Fix the timer test", text: "It timed out on CI.", case: "test/timer.test.ts > the timer ends" };
+const CLOCK: CaseCard = { title: "Fix the clock test", text: "It was off by one.", case: "test/clock.test.ts > the clock ticks" };
+const OWN = "The check failed on cases the change doesn't touch.";
+/** What the pr step hands off when a check failed that its change doesn't explain, with a card for each of `cards`. */
+const unexplained = (...cards: CaseCard[]) => answered("main", { status: "needs-human", handoff: OWN, cards });
+const linearLink = (number: number) => `https://linear.app/acme/issue/LAB-${number}`;
+
+/** An open issue that hive made for a failed case, as a Linear team or a GitHub repo holds it. */
+interface Open {
+  number: number;
+  text: string;
+}
+
+/** A change that a tracker was asked for: the mutation, and what it was given. */
+type Change = [name: string, variables: Record<string, string>];
+
+/**
+ * Stands in for Linear as the team LAB, with `open` as its open issues and the
+ * label Flow/research, and with LAB-12 as the card's own issue, whose question
+ * goes to it as a comment. Each issue it makes gets the next number from 21, and
+ * is open from then on. A `key` of null is none. Gives back the changes it was
+ * asked for.
+ */
+function trackerLinear(t: TestContext, open: Open[] = [], key: string | null = KEY): () => Change[] {
+  const issues = [...open];
+  const requests = fakeLinear(
+    t,
+    (query: string, variables: Record<string, string>) => {
+      if (query.includes("issueCreate")) {
+        const number = 21 + issues.length - open.length;
+        issues.push({ number, text: variables.text! });
+        return { data: { issueCreate: { issue: linearIssue({ number, title: variables.title! }) } } };
+      }
+      if (query.includes("commentCreate")) return { data: { commentCreate: { success: true, comment: { id: "comment-1" } } } };
+      if (query.includes("issueUpdate")) return { data: { issueUpdate: { success: true } } };
+      if (/issues\(/.test(query)) return { data: { issues: { nodes: issues.map(({ number, text }) => ({ ...linearIssue({ number, title: TIMER.title, text }), createdAt: `2026-01-01T10:${number}:00.000Z` })) } } };
+      if (/teams\(/.test(query)) return { data: { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } } };
+      if (/team\(/.test(query)) return { data: { team: { states: { nodes: STATES[variables.type!] ?? [] } } } };
+      if (/issueLabels\(/.test(query)) return { data: { issueLabels: { nodes: [{ id: "research", name: "research", parent: { name: "Flow" }, team: { id: "home" } }] } } };
+      return { data: { issue: linearIssue({ number: 12, title: "Fix a typo in the README" }) } };
+    },
+    200,
+    key,
+  );
+  return () =>
+    requests
+      .map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> })
+      .filter(({ query }) => query.startsWith("mutation"))
+      .map(({ query, variables }) => [/(comment\w+|issue\w+)\(/.exec(query)![1]!, variables]);
+}
+
+/** The changes that are to the card's own issue, LAB-12, which are its question, and the others. */
+const ownOrNot = (changes: Change[]) => [changes.filter(([, { issue }]) => issue === "id-12"), changes.filter(([, { issue }]) => issue !== "id-12")] as const;
+
+/** What gh prints for the open issues of acme/api, which are `open`. */
+const ghOpenIssues = (open: Open[]) =>
+  JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", viewerPermission: "WRITE", issues: { nodes: open.map(({ number, text }) => ({ id: `id-${number}`, number, title: TIMER.title, url: ghLink(number), state: "OPEN", body: text, viewerDidAuthor: true })), pageInfo: { hasNextPage: false } } } } });
+/** What it prints for the repo with its label Flow/research. */
+const GH_HOME = JSON.stringify({ data: { repository: { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE", label: { id: "research", name: "Flow/research" } } } });
+/** What it prints once it has made the issue `number`. */
+const ghMade = (number: number, title: string) => JSON.stringify({ data: { createIssue: { issue: { id: `id-${number}`, number, title, url: ghLink(number), state: "OPEN" } } } });
+
+/** A checkout of a repo whose hive.yaml on origin's default branch is `file`, or that has none when that is null. */
+function repoWith(t: TestContext, file: string | null): string {
+  const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
+  if (file !== null) commitToOrigin("hive.yaml", file);
+  return checkout;
+}
+
+/** What the end of the hand-off says of a card that hive made an issue of, with `more` before how to start it. */
+const madeShown = (head: string, title: string, name: string, link: string, more = "") => `${head}, ${title}:\nhive made it an issue: ${name} ${title}, ${link}\n${more}To start its card: hive run ${link}`;
+const printedShown = (head: string, { title, text }: CaseCard) => `${head} to make, with the label Flow/research:\n\n${title}\n\n${text}`;
+const WHY = "\n\nhive couldn't put it in an issue, so make one of it yourself, or add it as a comment to the open issue for its case. ";
+const NO_LABELS = "hive reads no labels of such an issue, so its card starts at the factory's first step.\n";
+
+/**
+ * Each row is a repo's hive.yaml, how the trackers stand, what the end of the pr
+ * step's hand-off starts with for each of its two cards, TIMER and CLOCK, after
+ * its own text, and what the place of the issues was asked to change. `tell`
+ * sets the trackers up, and gives back those changes and the question on LAB-12.
+ */
+const PUT: [what: string, file: string | null, tell: (t: TestContext) => { changes: () => string[]; question: () => string | undefined }, shows: string[], changed: string[]][] = [
+  [
+    "a Linear team, where neither case has an open issue",
+    "issues: LAB\n",
+    (t) => {
+      const changes = trackerLinear(t);
+      return { changes: () => ownOrNot(changes())[1].map(([name, { title, labels }]) => `${name} ${title} ${labels}`), question: () => ownOrNot(changes())[0][0]?.[1].text };
+    },
+    [madeShown("Card 1 of 2", TIMER.title, "LAB-21", linearLink(21)), madeShown("Card 2 of 2", CLOCK.title, "LAB-22", linearLink(22))],
+    [`issueCreate ${TIMER.title} research`, `issueCreate ${CLOCK.title} research`],
+  ],
+  [
+    "a Linear team, where the timer's case has an open issue that hive made, with its spaces made otherwise",
+    "issues: LAB\n",
+    (t) => {
+      const changes = trackerLinear(t, [{ number: 7, text: `It timed out before.\n\n${fromOfCase("repo", "test/timer.test.ts  >  the timer ends")}` }]);
+      return { changes: () => ownOrNot(changes())[1].map(([name, { title, issue, text }]) => `${name} ${title ?? `${issue} ${text}`}`), question: () => ownOrNot(changes())[0][0]?.[1].text };
+    },
+    [`Card 1 of 2, ${TIMER.title}:\nhive added it as a comment to the open issue for its case: LAB-7 ${TIMER.title}, ${linearLink(7)}\nTo start its card: hive run ${linearLink(7)}`, madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))],
+    [`commentCreate id-7 ${TIMER.text}`, `issueCreate ${CLOCK.title}`],
+  ],
+  [
+    "GitHub, where neither case has an open issue",
+    "issues: github\n",
+    (t) => {
+      const gh = fakeGhIssues(t, [ghOpenIssues([]), GH_HOME, ghMade(21, TIMER.title), ghOpenIssues([]), GH_HOME, ghMade(22, CLOCK.title)]);
+      const changes = trackerLinear(t);
+      return {
+        changes: () => gh.calls().flatMap(({ args }) => (args.some((arg) => arg.includes("createIssue(")) ? [args.filter((arg) => /^(title|labels)=/.test(arg)).join(" ")] : [])),
+        question: () => ownOrNot(changes())[0][0]?.[1].text,
+      };
+    },
+    [madeShown("Card 1 of 2", TIMER.title, "#21", ghLink(21), NO_LABELS), madeShown("Card 2 of 2", CLOCK.title, "#22", ghLink(22), NO_LABELS)],
+    [`title=${TIMER.title} labels=research`, `title=${CLOCK.title} labels=research`],
+  ],
+  [
+    "no issues",
+    null,
+    (t) => {
+      const changes = trackerLinear(t);
+      return { changes: () => ownOrNot(changes())[1].map(([name]) => name), question: () => ownOrNot(changes())[0][0]?.[1].text };
+    },
+    [printedShown("Card 1 of 2", TIMER), printedShown("Card 2 of 2", CLOCK)],
+    [],
+  ],
+  [
+    "a Linear team, with no key for Linear",
+    "issues: LAB\n",
+    (t) => {
+      const changes = trackerLinear(t, [], null);
+      return { changes: () => changes().map(([name]) => name), question: () => undefined };
+    },
+    [`${printedShown("Card 1 of 2", TIMER)}${WHY}`, `${printedShown("Card 2 of 2", CLOCK)}${WHY}`],
+    [],
+  ],
+  [
+    "GitHub, where gh fails",
+    "issues: github\n",
+    (t) => {
+      const gh = fakeGhIssues(t, [new Error("It is down.")]);
+      const changes = trackerLinear(t);
+      return { changes: () => gh.calls().filter(({ args }) => args.some((arg) => arg.includes("mutation"))).map(() => "a change"), question: () => ownOrNot(changes())[0][0]?.[1].text };
+    },
+    [`${printedShown("Card 1 of 2", TIMER)}${WHY}`, `${printedShown("Card 2 of 2", CLOCK)}${WHY}`],
+    [],
+  ],
+];
+
+for (const [what, file, tell, shows, changed] of PUT) {
+  test(`with ${what} in hive.yaml, the pr step's cards are put where it says, and its hand-off and question say what became of them`, async (t) => {
+    const checkout = repoWith(t, file);
+    fakeClaude(t, [unexplained(TIMER, CLOCK)]);
+    const { changes, question } = tell(t);
+    const told: string[] = [];
+    const run = { ...newRun(LINEAR_CARD, checkout), start: "pr" };
+
+    assert.equal(await runCard(factory, run, { handoff: ({ text }) => told.push(text) }), "gate", "the card waits for the human, whatever became of its cards");
+    const kept = readRun(checkout)!.handoffs.at(-1)!;
+    const [own, ...cards] = kept.text.split(/\n\n(?=Card \d of 2)/);
+    assert.equal(own, OWN);
+    assert.equal(cards.length, 2, kept.text);
+    for (const [i, shown] of shows.entries()) assert.ok(cards[i]!.startsWith(shown), `card ${i + 1}:\n${cards[i]}\n\nis to start with:\n${shown}`);
+    assert.ok(kept.cards!.every(({ put }) => put !== undefined), "each card is noted as seen to");
+    assert.deepEqual(told, [kept.text], "the hand-off is told as it is kept");
+    assert.deepEqual(changes(), changed);
+    const asked = question();
+    if (asked !== undefined) assert.ok(asked.startsWith(`${kept.text}\n\n`), `the question has what the hand-off says of the cards:\n${asked}`);
+  });
+}
+
+test("the issue that hive makes of a pr step's card has the card's text, and ends with the line for its case and repo", async (t) => {
+  const checkout = repoWith(t, "issues: LAB\n");
+  fakeClaude(t, [unexplained(TIMER)]);
+  const changes = trackerLinear(t);
+  await runCard(factory, { ...newRun(LINEAR_CARD, checkout), start: "pr" });
+  const made = changes().filter(([name]) => name === "issueCreate");
+  assert.deepEqual(made.map(([, { title, text }]) => [title, text]), [[TIMER.title, `${TIMER.text}\n\n${fromOfCase(path.basename(checkout), TIMER.case)}`]]);
+});
+
+/** Each row is what came between two runs of the pr step that both give a card for the timer's case, and whether the second is added to its issue as a comment. */
+const AGAIN: [what: string, between: (run: Run) => void, comments: boolean][] = [
+  ["the human answered", (run) => answerGate(factory, run, "Leave the pull request open."), false],
+  [
+    "the human answered, and the watch saw a check fail again",
+    (run) => {
+      answerGate(factory, run, "Leave the pull request open.");
+      run.handoffs.at(-1)!.note = { problem: "check", commit: "c2", text: "The check failed again." };
+      saveRun(run);
+    },
+    true,
+  ],
+];
+
+for (const [what, between, comments] of AGAIN) {
+  test(`when ${what}, the pr step's card for a case that the run put in an issue already ${comments ? "is added to that issue" : "adds nothing to it"}, and its card isn't started again`, async (t) => {
+    const checkout = repoWith(t, "issues: LAB\n");
+    fakeClaude(t, [unexplained(TIMER), unexplained({ ...TIMER, text: "It timed out on CI again.", case: ` ${TIMER.case.replace(" > ", "  >  ")}` })]);
+    const changes = trackerLinear(t);
+    const { calls, startCard } = starter({ started: "research" });
+    const run = { ...newRun(LINEAR_CARD, checkout), start: "pr" };
+    assert.equal(await runCard(factory, run, { startCard }), "gate");
+    between(run);
+    assert.equal(await runCard(factory, run, { startCard }), "gate");
+    assert.deepEqual(calls, ["LAB-21 Flow/research"], "only the issue that was made has its card started");
+
+    const toIssues = ownOrNot(changes())[1];
+    assert.deepEqual(toIssues.map(([name, { title, issue }]) => `${name} ${title ?? issue}`), [`issueCreate ${TIMER.title}`, ...(comments ? ["commentCreate id-21"] : [])]);
+    const last = readRun(checkout)!.handoffs.at(-1)!;
+    assert.equal(run.handoffs.length, 2);
+    assert.match(last.text, comments ? /hive added it as a comment to the open issue for its case: LAB-21 / : /This run put the same case in an issue already, and nothing new failed since, so hive added nothing to it: LAB-21 /);
+    assert.ok(last.text.endsWith(`To start its card: hive run ${linearLink(21)}`), last.text);
+  });
+}
+
+test("a hive that was stopped before it had put all of a hand-off's cards in issues puts the rest before it asks, and none again", async (t) => {
+  const checkout = repoWith(t, "issues: LAB\n");
+  const changes = trackerLinear(t);
+  const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
+  const cards: CaseCard[] = [{ ...TIMER, put: { issue, how: "made", labelled: true, readsLabels: true } }, { ...CLOCK }];
+  const text = `${OWN}${cardsShown(cards, "Flow/research")}`;
+  const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
+  saveRun(run);
+
+  assert.equal(await runCard(factory, run), "gate");
+  assert.deepEqual(changes().map(([name, { title, issue }]) => `${name} ${title ?? issue}`), [`issueCreate ${CLOCK.title}`, "commentCreate id-12"], "the card that was put already isn't, and the question comes last");
+  const kept = readRun(checkout)!.handoffs.at(-1)!;
+  assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}`);
+});
+
+/** Starts no card, but notes each issue whose card it is asked to start, with the label, and gives back `answer`. With `questions`, each note ends with how many questions there were by then. */
+function starter(answer: CardStart, questions?: () => number): { calls: string[]; startCard: StartCard } {
+  const calls: string[] = [];
+  const startCard: StartCard = async ({ issue }, label) => {
+    calls.push(`${issue.name} ${label}${questions === undefined ? "" : ` ${questions()}`}`);
+    return answer;
+  };
+  return { calls, startCard };
+}
+
+/** How the end of the hand-off starts for the card of the timer, once hive made LAB-21 of it. */
+const MADE_21 = `The card, ${TIMER.title}:\nhive made it an issue: LAB-21 ${TIMER.title}, ${linearLink(21)}\n`;
+
+/**
+ * Each row is a repo's hive.yaml, the open issues of the team LAB and whether
+ * there is a key for Linear, what the start of the card of an issue that hive
+ * makes gives back, whether the start is asked for, and what the end of the pr
+ * step's hand-off has then.
+ */
+const STARTS: [what: string, file: string | null, open: Open[], key: string | null, answer: CardStart, starts: boolean, shows: string][] = [
+  ["the issue's card starts", "issues: LAB\n", [], KEY, { started: "research" }, true, `${MADE_21}Its card has started at research, in a hive of its own.`],
+  ["something else started the issue's card first", "issues: LAB\n", [], KEY, { elsewhere: true }, true, `${MADE_21}Something else, such as hive watch, has started its card already, so hive leaves it to that.`],
+  ["the issue's card can't be started", "issues: LAB\n", [], KEY, { why: "Linear is\ndown." }, true, `${MADE_21}hive couldn't start its card. Linear is down.\nTo start it: hive run ${linearLink(21)}`],
+  [
+    "the issue's card got its worktree, but can't run there",
+    "issues: LAB\n",
+    [],
+    KEY,
+    { why: "It can't go on.", folder: "/repo-worktrees/lab-21-fix-the-timer-test" },
+    true,
+    `${MADE_21}Its card has its worktree, but hive couldn't run it there. It can't go on.\nOnce that is put right, go on with it:\n  cd "/repo-worktrees/lab-21-fix-the-timer-test"\n  hive resume`,
+  ],
+  [
+    "the card is added as a comment to the open issue for its case",
+    "issues: LAB\n",
+    [{ number: 7, text: `It timed out before.\n\n${fromOfCase("repo", TIMER.case)}` }],
+    KEY,
+    { started: "research" },
+    false,
+    `The card, ${TIMER.title}:\nhive added it as a comment to the open issue for its case: LAB-7 ${TIMER.title}, ${linearLink(7)}\nTo start its card: hive run ${linearLink(7)}`,
+  ],
+  ["the repo names no place for issues", null, [], KEY, { started: "research" }, false, printedShown("The card", TIMER)],
+  ["the card can't be put in an issue", "issues: LAB\n", [], null, { started: "research" }, false, `${printedShown("The card", TIMER)}${WHY}`],
+];
+
+for (const [what, file, open, key, answer, starts, shows] of STARTS) {
+  test(`when ${what}, the pr step's hand-off and its question say so, and the card still waits for the human`, async (t) => {
+    const checkout = repoWith(t, file);
+    fakeClaude(t, [unexplained(TIMER)]);
+    const changes = trackerLinear(t, open, key);
+    const question = () => ownOrNot(changes())[0][0]?.[1].text;
+    const { calls, startCard } = starter(answer, () => ownOrNot(changes())[0].length);
+
+    assert.equal(await runCard(factory, { ...newRun(LINEAR_CARD, checkout), start: "pr" }, { startCard }), "gate");
+    assert.deepEqual(calls, starts ? ["LAB-21 Flow/research 0"] : [], "the start comes before the question, and only for an issue that hive made");
+    const kept = readRun(checkout)!.handoffs.at(-1)!;
+    assert.ok(kept.text.startsWith(`${OWN}\n\n${shows}`), `${kept.text}\n\nis to start with:\n${OWN}\n\n${shows}`);
+    if (starts) assert.ok(kept.text.endsWith(shows), kept.text);
+    if (key !== null) assert.ok(question()?.startsWith(`${kept.text}\n\n`), `the question has what the hand-off says:\n${question()}`);
+  });
+}
+
+test("a hive that was stopped before it had started the card of an issue that it made starts it before it asks, and none whose start was tried", async (t) => {
+  const checkout = repoWith(t, "issues: LAB\n");
+  const changes = trackerLinear(t);
+  const { calls, startCard } = starter({ started: "research" }, () => ownOrNot(changes())[0].length);
+  const issueOf = (number: number, title: string) => ({ id: `id-${number}`, name: `LAB-${number}`, title, link: linearLink(number) });
+  const cards: CaseCard[] = [
+    { ...TIMER, put: { issue: issueOf(7, TIMER.title), how: "made", labelled: true, readsLabels: true } },
+    { ...CLOCK, put: { issue: issueOf(8, CLOCK.title), how: "made", labelled: true, readsLabels: true, start: { elsewhere: true } } },
+  ];
+  const text = `${OWN}${cardsShown(cards, "Flow/research")}`;
+  const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
+  saveRun(run);
+
+  assert.equal(await runCard(factory, run, { startCard }), "gate");
+  assert.deepEqual(calls, ["LAB-7 Flow/research 0"]);
+  assert.deepEqual(ownOrNot(changes())[1], [], "nothing is put in an issue again");
+  const kept = readRun(checkout)!.handoffs.at(-1)!;
+  assert.match(kept.text, new RegExp(`LAB-7 ${TIMER.title}, \\S+\nIts card has started at research, in a hive of its own\\.\n\nCard 2 of 2`));
+  assert.ok(kept.text.endsWith("Something else, such as hive watch, has started its card already, so hive leaves it to that."), kept.text);
+});

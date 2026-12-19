@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chainsOf, groupsOf } from "../herdr/mods/hive/groups.js";
+import { chainsOf, groupsOf, ownIssues } from "../herdr/mods/hive/groups.js";
 
 const STATES = {
   Triage: { name: "Triage", type: "triage", position: 0 },
@@ -70,11 +70,11 @@ function subIssue(parent: string, id: string, state: keyof typeof STATES = "Todo
 /** The section of the issues that have sub-issues. */
 const PARENTS = "Has sub-issues, never built";
 
-/** Each section of Block Chains, with its rows written as above, and after each the blockers that it names. Only 2 has a card. */
-function sections(found: object[], all: object[]): [name: string, rows: string[]][] {
-  return chainsOf(found, all, [{ id: "2" }]).map(({ name, rows }: { name: string; rows: (Row & { blockers: { identifier: string }[] })[] }) => [
+/** Each section of Block Chains, with its rows written as above, and after each the space it is of, when that is another one, and the blockers that it names. Only 2 has a card. `label` is the space's. */
+function sections(found: object[], all: object[], label: string | null = null): [name: string, rows: string[]][] {
+  return chainsOf(found, all, [{ id: "2" }], label).map(({ name, rows }: { name: string; rows: (Row & { space: string | null; blockers: { identifier: string }[] })[] }) => [
     name,
-    rows.map((row) => [...written([row]), ...row.blockers.map(({ identifier }) => `<${identifier}`)].join(" ")),
+    rows.map((row) => [...written([row]), ...(row.space === null ? [] : [`[${row.space}]`]), ...row.blockers.map(({ identifier }) => `<${identifier}`)].join(" ")),
   ]);
 }
 
@@ -155,7 +155,11 @@ const CHAIN = [blocked("3", "Todo", "2"), blocked("2", "Todo", "1"), blocked("1"
 const LOOP = [blocked("7", "Todo", "5"), blocked("6", "Todo", "7"), blocked("5", "Todo", "6")];
 const FAMILY = [subIssue("2", "4"), blocked("3", "Todo", "2"), blocked("2", "Todo")];
 const BACKLOG = [subIssue("5", "6", "Backlog"), blocked("5", "Backlog"), blocked("4", "Backlog", "3"), blocked("3", "Backlog"), blocked("1", "Backlog")];
-/** Each row is a whole list, the ids of those that a search finds, and the sections that it then shows. */
+/** The same, with the labels `labels`. */
+const labelled = (id: string, state: keyof typeof STATES, labels: string[], ...blockers: string[]) => ({ ...blocked(id, state, ...blockers), labels });
+/** Issues of the space api, where another space's issue, 1, blocks 3. */
+const SPACES = [labelled("4", "Todo", ["Space/api"]), labelled("3", "Backlog", ["Space/api"], "1"), labelled("1", "Todo", ["Space/web"])];
+/** Each row is a whole list, the ids of those that a search finds, which are all the space api's own, and the sections that it then shows. */
 const SEARCHED: [what: string, issues: { id: string }[], finds: string[], groups: [name: string, rows: string[]][]][] = [
   ["only a blocked issue stays blocked, at the top level, and names its blocker", CHAIN, ["3"], [["Blocked", ["3 <2"]]]],
   ["all of a chain but the unblocked one at its top has the next at the top level, and names that one", CHAIN, ["3", "2"], [["Blocked", ["2* <1", "  3 <2"]]]],
@@ -169,10 +173,69 @@ const SEARCHED: [what: string, issues: { id: string }[], finds: string[], groups
     ["5", "4", "1"],
     [["Ready to start", ["1"]], ["Blocked", ["4 <3"]], ["Unblocked", ["1"]], [PARENTS, ["5"]]],
   ],
+  ["only an issue that another space's issue doesn't block leaves that one out", SPACES, ["4"], [["Unblocked", ["4"]]]],
+  ["only an issue that another space's issue blocks keeps that one over it", SPACES, ["3"], [["Blocked", ["1 [web]", "  3 <1"]]]],
 ];
 for (const [what, issues, finds, groups] of SEARCHED) {
   test(`in the Block Chains tab, a search that finds ${what}`, () => {
-    assert.deepEqual(sections(issues.filter(({ id }) => finds.includes(id)), issues), groups);
+    assert.deepEqual(sections(issues.filter(({ id }) => finds.includes(id)), issues, "Space/api"), groups);
+  });
+}
+
+/** Each row is the labels of an issue, the space's label, and whether the issue is the space's own. */
+const OWN: [what: string, labels: string[], label: string | null, own: boolean][] = [
+  ["the space's label", ["Space/api"], "Space/api", true],
+  ["no labels", [], "Space/api", true],
+  ["another space's label", ["Space/web"], "Space/api", false],
+  ["both the space's label and another's", ["Space/web", "Space/api"], "Space/api", true],
+  ["only a label of another group", ["Area/ui", "Bug"], "Space/api", true],
+  ["another space's label, when the space's label isn't known", ["Space/web"], null, true],
+];
+for (const [what, labels, label, own] of OWN) {
+  test(`an issue with ${what} is ${own ? "" : "not "}the space's own`, () => {
+    const all = [labelled("2", "Todo", labels), labelled("1", "Todo", [])];
+    assert.deepEqual(ownIssues(all, label).map(({ id }: { id: string }) => id), own ? ["2", "1"] : ["1"]);
+  });
+}
+
+const API = ["Space/api"];
+const WEB = ["Space/web"];
+/** Each row is the team's whole list, of which the space api lists its own, and the sections that it shows. */
+const FOREIGN: [what: string, issues: object[], groups: [name: string, rows: string[]][]][] = [
+  [
+    "an issue in the backlog that another space's issue blocks stays blocked, isn't ready to start, and is under that one, which is marked with its space and is nowhere else",
+    [labelled("3", "Backlog", API, "1"), labelled("1", "Todo", WEB)],
+    [["Blocked", ["1 [web]", "  3 <1"]]],
+  ],
+  [
+    "another space's issue in a chain of the space's own is under what blocks it, over what it blocks",
+    [labelled("3", "Todo", API, "5"), labelled("5", "Todo", WEB, "1"), labelled("1", "Todo", API)],
+    [["Blocked", ["1", "  5 [web] <1", "    3 <5"]], ["Unblocked", ["1"]]],
+  ],
+  [
+    "another space's issue that is only a later blocker isn't there",
+    [labelled("3", "Todo", API, "1", "5"), labelled("5", "Todo", WEB), labelled("1", "Todo", API)],
+    [["Blocked", ["1", "  3 <1 <5"]], ["Unblocked", ["1"]]],
+  ],
+  [
+    "another space's issue that blocks two of the space's is there once, over both",
+    [labelled("4", "Todo", [], "1"), labelled("3", "Todo", API, "1"), labelled("1", "Todo", WEB)],
+    [["Blocked", ["1 [web]", "  4 <1", "  3 <1"]]],
+  ],
+  [
+    "another space's issue with sub-issues isn't there, and what it blocks is at the top level, naming it",
+    [{ ...subIssue("5", "6"), labels: WEB }, labelled("3", "Todo", API, "5"), labelled("5", "Todo", WEB)],
+    [["Blocked", ["3 <5"]]],
+  ],
+  [
+    "another space's issue blocked only by another space's is at the top level, naming that one",
+    [labelled("3", "Todo", API, "5"), labelled("5", "Todo", WEB, "6"), labelled("6", "Todo", WEB)],
+    [["Blocked", ["5 [web] <6", "  3 <5"]]],
+  ],
+];
+for (const [what, issues, groups] of FOREIGN) {
+  test(`in the Block Chains tab, ${what}`, () => {
+    assert.deepEqual(sections(ownIssues(issues, "Space/api"), issues, "Space/api"), groups);
   });
 }
 

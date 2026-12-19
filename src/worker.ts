@@ -20,13 +20,13 @@ import { promisify } from "node:util";
 import { HIVE, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
 import { saidBy } from "./error.ts";
+import { KEYS, keylessEnv } from "./keys.ts";
 import { everyTick } from "./lease.ts";
 import { askOrigin } from "./origin.ts";
 import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "./store.ts";
 import { noting, quoted, scriptText } from "./tests.ts";
-import { TRACKERS } from "./trackers/index.ts";
 import { pullDefaultBranch, wrongWith } from "./worktree.ts";
 
 /** How long worker.sh has to say whether this machine can take a run, in milliseconds. It is never a limit on a run. */
@@ -282,10 +282,11 @@ function whyNot(error: unknown, name: string): string {
   return said.find((line) => line.startsWith(`${name}: `))?.slice(`${name}: `.length) ?? said.at(-1)!;
 }
 
-/** The text of worker.sh, with the functions it uses, and the sandbox for the tests with the checkout of hive that it keeps them from. */
+/** The text of worker.sh, with the functions it uses, the options for env that keep hive's keys from the tests, since the login shell that they run in may set those again, and the sandbox for the tests with the checkout of hive that it keeps them from. */
 export function runScript(): string {
+  const keyless = `keyless='${KEYS.map((name) => `-u ${name}`).join(" ")}'\n`;
   const sandbox = `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\n`;
-  return sandbox + scriptText("overdue.sh") + scriptText("worker.sh");
+  return keyless + sandbox + scriptText("overdue.sh") + scriptText("worker.sh");
 }
 
 /** What worker.sh runs the tests in on a Mac. */
@@ -296,11 +297,9 @@ export function sandboxNote(): string {
   return existsSync(SANDBOX) ? "" : " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
 }
 
-/** What the tests and npm get of this process's environment. The tests are an agent's, and no agent is to have the keys of the trackers, nor those that reach GitHub. AWAKE is for this process alone. */
+/** What the tests and npm get of this process's environment. They get none of hive's keys, since they could print them, nor what reaches GitHub. AWAKE is for this process alone. */
 function environment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of [AWAKE, "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", ...TRACKERS.flatMap(({ keys }) => keys)]) delete env[key];
-  return env;
+  return { ...keylessEnv(), [AWAKE]: undefined, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, SSH_AUTH_SOCK: undefined };
 }
 
 interface Lease {

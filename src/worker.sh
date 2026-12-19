@@ -195,9 +195,12 @@ keep_counting() {
 # its own, how much all that it has waited for has.
 # The areas are in the text of the command, since shells such as fish have no $@.
 # hive lets through only names that mean nothing to a shell (see AREA in tests.ts).
+# env takes out hive's keys, which the shell's profile may have set. The worker
+# says which in keyless, but for one from before an update. unset isn't in fish.
 just_test() {
   export HIVE_TESTS_REPORT=$report
-  local command="exec env -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK just test $areas"
+  # Nor does it give the tests what reaches GitHub, which a profile may set again.
+  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK just test $areas"
   if [ "$sandboxing" = own ]; then
     sandbox_args
     HIVE_SANDBOX=$sealed "$sandbox" "${args[@]}" "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
@@ -297,7 +300,11 @@ fi
 
 trap finish EXIT
 trap "stopped=yes; exit 143" TERM INT HUP
-mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && : > "$sealed" && cd "$own/repo" || fail "couldn't make a folder in $runs"
+# Other users of this machine aren't to read the checkouts, nor what hive keeps. The
+# folders may have been there before, or been made by hand. A umask would do it too,
+# but the tests would get that.
+[ ! -d "$HOME/.hive" ] || chmod 700 "$HOME/.hive"
+mkdir -p "$runs" && chmod 700 "$runs" && mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && : > "$sealed" && cd "$own/repo" || fail "couldn't make a folder in $runs"
 
 # Passes stdin on, so that its end is seen while nothing reads it. The pipe is
 # opened to write too, or this would wait until something does read it.

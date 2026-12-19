@@ -1,6 +1,7 @@
 // The dispatcher: takes the runs that hive test hands in, has their queues take
 // turns, and gives each run to the next worker that is free. It starts one worker
-// beside it, and any other computer that has its token can run more.
+// beside it, and any other computer that has the workers' token can run more.
+// Runs are handed in only from this computer, with a token that no other one has.
 //
 // A run is wanted for as long as its hive test is connected. One that was killed
 // doesn't come back, and its run is cancelled after a while. A worker only
@@ -24,7 +25,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -41,7 +42,7 @@ import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
 import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
-import { lock, readRun, save } from "./store.ts";
+import { hiveFolder, lock, readRun, save } from "./store.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -84,7 +85,7 @@ export class AlreadyRuns extends HiveError {}
 
 /** What is told of a dispatcher while it runs. */
 export interface Told {
-  /** It can take runs, from other computers only on `address`, unless that is null for every network. */
+  /** It can take runs, from other computers only on `address`, or from none when that is null, since it listens on HOST alone then. */
   listening?: (port: number, address: string | null) => void;
   /** How a worker stands now, or what became of it. A worker may have written some of it. */
   says?: (text: string) => void;
@@ -156,7 +157,7 @@ export function portIn(env: NodeJS.ProcessEnv, name = "HIVE_DISPATCHER_PORT", us
 export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
   checkOwnName();
   const address = ownAddress();
-  mkdirSync(path.dirname(dispatcherFile("lock")), { recursive: true, mode: 0o700 });
+  hiveFolder("dispatcher");
   const free = lock(dispatcherFile("lock"), DISPATCHING);
   if (free === null) throw new AlreadyRuns("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
   const [isAt, did] = [dispatcherFile("port"), dispatcherFile("did.jsonl")];
@@ -170,12 +171,12 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
   };
   try {
     rmSync(isAt, { force: true }); // Of one that was killed. This one can't take a run yet.
-    const token = ownToken();
+    const tokens: Tokens = { workers: madeToken("token"), own: madeToken("own-token") };
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
       const desk = openDesk(queue, on, record, hold, lease, alone);
-      const hosts = address === null ? [undefined] : [...new Set([address, HOST])];
-      const servers = hosts.map((host) => ({ host, server: serve(token, desk) }));
+      const hosts = [...new Set([address ?? HOST, HOST])]; // With no address named, no other computer reaches it.
+      const servers = hosts.map((host) => ({ host, server: serve(tokens, desk) }));
       const close = () => {
         for (const { server } of servers) server.close();
         desk.close();
@@ -210,9 +211,17 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
   }
 }
 
-/** The token that each request has to have. It is made on the first start, and only the user can read it. */
-function ownToken(): string {
-  const file = dispatcherFile("token");
+/** The tokens of which each request has to have the one that its route is for. */
+interface Tokens {
+  /** For taking runs and reporting on them. Each worker's computer has a copy. */
+  workers: string;
+  /** For handing in runs and asking how all stands, which only this computer can do. */
+  own: string;
+}
+
+/** The token in that file. It is made on the first start, and only the user can read it. */
+function madeToken(name: "token" | "own-token"): string {
+  const file = dispatcherFile(name);
   if (!existsSync(file)) {
     const made = `${file}.new`;
     rmSync(made, { force: true }); // Or one that is left would keep the mode it has.
@@ -220,20 +229,19 @@ function ownToken(): string {
     renameSync(made, file); // Whole or not at all.
   }
   chmodSync(file, 0o600);
-  const token = tokenHere();
+  const token = tokenHere(name);
   if (token === "") throw new HiveError(`There is no token in ${file}. Remove that file, and the dispatcher makes a new one.`); // Or a request with none would do.
   return token;
 }
 
-/** Listens on that address of this computer, or on every network that it is on when there is none, for the workers of others. Gives back the port, which is another one when `port` is 0. */
-async function listen(server: Server, port: number, host?: string): Promise<number> {
+/** Listens on that address of this computer. Gives back the port, which is another one when `port` is 0. */
+async function listen(server: Server, port: number, host: string): Promise<number> {
   server.listen(port, host);
   try {
     await once(server, "listening");
   } catch (error) {
     const { code, message } = error as NodeJS.ErrnoException;
     if (code === "EADDRINUSE") throw new HiveError(`The dispatcher can't listen on port ${port}, since something else does. Set HIVE_DISPATCHER_PORT to another port.`);
-    if (host === undefined) throw error;
     if (code === "EADDRNOTAVAIL") throw new HiveError(`The dispatcher can't listen on ${host}, which is in ${addressFile()}, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.`);
     throw new HiveError(`The dispatcher can't listen on ${host}: ${message}`);
   }
@@ -267,21 +275,28 @@ interface Desk {
   close: () => void;
 }
 
-function serve(token: string, desk: Desk): Server {
-  const expected = Buffer.from(`Bearer ${token}`);
-  const isKnown = ({ headers }: IncomingMessage) => {
-    const given = Buffer.from(headers.authorization ?? "");
+/** The addresses from which only this computer itself can reach it, as node gives them. They are compared as text, since one that can't be parsed must not end the dispatcher. */
+const FROM_HERE = [HOST, `::ffff:${HOST}`, "::1"];
+
+function serve(tokens: Tokens, desk: Desk): Server {
+  const has = ({ headers }: IncomingMessage, token: string) => {
+    const [given, expected] = [headers.authorization ?? "", `Bearer ${token}`].map((text) => Buffer.from(text)) as [Buffer, Buffer];
     return given.length === expected.length && timingSafeEqual(given, expected);
+  };
+  /** Whether the request may do what its route does. `isOfRun` is whether that is about a run that was handed in, for which an older hive test sends the workers' token. */
+  const isKnown = (request: IncomingMessage, pathname: string, isOfRun: boolean) => {
+    if (!/^\/(?:runs(?:\/.*)?|state)$/.test(pathname)) return has(request, tokens.workers);
+    return FROM_HERE.includes(request.socket.remoteAddress ?? "") && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
   };
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
     const { pathname, searchParams } = URL.parse(request.url!, `http://${HOST}`) ?? { pathname: "", searchParams: new URLSearchParams() }; // Anyone on the network can send one that can't be read.
     const route = `${request.method} ${pathname}`;
-    if (!isKnown(request)) { // Nothing else of such a request counts.
+    const run = Number(/^(?:GET|DELETE) \/runs\/(\d{1,15})$/.exec(route)?.[1] ?? NaN);
+    if (!isKnown(request, pathname, !Number.isNaN(run))) { // Nothing else of such a request counts.
       if (route === "GET /work") desk.refused(searchParams.get("worker") ?? "", request.headers.authorization !== undefined);
       return refuse(to, 401);
     }
     const [, take, what] = /^POST \/takes\/([\da-f-]+)\/(output|heartbeat)$/.exec(route) ?? [];
-    const run = Number(/^(?:GET|DELETE) \/runs\/(\d{1,15})$/.exec(route)?.[1] ?? NaN);
     if (route === "POST /runs") await desk.handIn(request, to, searchParams);
     else if (!Number.isNaN(run)) request.method === "GET" ? desk.goOn(to, run, searchParams) : desk.drop(to, run);
     else if (route === "GET /work") desk.giveWork(to, searchParams);

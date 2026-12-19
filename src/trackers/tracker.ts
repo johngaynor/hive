@@ -4,7 +4,7 @@
 export interface Tracker {
   /** What a link to one of its issues looks like, to show someone whose link doesn't work. */
   example: string;
-  /** The environment variables that hold its keys. No agent's session is given them. */
+  /** The environment variables that hold its keys. No agent's session is given them, nor are the tests. */
   keys: string[];
   /** What it calls the place that an issue is in, whose id is the issue's `home`. */
   place: "repo" | "team";
@@ -51,6 +51,16 @@ export interface Tracker {
   /** Reads every issue that is to do in such a place that isPlace takes as `place`, as in Todo, for the watch to start those that are free. Throws as read does. A tracker with no such status leaves this out. */
   todo?(place: string): Promise<Todo[]>;
   /**
+   * Makes sure that such a place that isPlace takes as `place` has the label
+   * `label`, written as an issue's `labels` are, such as `Space/acme`. It makes
+   * the label when neither the place nor the whole workspace has it, and its
+   * group too when that is missing. Gives back whether the label was there, was
+   * made, or was made with its group. Throws a HiveError that says why when the
+   * label can't be looked for or made. A tracker that leaves out todo leaves this
+   * out too.
+   */
+  makeLabel?(place: string, label: string): Promise<"there" | "made" | "made-group">;
+  /**
    * Lists the issues in such a place that were completed or cancelled more than
    * a day ago, for the watch to archive. One that still has an open sub-issue is
    * left out, since hive reads the parent of that, and so is one that is archived
@@ -76,6 +86,16 @@ export interface Tracker {
    */
   whoMovedToTodo?(link: URL): Promise<Mover> | null;
   /**
+   * Asks who put the issue that `link` leads to in its present status, when that
+   * is one that a watch starts an issue in: one that is to do, as Todo is, or
+   * one for work in hand, as In Progress is. That is whoever made the newest move
+   * of it, or whoever made it when it was never moved. Gives null in place of a
+   * promise when it isn't a link to one of this tracker's. Throws as read does. A
+   * tracker that leaves out todo leaves this out too, and its issues start
+   * whoever put them there.
+   */
+  whoPutThere?(link: URL): Promise<PutThere | null> | null;
+  /**
    * Reads every issue that `issue` blocks, the closed ones too, for the watch to
    * start once `issue` is closed. Each has `parked`, the name of its status when
    * that parks it, as the backlog and triage do, or else null. Throws as read does.
@@ -85,6 +105,12 @@ export interface Tracker {
 
 /** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
 export type Mover = "owner" | "other" | "unnamed" | null;
+
+/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. */
+export interface PutThere {
+  by: Exclude<Mover, null>;
+  status: string;
+}
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */
 export function hasLine(text: string, line: string): boolean {
@@ -111,6 +137,8 @@ export interface Todo extends IssueName {
   subIssues: boolean;
   /** The issue it is a part of, by its name, and what blocks that, as above, or null. */
   parent: { name: string; blocked: boolean; canceled: string[] } | null;
+  /** When it was last changed, as the tracker says it, so that what was found of it holds until then. */
+  updatedAt: string;
   /** Its own labels, as far as the list reads them, each as `Group/name`, or only its name when it is in no group. */
   labels: string[];
 }

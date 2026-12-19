@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { utimesSync } from "node:fs";
+import { utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { readDid } from "../src/log.ts";
-import { git, readRun, saveRun } from "../src/store.ts";
+import { git, isLocked, readRun, runnerOf, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
-import { answered, copyOfDefault, didOf, ghPull, linearWith, swap } from "./fake-claude.ts";
+import { cardName } from "../src/worktree.ts";
+import { answered, commands, copyOfDefault, didOf, ghLink, ghPull, linearWith, swap, until } from "./fake-claude.ts";
+import { remember } from "./leftovers.ts";
 import { BRANCH, CONFLICT, FAILED, FIRST, REVIEWED, SLICE, URL, didFor, fixed, handoff, idle, opened, watched } from "./fake-watch.ts";
 
 test("a pull request that no check has run on after a while is the human's to judge", async (t) => {
@@ -45,6 +48,37 @@ test("a conflict and a failed check each send the card back once for each commit
   const [conflict, failed, done] = ["Sent back to pr, since #1 conflicts with main", "Sent back to pr, since a check failed on #1: tests", "pr is done"].map((text) => `a-card: ${text}`);
   assert.deepEqual(didOf(checkout), [conflict, done, failed, done, conflict, done]);
   assert.deepEqual(readDid(checkout).map(({ pull }) => pull), ["#1", undefined, "#1", undefined, "#1", undefined]);
+});
+
+test("the issue that hive makes of the pr step's card for a failed check has its card start at research, in a hive that goes on after the watch's, and the hand-off says so", async (t) => {
+  const card = { title: "Fix the timer test", text: "It timed out on CI.", case: "test/timer.test.ts > the timer ends" };
+  const gave = answered("main", { status: "needs-human", handoff: "The check failed on a case that the change doesn't touch.", cards: [card] });
+  const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened], [gave, answered("main", { status: "needs-human", handoff: "Which is it?" })]);
+  commitToOrigin("hive.yaml", "issues: github\n");
+  const started = path.join(`${checkout}-worktrees`, cardName(`#21 ${card.title}`));
+  // The new card's agent waits until `go`, so that the watch's hive has ended first.
+  const { PATH } = process.env;
+  const bin = commands(t, {});
+  const go = path.join(bin, "go");
+  writeFileSync(path.join(bin, "claude"), `#!/bin/sh\ncase "$PWD" in "${started}"*) while [ -d "${bin}" ] && [ ! -e "${go}" ]; do sleep 0.05; done;; esac\nPATH="${PATH}" exec claude "$@"\n`, { mode: 0o755 });
+
+  gh.set({ [BRANCH]: ghPull(FAILED) });
+  await pass(watch);
+  await idle(watch);
+  assert.ok(!isLocked(folder), "the watch's hive for the first card has ended");
+  const runner = runnerOf(started) ?? assert.fail("no hive runs the new card");
+  remember(runner);
+  assert.deepEqual(gh.makes().map((asked) => (asked as { title: string }).title), [card.title]);
+  const { start, handoffs } = readRun(started)!;
+  assert.deepEqual([start, handoffs], ["research", []], "it starts at research, though the issue has no label");
+
+  const last = readRun(folder)!.handoffs.at(-1)!;
+  assert.ok(last.needsHuman, "the first card still waits for the human");
+  assert.ok(last.text.endsWith(`hive made it an issue: #21 ${card.title}, ${ghLink(21)}\nIt has no label, since there is no label Flow/research there, and hive makes none.\nIts card has started at research, in a hive of its own.`), last.text);
+
+  writeFileSync(go, "");
+  await until("the new card's hive has stopped", () => !isLocked(started), 30);
+  assert.deepEqual(readRun(started)!.handoffs.map(({ step, text }) => [step, text]), [["research", "Which is it?"]]);
 });
 
 /** Puts a gate on the pr step of the factory in `folder`. */

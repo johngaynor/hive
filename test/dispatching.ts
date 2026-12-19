@@ -34,6 +34,10 @@ export const until = (what: string, isSo: () => boolean | Promise<boolean>, seco
 /** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
 export const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
 
+/** The variables that hold hive's keys, and a stand-in for just that says which of them it has. */
+export const KEY_NAMES = ["LINEAR_API_KEY", "ANTHROPIC_API_KEY"];
+export const SAYS_KEYS = `has=; for name in ${KEY_NAMES.join(" ")}; do ! printenv "$name" > /dev/null || has="$has $name"; done; echo "keys:$has"`;
+
 /** What hive test says first when no dispatcher runs. */
 export const RUNS_HERE = "No dispatcher is running, so the tests run here.\n";
 
@@ -254,9 +258,10 @@ export const statuses = (home: string) => rowsIn(home).map(([, status]) => statu
 /** The names in the rows of the panel's Tests section. */
 export const names = async () => (await lineNow()).rows.map(({ name }) => name);
 
-/** The port that the dispatcher of that home folder listens on, and its token. */
+/** The port that the dispatcher of that home folder listens on, its workers' token, and the token that is for its own computer alone. */
 export const portOf = (home: string) => Number(readFileSync(path.join(home, ".hive/dispatcher/port"), "utf8"));
 export const tokenOf = (home: string) => readFileSync(path.join(home, ".hive/dispatcher/token"), "utf8");
+export const ownTokenOf = (home: string) => readFileSync(path.join(home, ".hive/dispatcher/own-token"), "utf8");
 
 /** What a request with no token gets at that address, for a path that the dispatcher has unless it is given: a status, or the code of the error. */
 export async function answerAt(host: string, port: number, route = "/state"): Promise<number | string | undefined> {

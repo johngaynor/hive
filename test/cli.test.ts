@@ -10,7 +10,7 @@ import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fake
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
-test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, and which can use the web", (t) => {
+test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, which can use the web, and which may not push", (t) => {
   const folder = copyWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
@@ -18,6 +18,7 @@ test("show prints where a card starts, by its label, the model of each step that
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
   assert.ok(stdout.startsWith("Default, for any repo\nStarts at plan\nStarts at research, for a card with the label Flow/research\n\n"), stdout);
+  assert.ok(stdout.includes("\nresearch (foreman, the main agent)\n  can search the web and read pages\n  may not commit, push or open a pull request\n  then plan: "), stdout);
   assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  then build\n"), stdout);
   assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  then review\n"), stdout);
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n"), stdout);

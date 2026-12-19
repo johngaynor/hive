@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
 import type { TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { workerReadings } from "../herdr/mods/hive/macs.ts";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
@@ -14,9 +14,9 @@ import { lockWatch, noteRoutine } from "../src/store.ts";
 import { quoted, scriptText } from "../src/tests.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { runScript } from "../src/worker.ts";
-import { CLI, HERE, LIMIT, NAMED, TAKES, WAITS, didIn, dispatchHere, dispatcherIn, finish, hasBegun, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
+import { CLI, HERE, KEY_NAMES, LIMIT, NAMED, SAYS_KEYS, TAKES, WAITS, didIn, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
 import type { Computer, Dispatching, Named } from "./dispatching.ts";
-import { commands, didOf, fakeGh, setEnv } from "./fake-claude.ts";
+import { commands, didOf, fakeGh, modeOf, setEnv } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 test("a worker on another computer takes runs from the same queues, hive test says which machine has its run and shows its output as it comes, the log and the count name it, and each run has only the areas it was given", async (t) => {
@@ -54,9 +54,8 @@ test("a worker on another computer takes runs from the same queues, hive test sa
   assert.match(worker.said(), /^Taking runs of the tests, as mini\. .*\n$/);
 });
 
-test("a worker from before an update, which gives worker.sh only the machine's name, has it run all the tests", async (t) => {
-  ownHome(t, 'echo "just was given: $*"; exit 3');
-  const files = execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]);
+/** Has worker.sh run all the tests of the checkout in the archive `files`, as the machine mini, and gives back how it ended and what it said. */
+async function scriptWith(files: Buffer): Promise<{ code: number | null; said: string }> {
   const script = spawn("bash", ["-c", runScript(), "hive", "mini"], { stdio: ["pipe", "pipe", "pipe"] });
   let said = "";
   for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
@@ -64,9 +63,59 @@ test("a worker from before an update, which gives worker.sh only the machine's n
   script.stdin.write(`${files.length}\n`);
   script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
   const [code] = await once(script, "close");
+  return { code, said };
+}
+
+test("a worker from before an update, which gives worker.sh only the machine's name, has it run all the tests", async (t) => {
+  ownHome(t, 'echo "just was given: $*"; exit 3');
+  const { code, said } = await scriptWith(execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]));
   assert.equal(code, 3, said);
   assert.match(said, /just was given: test$/m); // A count can come right before it.
 });
+
+/** Each row is which of hive's folders there are in the home folder before a run, which all can open. */
+const OPEN: [what: string, before: string[]][] = [
+  ["is there yet", []],
+  ["was closed to others", ["hive-tests", ".hive"]],
+];
+
+for (const [what, before] of OPEN) {
+  test(`only the user can open hive's folders on the machine of a run when none ${what}, and the tests have the umask and the files that they would have`, async (t) => {
+    const home = ownHome(t, 'umask > "$HOME/umask"; ls -ld plain script | cut -c 1-10 > "$HOME/files"; ls -ldn "$HOME/hive-tests" | cut -c 1-10 > "$HOME/folder"');
+    for (const name of before) {
+      mkdirSync(path.join(home, name));
+      chmodSync(path.join(home, name), 0o755);
+    }
+    const { checkout } = repoWithFile(t);
+    for (const [name, mode] of [["plain", 0o644], ["script", 0o755]] as const) {
+      writeFileSync(path.join(checkout, name), "");
+      chmodSync(path.join(checkout, name), mode);
+    }
+    const { code, said } = await scriptWith(execFileSync("tar", ["-czf", "-", "-C", checkout, "justfile", "plain", "script"]));
+    assert.equal(code, 0, said);
+    const saw = (name: string) => readFileSync(path.join(home, name), "utf8").trim();
+    assert.equal(saw("folder"), "drwx------");
+    for (const name of new Set(["hive-tests", ...before])) assert.equal(modeOf(path.join(home, name)), 0o700, name);
+    assert.equal(parseInt(saw("umask"), 8), process.umask());
+    assert.deepEqual(saw("files").split("\n"), ["-rw-r--r--", "-rwxr-xr-x"]);
+  });
+}
+
+/** Each row is where a worker's machine has hive's keys, and what sets them there. */
+const KEYS_IN: [where: string, set: (t: TestContext) => void][] = [
+  ["the worker's environment", (t) => KEY_NAMES.forEach((name) => setEnv(t, name, "made-up"))],
+  ["the profile of the login shell", () => writeFileSync(process.env.SHELL!, `#!/bin/sh\nexport ${KEY_NAMES.map((name) => `${name}=made-up`).join(" ")}\nexec sh -c "$2"\n`)],
+];
+
+for (const [where, set] of KEYS_IN) {
+  test(`the tests that a worker runs have none of hive's keys, also when ${where} has them`, async (t) => {
+    const home = ownHome(t, SAYS_KEYS);
+    set(t);
+    await dispatcherIn(home);
+    const { status, stdout, stderr } = hiveTest(repoWithFile(t).checkout);
+    assert.deepEqual([status, stdout], [0, "keys:\n"], stderr);
+  });
+}
 
 test("the panel and the watch say whose tests each machine runs, how far they are, and who waits in the order that the runs go out, while workers come and go", async (t) => {
   const { home, said } = await startDispatcher(t, `printf "total 3\\npassed\\n" >> "$HIVE_TESTS_REPORT"; ${NAMED}`);

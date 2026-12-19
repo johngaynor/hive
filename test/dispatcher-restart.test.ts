@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { test as anyTest } from "node:test";
@@ -13,7 +13,7 @@ import { keep, keptOf } from "../src/kept.ts";
 import { HOST, PROTOCOL, ask, dispatcherFile, dispatcherOf } from "../src/reach.ts";
 import type { Line } from "../src/reach.ts";
 import { git } from "../src/store.ts";
-import { AGAIN, HERE, LIMIT, LOST, NAMED, RESTARTED, WAITS, didIn, dispatchHere, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, ownHome, portOf, rowsIn, runsOn, startDispatcher, startNamed, startWorker, startedBy, tableIn, tokenOf, uses } from "./dispatching.ts";
+import { AGAIN, HERE, LIMIT, LOST, NAMED, RESTARTED, WAITS, didIn, dispatchHere, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, ownHome, ownTokenOf, portOf, rowsIn, runsOn, startDispatcher, startNamed, startWorker, startedBy, tableIn, tokenOf, uses } from "./dispatching.ts";
 import type { Computer, Named, Working } from "./dispatching.ts";
 import { clonedHive, until as untilIn } from "./fake-claude.ts";
 import { STOPS } from "./fake-cli.ts";
@@ -248,9 +248,9 @@ test("a line of the log that the dispatcher was killed partway through is droppe
   assert.deepEqual([keptOf(1)!.ended(), kept.files().toString()], [{ code: 0 }, "files"]);
 });
 
-/** Begins a request to the dispatcher on `port`, as hive test or a worker does. `answer` is null until it has one. */
-function asks(home: string, port: number, method: "GET" | "POST", route: string, query: Record<string, string>, body?: string): { answer: () => IncomingMessage | null } {
-  const request = ask({ host: HOST, port, token: tokenOf(home) }, method, route, query);
+/** Begins a request to the dispatcher on `port`, as hive test or a worker does, with the token that the route is for unless one is given. `answer` is null until it has one. */
+function asks(home: string, port: number, method: "GET" | "POST", route: string, query: Record<string, string>, body?: string, token = (route.startsWith("/runs") ? ownTokenOf : tokenOf)(home)): { answer: () => IncomingMessage | null } {
+  const request = ask({ host: HOST, port, token }, method, route, query);
   let answer: IncomingMessage | null = null;
   request.on("response", (response: IncomingMessage) => (answer = response.on("error", () => {}).resume()));
   request.end(body);
@@ -276,11 +276,15 @@ test("runs that waited go out in the order and the rotation that they had, also 
 
   await first.stop();
   writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n"); // So that the worker here takes none of them.
+  const token = tokenOf(home);
+  rmSync(path.join(home, ".hive/dispatcher/own-token")); // As if the first was of an older hive, which has only the workers' token.
   const { port } = await dispatchHere(t, {});
+  assert.equal(tokenOf(home), token, "no worker needs another");
+  assert.notEqual(ownTokenOf(home), token);
   const work = [asksForWork(port, "m1")];
   for (const name of ["three 1", "one 3", "one 2", "two 1", "one 1"]) {
     assert.equal(work[0]!.answer(), null, "nothing goes out before they are all back");
-    const { answer } = asks(home, port, "GET", `/runs/${ids.get(name)}`, { from: "0" });
+    const { answer } = asks(home, port, "GET", `/runs/${ids.get(name)}`, { from: "0" }, undefined, name === "one 2" ? token : ownTokenOf(home)); // One is of an older hive test.
     await until(`${name} is back`, () => answer()?.statusCode === 200);
   }
   await until("a is back too", () => a.said().includes(AGAIN));

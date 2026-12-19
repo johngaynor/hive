@@ -3,12 +3,13 @@ import { test } from "node:test";
 import { holdOf, readRun } from "../src/store.ts";
 import { pass } from "../src/watch.ts";
 import { ghPull } from "./fake-claude.ts";
-import { BRANCH, CONFLICT, FAILED, LISTED, MERGES_ITSELF, ON, TURN_OFF, URL, commitFiles, idle, opened, turnOn, watched } from "./fake-watch.ts";
+import { BRANCH, CONFLICT, FAILED, LISTED, MERGES_ITSELF, ON, TURN_OFF, URL, commitFiles, idle, opened, reviewAt, turnOn, watched } from "./fake-watch.ts";
 
 test("auto-merge is turned off for a card that the human stopped, and on again once the stop is lifted", async (t) => {
   const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
   commitToOrigin("hive.yaml", "automerge: true");
   const commit = commitFiles(folder, "a.txt");
+  reviewAt(folder);
   const stands = async () => (await pass(watch)).map(({ text, needsYou }) => [text, needsYou]);
   const asked = () => gh.merges().map(({ asked }) => asked);
   const held = `stopped by you after pr was done, ${URL}`;
@@ -38,6 +39,7 @@ for (const [what, problem, file, merges] of FIXES) {
     const { folder, gh, calls, watch, commitToOrigin } = watched(t, [opened]);
     commitToOrigin("hive.yaml", LISTED);
     gh.set({ [BRANCH]: ghPull({ headRefOid: commitFiles(folder, "a.txt"), ...ON, ...problem }) });
+    reviewAt(folder);
     await pass(watch);
     await idle(watch);
     assert.equal(calls().length, 1);
@@ -45,6 +47,7 @@ for (const [what, problem, file, merges] of FIXES) {
     assert.ok(gh.merges()[0]!.at <= calls()[0]!.at, "before the session starts");
 
     const commit = commitFiles(folder, file);
+    reviewAt(folder);
     gh.set({ [BRANCH]: ghPull({ headRefOid: commit }) });
     const [status] = await pass(watch);
     assert.equal(status!.text, merges ? MERGES_ITSELF : `ready to merge, ${URL}, but it changes ${file}, so it waits for you to merge it`);

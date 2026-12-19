@@ -5,26 +5,34 @@
 // The first account is the one that claude is signed in to. Each folder in
 // ~/.hive/accounts is a Claude Code folder that is signed in to another one.
 //
-// Beside the accounts, it prints how hive's agents are billed.
+// Beside the accounts, it prints how hive's agents are billed, which account
+// they work on in Subscription mode, and the name of the key that they are billed
+// to in API mode, never the key itself.
 
 import { execFile } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { readBilling } from "../../../src/billing.ts";
-import type { Billing } from "../../../src/billing.ts";
+import { readAccount, readApiKey, readBilling } from "../../../src/billing.ts";
+import type { AgentsAccount, Billing } from "../../../src/billing.ts";
 
 /** All that this prints. */
 export interface Reading {
   /** Who pays for hive's agents, or null when that can't be told. */
   billing: Billing | null;
+  /** The account that they work on in Subscription mode, or null when that can't be told. */
+  account: AgentsAccount | null;
+  /** The name of the API key that they are billed to in API mode, or null when that can't be told. */
+  apiKey: string | null;
   accounts: Account[];
 }
 
 export interface Account {
   /** Its email, or the name of its folder when Claude Code doesn't give one. Null when it has neither. */
   name: string | null;
+  /** The name of each folder in ~/.hive/accounts that is signed in to it, and null for the sign-in of claude itself. */
+  folders: (string | null)[];
   /** Null when it has none, as when it is signed out or works on an API key, and when there is a problem. */
   limits: Limits | null;
   /** Why they can't be read. */
@@ -120,10 +128,11 @@ function clock(at: Date, now: Date): string {
   return `${at.toLocaleDateString("en-US", day)} ${time}`;
 }
 
-/** Each account once, however many folders are signed in to it. */
+/** Each account once, with all the folders that are signed in to it. */
 export async function accounts(): Promise<Account[]> {
   const all = await Promise.all([read(null), ...otherFolders().map(read)]);
-  return all.filter(({ name }, i) => name === null || all.findIndex((other) => other.name === name) === i);
+  const once = all.filter(({ name }, i) => name === null || all.findIndex((other) => other.name === name) === i);
+  return once.map((account) => (account.name === null ? account : { ...account, folders: all.filter(({ name }) => name === account.name).flatMap(({ folders }) => folders) }));
 }
 
 function otherFolders(): string[] {
@@ -138,12 +147,13 @@ function otherFolders(): string[] {
 /** Asks the Claude Code that keeps its sign-in in `folder`, or in its usual one when that is null. */
 async function read(folder: string | null): Promise<Account> {
   let name = folder && path.basename(folder);
+  const folders = [name];
   try {
     const output = await ask(folder === null ? process.env : { ...process.env, CLAUDE_CONFIG_DIR: folder });
     name = emailIn(output) ?? name;
-    return { name, limits: limitsIn(output), problem: null };
+    return { name, folders, limits: limitsIn(output), problem: null };
   } catch (error) {
-    return { name, limits: null, problem: (error as Error).message };
+    return { name, folders, limits: null, problem: (error as Error).message };
   }
 }
 
@@ -158,10 +168,10 @@ async function ask(env: NodeJS.ProcessEnv): Promise<string> {
   return stdout;
 }
 
-/** Who pays for hive's agents, or null when that can't be told, which is no reason for the accounts not to show. */
-function billing(): Billing | null {
+/** What `read` gives of hive's agents, or null when that can't be told, which is no reason for the accounts not to show. */
+function orNull<T>(read: () => T): T | null {
   try {
-    return readBilling();
+    return read();
   } catch {
     return null; // The settings dialog says why.
   }
@@ -169,7 +179,7 @@ function billing(): Billing | null {
 
 if (import.meta.main) {
   const all = await accounts();
-  // Read last, since the accounts can take a minute, and the settings dialog may have set it meanwhile.
-  const reading: Reading = { billing: billing(), accounts: all };
+  // They are read last, since the accounts can take a minute, and the settings dialog may have set them meanwhile.
+  const reading: Reading = { billing: orNull(readBilling), account: orNull(readAccount), apiKey: orNull(readApiKey), accounts: all };
   console.log(JSON.stringify(reading));
 }
