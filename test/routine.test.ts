@@ -16,7 +16,7 @@ import { runRoutine } from "../src/routine.ts";
 import { git, isLocked, lockStart, outputOf, readRun, runnerOf } from "../src/store.ts";
 import { cardName, makeWorktree, worktreesOf } from "../src/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "./dispatching.ts";
-import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, inSpace, linearIssue, modeOf, setAccount, setBilling, setEnv, swap, until } from "./fake-claude.ts";
+import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, inSpace, linearIssue, modeOf, ownSpaceFolder, setAccount, setBilling, setEnv, swap, until } from "./fake-claude.ts";
 import { STOP } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -230,6 +230,16 @@ for (const [what, runs, script, says, passed] of ENDS) {
     assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed, failed: runs - passed, problem: null, card: { what: "none" } });
   });
 }
+
+test("hive do from the folder of a space with one repo does the routine on that repo, as from its main folder", (t) => {
+  commands(t, { just: "exit 0", claude: `${testing(1)}; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+  const { checkout } = clonedRepo(t);
+  const { status, stdout, stderr } = hive(ownSpaceFolder(checkout), "do", "flaky-tests");
+  assert.deepEqual([status, stderr], [0, ""]);
+  const file = /^The report is kept in (.*)$/m.exec(stdout)![1]!;
+  assert.equal(path.dirname(path.dirname(file)), path.join(checkout, ".git/hive-reports"));
+  assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 1, failed: 0, problem: null, card: { what: "none" } });
+});
 
 test("a routine's agent gets the keychain's Anthropic key when ~/.hive/billing says api", (t) => {
   const folder = commands(t, { claude: `echo "$ANTHROPIC_API_KEY" > "$(dirname "$0")/billed"; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });

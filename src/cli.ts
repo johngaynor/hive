@@ -32,7 +32,7 @@ import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
-import { factoryOf, spaceLabel, spaceOf } from "./space.ts";
+import { factoryOf, repoOfSpace, spaceLabel, spaceOf } from "./space.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -173,8 +173,8 @@ function show(factory: Factory): string {
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */
 async function outliving(work: () => Promise<void>): Promise<void> {
   if (!isInChat()) return work();
-  checkout(); // Or it fails here, and says so.
-  process.exitCode = tellApart(await startApart(process.cwd(), process.argv.slice(2)));
+  // Or it fails here, and says so. From a space's folder, the hive apart runs in its repo.
+  process.exitCode = tellApart(await startApart(checkout(), process.argv.slice(2)));
 }
 
 /** Prints what a hive that was started apart has said, and gives back the exit code for this one. */
@@ -690,10 +690,21 @@ async function alone(folder: string, work: () => Promise<void>): Promise<void> {
   }
 }
 
+/** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
 function checkout(): string {
-  const folder = checkoutOf(process.cwd());
+  const folder = checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd());
   if (folder === null) throw new HiveError("Run this from a checkout of the card's repo. This folder isn't in one.");
   return folder;
+}
+
+/** What checkout gives, or null where it would throw. */
+function checkoutHere(): string | null {
+  try {
+    return checkout();
+  } catch (error) {
+    if (error instanceof HiveError) return null;
+    throw error;
+  }
 }
 
 function runHere(): Run {
@@ -711,7 +722,7 @@ function keptRun(): Run {
 
 /** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
 function commands(folder: string, ...own: string[]): string {
-  const there = checkoutOf(process.cwd()) === folder ? [] : [`cd "${folder}"`];
+  const there = checkoutHere() === folder ? [] : [`cd "${folder}"`];
   return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
 }
 
