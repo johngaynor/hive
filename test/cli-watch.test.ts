@@ -51,18 +51,19 @@ test("the watch lists every card, those that need you first, and goes on when th
   assert.equal(existsSync(three), false);
 });
 
-/** Each row is what the repo's hive.yaml says, whether a watch runs for the repo, whether the repo is in a space, and what hive watching then prints, with the repo's folder for `<repo>`, and `…` at the end for more that isn't told here. */
-const WATCHING: [yaml: string, runs: boolean, space: boolean, says: string][] = [
-  ["issues: LAB\n", true, true, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the label Space/acme and that nothing blocks.\n"],
-  ["issues: LAB\n", true, false, "A hive watch runs for <repo>, but starts none of the issues in Todo of the Linear team LAB:\n<repo> is in no space, so hive can't tell which factory its cards go through. To make a space, with a name and a factory of your choice:\n  mkdir -p …"],
-  ["issues: github\n", true, false, "A hive watch runs for <repo>, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.\n"],
-  ["issues: LAB\n", false, false, "No hive watch runs for <repo>, so nothing starts an issue in Todo. Start a card with hive run.\n"],
+/** Each row is what the repo's hive.yaml says, whether a watch runs for the repo, the factory that the repo's space names and whether that is the space's own, or null when the repo is in no space, and what hive watching then prints, with the repo's folder for `<repo>`, and `…` at the end for more that isn't told here. */
+const WATCHING: [yaml: string, runs: boolean, space: { name: string; own: boolean } | null, says: string][] = [
+  ["issues: LAB\n", true, { name: "default", own: false }, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the label Space/acme and that nothing blocks, through hive's factory default.\n"],
+  ["issues: LAB\n", true, { name: "small", own: true }, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the label Space/acme and that nothing blocks, through the space acme's factory small.\n"],
+  ["issues: LAB\n", true, null, "A hive watch runs for <repo>, but starts none of the issues in Todo of the Linear team LAB:\n<repo> is in no space, so hive can't tell which factory its cards go through. To make a space, with a name and a factory of your choice:\n  mkdir -p …"],
+  ["issues: github\n", true, null, "A hive watch runs for <repo>, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.\n"],
+  ["issues: LAB\n", false, null, "No hive watch runs for <repo>, so nothing starts an issue in Todo. Start a card with hive run.\n"],
 ];
 for (const [yaml, runs, space, says] of WATCHING) {
-  test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"}, hive.yaml has ${yaml.trim()} and the repo is in ${space ? "a" : "no"} space`, (t) => {
+  test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"}, hive.yaml has ${yaml.trim()} and the repo is in ${space === null ? "no space" : `a space that names ${space.own ? "its own" : "hive's"} factory ${space.name}`}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
     commitToOrigin("hive.yaml", yaml);
-    if (space) inSpace(t, checkout);
+    if (space !== null) inSpace(t, checkout, { file: `factory: ${space.name}\n`, factories: space.own ? [space.name] : [] });
     if (runs) t.after(lockWatch(checkout)!);
     const { status, stdout, stderr } = hive(checkout, "watching");
     assert.equal(stderr, "");

@@ -34,7 +34,7 @@ for (const [args, handoffs, [where, from]] of FROM_CHAT) {
 
     const { chat, printed } = await fromChat(from(checkout, folder), ...args);
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
-    const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/a-card.\n` : ""}Running plan, with foreman.`;
+    const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/a-card, through hive's factory default.\n` : ""}Running plan, with foreman.`;
     assert.ok(printed.startsWith(says), printed);
     assert.ok(printed.includes(outputOf(folder)), printed);
     assert.ok(printed.endsWith("\nended with 0\n"), printed);
