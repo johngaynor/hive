@@ -558,7 +558,6 @@ const SPENDS: [what: string, answer: object, said: string[][], shared: object | 
   ["no figures for the month yet", SPENT(0, null), [LINE], { spend: { cents: 0, refreshedAt: null } }],
   ["the total of the key that pays", { code: 0, stdout: JSON.stringify({ spend: { cents: 1234, refreshedAt: FOUR_HOURS }, key: "work" }), stderr: "" }, [["API spend of work this month: about $12.34, as of 4h ago", "muted"]], { spend: { cents: 1234, refreshedAt: FOUR_HOURS }, key: "work" }],
   ["the total of the key that pays, from the credit day, with nothing of the organization's credit", { code: 0, stdout: JSON.stringify({ spend: { cents: 41280, refreshedAt: FOUR_HOURS }, key: "work", credit: { dollars: 200, day: 15 } }), stderr: "" }, [["API spend of work since the credit day: about $412.80, as of 4h ago", "muted"]], { spend: { cents: 41280, refreshedAt: FOUR_HOURS }, key: "work", credit: { dollars: 200, day: 15 } }],
-  ["no key at Anthropic matches the one that pays", { code: 0, stdout: JSON.stringify({ problem: "No API key in the organization of the Admin key matches the API key work." }), stderr: "" }, [CANT("No API key in the organization of the Admin key matches the API key work.")], { problem: "No API key in the organization of the Admin key matches the API key work." }],
   ["spend.ts names a key with what isn't a name", { code: 0, stdout: JSON.stringify({ spend: { cents: 1234, refreshedAt: FOUR_HOURS }, key: 7 }), stderr: "" }, [CANT(UNREAD_SPEND)], { problem: UNREAD_SPEND }],
   ["Anthropic refuses the key", { code: 0, stdout: `${JSON.stringify({ problem: ADMIN_REFUSED })}\n`, stderr: "" }, [CANT(ADMIN_REFUSED)], { problem: ADMIN_REFUSED }],
   ["spend.ts fails", FAILED("Error: boom"), [CANT("boom")], { problem: "boom" }],
@@ -588,6 +587,49 @@ for (const [what, answer, said, shared] of SPENDS) {
     assert.equal(opened.later.notified, notified + 1, "the dialog is drawn again once spend.ts has answered");
   });
 }
+
+test("with an Admin key, a change of billing has spend.ts read the spend again, so that the organization's never passes for the key's, nor the other way round", async () => {
+  const { settings, opened } = await open({}, KEYS({ admin: { set: true } }));
+  world.reads.shift()(BILLED("subscription"));
+  await Promise.all(opened.spawned);
+  world.reads.shift()(SPENT(1234, FOUR_HOURS));
+  await Promise.all(opened.spawned);
+  const line = () => read(settings.draw(THEME)).texts.filter(({ text }) => /API spend/.test(text)).map(({ text }) => text);
+  assert.deepEqual(line(), ["API spend this month: about $12.34, as of 4h ago"]);
+
+  const KEY_SPENT = { code: 0, stdout: JSON.stringify({ spend: { cents: 500, refreshedAt: FOUR_HOURS }, key: "work" }), stderr: "" };
+  /** Has billing.ts set `mode`, and spend.ts answer `answer` to the read after it. */
+  const billTo = async (mode: string, answer: object) => {
+    world.asked = [];
+    const { spawned } = billing(settings).click(mode);
+    world.reads.shift()(BILLED(mode));
+    await Promise.all(spawned);
+    assert.deepEqual(world.asked, [["node", [SCRIPT, mode]], ["node", [SPEND_SCRIPT], { timeout: 70_000 }]]);
+    assert.deepEqual(line(), ["Reading the API spend this month…"], "the spend of the mode before is gone");
+    world.reads.shift()(answer);
+    await Promise.all(spawned);
+  };
+  await billTo("api", KEY_SPENT);
+  assert.deepEqual(line(), ["API spend of work this month: about $5.00, as of 4h ago"]);
+  assert.deepEqual(world.kept["hive-spend"], { spend: { cents: 500, refreshedAt: FOUR_HOURS }, key: "work" });
+  await billTo("subscription", SPENT(1234, FOUR_HOURS));
+  assert.deepEqual(line(), ["API spend this month: about $12.34, as of 4h ago"]);
+  assert.deepEqual(world.kept["hive-spend"], { spend: { cents: 1234, refreshedAt: FOUR_HOURS } });
+
+  // The read of one mode ends after that of the next.
+  for (const mode of ["api", "subscription", "api"]) {
+    billing(settings).click(mode);
+    world.reads.pop()(BILLED(mode));
+    await setImmediate();
+  }
+  const [, organizations, keys] = world.reads.splice(0);
+  keys(KEY_SPENT);
+  await setImmediate();
+  organizations(SPENT(1234, FOUR_HOURS));
+  await setImmediate();
+  assert.deepEqual(line(), ["API spend of work this month: about $5.00, as of 4h ago"], "the late answer is left out");
+  assert.deepEqual(world.kept["hive-spend"], { spend: { cents: 500, refreshedAt: FOUR_HOURS }, key: "work" });
+});
 
 test("with no Admin key, the dialog runs no spend.ts and shows no spend, and shares none", async () => {
   const { settings, opened } = await open();

@@ -211,21 +211,24 @@ for (const [what, files, items, pages, requests, prints] of KEYS_SPENT) {
 }
 
 const CANT_TELL = "so hive can't tell what the API key work has spent";
-/** Each row is what ~/.hive/api-key holds, what the keychain does for the item of the key that it picks, what the Admin API lists, and the problem that spend.ts prints, with no cost asked for. */
-const KEY_PROBLEMS: [what: string, picked: string, does: string, pages: [number, string][], problem: (home: string) => string][] = [
-  ["no key of the organization matches", "work\n", `echo '${API_KEY}'`, [KEY_PAGE([OTHER])], () => "No API key in the organization of the Admin key matches the API key work, so hive can't tell what it has spent. Check that it is a key of that organization, in the Claude Console."],
-  ["two keys match", "work\n", `echo '${API_KEY}'`, [KEY_PAGE([WORK, listed("apikey_01twin", API_KEY)])], () => "More than one API key in the organization of the Admin key matches the API key work by the part of it that Anthropic shows, so hive can't tell which one it is."],
-  ["the picked key isn't in the keychain", "work\n", "echo 'security: The specified item could not be found in the keychain.' >&2; exit 44", [], () => `The API key work that ~/.hive/api-key picks isn't in the macOS keychain, in the item hive-anthropic/work, ${CANT_TELL}.`],
-  ["the keychain item holds what can't be a key", "work\n", `echo '${API_KEY} ${API_KEY}'`, [], () => `What is in the keychain item hive-anthropic/work isn't a key, since it has spaces or other characters that no key has, ${CANT_TELL}.`],
-  ["the keychain fails and quotes the key", "work\n", `echo 'security: ${API_KEY}' >&2; exit 36`, [], () => `hive can't read the API key work from the keychain item hive-anthropic/work, ${CANT_TELL}.`],
-  ["~/.hive/api-key holds what isn't a name", `${API_KEY}\n`, `echo '${API_KEY}'`, [], (home) => `${home}/.hive/api-key has something other than the name of a key in it, so hive can't tell which API key its agents are billed to. Put the name of a key there, whose key is in the keychain item hive-anthropic/<name>, or remove the file to bill hive's agents to the key in hive-anthropic.`],
-  ["the Admin API refuses to list the keys", "work\n", `echo '${API_KEY}'`, [[403, "{}"]], () => "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here."],
-  ["the Admin API fails to list the keys", "work\n", `echo '${API_KEY}'`, [[500, `oops ${ADMIN}`]], () => "Anthropic couldn't list the organization's API keys: it answered 500."],
-  ["the list of keys can't be read", "work\n", `echo '${API_KEY}'`, [[200, JSON.stringify({ data: "lots" })]], () => "Anthropic's answer can't be read."],
+/** What ~/.hive has when it picks the key work, with Billing API. */
+const WORK_PICKED = { billing: "api\n", "api-key": "work\n" };
+/** Each row is what ~/.hive has, what the keychain does for the item of the key work, what the Admin API lists, and the problem that spend.ts prints, with no cost asked for. */
+const KEY_PROBLEMS: [what: string, files: Record<string, string>, does: string, pages: [number, string][], problem: (home: string) => string][] = [
+  ["no key of the organization matches", WORK_PICKED, `echo '${API_KEY}'`, [KEY_PAGE([OTHER])], () => "No API key in the organization of the Admin key matches the API key work, so hive can't tell what it has spent. Check that it is a key of that organization, in the Claude Console."],
+  ["two keys match", WORK_PICKED, `echo '${API_KEY}'`, [KEY_PAGE([WORK, listed("apikey_01twin", API_KEY)])], () => "More than one API key in the organization of the Admin key matches the API key work by the part of it that Anthropic shows, so hive can't tell which one it is."],
+  ["the picked key isn't in the keychain", WORK_PICKED, "echo 'security: The specified item could not be found in the keychain.' >&2; exit 44", [], () => `The API key work that ~/.hive/api-key picks isn't in the macOS keychain, in the item hive-anthropic/work, ${CANT_TELL}.`],
+  ["the keychain item holds what can't be a key", WORK_PICKED, `echo '${API_KEY} ${API_KEY}'`, [], () => `What is in the keychain item hive-anthropic/work isn't a key, since it has spaces or other characters that no key has, ${CANT_TELL}.`],
+  ["the keychain fails and quotes the key", WORK_PICKED, `echo 'security: ${API_KEY}' >&2; exit 36`, [], () => `hive can't read the API key work from the keychain item hive-anthropic/work, ${CANT_TELL}.`],
+  ["~/.hive/api-key holds what isn't a name", { ...WORK_PICKED, "api-key": `${API_KEY}\n` }, `echo '${API_KEY}'`, [], (home) => `${home}/.hive/api-key has something other than the name of a key in it, so hive can't tell which API key its agents are billed to. Put the name of a key there, whose key is in the keychain item hive-anthropic/<name>, or remove the file to bill hive's agents to the key in hive-anthropic.`],
+  ["~/.hive/billing holds neither api nor subscription", { ...WORK_PICKED, billing: `${API_KEY}\n` }, `echo '${API_KEY}'`, [], (home) => `${home}/.hive/billing has neither api nor subscription in it, so hive can't tell who pays for its agents. Put api there to bill hive's agents to an Anthropic API key, or subscription to bill them to your Claude subscription.`],
+  ["the Admin API refuses to list the keys", WORK_PICKED, `echo '${API_KEY}'`, [[403, "{}"]], () => "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here."],
+  ["the Admin API fails to list the keys", WORK_PICKED, `echo '${API_KEY}'`, [[500, `oops ${ADMIN}`]], () => "Anthropic couldn't list the organization's API keys: it answered 500."],
+  ["the list of keys can't be read", WORK_PICKED, `echo '${API_KEY}'`, [[200, JSON.stringify({ data: "lots" })]], () => "Anthropic's answer can't be read."],
 ];
-for (const [what, picked, does, pages, problem] of KEY_PROBLEMS) {
+for (const [what, files, does, pages, problem] of KEY_PROBLEMS) {
   test(`with Billing API, spend.ts gives no figure and says why, and never the organization's, when ${what}`, (t) => {
-    const home = path.dirname(path.dirname(creditKept(t, null, { billing: "api\n", "api-key": picked })));
+    const home = path.dirname(path.dirname(creditKept(t, null, files)));
     keychain(t, `echo '${ADMIN}'`, { "hive-anthropic/work": does });
     const asked = anthropicSays(t, 200, COSTS(["1234"]), pages);
     const { code, stdout, stderr } = run();
@@ -236,16 +239,6 @@ for (const [what, picked, does, pages, problem] of KEY_PROBLEMS) {
     for (const { url, headers } of asked()) assert.ok(!url.includes(API_KEY) && !JSON.stringify(headers).includes(API_KEY), "the API key is never sent");
   });
 }
-
-test("spend.ts says why in a problem when ~/.hive/billing can't be read in API mode, and asks for no cost", (t) => {
-  const home = path.dirname(path.dirname(creditKept(t, null, { billing: `${API_KEY}\n` })));
-  keychain(t, `echo '${ADMIN}'`);
-  const asked = anthropicSays(t, 200, COSTS(["1234"]));
-  const { code, stdout } = run();
-  assert.equal(code, 0);
-  assert.deepEqual(JSON.parse(stdout), { problem: `${home}/.hive/billing has neither api nor subscription in it, so hive can't tell who pays for its agents. Put api there to bill hive's agents to an Anthropic API key, or subscription to bill them to your Claude subscription.` });
-  assert.deepEqual(asked(), []);
-});
 
 const NOT_DOLLARS = "Error: The monthly credit has to be a positive number of dollars, such as 200.\n";
 const NOT_DAY = "Error: The credit day has to be a whole number from 1 to 31.\n";

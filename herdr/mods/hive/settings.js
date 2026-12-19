@@ -175,6 +175,8 @@ export class Settings {
   removals = {};
   /** The organization's API spend this month: null while there is no line for it, `{ reading: true }` while spend.ts runs, and else what spend.ts said, as `{ spend }` or `{ problem }`, with `credit` when it said one. */
   spend = null;
+  /** How many reads of the spend have started. What an earlier one says is left out once a later one has, since it may be of who paid before. */
+  spendReads = 0;
   /** The same as `say`, for the box of the credit and of its day, by its name in CREDITS. */
   creditSays = {};
   /** Whether the credit or its day is being set. Only one is at a time, since each run of spend.ts saves the file whole. */
@@ -226,13 +228,14 @@ export class Settings {
     const sent = box.value();
     this.creditBusy = true;
     this.creditSays[name] = null;
+    const read = this.spendReads;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/spend.ts`, CREDITS[name].flag, sent.trim()], { timeout: SPEND_MS });
         if (code !== 0) throw new Error(reason(code, stderr));
         if (box.value() === sent) this.creditFilled[name] = sent; // So that it shows the value as it is kept, but not over what was typed meanwhile.
-        this.took(readable(stdout));
+        if (read === this.spendReads) this.took(readable(stdout)); // A later read says what is kept too.
       } catch (error) {
         this.creditSays[name] = { of: sent, text: error.message, bad: true };
       } finally {
@@ -277,8 +280,9 @@ export class Settings {
     this.askBilling(cx, mode);
   }
 
-  /** Has billing.ts set `mode`, when there is one, and marks what it then says is on. */
+  /** Has billing.ts set `mode`, when there is one, and marks what it then says is on. Once it is set to another mode, the spend is read again, since it is a key's in API mode and the organization's else, and the one from before would pass for the other. */
   askBilling(cx, mode) {
+    const was = this.billing.mode;
     cx.spawn(async (cx) => {
       let on = null;
       let say = null;
@@ -291,6 +295,7 @@ export class Settings {
       }
       this.billing = { mode: on, busy: false, say };
       tellBilling(on);
+      if (mode !== undefined && on !== was) this.askSpend(cx);
       cx.notify();
     });
   }
@@ -339,6 +344,7 @@ export class Settings {
       return;
     }
     this.spend = { reading: true };
+    const read = ++this.spendReads;
     cx.spawn(async (cx) => {
       let answer;
       try {
@@ -346,6 +352,7 @@ export class Settings {
       } catch (error) {
         answer = { problem: error.message };
       }
+      if (read !== this.spendReads) return;
       this.took(answer);
       cx.notify();
     });

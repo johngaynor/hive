@@ -40,14 +40,14 @@ const NOT_KNOWN = { text: "Billing not known", tip: "It isn't known how hive's a
 const ACCOUNT_NOT_KNOWN = { text: "Account not known", tip: "It isn't known which account hive's agents work on. The settings, behind the gear, say why.", bad: true };
 const KEY_NOT_KNOWN = { text: "Key not known", tip: "It isn't known which Anthropic API key hive's agents are billed to, since ~/.hive/api-key can't be read, or holds something other than the name of a key. With no such file, they are billed to the key in the keychain item hive-anthropic.", bad: true };
 
-/** What the section says of how hive's agents are billed with the billing `mode`, or null when it says nothing. In Subscription mode, that has the name of the account they work on, which is `chosen` as account.ts gives it, or null when that isn't known. In API mode, it has `apiKey`, the name of the key that they are billed to as limits.ts gives it, null when that isn't known, and undefined before it is first read. `accounts` are those that the section read, the first undefined before that. `long` says that the text has a name in it, and is cut to fit. */
+/** What the section says of how hive's agents are billed with the billing `mode`, or null when it says nothing. In Subscription mode, that has the name of the account they work on, which is `chosen` as account.ts gives it, or null when that isn't known. In API mode, it has `apiKey`, the name of the key that they are billed to as limits.ts gives it, null when that isn't known, and undefined before it is first read. `accounts` are those that the section read, the first undefined before that. `long` says that the text has a name in it, and is cut to fit. `key` is the name of the key that it names, whose spend alone can show beside it. */
 function billedTo(mode, accounts, chosen, apiKey) {
   if (mode === undefined) return null;
   if (mode === "api") {
     if (apiKey === undefined) return BILLED.api;
     if (apiKey === null) return KEY_NOT_KNOWN;
     const item = apiKey === "default" ? "hive-anthropic" : `hive-anthropic/${apiKey}`;
-    return { text: `Agents: API ${apiKey}`, tip: `hive's agents are billed to the Anthropic API key ${apiKey}, in the keychain item ${item}, not to your Claude subscription.`, long: true };
+    return { text: `Agents: API ${apiKey}`, tip: `hive's agents are billed to the Anthropic API key ${apiKey}, in the keychain item ${item}, not to your Claude subscription.`, long: true, key: apiKey };
   }
   if (mode !== "subscription") return NOT_KNOWN;
   if (accounts[0] === undefined) return BILLED.subscription; // What Herdr kept of the account from its last run may be old.
@@ -67,7 +67,7 @@ const SAMPLES = [
   [account({ asOf: Infinity, fiveHour: null, weekly: limit(56, "Mon 6am") }), "api"],
   [account({ asOf: Infinity, fiveHour: limit(76, "3:40pm"), weekly: limit(100, "Dec 21 12:30pm") }, null, "someone.with.a.long.name@a-long-company-name.example.com"), "subscription"],
   [account(null, "claude isn't installed, or isn't on your PATH", "second")],
-  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } }],
+  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" }, key: "default" }],
   [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z" }, key: "work" }, OWN, "work"],
 ];
 /** Those that a narrow section draws as it does one of the others. The check stops a drawing that takes too long, so they are only drawn wide. */
@@ -75,7 +75,7 @@ const WIDE_SAMPLES = [
   [undefined],
   [account({ asOf: 0, fiveHour: limit(40, "3pm", 0), weekly: limit(2, "Sun 9am") }), "subscription", null, { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }],
   [account(null), "subscription", null, null],
-  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: null } }, OWN, "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures"],
+  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: null }, key: "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures" }, OWN, "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures"],
   [account(null), "api", null, OWN, null],
 ];
 
@@ -145,6 +145,8 @@ export class LimitsSection {
       } catch (error) {
         this.accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
       }
+      // Once the billing has changed in another way than in the settings, or the key that pays has, the spend is read again, as it is now that of another. When the billing isn't known, no spend shows.
+      const changed = this.apiKey !== undefined && mode !== null && (mode !== billing() || (mode === "api" && apiKey !== this.apiKey));
       this.apiKey = apiKey;
       this.busy = false;
       if (!this.sized) run("layout.resize", { id: "hive-limits", px: HEIGHT });
@@ -152,6 +154,7 @@ export class LimitsSection {
       tellBilling(mode);
       tellAccount(chosen);
       tellUsage(this.accounts);
+      if (changed) this.readSpend(cx);
       cx.notify();
     });
   }
@@ -181,9 +184,9 @@ export function samples(t) {
   return [...wide, ...narrow];
 }
 
-/** `mode` is how hive's agents are billed, null when that isn't known, and undefined for a section that says nothing of it. `spent` is the API spend as usage.js shares it, which shows only with Billing API, and only as a figure. `billed` is what `billedTo` gives. */
+/** `mode` is how hive's agents are billed, null when that isn't known, and undefined for a section that says nothing of it. `spent` is the API spend as usage.js shares it, which shows only with Billing API, only as a figure, and only when it is that of the key that `billed` names. The organization's, or another key's, read before the billing or the key changed, would pass for it. `billed` is what `billedTo` gives. */
 function section(t, narrow, account, id, mode, spent, billed) {
-  const figure = mode === "api" && spent?.spend ? { short: money(spent.spend.cents), line: spendLine(spent).text } : null;
+  const figure = mode === "api" && spent?.spend && billed?.key !== undefined && spent.key === billed.key ? { short: money(spent.spend.cents), line: spendLine(spent).text } : null;
   const { name = null, limits, problem = null } = account ?? {};
   const rows = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
   const note = noteOf({ limits, problem });
