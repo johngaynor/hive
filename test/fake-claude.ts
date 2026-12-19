@@ -11,6 +11,7 @@ import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Slice } from "../src/card.ts";
 import { readDid } from "../src/log.ts";
+import { PATIENCE } from "../src/origin.ts";
 import type { CaseCard } from "../src/step.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
@@ -705,6 +706,32 @@ export function clonedRepo(t: TestContext, { space = true }: { space?: boolean }
   };
   if (space) inSpace(t, checkout, { name: ownSpace(checkout) });
   return { origin, checkout, commitToOrigin };
+}
+
+/** What origin does at a call: hangs, says `said` and ends as git does when it can't go on, or answers. */
+export type OriginDoes = "hang" | { said: string } | "answer";
+
+/**
+ * Has origin of a clonedRepo's `checkout` do at each call what `does` says, in
+ * order, and answer after the last, and has hive wait 1 second for each try
+ * with no pause between. Gives back how many times origin was called.
+ */
+export function fickleOrigin(t: TestContext, checkout: string, does: OriginDoes[]): () => number {
+  const folder = path.dirname(checkout);
+  const calls = path.join(folder, "origin-calls");
+  const script = path.join(folder, "upload-pack.sh");
+  const at = does.map((what, index) => {
+    const doing = what === "hang" ? "exec sleep 3 2>/dev/null" : what === "answer" ? "exec git-upload-pack \"$@\"" : `echo '${what.said.replaceAll("'", "'\\''")}' >&2; exit 128`;
+    return `  ${index + 1}) ${doing} ;;`;
+  });
+  // A hang keeps git's pipe open, so that git waits, but not the test's stderr, which would keep the test waiting for the sleep.
+  writeFileSync(script, ["#!/bin/sh", `echo >> '${calls}'`, `case $(wc -l < '${calls}' | tr -d ' ') in`, ...at, "esac", 'exec git-upload-pack "$@"', ""].join("\n"));
+  chmodSync(script, 0o755);
+  git(checkout, "config", "remote.origin.uploadpack", script);
+  const { limits, pause } = PATIENCE;
+  Object.assign(PATIENCE, { limits: limits.map(() => 1), pause: 0 });
+  t.after(() => Object.assign(PATIENCE, { limits, pause }));
+  return () => (existsSync(calls) ? readFileSync(calls, "utf8").length : 0);
 }
 
 /** The name of the space that only the clonedRepo in `checkout` is in. */

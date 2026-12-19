@@ -15,8 +15,29 @@ export interface Latest {
   commit: string;
 }
 
-/** A connection that was cut, as when the computer slept, could otherwise keep hive waiting for good. */
-const MOST_SECONDS = 60;
+/**
+ * How long hive waits for origin, in seconds: the limit of each try, and the
+ * pause between two. A connection that was cut, as when the computer slept,
+ * could otherwise keep hive waiting for good. A stalled call gives no answer
+ * however long it is given, and a sound one takes well under a second, so the
+ * first tries are short. The last has the whole minute, for a fetch that is
+ * slow but works. So a pass of the watch waits for a stall at most about 94
+ * seconds, not three whole minutes. Tests change it.
+ */
+export const PATIENCE = { limits: [15, 15, 60], pause: 2 };
+
+/** What git says when it couldn't reach origin, as against origin's refusal, which asking again wouldn't change. */
+const UNREACHED = [
+  /Could not resolve host/i,
+  /Failed to connect/i,
+  /Connection (refused|reset|timed out)/i,
+  /Operation timed out/i,
+  /Network is unreachable/i,
+  /ssh: connect to host/i,
+  /early EOF/i,
+  /unexpected disconnect/i,
+  /RPC failed/i,
+];
 
 const DEFAULT_BRANCH = "the repo's default branch";
 const NEWEST = "the pull request's newest commit";
@@ -113,12 +134,23 @@ function isHere(checkout: string, commit: string): boolean {
   return works(checkout, "cat-file", "-e", `${commit}^{commit}`);
 }
 
-/** Runs a git command that asks origin for `what`, and gives back what it printed. */
+/**
+ * Runs a git command that asks origin for `what`, and gives back what it
+ * printed. When origin gives no answer or can't be reached, it asks again, as
+ * PATIENCE says. A refusal fails at once.
+ */
 function ask(checkout: string, what: string, ...args: string[]): string {
-  try {
-    return execFileSync("git", args, { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: MOST_SECONDS * 1000 }).trim();
-  } catch (error) {
-    const why = (error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `it gave no answer in ${MOST_SECONDS} seconds` : saidBy(error);
-    throw new HiveError(`GitHub couldn't be asked for ${what}: ${why}`);
+  const { limits, pause } = PATIENCE;
+  for (let tried = 1; ; tried++) {
+    const seconds = limits[tried - 1]!;
+    try {
+      return execFileSync("git", args, { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: seconds * 1000 }).trim();
+    } catch (error) {
+      const timedOut = (error as NodeJS.ErrnoException).code === "ETIMEDOUT";
+      const why = timedOut ? `it gave no answer in ${seconds} ${seconds === 1 ? "second" : "seconds"}` : saidBy(error);
+      if (!timedOut && !UNREACHED.some((said) => said.test(why))) throw new HiveError(`GitHub couldn't be asked for ${what}: ${why}`);
+      if (tried === limits.length) throw new HiveError(`GitHub couldn't be asked for ${what}: ${why}, the last of ${tried} tries`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause * 1000);
+    }
   }
 }
