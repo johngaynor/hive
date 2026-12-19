@@ -485,7 +485,7 @@ async function dispatcher(): Promise<void> {
       port,
       {
         listening: (own, address) => {
-          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)}${sandboxNote()} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
+          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.${sandboxNote()}`);
           if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
         },
         says: complain,

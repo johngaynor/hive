@@ -658,7 +658,7 @@ if (HAS_SANDBOX) {
 } else {
   test("on a computer without sandbox-exec, the tests run as ever, and the dispatcher and each worker say at the start that they aren't sandboxed", async (t) => {
     const { home, said } = await startDispatcher(t, 'touch "$HOME/ran"');
-    assert.ok(said().includes(`${UNSANDBOXED} Stop it with Ctrl-C`), said());
+    assert.ok(said().includes(`Each hive test then waits until it runs again.${UNSANDBOXED}\n`), said());
     const run = startTest(t);
     assert.equal(await run.ended, 0, run.said());
     assert.ok(existsSync(path.join(home, "ran")));
