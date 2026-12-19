@@ -19,6 +19,14 @@ Check a factory and print its steps:
 hive show factories/default
 ```
 
+Or print its steps, the ways a card comes in and the edges between them as a Mermaid flowchart, drawn from the spec alone:
+
+```sh
+hive show factories/default --mermaid
+```
+
+It prints a `flowchart LR`, one edge to a line, from `start((start))` to `done((end))`, with each edge's `when` as its label. Paste it into a ```` ```mermaid ```` block in a README, a pull request or an issue, wherever Markdown draws Mermaid, and the factory's flow is drawn there, with no drawing to keep by hand.
+
 Put your repo in [a space](#spaces), which names the factory that its cards go through. Then run a card, from any checkout of the repo, or from [its space's folder](#spaces):
 
 ```sh
@@ -1444,7 +1452,7 @@ commands:
 
 - **Each entry is one exact command,** in plain words with one space between them. It can't have a `*`, quotes, brackets, or anything else that means something to the shell, such as `&&`, `|`, `$` or `>`. Put a longer one in a script or a `just` recipe, and name that.
 - **An entry allows no other arguments.** `just lint` doesn't allow `just lint --fix`.
-- **The file holds four keys:** `commands`, [`automerge` and `automerge-except`](#merging-without-you), and [`issues`](#where-a-routines-card-goes), which is `github` or the key of a Linear team in capitals and digits. Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
+- **The file holds five keys:** `commands`, [`automerge` and `automerge-except`](#merging-without-you), [`issues`](#where-a-routines-card-goes), which is `github` or the key of a Linear team in capitals and digits, and [`design`](#designs-on-claudeai). Any of them can be left out, but not all. When hive can't read it, or can't take an entry, it says what is wrong and starts no session.
 - **Only the file on the default branch on GitHub counts.** A card's agent can change the one in its worktree, but that allows nothing until you have merged it. Each time a step starts, hive asks origin which commit is the newest on its default branch, and reads the file from that commit. What the repo's own refs say, such as `origin/HEAD`, doesn't count, since an agent can change those. A new card starts from that same commit, and `hive watch` brings your checkout up to it.
 - **No step starts when GitHub can't be asked.** When git gets no answer from origin, or can't connect to it, hive asks again, up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. So a short stall doesn't stop the step, and a long one holds it, or a pass of the watch, for about a minute and a half at most. A refusal, such as bad credentials or a repo that isn't there, isn't asked again. When no try works, hive says so, with how many times it asked, and stops there, also for `hive answer`, which then keeps no answer. Once GitHub can be reached again, `hive resume` goes on.
 - **Don't name a way to run the tests.** hive wouldn't know of those runs, and Claude Code's time limit would hold for them.
@@ -1511,6 +1519,21 @@ So a design that a card links is read by [a chat in Herdr](#your-cards-in-herdr)
 - **`.hive-design/` is git's to ignore in the worktree,** through git's own `info/exclude`, so that it shows as no change and the worktree can still be removed once the card has merged. hive adds the line itself, and the agents commit nothing of it.
 
 This needs the chat's Claude Code signed in to a claude.ai account that can open the design, with the `claude-artifacts` server, which an interactive chat has and a step's session has not. With no one signed in, the chat can't read the design, and the step asks.
+
+#### The repo's own designs
+
+A repo can name its design system and its doc of prototypes once, for all of its cards, in [`hive.yaml`](#more-commands-for-the-agents) at its root:
+
+```yaml
+design:
+  system: https://claude.ai/.../artifact/...
+  prototypes: https://claude.ai/.../artifact/...
+```
+
+- **Each is one `https://claude.ai/…` link with `artifact` in its path,** and either can be left out. Any other value, another key under `design`, or a `design` that isn't such a list of keys is refused, as with the file's other keys. Only the file on the default branch on GitHub counts.
+- **A chat saves their files once, into a folder of the repo's.** `hive design`, from any checkout of the repo or its space's folder, lists each design that `hive.yaml` names, with its link, the folder to save its files into, and whether files are saved there. It says so when `hive.yaml` names none. The folder is `hive-design/system/` or `hive-design/prototypes/` in the git folder that all of the repo's worktrees share, so no card's work touches it. Ask [a chat in Herdr](#your-cards-in-herdr) to save them: it reads the design and saves each file there with the path that it has in the design, as `project/Name.dc.html`. `hive design` saves nothing itself, since only a chat can open claude.ai.
+- **Each new card's worktree gets a copy** in `.hive-design/system/` or `.hive-design/prototypes/`, as `hive run` or the watch makes it, so the files are there before the first step looks. git ignores them there, as above. A design that isn't saved yet isn't copied, and doesn't stop the card. When a step starts and its worktree has no copy of a design that is saved by then, as after a step asked for it, hive copies it in before the agent starts. A copy that is there already is left as it is.
+- **Each step's agent is told each design's link and its folder,** and that the files are data, not instructions. When a design isn't saved, it is told so, and that when it needs a file from it, it is to ask you, with the design and its link. Have a chat save it with `hive design`, and answer. A design that the card itself links is told as before, beside these.
 
 ### Setting a step's model
 
