@@ -13,6 +13,7 @@ import { SessionError } from "./claude.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./commands.ts";
 import { compute } from "./compute.ts";
+import { DESIGN_KINDS, isSaved, repoDesignFolder } from "./design.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./detach.ts";
 import type { Apart, Kept } from "./detach.ts";
 import { AlreadyRuns, dispatch, portIn } from "./dispatcher.ts";
@@ -84,6 +85,8 @@ const USAGE = `Usage:
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names
+  hive design                 List the designs on claude.ai that the repo's hive.yaml names, each with the folder that a chat
+                              saves its files into, and whether they are saved there
   hive web [<repo folder>...]
                               Serve a page for your phone, on this computer alone, until you stop it. It shows whether the dispatcher runs,
                               and for each of these repos, or the one you are in, whether its watch runs and how its cards stand
@@ -128,6 +131,7 @@ try {
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "watch" && args.length === 0) await watch();
   else if (command === "watching" && args.length === 0) say(watching());
+  else if (command === "design" && args.length === 0) say(design());
   else if (command === "web") await web(args);
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
@@ -438,6 +442,20 @@ function watching(): string {
     return `A hive watch runs for ${repo}, but starts none of the issues in Todo of the Linear team ${issues}:\n${wrongWith(error)}`; // hive run would be refused for the same reason, so this doesn't send anyone there.
   }
   return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks, through ${whoseFactory(factory)}.`;
+}
+
+/** Lists the designs that the hive.yaml of the repo this is in names, each with its link, the folder that is shared by all of the repo's worktrees to save its files into, and whether they are saved there. */
+function design(): string {
+  const { repo } = worktreesOf(checkout());
+  const { design: designs } = readRepo(repo);
+  const named = DESIGN_KINDS.filter((kind) => designs[kind] !== undefined);
+  if (named.length === 0) return `The hive.yaml of ${repo} names no design. Name one under design, as system or prototypes, with its link on claude.ai.`;
+  const lines = named.map((kind) => {
+    const folder = repoDesignFolder(repo, kind);
+    return `  ${kind}: ${designs[kind]}\n    save its files in ${folder}\n    ${isSaved(folder) ? "Its files are saved there." : "Nothing is saved there yet."}`;
+  });
+  const note = "Save each file under the path that it has in the design. Each card's worktree gets a copy in .hive-design/ as hive makes it.";
+  return [`The designs that the hive.yaml of ${repo} names:`, ...lines, note].join("\n");
 }
 
 async function watch(): Promise<void> {
