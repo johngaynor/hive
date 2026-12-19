@@ -6,6 +6,7 @@ import { askOnIssue, blockOnIssues, evenCase, fromOfCase, putInIssue } from "./c
 import type { NewIssue, Slice } from "./card.ts";
 import { readRepo } from "./commands.ts";
 import { HiveError } from "./error.ts";
+import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "./factory.ts";
 import type { Factory, Gate, Step } from "./factory.ts";
 import { logStep } from "./log.ts";
@@ -127,6 +128,7 @@ export async function runCard(
   on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void; asked?: (line: string) => void; startCard?: StartCard } = {},
 ): Promise<Stop> {
   const hold = holdOf(run.folder);
+  let ran = false;
   for (;;) {
     // What a hive that was stopped meanwhile left, so that the question has the links, and whether the card waits for its issues is known.
     if (run.handoffs.at(-1)?.cards?.some((card) => !isSeenTo(card))) await putCards(factory, run, on.startCard);
@@ -139,31 +141,60 @@ export async function runCard(
         saveRun(run);
         for (const line of lines) on.asked?.(line);
       }
+      if (last.noted !== last.answers.length) {
+        noteAsked(run, gate);
+        last.noted = last.answers.length;
+        saveRun(run);
+      }
       return "gate";
     }
     if (next === END) {
       await blockByWaits(run);
       return slices === undefined ? "end" : "sliced";
     }
-    if (ranTooOften(run, next)) return "looping";
+    if (ranTooOften(run, next)) {
+      // Only as it starts to go round. A later run that stops here at once was written of then.
+      if (ran) noteCardEvent("failed", run, () => ({ summary: `Stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between` }));
+      return "looping";
+    }
     if (hold.isOn()) return "stopped";
 
     const step = factory.steps[next]!;
     on.start?.(step);
-    const handoff = await logStep(run, next, async () => {
-      try {
-        return await runStep(factory, step, run, on.doing);
-      } catch (error) {
-        await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
-        throw error;
-      }
-    });
+    ran = true;
+    let handoff: Handoff;
+    try {
+      handoff = await logStep(run, next, async () => {
+        try {
+          return await runStep(factory, step, run, on.doing);
+        } catch (error) {
+          await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
+          throw error;
+        }
+      });
+    } catch (error) {
+      if (!hold.isOn()) noteCardEvent("failed", run, () => ({ summary: `${next} crashed: ${firstLine((error as Error).message)}` })); // The human stopped one that is held.
+      throw error;
+    }
     saveRun({ ...run, handoffs: [...run.handoffs, handoff] }); // First, so that when it fails, `run` still says what was kept.
     run.handoffs.push(handoff);
+    const pull = newPull(run, END);
+    if (pull !== null) noteCardEvent("pr-opened", run, () => ({ summary: `${next} opened its pull request, ${pull}`, pull }));
     await putCards(factory, run, on.startCard);
     on.handoff?.(handoff);
-    if (handoff.next === null && !handoff.needsHuman) return "failed";
+    if (handoff.next === null && !handoff.needsHuman) {
+      noteCardEvent("failed", run, () => ({ summary: `${next} failed: ${firstLine(handoff.text)}` }));
+      return "failed";
+    }
   }
+}
+
+/** Notes in the events file that the run waits for the human at `gate`, with what they are asked. */
+function noteAsked(run: Run, gate: Gate): void {
+  const last = run.handoffs.at(-1)!;
+  const question = gate === QUESTION ? (last.brief ?? last.text) : gate.prompt;
+  const recommends = gate === QUESTION && last.recommends === true;
+  noteCardEvent("needs-human", run, () => ({ summary: `${last.step} asks you: ${firstLine(question)}`, question, recommends }));
 }
 
 /**

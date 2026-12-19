@@ -1410,6 +1410,41 @@ To list the commits whose tests both failed and passed, with no uncommitted chan
 jq -rs 'map(select(.commit and (.uncommitted | not) and (.areas | not))) | group_by(.commit)[] | select(any(.event == "failed") and any(.event == "passed")) | .[0].commit' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
 ```
 
+### The events file
+
+hive writes a line to `~/.hive/events.jsonl` at each moment that you may care about, for something else to bring to your phone. There is one file for the whole computer, which only you can read. Every hive on the computer adds lines to it, each in one write, so that several can write at once. Writing an event never waits on the network, and it never stops a card: when the file can't be written, hive says why once on stderr, the event is lost, and the card goes on.
+
+| Event | When |
+|---|---|
+| `started` | A card gets its worktree, whoever started it |
+| `needs-human` | A run stops to ask you, at a step's question or at a gate in the factory. It is written once for each stop, also when the card is run again before you answer |
+| `failed` | A step says that it can't be done, or its session crashes, unless you had stopped it, or the card stops because it keeps going round |
+| `pr-opened` | A step hands off to the end with a link to a pull request that no earlier hand-off of the card gave |
+| `waiting-on-you` | The watch sees that the card's open pull request needs you, as when it is held back from auto-merge, and it didn't need you when the watch last looked. A card that you stopped, or that isn't at its end, has none |
+| `merged` | The watch sees the card's pull request merged |
+| `routine-ended` | A routine ends with its report, or fails |
+
+Each line has:
+
+| Field | What it is |
+|---|---|
+| `id` | Unique to the line |
+| `time` | When it was written, in UTC |
+| `event` | One of those above |
+| `repo` | The main folder of the repo |
+| `summary` | One short line on what happened |
+| `card`, `title`, `worktree` | The card's name, its title and its worktree. A routine's event has none |
+| `issue`, `pull` | The links to the card's issue and pull request, where it has them |
+| `question` | Of `needs-human`: what you are asked, which is the step's brief, or its hand-off when it gave no brief, or the gate's own question |
+| `recommends` | Of `needs-human`: whether a plain yes takes the answer that the step recommends. At a gate it is `false`, since only approve goes on there |
+| `routine` | Of `routine-ended`: the routine's name |
+
+```json
+{"id":"0b6f6f5e-3c1a-4a43-9b8e-6f1d2d0c9a51","time":"2026-12-19T09:12:41.000Z","event":"needs-human","repo":"/Users/me/projects/api","card":"lab-12-export-orders","title":"Export orders","worktree":"/Users/me/projects/api-worktrees/lab-12-export-orders","issue":"https://linear.app/acme/issue/LAB-12/export-orders","summary":"plan asks you: Text or a number?","question":"Text or a number?","recommends":true}
+```
+
+The file is kept small: once its oldest line is more than 8 days old, the next hive that writes to it drops every line older than 7 days.
+
 ### Spaces
 
 A space is a folder in `~/.hive/spaces` for repos that belong together. It names the factory that their cards go through. This makes one called `acme`, with the repo whose main folder is `~/code/api`:
