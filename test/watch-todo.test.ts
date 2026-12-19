@@ -27,7 +27,7 @@ const FREE: Told = { number: 5, title: "Free card", state: "unstarted", labels: 
 const PARENT: Told = { number: 4, title: "Parent" };
 const blocker = (): Told => ({ number: 3, title: "Blocker" });
 const LINK = "https://linear.app/acme/issue/LAB-5";
-const STARTED = (checkout: string) => `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in ${folderOf(checkout, cardName("LAB-5 Free card"))}, on the branch card/${cardName("LAB-5 Free card")}.`;
+const STARTED = (checkout: string, factory = "hive's factory default") => `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in ${folderOf(checkout, cardName("LAB-5 Free card"))}, on the branch card/${cardName("LAB-5 Free card")}, through ${factory}.`;
 
 /** An issue in Todo as the list of a team's issues there gives it. */
 function todoNode({ told, minutes = 10, light = told, updatedAt = "2026-01-01T00:00:00.000Z" }: InTodo): object {
@@ -250,7 +250,7 @@ test("a pass starts an issue in Todo in the factory of the space's own that the 
   fakeTodo(t, [{ told: FREE }]);
   await pass(watch);
   await idle(watch);
-  assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
+  assert.deepEqual(said, [STARTED(checkout, "the space acme's factory small"), "LAB-5 is now In Progress."]);
   assert.equal(readRun(folderOf(checkout, cardName("LAB-5 Free card")))!.factory, path.join(space, "factories/small"));
 });
 
