@@ -656,7 +656,9 @@ A card that asks a question instead of asking for a change, such as how somethin
 
 All of this is an instruction: hive doesn't block the chat from creating or starting a card without your yes, and doesn't check that the relations or the label are right.
 
-The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change. With the file empty or gone, a chat has no prompt from hive.
+The prompt is [`herdr/mods/hive/chat.md`](herdr/mods/hive/chat.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change.
+
+A chat that starts in a [space's](#spaces) folder is also told, after that prompt, the space's name and folder, and its one repo's name and main folder. So it reads and changes the code there, and runs `hive` in the space's folder, where hive's commands act on that repo. In a space that has several repos, none, or a link that leads nowhere, the chat is told hive's message of why it can't work from there, which names the repos, and it tells you that. A chat in a folder that is no space's is told nothing of this, and neither is one whose space couldn't be read as it started, within 10 seconds. With the file empty or gone, a chat has no prompt from hive but that line, if it has one.
 
 - **Start a chat** opens the first one. `+` adds another, beside it.
 - **Each chat is called after what it is about,** once Claude Code has a name for that. An orange dot says that one needs you.

@@ -11,8 +11,8 @@
 // you have there. So the label is also all that says which chats there are.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
-import { LABEL, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
+import { appHome, exec, focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
+import { LABEL, aboutSpace, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
 
 const PICKED = "hive-chats"; // The address of the chat that each folder shows.
 const LOOK_MS = 1000;
@@ -22,6 +22,8 @@ const ASK_MS = 200;
 const AWAY_MS = 150;
 /** How long Herdr has to end a chat that you closed, before it is in the row again. */
 const CLOSE_MS = 3000;
+/** How long the read of what a chat is told may take, so that a stuck one can't keep the chat from starting. */
+const ABOUT_MS = 10_000;
 const ELSEWHERE = "Chats run only on this computer, and this space is on another one.";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
@@ -48,6 +50,20 @@ function pick(folder, chat) {
   setShared(PICKED, { ...shared(PICKED), [folder]: chat?.address });
 }
 
+/**
+ * What a chat in `folder` is told of the hive space whose folder that is, or
+ * null. It is read afresh, since what the panel read last can be of the space
+ * before. A read that fails or is stuck only means that the chat isn't told.
+ */
+async function aboutFolder(folder) {
+  try {
+    const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, folder], { timeout: ABOUT_MS });
+    return code === 0 ? aboutSpace(JSON.parse(stdout)) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Starts chats, for the + in the head and the button on the page. */
 class Starter {
   busy = false;
@@ -58,8 +74,9 @@ class Starter {
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {
+      const about = await aboutFolder(folder);
       try {
-        const claude = claudeWith(`${appHome()}/mods/hive/chat.md`);
+        const claude = claudeWith(`${appHome()}/mods/hive/chat.md`, about);
         const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${folder}`, "--", ...claude]);
         if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
         pick(folder, JSON.parse(stdout));

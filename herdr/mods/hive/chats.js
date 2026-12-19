@@ -22,6 +22,11 @@ export const ENDED = "hive: chat ended";
  * of a command. The file's path gets there in the environment, since not every
  * shell has a $1.
  *
+ * `about`, if any, is what the chat is told of the space whose folder it is in,
+ * as `aboutSpace` gives it. It comes after the file's text, with a blank line
+ * between, or is the whole prompt when the file has none. It gets there in the
+ * environment too, and never in a command, for the same reason as the file's.
+ *
  * HIVE_CHAT tells a hive that the chat runs to have its card outlive the chat,
  * since all that the chat started is killed when it is closed.
  *
@@ -32,19 +37,45 @@ export const ENDED = "hive: chat ended";
  * it ends: Herdr would have the block show some other agent, and as you were
  * typing there, take you to that agent's space.
  */
-export const claudeWith = (prompt) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMPT="$1" "\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
+export const claudeWith = (prompt, about) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMPT="$1" HIVE_CHAT_ABOUT="$2" "\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
   if [ -z \\"\\$LINEAR_API_KEY\\" ]; then
     key=\\$(security find-generic-password -s hive-linear -w 2> /dev/null)
     [ -z \\"\\$key\\" ] || export LINEAR_API_KEY=\\"\\$key\\"
   fi
   prompt=\\$(/bin/cat \\"\\$HIVE_CHAT_PROMPT\\" 2> /dev/null)
-  unset HIVE_CHAT_PROMPT
+  if [ -z \\"\\$prompt\\" ]; then
+    prompt=\\$HIVE_CHAT_ABOUT
+  elif [ -n \\"\\$HIVE_CHAT_ABOUT\\" ]; then
+    prompt=\\"\\$prompt
+
+\\$HIVE_CHAT_ABOUT\\"
+  fi
+  unset HIVE_CHAT_PROMPT HIVE_CHAT_ABOUT
   export HIVE_CHAT=1
   [ -z \\"\\$prompt\\" ] || set -- \\"--append-system-prompt=\\$prompt\\"
   exec claude --permission-mode=auto \\"\\$@\\"'"
 while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
 printf '\\033]0;%s\\007' '${ENDED}'
-sleep 1`, "sh", prompt];
+sleep 1`, "sh", prompt, about ?? ""];
+
+/** The last part of a folder's path, which is its name. */
+const nameOfFolder = (folder) => folder.split("/").filter(Boolean).at(-1) ?? folder;
+
+/**
+ * What a chat in `folder` is told of the hive space whose folder that is, from
+ * what `cards.ts` gave for it: the space's one repo and where its code is, or
+ * hive's message of why the space can't be used. Null when the folder is no
+ * space's, or `cards.ts` didn't say.
+ *
+ * @param {{ repo?: string | null, space?: string | null, noRepo?: string | null }} read
+ */
+export function aboutSpace({ repo, space, noRepo }) {
+  if (!space) return null;
+  const named = `This chat is in the folder of the hive space ${nameOfFolder(space)}, ${space}.`;
+  if (repo) return `${named} Its one repo is ${nameOfFolder(repo)}, whose main folder is ${repo}: the code is there. \`hive\` commands that you run in the space's folder act on that repo.`;
+  if (noRepo) return `${named} hive can't work from there, and says why:\n\n${noRepo}`;
+  return null;
+}
 
 /** The running chats of the space in `folder`, among Herdr's terminals, the oldest first. */
 export function chatsOf(terminals, folder) {
