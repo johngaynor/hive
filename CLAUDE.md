@@ -20,6 +20,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | `src/keys.ts` | `step` `routine` `tests` `dispatcher` `worker-updates` `worker` |
 | `src/billing.ts` | `step` `routine` `cli-picks-up` `settings` `limits` |
 | In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch-main` `watch-automerge` `watch-automerge-off` `watch-protected` `worker-updates` |
+| `src/services.ts` | `services` `commands` `cli`, and the areas of `commands.ts` |
 | `src/factory.ts`, and all in `factories/`, `routines/` and `schemas/` | `factory` `step` `run` `routine` `cli` |
 | In `src/`: `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts` | `run` `cli` `cli-breakdown` `cli-chat` `cli-cut-short` `cli-goes-round` `cli-killed` `cli-locks` `cli-picks-up` `cli-restart` `cli-starts` `cli-stop` `cli-stop-holds` `cli-terminal` `cli-watch` `linear-questions`, for `cli.ts` also `install`, `dispatcher-restart`, `worker-updates` and `web`, for `start.ts` also `space` `watch-leaves` `watch-breakdown` `watch-starts` `watch-todo` `routine`, for `stop.ts` also `watch-canceled`, and for `hold.ts` also `watch-canceled` `watch-automerge` `watch-automerge-off` `watch-protected` |
 | `src/space.ts` | `space` `cli` `cli-starts` `cli-picks-up` `cli-chat` `cli-watch` `watch-leaves` `watch-breakdown` `watch-starts` `watch-todo` `routine` |
