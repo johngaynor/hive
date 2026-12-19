@@ -80,7 +80,24 @@ for (const { at, git: words, began, log, goOn } of INTERRUPTED) {
   });
 }
 
-test("hive stop brings down the services that the step it stops had up, with their volumes, and removes the file that says where they were", async (t) => {
+/** Each row is a way to stop a run from outside it while its step's agent works: hive stop in the card's worktree, or Ctrl-C on hive run, which reaches its whole process group as in a terminal. */
+const STOPPED_BY: [how: string, stop: (folder: string, pid: number) => Promise<void>][] = [
+  [
+    "hive stop",
+    async (folder) => {
+      const { stdout } = await promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
+      assert.match(stdout, /^The card has stopped\./);
+    },
+  ],
+  [
+    "Ctrl-C",
+    async (_folder, pid) => {
+      process.kill(-pid, "SIGINT");
+    },
+  ],
+];
+
+for (const [how, stop] of STOPPED_BY) test(`${how} brings down the services that the step it stops had up, with their volumes, and removes the file that says where they were`, async (t) => {
   const factory = copyOfDefault(t);
   swap(factory, "factory.yaml", "x-services: none\n", "x-services: data\n");
   const { checkout, commitToOrigin } = clonedRepo(t);
@@ -97,9 +114,9 @@ test("hive stop brings down the services that the step it stops had up, with the
   const closed = once(running, "close", { signal: AbortSignal.timeout(10_000) });
   closed.catch(() => {}); // What fails before it is awaited is what there is to say.
   assert.ok(existsSync(env), "the services are up while the agent works");
-  const { stdout } = await promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
-  assert.match(stdout, /^The card has stopped\./);
-  await closed;
+  await stop(folder, running.pid!);
+  const [code] = await closed;
+  assert.equal(code, 130);
   assert.equal(docker.calls().at(-1), "compose -p hive-a-card down -v");
   assert.equal(existsSync(env), false);
 });

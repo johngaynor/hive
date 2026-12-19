@@ -32,7 +32,7 @@ import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { RECIPES, composeFile, serviceLines } from "./services.ts";
+import { RECIPES, composeFile, serviceLines, servicesDown } from "./services.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
@@ -889,6 +889,7 @@ async function runSteps(factory: Factory, run: Run): Promise<Stop> {
     const { next, slices } = position(factory, run);
     const before = slices === undefined ? `${next} was done. To run it again` : "its sub-issues were made. To go on with it";
     complain(`\nStopped before ${before}, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
+    servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.
     process.exit(130);
   };
   process.once("SIGINT", interrupted);
