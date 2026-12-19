@@ -42,7 +42,8 @@ A test file that you add or change is an area of its own. For any other file, fi
 | In `herdr/mods/hive/`: `runs.ts` | `compute` |
 | In `herdr/mods/hive/`: `account.ts`, `billing.ts`, `keys.ts` | `settings` |
 | In `herdr/mods/hive/`: `starting.js` | `starting` `issues` `agents` `cli-chat` |
-| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `ended` `find` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `web-tab` `wordmark`, and for `cells.js`, `web.js` and `herdr/layouts/hive.json` also `web` |
+| In `herdr/mods/hive/`: `graph.js` | `graph` `issues` `agents` |
+| All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `ended` `find` `graph` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `web-tab` `wordmark`, and for `cells.js`, `web.js` and `herdr/layouts/hive.json` also `web` |
 | `hive.yaml` | `commands` |
 | `README.md`, this file | None |
 

@@ -10,7 +10,7 @@
 const TYPES = ["started", "unstarted", "backlog", "triage"];
 
 /** The start of the labels that tell an issue's space, as the watch has them. */
-const SPACE = "Space/";
+export const SPACE = "Space/";
 
 /**
  * The issues of the team's list `issues` that are the space's own: those with the space's label, `label`, and those

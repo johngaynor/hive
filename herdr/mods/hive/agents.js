@@ -3,8 +3,9 @@
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
 // in the Dashboard, and one on a stuck card why it is stuck. The Block Chains tab beside it lists the open issues of the
-// space's Linear team by what blocks them, with those that are ready to start at the top, and the Issues tab after that
-// by status. issues.js reads and draws both.
+// space's Linear team by what blocks them, with those that are ready to start at the top, the Issues tab after that
+// by status, and the Dependencies tab last as cards in columns by how many steps they wait. issues.js reads and draws
+// all three.
 //
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
@@ -22,7 +23,7 @@ import { shownAs, stopOf } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { Issues, MONO, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody, numberWidth } from "./issues.js";
+import { Issues, MONO, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody, dependenciesBody, numberWidth } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { SHOWS_MS, pressKey, startOf, startWith } from "./starting.js";
 import { small } from "./switch.js";
@@ -40,7 +41,7 @@ const START_MS = 120_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
 /** What draws each tab that lists the open issues. */
-const ISSUE_TABS = { issues: issuesBody, chains: chainsBody };
+const ISSUE_TABS = { issues: issuesBody, chains: chainsBody, deps: dependenciesBody };
 
 /** The colour of each status. */
 export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked", Asking: "blocked", "See PR": "blocked", Working: "working", "On PR": "muted", Finished: "done" };
@@ -70,7 +71,7 @@ export class AgentsSection {
     this.cx = cx;
     this.search = InputState.new({ placeholder: "Search" });
     this.search.on("change", (_event, cx) => cx.notify());
-    /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team, by status ("issues") or by what blocks them ("chains"). */
+    /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team, by status ("issues"), by what blocks them ("chains") or by how many steps they wait ("deps"). */
     this.tab = "agents";
     this.issues = new Issues();
     /** The presses of Stop, as stopOf in answers.js has them. */
@@ -91,6 +92,7 @@ export class AgentsSection {
     this.issues.follow(cx);
     const view = {
       tab: this.tab,
+      width,
       // Just after you go to another space, what was read is still of the one before, whose label isn't this one's.
       issues: this.issues.state(at.space === activeSpace()?.id ? at.label ?? null : null),
       pick: (tab, cx) => {
@@ -161,7 +163,7 @@ export class AgentsSection {
   /** All the cards are drawn only once: the check stops a drawing that takes too long. */
   samples(t) {
     const none = () => {};
-    const agents = { tab: "agents", issues: READ, pick: none, presses: PRESSES, stop: none };
+    const agents = { tab: "agents", width: 600, issues: READ, pick: none, presses: PRESSES, stop: none };
     return [
       [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
       [{ repo: "/code/api", cards: CARDS }, "csv", agents],
@@ -169,7 +171,7 @@ export class AgentsSection {
       [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: { ...READ, list: null } }],
       [{ repo: null, cards: [] }, "", agents],
       [{ repo: null, cards: [], noRepo: NO_REPO }, "", agents],
-      ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none, starts: SAMPLE_STARTS }]),
+      ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, width: 600, issues, pick: none, starts: SAMPLE_STARTS }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
 }
@@ -179,7 +181,7 @@ function section(t, box, at, search, steps, clear, view) {
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
   const count = view.issues.list?.length ?? 0;
   const top = head(t, box, cards.length, count, search, clear, view);
-  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.starts));
+  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.starts, view.width));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
   // Of all the cards, and not only those the search finds, so that the column holds still as you type.
@@ -232,12 +234,13 @@ function pill(t, name, shows, count, click) {
     .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
 }
 
-/** The three tabs, Agents, Block Chains and Issues, and the search box, which is for the list that shows. What is typed in it stays when another one is picked. Block Chains has no count, since it lists as many issues as Issues does. */
+/** The four tabs, Agents, Block Chains, Issues and Dependencies, and the search box, which is for the list that shows. What is typed in it stays when another one is picked. Block Chains and Dependencies have no count, since they show as many issues as Issues does. */
 function head(t, box, count, issues, search, clear, { tab, pick }) {
   return h_flex().h(40).flex_none().pl(besideLights()).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
     .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
     .child(pill(t, "Block Chains", tab === "chains", 0, (cx) => pick("chains", cx)))
     .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
+    .child(pill(t, "Dependencies", tab === "deps", 0, (cx) => pick("deps", cx)))
     .child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
       .on_key_down((event, cx) => {
         if (event.key !== "escape" || search === "") return;

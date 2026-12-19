@@ -16,22 +16,28 @@
 // One that is ready to start is an unblocked one in the backlog with no card, and
 // is with the unblocked ones too. An unblocked one that blocks others is also with
 // the blocked ones.
+// The Dependencies tab has the same issues as small cards, each with only its
+// identifier and status, in columns by how many steps they wait for, as graph.js
+// places them, with another space's issue that blocks one of them, and those with
+// no relations at all in rows below. Pointing at a card shows its title, and a
+// click opens it in Linear.
 //
 // Each row of Ready to start has Start at its end, which agents.js runs. The row
 // says under its title that the issue is starting, or why it couldn't be started.
 // The section's heading has Start all, which starts each issue that shows there.
 //
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
-// one read for both tabs. They are read whichever tab shows, since Issues always
+// one read for all three tabs. They are read whichever tab shows, since Issues always
 // has their count: when the panel starts, every minute, which agents.js times,
 // and when you go to a space with another team, or set another one in the
-// settings. A click on either tab reads them too. Nothing is read while the
+// settings. A click on any of the three reads them too. Nothing is read while the
 // window can't be seen, or for a space with no team. This also keeps each
 // space's team.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
 import { foundIssues } from "./find.js";
+import { graphOf } from "./graph.js";
 import { chainsOf, groupsOf, ownIssues } from "./groups.js";
 import { startOf } from "./starting.js";
 import { small } from "./switch.js";
@@ -111,6 +117,10 @@ export const SAMPLES = [
   ["issues", { ...READ, list: null }, ""],
   ["chains", { ...READ, list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." }, ""],
   ["issues", { team: null, list: null, problem: null }, ""],
+  ["deps", READ, ""],
+  ["deps", READ, "csv"],
+  ["deps", STALE, ""],
+  ["deps", { ...READ, list: [] }, ""],
 ];
 
 export class Issues {
@@ -180,19 +190,52 @@ export function chainsBody(t, state, search, cards, starts) {
   return found(t, state, search, "chains", (shown, all, label) => chainsOf(shown, all, cards, label), starts);
 }
 
-/** What the search finds of the space's own issues, in the element `id`, or why there is nothing to show. `grouped` gives the named groups of what it finds, from that, the team's whole list, from which blockers come, and the space's label, or null when that can't be told. Only Block Chains has `starts`. */
-function found(t, { team, list, all, label = null, problem }, search, id, grouped, starts) {
+/**
+ * The Dependencies tab: the space's own issues, and another space's that blocks one of them, as small cards in columns
+ * by how many steps they wait, as graphOf in graph.js places them, with those that have no relations in rows under
+ * the graph. `width` is the panel's, which those rows wrap to.
+ */
+export function dependenciesBody(t, state, search, _cards, _starts, width) {
+  const { shown, el } = noted(t, state, search);
+  const graph = graphOf(shown, state.all ?? [], state.label ?? null, width - 12);
+  const heading = (text, { left, width: wide }, top) => div().absolute().left(left).top(top).w(wide).text_size(11).font_semibold().text_color(t.muted).truncate().child(text);
+  return el.child(div().id("deps").flex_1().min_h(0).w_full().p(6).overflow_scroll()
+    .child(div().relative().flex_none().w(graph.width).h(graph.height)
+      .children(graph.columns.map((column) => heading(column.heading, column, column.top)))
+      .children(graph.cards.map((card) => depCard(t, card)))
+      .when(graph.free.length > 0, (el) => el.child(heading("No relations", graph.free[0], graph.freeTop)))
+      .children(graph.free.map((card) => depCard(t, card)))));
+}
+
+/** A card of the Dependencies tab, at its place: the issue's identifier, and its status under it. Pointing at it shows its title, and names the space of another space's issue. A click opens it in Linear. */
+function depCard(t, { issue: { id, identifier, title, url, state }, space, left, top, width, height }) {
+  const tip = space === null ? title : `${title}\nOf the space ${space}, not this one`;
+  return v_flex().id(`dep-${id}`).absolute().left(left).top(top).w(width).h(height).px(10).justify_center().rounded(6).border_1().border_color(t.border).bg(t.surface).cursor_pointer().text_size(12)
+    .tooltip(tip)
+    .on_click((_event, cx) => cx.open_url(url))
+    .child(div().truncate().font_family(MONO).text_color(t.foreground).child(identifier))
+    .child(div().truncate().text_size(11).text_color(t.muted).child(state.name));
+}
+
+/** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the tab to add its list to. */
+function noted(t, { team, list, problem }, search) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search);
   const note = issuesNote({ team, count, problem });
   const none = noMatch({ count, found: shown.length });
-  const groups = grouped(shown, all ?? [], label);
+  const el = v_flex().flex_1().min_h(0).w_full()
+    .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
+    .when(none !== null, (el) => el.child(line(none, t.muted)));
+  return { shown, el };
+}
+
+/** What the search finds of the space's own issues, in the element `id`, or why there is nothing to show. `grouped` gives the named groups of what it finds, from that, the team's whole list, from which blockers come, and the space's label, or null when that can't be told. Only Block Chains has `starts`. */
+function found(t, state, search, id, grouped, starts) {
+  const { shown, el } = noted(t, state, search);
+  const groups = grouped(shown, state.all ?? [], state.label ?? null);
   // One width for the numbers of every row in the list, also those of another space's blockers, so that they line up.
   const width = numberWidth(groups.flatMap(({ rows }) => rows.map(({ issue }) => issue.identifier)));
-  return v_flex().flex_1().min_h(0).w_full()
-    .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
-    .when(none !== null, (el) => el.child(line(none, t.muted)))
-    .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(groups.flatMap((one) => group(t, one, width, starts))));
+  return el.child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(groups.flatMap((one) => group(t, one, width, starts))));
 }
 
 /** A group's name as a heading, and its rows, whose numbers are in a column `width` wide. Only a section of Block Chains can be `dulled`. The heading of Ready to start, whose rows are all `ready`, has Start all at its end. */
