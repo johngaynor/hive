@@ -664,6 +664,7 @@ if (HAS_SANDBOX) {
     assert.ok(existsSync(path.join(home, "ran")));
     const worker = startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
     await until("it takes runs", () => said().includes(TAKES));
+    await until("the worker says it takes runs", () => worker.said().includes("Stop it with Ctrl-C"));
     assert.match(worker.said(), new RegExp(`^Taking runs of the tests, as mini\\.${UNSANDBOXED.replace(/[.]/g, "\\.")} Stop it with Ctrl-C.*\n$`));
   });
 }
