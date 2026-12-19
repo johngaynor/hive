@@ -935,8 +935,6 @@ for (const step of ["plan", "build", "review", "pr"]) {
   }
 }
 
-const SYSTEM = "https://claude.ai/design/p/abc/artifact/system";
-
 /** What the reviewer is told when it is to check a change against the repo's designs. */
 const DESIGN_CHECK = "Check each change to what the user sees against";
 
