@@ -78,6 +78,8 @@ export class AgentsSection {
     this.presses = new Map();
     /** The last press of Start on each issue, by pressKey, as startOf in starting.js has them. */
     this.starts = new Map();
+    /** The id of the issue whose card the pointer is on in Dependencies, which lights it, its lines and the cards they join, or null. */
+    this.lit = null;
     if (checking()) return;
     tellSent({}); // Herdr has just started, so no answer is on its way.
     cx.timer.every(AGE_MS, (cx) => {
@@ -106,6 +108,14 @@ export class AgentsSection {
         cant: cantStart(at),
         of: (identifier) => startOf(this.starts.get(pressKey(at.repo, identifier)), Date.now()),
         start: (identifiers, cx) => this.start(at, identifiers, cx),
+      },
+      lit: {
+        id: this.lit,
+        enter: (id) => (this.lit = id),
+        // The pointer can come onto another card before it is said to have left this one, which then stays lit.
+        leave: (id) => {
+          if (this.lit === id) this.lit = null;
+        },
       },
     };
     return section(t, this.search, at, search, width >= NO_STEPS, (cx) => {
@@ -181,7 +191,7 @@ function section(t, box, at, search, steps, clear, view) {
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
   const count = view.issues.list?.length ?? 0;
   const top = head(t, box, cards.length, count, search, clear, view);
-  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.starts, view.width));
+  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.starts, view.width, view.lit));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
   // Of all the cards, and not only those the search finds, so that the column holds still as you type.
