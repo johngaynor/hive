@@ -8,7 +8,7 @@ import { appHome, exec } from "herdr";
 import { presses, tellPresses } from "./seen.js";
 import { keyOf } from "./watching.js";
 
-/** Notes that `of` was told to start, for the Watch and Dispatcher tabs: the repo of a watch, or `dispatcher`. */
+/** Notes that `of` was told to start, for the Services tab: the repo of a watch, or `dispatcher`. */
 export function noteStart(of) {
   const { starts, stops } = presses();
   tellPresses({ starts: { ...starts, [of]: Date.now() }, stops });

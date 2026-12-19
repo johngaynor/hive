@@ -286,7 +286,7 @@ hive uninstall watch
 A watch that runs goes on after either command.
 
 - **It starts only at login.** Once it has ended, also by a crash, it stays off until the next login or until you start it.
-- **Stop it from [Herdr](#your-cards-in-herdr),** with Stop in the **Watch** tab. Its steps stop too, as with Ctrl-C.
+- **Stop it from [Herdr](#your-cards-in-herdr),** with Stop in the Watch row of the **Services** tab. Its steps stop too, as with Ctrl-C.
 - **It reads Linear's key from the keychain,** unless your login shell sets `LINEAR_API_KEY`, so save the key there first, as shown further up. hive puts no key in the file that launchd reads.
 - **`node`, `claude`, `gh` and `git` have to be on the `PATH` of a login shell,** which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`. The install checks only `node`, and says so when it isn't there.
 - **The repo and the checkout of hive have to stay where they are.** Once you have moved the repo, uninstall its watch by the old folder and install it by the new one. Once you have moved hive, install the watches again.
@@ -338,7 +338,7 @@ This is for Linear only. With `issues: github`, or no `issues` at all, the watch
 
 #### What the watch archives
 
-Linear's free plan takes no new issue once a workspace has more than 250 that aren't archived. So with a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB`, the watch archives that team's issues that were completed or canceled more than a day ago, whoever made or closed them. It does so on its first pass and then about once an hour, up to 250 each time, and the Watch tab notes how many.
+Linear's free plan takes no new issue once a workspace has more than 250 that aren't archived. So with a team's key in `hive.yaml` on origin's default branch, as in `issues: LAB`, the watch archives that team's issues that were completed or canceled more than a day ago, whoever made or closed them. It does so on its first pass and then about once an hour, up to 250 each time, and the Services tab notes how many.
 
 **Archiving deletes nothing.** You find an archived issue in Linear among the team's archived issues, or by a search, and can restore it there. One that you restore and leave closed is archived again within about an hour, so reopen it to keep it. hive still reads archived issues, such as a closed blocker or sub-issue.
 
@@ -361,7 +361,7 @@ When a card from a Linear issue stops to ask you something, or at a gate in its 
 - **A question longer than 20,000 characters is cut** at its last line break before that, with a line that says it is whole in Herdr's Dashboard, or with `hive resume` in the card's worktree, whose path it gives.
 - **It is posted once for each question.** A card that stops at the same question again, as after `hive resume`, posts nothing new.
 - **While `hive watch` runs, a reply in the comment's thread is your answer,** as `hive answer` would take it, so you can answer from your phone. The watch reads the thread of each card that waits at a question once a pass, about each minute, so the step runs again within about a minute of your reply. Only the first reply counts, and only one written by the owner of hive's Linear key, which is you: a reply becomes an instruction to the card's agent, so a reply by anyone else, or a comment on the issue outside the thread, is never an answer. A reply left while no watch runs is taken by the first pass of the next one, since the watch goes by what the thread holds. A card that you have stopped is left alone until you go on with it. When the thread can't be read, the watch says why once, and tries again on the next pass.
-- **Once you answer, in the thread, in Herdr or with `hive answer`,** hive resolves the comment's thread and moves the issue back to In Progress, and the step runs. The Watch tab notes `Answered in Linear` for an answer in the thread. A card that asks again gets a new comment, and goes to Needs Human again.
+- **Once you answer, in the thread, in Herdr or with `hive answer`,** hive resolves the comment's thread and moves the issue back to In Progress, and the step runs. The Services tab notes `Answered in Linear` for an answer in the thread. A card that asks again gets a new comment, and goes to Needs Human again.
 - **With no Needs Human in the team,** the comment is posted all the same, and the issue stays where it is. hive says once for each card how to make the status.
 - **When hive can't post the comment, move the issue, or resolve the thread,** such as with a key that may not write, it says so in one line, with the issue's link, and the card goes on as it would without. A comment that couldn't be posted is tried again the next time the card stops there.
 
@@ -374,8 +374,8 @@ While `hive watch` runs, move a card's Linear issue to Canceled to stop the card
 - **It does what `hive stop` does, within about a minute.** It interrupts what runs the card, also when your own `hive run` started it, and no watch runs the card again until you go on with it. It turns [auto-merge](#merging-without-you) off on the open pull request. The worktree, the branch and the pull request stay.
 - **It stops a card wherever it has got to,** also one that asks you something or whose step failed, which `hive stop` refuses. A card whose pull request has merged is cleared away as ever.
 - **A move made while no watch runs counts too.** The first pass of the next watch stops the card.
-- **The watch lists the card as stopped from Linear,** and the Watch tab notes `Stopped from Linear` once. When what runs the card hasn't ended after 20 seconds, the note says so, and how to stop it. The card takes no further step all the same.
-- **Move the issue to Todo to go on with it,** also from your phone. Any status of the type unstarted counts, in any team, whatever `issues` in `hive.yaml` says. Within about a minute, or on the first pass of the next watch when none runs, the card goes on from the step it was at, as with `hive resume`, and the issue moves to In Progress. The Watch tab notes `Goes on, since its issue was moved to Todo`. From then on the watch sees the card through, also one that your own `hive run` started. A card that had no step to run goes on as it stood: the watch sees to its pull request again, or it waits at its question again, where a reply in the thread counts. When the issue can't be moved to In Progress, the watch says so in one line, and the card goes on all the same.
+- **The watch lists the card as stopped from Linear,** and the Services tab notes `Stopped from Linear` once. When what runs the card hasn't ended after 20 seconds, the note says so, and how to stop it. The card takes no further step all the same.
+- **Move the issue to Todo to go on with it,** also from your phone. Any status of the type unstarted counts, in any team, whatever `issues` in `hive.yaml` says. Within about a minute, or on the first pass of the next watch when none runs, the card goes on from the step it was at, as with `hive resume`, and the issue moves to In Progress. The Services tab notes `Goes on, since its issue was moved to Todo`. From then on the watch sees the card through, also one that your own `hive run` started. A card that had no step to run goes on as it stood: the watch sees to its pull request again, or it waits at its question again, where a reply in the thread counts. When the issue can't be moved to In Progress, the watch says so in one line, and the card goes on all the same.
 - **Only a move to Todo by the owner of hive's Linear key counts,** which is you. The watch goes by the newest move in the issue's history. After one by anyone else, or one that Linear names no one for, the card stays stopped, and the watch says so once. When it can't read who made the move, it says why once, and tries again on the next pass.
 - **You can also go on with it** with `hive resume` or `hive answer` in its worktree, or in Herdr. The issue then stays where it is. The same cancellation doesn't stop the card again. Once the issue has left Canceled, another move there does.
 - **The watch doesn't [archive](#what-the-watch-archives) the issue** while the card has its worktree.
@@ -534,14 +534,23 @@ The newest 100 are listed, also after Herdr starts again. A routine that ended b
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
-The **Watch** tab, right after the Dashboard's, says whether a watch runs for the repo, since when, and how long ago it last looked. With no repo, or when the watch can't be read, such as in a space on another computer, it says why and has no button. Otherwise it has one:
+The **Services** tab, right after the Dashboard's, has a row for the watch and then one for the dispatcher, each with its own Start or Stop, and under them one list of what both did.
+
+The Watch row says whether a watch runs for the repo, since when, and how long ago it last looked. With no repo, or when the watch can't be read, such as in a space on another computer, it says why and has no button. Otherwise it has one:
 
 - **Start** shows when none runs. It runs `hive watch` in a new tab. The Start further down the sidebar does so too, with the dispatcher if that is off.
-- **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the tab says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the tab says why.
+- **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the row says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the row says why.
 
-Neither can be pressed again here while it is at work, wherever it was pressed.
+The Dispatcher row says whether [`hive dispatcher`](#taking-turns-with-the-tests) runs on your computer, and since when. It is the same in every space, also in one with no repo. When that can't be read, it says why and has no button. Otherwise it has one:
 
-Under it is what the watch did, the newest first, each with its time, or the day too when it wasn't today, and the card, machine or repo it is about:
+- **Start** shows when none runs, and the row then says where `hive test` runs the tests meanwhile. It runs `hive dispatcher` in a new tab. The Start further down the sidebar does so too, with the watch if that is off. When every space is on another computer, it is dimmed and the row says why.
+- **Stop** shows while one runs, also one outside Herdr. It interrupts the dispatcher as Ctrl-C does, and the dispatcher waits for the tests on your computer to stop. If it hasn't ended after about 20 seconds, or can't be interrupted, the row says so, as the Watch row does.
+
+Each starts or stops only its own service, and neither can be pressed again while it is at work, wherever it was pressed.
+
+Under the rows is one list of what both did, the newest first across both, each with its time, or the day too when it wasn't today, and what it is about. Each line starts with the icon of the service that did it, the ones the sidebar's Services section has: the eye for the watch and the queue for the dispatcher. A line is dimmed while its own service is off, so with the watch running and the dispatcher off only the dispatcher's lines are dimmed. With nothing from either, there is no list.
+
+The watch's lines are about the card, machine or repo, and say:
 
 - **A card it sent back,** and what for, which is a conflict or the checks that failed, with why its branch couldn't be updated first, if that was so.
 - **A pull request whose branch it updated,** and for which failed checks.
@@ -558,16 +567,9 @@ Under it is what the watch did, the newest first, each with its time, or the day
 - **A machine that can't run the tests,** once and not each time the watch looks, and when it can again.
 - **The watch itself,** when it started and stopped, and when it starts again because hive's own code has changed. One that was killed has no line for that.
 
-The newest 100 lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again. With no watch running they are dimmed. As on the Dashboard, another space shows its own repo here, and going to another tab of the same space shows your terminals again.
+The newest 100 of the watch's lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again.
 
-The **Dispatcher** tab, right after the Watch tab, says whether [`hive dispatcher`](#taking-turns-with-the-tests) runs on your computer, and since when. It is the same in every space, also in one with no repo. When that can't be read, it says why and has no button. Otherwise it has one:
-
-- **Start** shows when none runs, and the tab then says where `hive test` runs the tests meanwhile. It runs `hive dispatcher` in a new tab. The Start further down the sidebar does so too, with the watch if that is off. When every space is on another computer, it is dimmed and the tab says why.
-- **Stop** shows while one runs, also one outside Herdr. It interrupts the dispatcher as Ctrl-C does, and the dispatcher waits for the tests on your computer to stop. If it hasn't ended after about 20 seconds, or can't be interrupted, the tab says so, as the Watch tab does.
-
-Here too, neither can be pressed again while it is at work, wherever it was pressed.
-
-Under it is what the dispatcher did, the newest first, in the form that the Watch tab has. Each line is about a card, by its issue's name when it has one, or the checkout whose tests they were, or a machine:
+The dispatcher's lines are about a card, by its issue's name when it has one, or the checkout whose tests they were, or a machine, and say:
 
 - **A run of the tests that a machine got,** and which machine.
 - **How a run ended,** and on which machine: passed, failed, timed out after 1 hour, or cancelled since its `hive test` had ended. When there is no result, such as when no machine can run the tests, it says why.
@@ -576,7 +578,9 @@ Under it is what the dispatcher did, the newest first, in the form that the Watc
 - **A machine that can't run the tests, has vanished or whose worker was stopped,** and why. One that the dispatcher refuses since its token is missing or wrong isn't listed, as anyone on your network can send that. The dispatcher's own terminal has it.
 - **The dispatcher itself,** when it started and stopped. When it starts again because hive's own code has changed, it has a line for both. One that was killed has none for that.
 
-The newest 100 lines are kept, so they are still there when the dispatcher starts again. With none running they are dimmed. When a line can't be written, such as when the disk is full, the dispatcher goes on without it.
+The newest 100 of the dispatcher's lines are kept, so they are still there when the dispatcher starts again. When a line can't be written, such as when the disk is full, the dispatcher goes on without it.
+
+The tab is drawn again every 10 seconds while it shows. As on the Dashboard, another space shows its own repo's watch here, and going to another tab of the same space shows your terminals again.
 
 **Stop** is on each **Working** card in Agents. It runs `hive stop` in the card's folder, on the first click and with no confirmation. It is dimmed until that has ended, and can't be pressed again meanwhile. The card then goes to **Stuck**, with Resume, as any stopped card does. When `hive stop` is refused or fails, the card says why in red, in that command's words, and Stop can be pressed again. For a card that `hive watch` is running, it stops that card alone: the watch goes on with its other cards, and no watch runs this one again until you resume or answer it. Stop is dimmed too while an answer or a resume is on its way, since no hive runs the card yet.
 
@@ -694,7 +698,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, as
 
 When the dispatcher can't say how its machines stand, the section says why in place of the rows. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Watch**, **Dispatcher**, **Web**, **Tests** and **Machines**, and at its right end three icons: a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Services**, **Web**, **Tests** and **Machines**, and at its right end three icons: a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
 
 - **A calm bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, and it flies in a smooth loop.
 - **An agitated bee around the hive is a card that waits for your answer,** in the repo you are in. There is one for each card with the status **Asking** or **Approve?**. It is a little flushed, with a furrowed brow, and wobbles on its loop. Once you answer the card, a calm bee takes its place.
@@ -759,9 +763,9 @@ The cards of the other machines have the same parts as this Mac's, with the same
 
 hive takes all the readings of a machine over one SSH connection, by the machine's name, with only what macOS ships, so nothing of hive is needed there for that. A machine that gives no answer in 12 seconds counts as one that can't be read until it does.
 
-The **Web** tab, right after the Dispatcher tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows.
+The **Web** tab, right after the Services tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows.
 
-At its top, as in the Watch and Dispatcher tabs, a row says whether `hive web` runs, and has one button to start or stop it:
+At its top, as in the Services tab, a row says whether `hive web` runs, and has one button to start or stop it:
 
 - **While none runs,** the row says `off, so the page for your phone isn't up`, with **Start**. Start runs `hive web` in a new tab of its own, called `hive web`, which stays in the background, in the space you are in and in the main folder of its repo, so the page shows that repo's cards. The row says `starting…` and Start is dimmed until it runs, or for 10 seconds, after which you can press it again. In a space with no repo, or one on another computer, Start is dimmed, and the row says to open a terminal in a repo on this computer.
 - **While one runs,** the row says on which port and since when, such as `running on port 4484 since 14:02`, with **Stop**. That is so whether it answers or not, and also for one that was started outside Herdr, such as in a terminal of its own or at login. Stop interrupts it, as Ctrl-C does, and the row says `stopping…` with Stop dimmed. If it hasn't ended after 20 seconds, the row says so, and you can press Stop again, which ends it at once. If it couldn't be interrupted, the row says why, in red, and you can press Stop again at once.
@@ -787,7 +791,7 @@ An icon is green while its service runs, yellow while it starts, and grey while 
 - **Start** runs each of the watch and the dispatcher that is off in a new tab of its own, called `hive watch` or `hive dispatcher`, with the hive that the panel is linked from. The dispatcher's tab opens in the space you are in, or in another one when that space is on another computer. The button says Start also while only one of them runs, and then starts the other.
 - **Stop** shows once all that can be started here runs. It interrupts each of the two that runs as Ctrl-C does, on the first click and with no confirmation, also one outside Herdr. A step that the watch was running stops too, and the next watch runs it again. So do the tests that your computer runs for the dispatcher, and each `hive test` then [waits until the dispatcher runs again](#when-the-dispatcher-stops). A dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself) then stays off until the next login or until you start it. The tabs stay, with a shell.
 
-After a press, the button is dimmed until each service has started or ended. A Start that brought up nothing can be pressed again after 10 seconds, and a Stop that couldn't interrupt anything at once. The button is dimmed too when there is nothing to start or stop. The watch can't be started in a space with no repo or in one on another computer, and the dispatcher can't when all your spaces are on another computer. When a service couldn't be interrupted and the button says Start by then, stop it in its own tab, **Watch** or **Dispatcher**.
+After a press, the button is dimmed until each service has started or ended. A Start that brought up nothing can be pressed again after 10 seconds, and a Stop that couldn't interrupt anything at once. The button is dimmed too when there is nothing to start or stop. The watch can't be started in a space with no repo or in one on another computer, and the dispatcher can't when all your spaces are on another computer. When a service couldn't be interrupted and the button says Start by then, stop it in its own row of the **Services** tab.
 
 Both go on when you close Herdr's window, since Herdr keeps its terminals running. After a restart of the computer, each comes back only when you installed it, [the watch](#a-watch-that-starts-at-login) or [the dispatcher](#a-dispatcher-that-starts-by-itself).
 
@@ -989,7 +993,7 @@ Run a dispatcher in a terminal of its own, from any folder, and your computer ru
 hive dispatcher
 ```
 
-[In Herdr](#your-cards-in-herdr), Start in the Dispatcher tab does the same, and so does Start in the sidebar's Services, which also starts the watch if that is off. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
+[In Herdr](#your-cards-in-herdr), Start in the Dispatcher row of the Services tab does the same, and so does Start in the sidebar's Services, which also starts the watch if that is off. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
 
 Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, or [once the run has ended](#the-tests) for an agent, and ends as the tests did.
 
@@ -1012,7 +1016,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on `127.0.0.1` alone, so that only this computer reaches it, unless you [name one more address](#listening-on-one-address) in `~/.hive/address` for other machines. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
-The file `did.jsonl` there has what it did, for [the Dispatcher tab in Herdr](#your-cards-in-herdr).
+The file `did.jsonl` there has what it did, for [the Services tab in Herdr](#your-cards-in-herdr).
 It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
 
 - **`token` is for the workers.** It can only take runs and say how they went. It is the one that you [copy to each of the other machines](#running-the-tests-on-other-machines).

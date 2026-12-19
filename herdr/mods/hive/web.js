@@ -1,6 +1,6 @@
 // The Web tab, over the side that your terminals are on: whether hive web runs on
-// this computer, and since when, with Start or Stop for it, as the Watch and
-// Dispatcher tabs have, and watching.js has its words and when each can be
+// this computer, and since when, with Start or Stop for it, as the rows of the
+// Services tab have, and watching.js has its words and when each can be
 // pressed. Under that is what hive web's page shows, in a phone, while it
 // answers. Above the phone is its address, which opens the page in the browser.
 // When it doesn't answer, the tab has the commands that end it in place of the
@@ -17,7 +17,7 @@ import { presses, seen } from "./seen.js";
 import { noteStart, small, stopNoted } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
-import { statusRow } from "./watches.js";
+import { statusRow } from "./services-tab.js";
 import { STARTS_MS, STOPS_MS, keyOf, webLine } from "./watching.js";
 
 const WORDS = { title: "Web", tips: { Start: "Run hive web in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
