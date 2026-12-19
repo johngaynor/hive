@@ -1,4 +1,4 @@
-// What the Tests tab says of what the tests used: the total, over how many runs,
+// What the Tests view says of what the tests used: the total, over how many runs,
 // the rent, a row for each machine, with the machines' order and colours, and one
 // for each of the last runs. It imports nothing of Herdr's, so that the tests can
 // run it. runs.ts reads the runs, runs.js draws.

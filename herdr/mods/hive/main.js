@@ -19,10 +19,10 @@
 // Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the Routines tab, which
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
-// pixel.js draws, the Tests tab, which runs.js draws, the Machines tab, which
+// pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
 // machines.js draws, the Factories tab, which factories.js draws, the Web view, which web.js draws, and the row of tabs and
 // icons that switches between those eight and your terminals, which views.js draws.
-// The Web view, the terminals and the pixel hive have an icon there, and the others a tab.
+// The Tests view, the Web view, the terminals and the pixel hive have an icon there, and the others a tab.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";

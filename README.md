@@ -714,7 +714,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, as
 
 When the dispatcher can't say how its machines stand, the section says why in place of the rows. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Routines**, **Services**, **Tests**, **Machines** and **Factories**, and at its right end four icons: a globe, which shows the Web view, a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The globe, the terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Routines**, **Services**, **Machines** and **Factories**, and at its right end five icons: a report, which shows the Tests view, a globe, which shows the Web view, a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The report, the globe, the terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
 
 - **A calm bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, and it flies in a smooth loop.
 - **An agitated bee around the hive is a card that waits for your answer,** in the repo you are in. There is one for each card with the status **Asking** or **Approve?**. It is a little flushed, with a furrowed brow, and wobbles on its loop. Once you answer the card, a calm bee takes its place.
@@ -731,7 +731,7 @@ The small number under the word is the version of the hive that the panel is lin
 
 The line to its left is where the test runs stand, also in the Work layout, which has no Tests section. A small bee with its wings up stands on it for each machine that runs tests, and then a bee with its wings flat for each run that waits in the dispatcher's queue. With none running or waiting, or while that isn't known, the line is bare. With more runs than it has room for, it shows as many as fit, the running ones first. With no version known, the line is as wide as the word.
 
-The **Tests** tab says when each machine ran tests and how much processor time they used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
+The **Tests** view, which the report at the right end of the row of tabs opens, says when each machine ran tests and how much processor time they used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
 
 - **The chart of the last 24 hours** has a bar for each half hour, up to now, with the minutes that each machine ran tests stacked in its colour, and this Mac at the bottom. The key above it has the colours. Point at a bar to see its times, such as `10:07 to 10:37 · 28m · This Mac 19m · mini-1 9m`.
 - **The chart of the last 5 days** is the same with a bar for each 2½ hours, and a scale of its own. Below it are `5d ago` to `now`, each with its day, such as `Thu`. A bar also says the day that it starts on, such as `Mon 09:37 to 12:07 · 2h 30m · This Mac 1h 40m · mini-1 50m`. It is to the right of the first one, or below it when there isn't room for 340 pixels each.
@@ -1095,7 +1095,7 @@ hive worker 100.101.102.103
 Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs one run at a time, and none of them goes first, not even that computer.
 
 - **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker 100.101.102.103 you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since the Herdr panel reads by that name how busy the machine is. For that, `ssh` has to get in without asking for anything, so use a key, and connect once by hand first so that it knows the machine. One that `ssh` can't read still shows its run there. Two workers can't have the same name.
-- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](#routines), [the log](#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](#your-cards-in-herdr), with its Tests tab, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
+- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](#routines), [the log](#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](#your-cards-in-herdr), with its Tests view, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
 
   ```sh
   echo john-ms-m5m > ~/.hive/name
@@ -1198,7 +1198,7 @@ Rent        $0.20     $1.22     $4.48
 
 Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. A run of only [some areas](#the-tests) has their names as `areas`. The file stays on the computer that started the run, and only you can read it, as all in `~/.hive`.
 
-The **Tests** tab [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
+The **Tests** view [in Herdr](#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
 
 ### Routines
 

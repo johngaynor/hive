@@ -42,7 +42,7 @@ const HOUR = 3600;
 /** The columns, each with how many days it goes back, today included. */
 const PERIODS: [name: string, days: number][] = [["today", 1], ["7 days", 7], ["30 days", 30]];
 
-/** How many of the last runs the Tests tab in Herdr lists. */
+/** How many of the last runs the Tests view in Herdr lists. */
 const LAST = 15;
 
 /** From how many seconds a run counts as having waited for a machine. A shorter time is what it takes to hand the run in and have a free machine take it. */
@@ -96,7 +96,7 @@ Rent is what Linux VMs on AWS would cost, at $${RENT} for each vCPU-hour. That i
 could be, since you also pay for a VM while it starts and while its tests wait.`;
 }
 
-/** What the tests used since the first run that was counted, for the Tests tab in Herdr. */
+/** What the tests used since the first run that was counted, for the Tests view in Herdr. */
 export interface Usage {
   /** When that run ended, in UTC, or null when none has been counted. */
   since: string | null;
