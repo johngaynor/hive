@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { FactoryError, firstStep, readFactory, readRoutine } from "../src/factory.ts";
+import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../src/factory.ts";
 import { copyOfDefault, copyWithNoModels, swap } from "./fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../factories/default");
@@ -93,6 +93,43 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   swap(folder, "factory.yaml", "worker: reviewer ", "x-model: fable\n      worker: reviewer ");
   assert.deepEqual(models(), ["opus", "opus", "haiku", "fable", "opus"]);
 });
+
+/** A node as mermaid writes it: a plain id, a made one with its name in quotes, or the start or the end. */
+const NODE = String.raw`(?:[A-Za-z]\w*|step\d+\["[^"]*"\]|start\(\(start\)\)|done\(\(end\)\))`;
+/** A line that Mermaid draws: one edge, its label in quotes with no bare " inside. */
+const EDGE = new RegExp(String.raw`^  ${NODE} -->(?:\|"[^"]*"\|)? ${NODE}$`);
+
+/** Each row changes a copy of the default factory with swaps in its factory.yaml, and has lines that its flowchart then holds. */
+const UNSAFE: [what: string, swaps: [from: string, to: string][], lines: string[]][] = [
+  [
+    "a step whose name has a space and a quote",
+    renamed("build", `'my "big" build'`),
+    ['  plan --> step3["my #quot;big#quot; build"]', '  step3["my #quot;big#quot; build"] --> review', '  review -->|"Something must be fixed."| step3["my #quot;big#quot; build"]'],
+  ],
+  ["a step named done", renamed("build", "done"), ['  plan --> step3["done"]', '  step3["done"] --> review', '  research -->|"The human approved nothing."| done((end))']],
+  ["a step named as a Mermaid keyword", renamed("build", "graph"), ['  plan --> step3["graph"]', '  step3["graph"] --> review']],
+  ["a when with a quote, a bar and a line break", [["when: Nothing must be fixed. }", String.raw`when: "Nothing \"must\" |\n  be fixed." }`]], ['  review -->|"Nothing #quot;must#quot; | be fixed."| pr']],
+];
+
+/** The swaps that rename the default factory's step `from` to `to`, at each place it is named. */
+function renamed(from: string, to: string): [string, string][] {
+  return [
+    [`    ${from}:\n`, `    ${to}:\n`],
+    [`to: ${from}\n`, `to: ${to}\n`],
+    [`stage: ${from},`, `stage: ${to},`],
+  ];
+}
+
+for (const [what, swaps, lines] of UNSAFE) {
+  test(`the flowchart of a factory with ${what} is one that Mermaid can draw`, (t) => {
+    const folder = copyOfDefault(t);
+    for (const [from, to] of swaps) swap(folder, "factory.yaml", from, to);
+    const [first, ...edges] = mermaid(graphOf(readFactory(folder))).split("\n");
+    assert.equal(first, "flowchart LR");
+    for (const edge of edges) assert.match(edge, EDGE);
+    for (const line of lines) assert.ok(edges.includes(line), `${line} in:\n${edges.join("\n")}`);
+  });
+}
 
 /** Each row breaks a copy of the default factory one way: the file, what to swap for what, and the problem it gives. */
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [

@@ -18,7 +18,7 @@ import type { Apart, Kept } from "./detach.ts";
 import { AlreadyRuns, dispatch, portIn } from "./dispatcher.ts";
 import { noteCard } from "./ended.ts";
 import { HiveError } from "./error.ts";
-import { readFactory, readRoutine } from "./factory.ts";
+import { graphOf, mermaid, readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
 import { FROM_LAUNCHD, installKind, installWatches, setAtLogin, uninstallKind, uninstallWatches } from "./launchd.ts";
@@ -49,6 +49,8 @@ const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${proce
 
 const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
+  hive show <factory> --mermaid
+                              Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
@@ -107,6 +109,7 @@ const [command, ...args] = process.argv.slice(2);
 try {
   if (args.some((arg) => arg.trim() === "")) fail(USAGE, 2);
   else if (command === "show" && args.length === 1) say(show(readFactory(args[0]!)));
+  else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(args[0]!))));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
