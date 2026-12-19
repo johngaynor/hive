@@ -28,7 +28,7 @@ async function probe(tabs) {
 /** The tabs that this closed. Herdr shows another tab in place of one that was closed, which isn't you going to look at another. */
 const closed = new Set();
 
-/** Whether the panel closed the tab, and it is gone, so that the Dashboard, the Services tab, the Web view, the pixel hive, the Tests tab and the Machines tab that were over it needn't give way. A close that Herdr refused leaves the tab there, and it counts for nothing. */
+/** Whether the panel closed the tab, and it is gone, so that the Dashboard, the Services tab, the pixel hive, the Tests view and the Machines tab that were over it needn't give way. A close that Herdr refused leaves the tab there, and it counts for nothing. */
 export function closedHere(id) {
   return closed.has(id) && !spaces().some((space) => space.tabs.some((tab) => tab.id === id));
 }

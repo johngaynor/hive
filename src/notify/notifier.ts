@@ -1,0 +1,47 @@
+// What hive needs of a service that delivers what it tells the human, such as a
+// chat on their phone. Each service is a file of its own beside this one, and
+// index.ts lists them, as src/trackers/ does for the trackers.
+
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { HiveError } from "../error.ts";
+
+export interface Notifier {
+  /** What it is called in a message, such as Telegram. */
+  name: string;
+  /** The environment variables that hold its token, the first of which hive reads. No agent's session, test, worker or chat is given them. */
+  keys: string[];
+  /** The macOS keychain item that holds its token when no variable does. */
+  item: string;
+  /** Checks that the service takes the token, and gives back what the bot is called there. Throws a HiveError that says why when it doesn't. */
+  check(token: string): Promise<string>;
+  /** Sends `text` to the chat `chat`. Throws a HiveError that says why when it can't. */
+  send(token: string, chat: string, text: string): Promise<void>;
+  /** Waits for the updates from `offset` on, until there is one or the service ends the wait, or `signal` comes, and gives them back. Throws a HiveError that says why when they can't be read. */
+  updates(token: string, offset: number, signal: AbortSignal): Promise<Update[]>;
+}
+
+/** What someone sent the bot. */
+export interface Update {
+  /** Its number, which the next ask for updates goes on from. */
+  id: number;
+  /** The chat it came from, or null when it is no message in a chat. */
+  chat: string | null;
+  /** What it says, which is empty when it has no text. Never to be logged, since anyone can send the bot anything. */
+  text: string;
+}
+
+/** How long the keychain has to answer, in milliseconds. */
+const PATIENCE = 30_000;
+
+/** The token of `notifier`, from its variable or else from the keychain. Throws a HiveError that says how to save one when there is none. */
+export async function findToken(notifier: Notifier): Promise<string> {
+  const [variable] = notifier.keys;
+  const set = process.env[variable!]?.trim() ?? "";
+  if (set !== "") return set;
+  // Whatever goes wrong, there is no token to be had there, such as with no such item, or on a computer that isn't a Mac.
+  const asked = promisify(execFile)("security", ["find-generic-password", "-s", notifier.item, "-w"], { timeout: PATIENCE });
+  const found = await asked.then(({ stdout }) => stdout.trim(), () => "");
+  if (found !== "") return found;
+  throw new HiveError(`${variable} isn't set, and hive found no token in the macOS keychain either, in an item called ${notifier.item}. Make a bot with @BotFather in ${notifier.name}, then save its token in the keychain with this, which asks for it:\n  security add-generic-password -U -s ${notifier.item} -a "$USER" -w`);
+}

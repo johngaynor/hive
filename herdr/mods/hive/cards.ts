@@ -2,9 +2,9 @@
 // command that starts a card in it, which routines run on it and which ended,
 // which can be started there, whether each gives a card, where its hive.yaml
 // says such a card goes, and the command that does it, this computer's
-// dispatcher and what it did, its hive web, and the version of this hive, as
+// dispatcher and what it did, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
-// first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last three. Of the
+// first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last two. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -28,7 +28,6 @@ import { readRuns } from "../../../src/runs.ts";
 import { standsHere } from "../../../src/stands.ts";
 import { HiveError } from "../../../src/error.ts";
 import { repoOfSpace, spaceLabel } from "../../../src/space.ts";
-import { runningWeb } from "../../../src/web.ts";
 import { checkoutOf } from "../../../src/git.ts";
 import { routineRunning } from "../../../src/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/run-file.ts";
@@ -88,6 +87,8 @@ export interface Card extends Stand {
   /** Its factory's steps, in order, less those that only a label it doesn't have leads to, and how many of them are behind it. It stands on the one after those. */
   steps: string[];
   at: number;
+  /** The folder of the factory that its run goes through, as the run saved it, or null when it has no run. */
+  factory: string | null;
   /** The model that the step it stands on runs on, as its factory names it. Empty when the factory names none, or it stands on no step. */
   model: string;
   /** What its steps have cost so far, in US dollars, as Claude Code works it out, or null when the log doesn't say. */
@@ -178,11 +179,6 @@ export interface Dispatcher {
   /** The command that starts one, and the folder to run it in. It is of the hive that the panel is linked from. */
   start: string[];
   folder: string;
-}
-
-export interface Web {
-  /** The process of the hive web that runs on this computer, since when, in milliseconds since 1970, and the port that it serves on, or null when none does. */
-  running: (NonNullable<Watch["running"]> & { port: number }) | null;
 }
 
 /**
@@ -304,16 +300,6 @@ function readDispatcher(): Dispatcher | { problem: string } {
   }
 }
 
-/** The hive web of this computer, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
-function readWeb(): Web | { problem: string } {
-  try {
-    const running = runningWeb();
-    return { running: running && { ...inMilliseconds(running)!, port: running.port } };
-  } catch (error) {
-    return { problem: firstLine((error as Error).message) };
-  }
-}
-
 /** A process and since when it runs, as JSON can have it. */
 function inMilliseconds(running: { pid: number; since: Date } | null): Watch["running"] {
   return running && { pid: running.pid, since: running.since.getTime() };
@@ -324,7 +310,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -333,7 +319,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
       const cut = cutOffStart(repo, worktree);
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
-    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null });
+    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.factory });
     const entries = linesOf(run, log);
     const entry = entries.at(-1);
     card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
@@ -463,5 +449,5 @@ function showNewest(panel: string): void {
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
   const read = cardsOf(process.argv.slice(2));
-  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), web: readWeb(), version: hiveVersion() }));
+  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), version: hiveVersion() }));
 }

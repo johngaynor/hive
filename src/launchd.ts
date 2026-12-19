@@ -1,9 +1,9 @@
 // Has launchd, which starts what runs by itself on a Mac, start a process of hive
 // for whoever is signed in there, and takes that away again. Each such process has
 // an agent, which is a file that launchd reads at login. There is one worker at
-// most, which launchd keeps running, one dispatcher and one hive web, which it
-// starts again after an error, and a watch for each repo, which it starts at login
-// and then leaves alone.
+// most, which launchd keeps running, one dispatcher, one hive web and one
+// notifier, which it starts again after an error, and a watch for each repo, which
+// it starts at login and then leaves alone.
 //
 // launchctl is always called by its name alone, so that the tests can put a
 // stand-in for it on the PATH.
@@ -18,8 +18,8 @@ import { HiveError } from "./error.ts";
 import { hiveFolder, writeOwn } from "./files.ts";
 import { quoted } from "./tests.ts";
 
-/** Which process of hive an agent runs, of which there is one at most: the worker, the dispatcher or hive web. */
-export type Kind = "worker" | "dispatcher" | "web";
+/** Which process of hive an agent runs, of which there is one at most: the worker, the dispatcher, hive web or the notifier. */
+export type Kind = "worker" | "dispatcher" | "web" | "notifier";
 
 /** Which process of hive an agent runs: one of those, or the watch of one repo. */
 type Name = Kind | `${typeof WATCH}${string}`;

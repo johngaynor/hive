@@ -1,13 +1,13 @@
 // The row of tabs over the right side, which switches between the Dashboard, the
-// Routines tab, the Services tab, the Tests tab, the Machines tab and the
+// Routines tab, the Services tab, the Machines tab and the
 // Factories tab, which factories.js draws. The Machines tab
 // counts what needs doing on all the machines, as machines.js works it out. The Routines tab
 // has no count, since no routine needs anything from you. The row looks like the row of
-// chats, which chat.js draws. At its end are four icons: the globe shows the Web view,
-// which web.js draws, the next one shows your terminals, the bee shows the pixel hive,
+// chats, which chat.js draws. At its end are four icons: the report shows the Tests view,
+// which runs.js draws, the next one shows your terminals, the bee shows the pixel hive,
 // and the gear opens the settings, which settings.js draws.
 //
-// The layout has it above the stack with the nine, so it is there in all of
+// The layout has it above the stack with the eight, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 import { div, svg } from "gpui-kit";
@@ -19,8 +19,8 @@ import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
 const STACK = "right-body";
-/** The part of the stack of each view with a tab, and what the tab says. The Services tab is `services-tab` and the Tests tab `runs`, since `services` and `tests` are the sidebar's sections. The Web view is `web`, the terminals are `work` and the pixel hive is `pixel`, which have an icon each. */
-const VIEWS = { dashboard: "Dashboard", routines: "Routines", "services-tab": "Services", runs: "Tests", machines: "Machines", factories: "Factories" };
+/** The part of the stack of each view with a tab, and what the tab says. The Services tab is `services-tab`, since `services` is the sidebar's section. The Tests view is `runs`, since `tests` is the sidebar's section too, the terminals are `work` and the pixel hive is `pixel`, which have an icon each. */
+const VIEWS = { dashboard: "Dashboard", routines: "Routines", "services-tab": "Services", machines: "Machines", factories: "Factories" };
 
 /** The part of the stack that shows. */
 export const shown = () => find(layout(), STACK)?.active;
@@ -44,7 +44,7 @@ export class ViewsHead {
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, and the Machines tab at each level. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
-  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["web", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
+  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["runs", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
   return states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines)));
 }
 
@@ -54,7 +54,7 @@ function head(t, view, waiting, machines) {
     .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, each === "dashboard" ? { count: waiting, color: t.blocked } : each === "machines" ? { count: machines.count, color: machines.level === "critical" ? t.ansi1 : t.blocked } : { count: 0 })))
     .child(div().flex_1())
     .child(h_flex().flex_none().gap(4)
-      .child(icon(t, "view-web", "globe", "Web", view === "web", () => show("web")))
+      .child(icon(t, "view-runs", "report", "Tests", view === "runs", () => show("runs")))
       .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
       .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel")))
       .child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));

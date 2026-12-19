@@ -590,17 +590,6 @@
                       "part": "factories"
                     }
                   }
-                },
-                {
-                  "id": "web",
-                  "type": "block",
-                  "background": "background",
-                  "content": {
-                    "mod": "hive",
-                    "props": {
-                      "part": "web"
-                    }
-                  }
                 }
               ]
             }

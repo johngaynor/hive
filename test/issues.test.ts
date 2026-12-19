@@ -58,6 +58,12 @@ async function panel() {
       assert.ok(button !== undefined, "there is a Start all");
       if ("click" in button) call((cx) => button.click({}, cx));
     },
+    /** The pointer comes onto the card of an issue in Dependencies, as it was `drawn`, or leaves it. */
+    point: (name: string, hovered: boolean, drawn = draw()) => {
+      const card = drawn.ids.get(`dep-${name}`);
+      assert.ok(card !== undefined && "hover" in card, `dep-${name} takes the pointer`);
+      call((cx) => card.hover(hovered, cx));
+    },
     /** Types the words in the search box, in place of any there. */
     search: (words: string) => section.search.set_value(words),
     /** How long each wait was for that the panel began once, and not for every so often. */
@@ -228,6 +234,74 @@ test("the Dependencies tab, after Issues, places what the one read found as card
   await answer(LISTS());
   assert.deepEqual(draw().texts.filter(({ text }) => text === "LAB has no open issues."), [{ text: "LAB has no open issues.", color: "muted" }]);
   assert.deepEqual(listed(), []);
+});
+
+test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour, behind the cards, and none to a card that the search hides", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+  const { pick, answer, draw, search } = await panel();
+  // LAB-5 waits for LAB-4 and for another space's LAB-3, and LAB-4 for LAB-2.
+  pick("Dependencies");
+  await answer(LISTS(LABELLED(ISSUE("LAB-5", "LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api")));
+  /** The ids of the graph's own elements, in the order they are drawn, and each element by its id. */
+  const drawn = () => {
+    const { ids } = draw();
+    return { order: ids.get("deps").kids[0].kids.filter((kid: object) => "elementId" in kid).map(({ elementId }: { elementId: string }) => elementId) as string[], ids };
+  };
+  const { order, ids } = drawn();
+  const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-5", "link-LAB-2-LAB-4"];
+  assert.deepEqual(order.filter((id) => id.startsWith("link-")), links);
+  for (const id of links) {
+    const { fills } = read(ids.get(id));
+    assert.ok(fills.length > 1 && fills.every((fill) => fill === "dim"), `${id} is drawn in the dim colour`);
+  }
+  assert.ok(order.indexOf(links.at(-1)!) < order.findIndex((id) => id.startsWith("dep-")), "the lines are behind the cards");
+
+  search("lab-5");
+  assert.deepEqual(drawn().order.filter((id) => id.startsWith("link-")), ["link-LAB-3-LAB-5"], "a card that the search hides has no line");
+});
+
+test("pointing at a card in Dependencies lights it, its lines and the cards at their other ends in the accent colour, and nothing else, until the pointer leaves it", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+  const { pick, answer, draw, point } = await panel();
+  // LAB-5 waits for LAB-4, which waits for LAB-3. Apart from them, LAB-1 waits for LAB-2.
+  pick("Dependencies");
+  await answer(LISTS(...[ISSUE("LAB-5", "LAB-4"), ISSUE("LAB-4", "LAB-3"), ISSUE("LAB-3"), ISSUE("LAB-2"), ISSUE("LAB-1", "LAB-2")].map((issue) => LABELLED(issue, "Space/api"))));
+  const cards = ["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"];
+  const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-4", "link-LAB-2-LAB-1"];
+  /** The colours of each card, as its border and its identifier, and of each line, as all of its fills, by its id, with what lights in `lit`. */
+  const colours = () => {
+    const { ids } = draw();
+    return Object.fromEntries([
+      ...cards.map((name) => [`dep-${name}`, [ids.get(`dep-${name}`).edge, read(ids.get(`dep-${name}`)).texts[0]?.color]]),
+      ...links.map((id) => [id, [...new Set(read(ids.get(id)).fills)]]),
+    ]);
+  };
+  const expected = (...lit: string[]) => Object.fromEntries([
+    ...cards.map((name) => [`dep-${name}`, lit.includes(`dep-${name}`) ? ["accent", "accent"] : ["border", "foreground"]]),
+    ...links.map((id) => [id, [lit.includes(id) ? "accent" : "dim"]]),
+  ]);
+  assert.deepEqual(colours(), expected(), "nothing lights before the pointer is on a card");
+
+  point("LAB-4", true);
+  const middle = expected("dep-LAB-5", "dep-LAB-4", "dep-LAB-3", "link-LAB-4-LAB-5", "link-LAB-3-LAB-4");
+  assert.deepEqual(colours(), middle, "the card, both of its lines and both cards at their ends light, and the pair apart doesn't");
+  const { ids } = draw();
+  assert.deepEqual(read(ids.get("dep-LAB-4")).texts[1], { text: "Todo", color: "muted" }, "the status stays muted");
+  assert.equal(ids.get("dep-LAB-4").tip, "About LAB-4", "the tooltip is as it was");
+  const opened: string[] = [];
+  ids.get("dep-LAB-4").click({}, { open_url: (url: string) => opened.push(url) });
+  assert.deepEqual(opened, ["https://linear.app/acme/issue/LAB-4"], "a click on the lit card still opens it");
+
+  point("LAB-4", false);
+  assert.deepEqual(colours(), expected(), "all is as it was once the pointer leaves");
+
+  point("LAB-4", true);
+  const drawn = draw();
+  point("LAB-5", true, drawn);
+  point("LAB-4", false, drawn);
+  assert.deepEqual(colours(), expected("dep-LAB-5", "dep-LAB-4", "link-LAB-4-LAB-5"), "leaving a card after coming onto another leaves the other lit");
+  point("LAB-5", false);
+  assert.deepEqual(colours(), expected());
 });
 
 test("both tabs tag each issue with no Space label, and say that the watch won't start it from Todo until it has the space's", async () => {
