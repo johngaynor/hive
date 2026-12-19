@@ -13,10 +13,11 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { existsSync, realpathSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
-import { hasChanged } from "./code.ts";
+import { HIVE, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
 import { saidBy } from "./error.ts";
 import { KEYS, keylessEnv } from "./keys.ts";
@@ -25,7 +26,7 @@ import { askOrigin } from "./origin.ts";
 import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "./store.ts";
-import { noting, scriptText } from "./tests.ts";
+import { noting, quoted, scriptText } from "./tests.ts";
 import { pullDefaultBranch, wrongWith } from "./worktree.ts";
 
 /** How long worker.sh has to say whether this machine can take a run, in milliseconds. It is never a limit on a run. */
@@ -186,7 +187,7 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
         }
       }
       if (why.length === 0) {
-        if (!isFine) tell(`Taking runs of the tests, as ${name}. Stop it with Ctrl-C, which stops its tests too, and gives its run back.`);
+        if (!isFine) tell(`Taking runs of the tests, as ${name}.${sandboxNote()} Stop it with Ctrl-C, which stops its tests too, and gives its run back.`);
         isFine = await takeRun();
         continue;
       }
@@ -281,14 +282,24 @@ function whyNot(error: unknown, name: string): string {
   return said.find((line) => line.startsWith(`${name}: `))?.slice(`${name}: `.length) ?? said.at(-1)!;
 }
 
-/** The text of worker.sh, with the functions it uses, and the options for env that keep hive's keys from the tests, since the login shell that they run in may set those again. */
-function runScript(): string {
-  return `keyless='${KEYS.map((name) => `-u ${name}`).join(" ")}'\n${scriptText("overdue.sh")}${scriptText("worker.sh")}`;
+/** The text of worker.sh, with the functions it uses, the options for env that keep hive's keys from the tests, since the login shell that they run in may set those again, and the sandbox for the tests with the checkout of hive that it keeps them from. */
+export function runScript(): string {
+  const keyless = `keyless='${KEYS.map((name) => `-u ${name}`).join(" ")}'\n`;
+  const sandbox = `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\n`;
+  return keyless + sandbox + scriptText("overdue.sh") + scriptText("worker.sh");
 }
 
-/** What the tests and npm get of this process's environment. They get none of hive's keys, since they could print them. AWAKE is for this process alone. */
+/** What worker.sh runs the tests in on a Mac. */
+const SANDBOX = "/usr/bin/sandbox-exec";
+
+/** What a worker says at its start of how its tests are sandboxed: nothing where they are, as on a Mac. */
+export function sandboxNote(): string {
+  return existsSync(SANDBOX) ? "" : " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
+}
+
+/** What the tests and npm get of this process's environment. They get none of hive's keys, since they could print them, nor what reaches GitHub. AWAKE is for this process alone. */
 function environment(): NodeJS.ProcessEnv {
-  return { ...keylessEnv(), [AWAKE]: undefined };
+  return { ...keylessEnv(), [AWAKE]: undefined, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, SSH_AUTH_SOCK: undefined };
 }
 
 interface Lease {

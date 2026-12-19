@@ -16,7 +16,7 @@ import { HOST, dispatcherOf } from "../src/reach.ts";
 import type { Shows } from "../src/shows.ts";
 import { git, isLocked, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, LIMIT, LOST, NAMED, WAITS, answerAt, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
+import { CLI, LIMIT, LOST, NAMED, WAITS, answerAt, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
@@ -182,7 +182,7 @@ const watchPlistOf = (mini: Mac, name: string, repo: string) => agentOf(mini, na
 /** The files in the folder that launchd reads at login. */
 const installedOn = ({ plist }: Mac) => (existsSync(path.dirname(plist)) ? readdirSync(path.dirname(plist)).sort() : []);
 
-/** Starts what the plist says as launchd does: in a process group of its own, with nothing of this environment. */
+/** Starts what the plist says as launchd does: in a process group of its own, with nothing of this environment but the mark of hive's sandbox, which the tests may be in. */
 function startAsLaunchd({ home, login }: Mac, plist: string) {
   const text = readFileSync(plist, "utf8");
   const plain = (xml: string) => xml.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
@@ -191,7 +191,7 @@ function startAsLaunchd({ home, login }: Mac, plist: string) {
   const cwd = plain(/<key>WorkingDirectory<\/key>\n<string>(.*?)<\/string>/s.exec(text)![1]!);
   const own = /<key>EnvironmentVariables<\/key>\n<dict>(.*?)<\/dict>/s.exec(text)![1]!.matchAll(/<key>(.*?)<\/key>\n<string>(.*?)<\/string>/gs);
   const { username } = userInfo();
-  return spawn(shell!, args, { cwd, env: { HOME: home, USER: username, LOGNAME: username, SHELL: login, PATH: BARE, ...Object.fromEntries([...own].map(([, name, value]) => [name!, plain(value!)])) }, stdio: "ignore", detached: true });
+  return spawn(shell!, args, { cwd, env: { HOME: home, USER: username, LOGNAME: username, SHELL: login, PATH: BARE, ...sandboxMark(), ...Object.fromEntries([...own].map(([, name, value]) => [name!, plain(value!)])) }, stdio: "ignore", detached: true });
 }
 
 interface Launched {

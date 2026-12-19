@@ -1,0 +1,65 @@
+(version 1)
+; The macOS sandbox that a worker runs a repo's tests in, with sandbox-exec. All is
+; allowed but what this denies, which is what would give the tests the user's
+; keys and sign-ins, or have something of theirs run later outside the sandbox.
+;
+; It takes two parameters, each a list of real paths, one to a line, with no
+; links in them, since the sandbox goes by real paths:
+; - UNREADABLE: what can't be read or written, nor anything in it.
+; - UNWRITABLE: what can't be written, nor anything in it.
+; Nor can the folders above either be renamed or removed, which would take what
+; is in them out of these paths. Nor can one that isn't there be made, such as
+; ~/.config as a link to a folder that can be written, which would put another
+; folder at the path. Making what is in a folder that is there goes on as ever.
+
+(allow default)
+
+(define (lines-from text start at found)
+  (cond
+    ((= at (string-length text))
+      (reverse (if (< start at) (cons (substring text start at) found) found)))
+    ((char=? (string-ref text at) #\newline)
+      (lines-from text (+ at 1) (+ at 1) (if (< start at) (cons (substring text start at) found) found)))
+    (else (lines-from text start (+ at 1) found))))
+
+(define (lines text) (lines-from text 0 0 '()))
+
+(define (parent-from path at)
+  (cond
+    ((<= at 0) "/")
+    ((char=? (string-ref path at) #\/) (substring path 0 at))
+    (else (parent-from path (- at 1)))))
+
+(define (parent path) (parent-from path (- (string-length path) 1)))
+
+(define (deny-changing-above path)
+  (let ((up (parent path)))
+    (if (not (string=? up "/"))
+      (begin
+        (deny file-write-create file-write-unlink file-write-mode file-write-owner file-write-flags (literal up))
+        (deny-changing-above up)))))
+
+(for-each
+  (lambda (path)
+    (deny file* (subpath path))
+    (deny-changing-above path))
+  (lines (param "UNREADABLE")))
+
+(for-each
+  (lambda (path)
+    (deny file-write* (subpath path))
+    (deny-changing-above path))
+  (lines (param "UNWRITABLE")))
+
+; ps and top are set to run as root, which nothing in a sandbox may start. Tests,
+; and worker.sh in a run of hive's own tests, need them to tell what runs and how
+; busy the computer is. So they start out of the sandbox: neither runs another
+; program, and they ignore the libraries that the environment names, as each
+; program that runs as root does.
+(allow process-exec (literal "/bin/ps") (literal "/usr/bin/top") (with no-sandbox))
+
+; The keychain's services, which hand out its keys whatever files it has.
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.secd")
+  (global-name-regex #"^com\.apple\.securityd"))
