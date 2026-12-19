@@ -1,7 +1,9 @@
 // The Services section of the sidebar: one row with an icon for the watch of the
 // repo you are in, one for this computer's dispatcher and one for its notifier,
 // and one button for all three. Start runs each of those that is off in a tab of
-// its own, and Stop interrupts each that runs, as Ctrl-C does. Folded, it is only
+// its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier that is
+// off doesn't keep it from Stop, since only those who use Telegram need one: the
+// Services tab starts it on its own then. Folded, it is only
 // the three icons, one above the other. switch.js draws the icons and the button,
 // and watching.js has what the icons say and how high this is.
 //
@@ -19,10 +21,13 @@ import { hereName } from "./tests.js";
 import { startWatch, stopWatch } from "./watch.js";
 import { STARTS_MS, dispatcherTip, heightOf, keyOf, notifierTip, tipOf } from "./watching.js";
 
-/** Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it, when the button does. */
+/**
+ * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it, when the button does.
+ * One that is `optional` is for some only, as the notifier is for those who use Telegram, so that one that is off doesn't keep the button from Stop.
+ */
 const WATCH = { title: "Watch", icon: "eye", tip: tipOf, command: "hive watch" };
 const DISPATCHER = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcherTip(at, hereName()), command: "hive dispatcher" };
-const NOTIFIER = { title: "Notifier", icon: "bell", tip: notifierTip, command: "hive notifier" };
+const NOTIFIER = { title: "Notifier", icon: "bell", tip: notifierTip, command: "hive notifier", optional: true };
 
 /**
  * The services, the watch first. `at` is what was last read of it: null before
@@ -115,12 +120,12 @@ export class ServicesSection {
   }
 }
 
-/** What the button says and which services a click is for, of those that it starts and stops. It is Stop only when one of them runs and all that can be started does. It can be pressed when there is something to do, and nothing is on its way up or out. */
+/** What the button says and which services a click is for, of those that it starts and stops. It is Stop only when one of them runs and all that can be started does, but for those that are optional. It can be pressed when there is something to do, and nothing is on its way up or out. */
 function buttonOf(all) {
   const both = all.filter(({ words }) => words.command !== undefined);
   const on = both.filter(({ at }) => at?.running);
   const off = both.filter(({ at }) => at && !at.problem && at.repo !== null && !at.running && !at.cant);
-  const [label, these] = on.length > 0 && off.length === 0 ? ["Stop", on] : ["Start", off];
+  const [label, these] = on.length > 0 && off.every(({ words }) => words.optional) ? ["Stop", on] : ["Start", off];
   return { label, these, can: these.length > 0 && !both.some(({ at }) => at?.starting || at?.stopping) };
 }
 

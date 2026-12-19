@@ -198,7 +198,10 @@ const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "S
   ["neither has been looked at", {}, [HERE], "Start"],
   ["all three are off", all(null, null, null), [HERE], "Start", "Run hive watch, hive dispatcher and hive notifier, each in a tab of its own", [WATCH_TAB, tabIn("s1"), notifierIn("s1")]],
   ["all three run", all(WATCHING, RUNNING, NOTIFYING), [HERE], "Stop", "Interrupt hive watch, hive dispatcher and hive notifier, as Ctrl-C does", [8, 7, 9]],
-  ["only the notifier is off", all(WATCHING, RUNNING, null), [HERE], "Start", "Run hive notifier in a tab of its own", [notifierIn("s1")]],
+  // The notifier is for those who use Telegram, so one that is off doesn't keep the button from stopping the others. The Notifier row of the Services tab starts it.
+  ["only the notifier is off", all(WATCHING, RUNNING, null), [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
+  ["the watch and the notifier run, and the dispatcher is off", all(WATCHING, null, NOTIFYING), [HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
+  ["the notifier is off and neither other can be read", { ...UNREAD_WATCH, dispatcher: BROKEN, notifier: notifier(null) }, [HERE], "Start", "Run hive notifier in a tab of its own", [notifierIn("s1")]],
   ["only the notifier runs", all(null, null, NOTIFYING), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
   ["the notifier can't be read and the others run", { ...both(WATCHING, RUNNING), notifier: BROKEN }, [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
   ["the dispatcher runs, the notifier is off and every space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING), notifier: notifier(null) }, [AWAY], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
