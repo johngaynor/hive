@@ -1,8 +1,9 @@
 // Watches every card of a repo at once. On each pass it reads where each card
 // has got to and what GitHub says of its pull request, sends a card back to
 // its last step when something went wrong there, or first has GitHub update its
-// branch when a check failed and that is behind, closes the issue of what has
-// merged, and each issue above that when the one below was its last open part,
+// branch when a check failed and that is behind, has it update the branch too
+// when its checks passed and GitHub holds it back only for being behind, while
+// auto-merge is on, closes the issue of what has merged, and each issue above that when the one below was its last open part,
 // starts the issues that any of them was the last blocker of, clears the merged
 // card away, makes the sub-issues of a card that a step it ran breaks down and
 // starts those that nothing blocks, starts each issue in Todo of the Linear team
@@ -562,11 +563,18 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   const checking = starting || pull.checks === "running";
   if (auto.on) {
     if (checking || pull.held === null) return inHand(`GitHub merges it once its required checks pass, ${pull.url}${updated}`);
+    // Only one that is otherwise ready to merge is updated, so that each merge into its base runs no more checks than it has to.
+    if (pull.held === "behind" && pull.checks === "passed") {
+      const update = await seeToUpdate(watch, card, run, pull, stop, true);
+      if (update.stands !== undefined) return inHand(update.stands);
+      if (update.why !== undefined) return needsYou(`auto-merge is on, but ${whyHeld(pull)}, and ${firstLine(update.why)}, ${pull.url}`);
+    }
     return needsYou(`auto-merge is on, but ${whyHeld(pull)}, ${pull.url}`);
   }
   if (checking) return inHand(`waits for ${starting ? "checks to start" : "the checks"} on ${pull.url}${updated}`);
   if (auto.merges) return mergeItself(watch, card, run, pull, soon);
-  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why].filter((text) => text !== "").join(", and ");
+  const heldBack = pull.held === null ? "" : whyHeld(pull);
+  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why, heldBack].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
 }
 
@@ -864,12 +872,18 @@ function changeRun(card: Worktree, run: Run, change: () => void): void {
  * check and the pull request isn't the human's to merge: the card's own changes
  * are the same after it. Where none is required, the update saves the run, so
  * the watch merges the pull request no sooner than 3 minutes after it.
+ *
+ * With `behind`, it is for a pull request whose checks passed, and that GitHub
+ * holds back only since it is behind its base, while auto-merge is on. Then it
+ * is updated once for each commit, also for one that came of an update, since
+ * the base may have moved on again since, and GitHub's word stands for whether it
+ * is behind. A `why` then keeps the card waiting for the human, not sent back.
  */
-async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal): Promise<{ stands?: string; why?: string }> {
+async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal, behind = false): Promise<{ stands?: string; why?: string }> {
   const { url, base, commit, failed } = pull;
   const waits = () => ({ stands: `waits for the new checks on ${url}${sayUpdated(run, pull)}` });
   const before = updatedOf(run);
-  if (before?.became === commit) return {};
+  if (!behind && before?.became === commit) return {};
   if (before?.commit === commit) {
     if (before.why !== undefined) return { why: before.why };
     if (Date.now() - savedAt(card.folder).getTime() < CHECKS_START) return waits();
@@ -879,15 +893,17 @@ async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, s
   }
 
   const halted = async () => stop !== undefined && (await isStopped(stop)); // That ends a gh too, and the next watch sees to the card.
-  try {
-    if (!(await isBehind(card, pull))) return {};
-  } catch (error) {
-    return (await halted()) ? { stands: `its pull request ${FAILED_CHECK}, ${url}` } : { why: wrongWith(error) };
+  if (!behind) {
+    try {
+      if (!(await isBehind(card, pull))) return {};
+    } catch (error) {
+      return (await halted()) ? { stands: `its pull request ${FAILED_CHECK}, ${url}` } : { why: wrongWith(error) };
+    }
   }
   const free = takeRun(card, run);
   if (typeof free === "string") return { stands: free };
   try {
-    const update: Updated = { commit, failed, after: run.handoffs.length };
+    const update: Updated = { commit, failed, after: run.handoffs.length, ...(behind ? { behind: true as const } : {}) };
     run.updated = update;
     saveRun(run);
     try {
@@ -898,7 +914,8 @@ async function seeToUpdate(watch: Watch, card: Worktree, run: Run, pull: Pull, s
       saveRun(run);
       return { why: update.why };
     }
-    noteDid(watch.repo, { name: issueOf(run), text: `Updated ${numberOf(pull)} with ${base}, since a check failed on it: ${failed.join(", ")}`, pull: numberOf(pull) });
+    const since = behind ? sinceBehind(base) : `since a check failed on it: ${failed.join(", ")}`;
+    noteDid(watch.repo, { name: issueOf(run), text: `Updated ${numberOf(pull)} with ${base}, ${since}`, pull: numberOf(pull) });
     return waits();
   } finally {
     free();
@@ -920,8 +937,15 @@ function noteUpdated(card: Worktree, run: Run, { commit }: Pull): void {
 /** What to add to how a card stands while its pull request waits for an update by the watch, or for the checks on what came of it, or an empty text. */
 function sayUpdated(run: Run, { base, commit, checks }: Pull): string {
   const updated = updatedOf(run);
-  if (updated === undefined || updated.why !== undefined || checks === "passed" || (commit !== updated.commit && commit !== updated.became)) return "";
-  return ` (the watch updated its branch with ${base}, since a check failed: ${updated.failed.join(", ")})`;
+  if (updated === undefined || updated.why !== undefined || (commit !== updated.commit && commit !== updated.became)) return "";
+  // Checks that passed on the commit that was updated are why it was, when it was behind.
+  if (checks === "passed" && (commit !== updated.commit || updated.behind !== true)) return "";
+  return ` (the watch updated its branch with ${base}, ${updated.behind === true ? sinceBehind(base) : `since a check failed: ${updated.failed.join(", ")}`})`;
+}
+
+/** Why the watch updated a branch that GitHub held back only for being behind `base`. */
+function sinceBehind(base: string): string {
+  return `since GitHub merges nothing into ${base} that is behind it`;
 }
 
 /** What is wrong with an open pull request that its card's agent may put right. A conflict comes first, since GitHub runs no new checks until it is settled. */

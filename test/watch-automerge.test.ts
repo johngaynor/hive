@@ -21,7 +21,6 @@ const AUTOMERGE: [what: string, hiveFile: string, pull: object, turnsOn: boolean
   ["can't be turned on", "automerge: true", { refuses: "Auto merge is not allowed for this repository" }, true, `ready to merge, ${URL}, but auto-merge couldn't be turned on: Auto merge is not allowed for this repository`, true],
   ["isn't turned on when hive.yaml can't be read", "automerge: maybe", {}, false, /^ready to merge, .*, but hive\.yaml on origin's default branch can't be used:\n- automerge has to be true or false/, true],
   ["is on, but the pull request is blocked", "automerge: true", { ...ON, mergeStateStatus: "BLOCKED" }, false, `auto-merge is on, but GitHub says that the pull request is blocked, such as by a review that it needs, ${URL}`, true],
-  ["is on, but the pull request is behind", "automerge: true", { ...ON, mergeStateStatus: "BEHIND" }, false, `auto-merge is on, but GitHub says that the pull request is behind main, ${URL}`, true],
   ["is on, and the pull request is blocked by a check that runs", "automerge: true", { ...RUNS, ...ON, mergeStateStatus: "BLOCKED" }, false, MERGES_ITSELF, false],
 ];
 
