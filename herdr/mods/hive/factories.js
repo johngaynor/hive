@@ -14,10 +14,15 @@
 // its folder, or else the one that the current space uses. A click only chooses
 // what is drawn, and once the clicked one is no longer in the list, the one in
 // use is drawn again.
+//
+// Each running card of the repo you are in whose run goes through the factory
+// drawn is on the box of its step, by its name, in the colour that the Agents
+// rows give its status: the first 2 of a step, and then how many more there are.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
-import { layoutOf } from "./flow.js";
+import { COLORS } from "./agents.js";
+import { cardsOnSteps, layoutOf } from "./flow.js";
 import { seen } from "./seen.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
@@ -30,6 +35,8 @@ const NO_SPACES = "There are no spaces in ~/.hive/spaces.";
 const PAD = 16;
 const BETWEEN = 12;
 const CLICK = "Click a factory to draw it";
+/** How many cards a step shows before it says how many more there are. */
+const CARDS_SHOWN = 2;
 /** A step with gates has one. */
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
 
@@ -105,7 +112,18 @@ const SPACES_READ = {
     },
   ],
 };
-// Each is what was read, the space of the repo you are in, and the folder of the factory clicked, if one was.
+/** Running cards, as cards.ts gives them, of a repo whose space uses hive's default. */
+const DEFAULT_STEPS = ["plan", "build", "review", "pr"];
+const running = (id, name, status, at, more = {}) => ({ id, title: `The card ${name}`, name, status, steps: DEFAULT_STEPS, at, factory: `${SHIPPED}/default`, ...more });
+const CARDS = [
+  running("LAB-12", "export-orders", "Stuck", 2),
+  running("LAB-13", "sort-orders", "Asking", 1),
+  running(null, "add-a-json-flag", "Working", 0),
+  ...["LAB-14", "LAB-15", null, "LAB-17"].map((id, i) => running(id, `more-${i}`, "Working", 1)),
+  running("LAB-18", "of-its-own", "Working", 0, { factory: "/Users/you/factories/mine" }),
+  running("LAB-19", "on-pr", "On PR", DEFAULT_STEPS.length),
+];
+// Each is what was read, the space of the repo you are in, the folder of the factory clicked, if one was, and the running cards, if any.
 const SAMPLES = [
   [null, null],
   [SPACES_READ, "hive"],
@@ -115,6 +133,8 @@ const SAMPLES = [
   [using("gates", { name: "gated", graph: GATED }), "gates"],
   [using("loops", { name: "loops", graph: LOOPS }), "loops"],
   [using("broken", { name: "broken", graph: undefined, problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }), "broken"],
+  [SPACES_READ, "hive", null, CARDS],
+  [SPACES_READ, "hive", `${HOME}/spaces/api/factories/small`, CARDS],
 ];
 
 /** What factories.ts says, or `{ problem }` when the factories couldn't be read. An old list would pass for the one now. */
@@ -177,22 +197,22 @@ export class FactoriesView {
       this.chosen = folder;
       cx.notify();
     };
-    return page(t, "factories", this.data, current(), this.chosen, choose);
+    return page(t, "factories", this.data, current(), this.chosen, choose, seen().cards ?? []);
   }
 }
 
 export function samples(t) {
-  return SAMPLES.map(([data, here, chosen = null], i) => div().id(`factories-sample-${i}`).w(720).h(900).flex_none().child(page(t, `factories-sample-${i}-view`, data, here, chosen, () => {})));
+  return SAMPLES.map(([data, here, chosen = null, cards = []], i) => div().id(`factories-sample-${i}`).w(720).h(900).flex_none().child(page(t, `factories-sample-${i}-view`, data, here, chosen, () => {}, cards)));
 }
 
-/** `chosen` is the folder of the factory clicked, or null, and `choose` what a click on a factory calls with its folder. */
-function page(t, id, data, here, chosen, choose) {
+/** `chosen` is the folder of the factory clicked, or null, `choose` what a click on a factory calls with its folder, and `cards` the running cards of the repo you are in, as cards.ts gives them. */
+function page(t, id, data, here, chosen, choose, cards) {
   const shows = Array.isArray(data?.spaces) ? drawn(data.spaces, here, chosen) : null;
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(PAD).gap(BETWEEN).text_size(12).text_color(t.muted)
     .children(data === null ? [div().child("Looking…")]
       : data.problem !== undefined ? [div().text_color(t.ansi1).child(`Couldn't read the factories: ${data.problem}`)]
       : data.spaces.length === 0 ? [div().child(NO_SPACES)]
-      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space, shows?.folder, choose)), chart(t, `${id}-chart`, shows)]);
+      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space, shows?.folder, choose)), chart(t, `${id}-chart`, shows, cards)]);
 }
 
 /** The factory that the space of the repo you are in uses, or null when that can't be told. */
@@ -210,8 +230,8 @@ function drawn(all, here, chosen) {
   return (chosen === null ? null : find(all, chosen)) ?? inUse(all, here);
 }
 
-/** The factory as a flowchart, what is wrong with it when it can't be used, or that none is drawn. */
-function chart(t, id, factory) {
+/** The factory as a flowchart, with the running cards on their steps, what is wrong with it when it can't be used, or that none is drawn. */
+function chart(t, id, factory, cards) {
   const box = v_flex().id(id).flex_none().w_full().px(PAD).py(14).gap(10).rounded(4).border_1().border_color(t.border).bg(t.chrome);
   if (factory === null) return box.child(div().id(`${id}-none`).text_color(t.dim).child(CLICK));
   const title = div().text_size(13).font_semibold().text_color(t.foreground).child(factory.called);
@@ -221,7 +241,9 @@ function chart(t, id, factory) {
         .child(div().child("can't be used"))
         .children(factory.problems.map((problem) => div().child(`- ${problem}`))));
   }
-  const layout = layoutOf({ steps: [], starts: [], edges: [], ...factory.graph });
+  const graph = { steps: [], starts: [], edges: [], ...factory.graph };
+  const on = cardsOnSteps(cards, factory.folder, graph.steps.map(({ name }) => name));
+  const layout = layoutOf(graph, { cards: Object.keys(on).length > 0 });
   const { width, height } = layout;
   const x = (at) => `${(100 * at) / width}%`;
   const y = (at) => `${(100 * at) / height}%`;
@@ -235,7 +257,7 @@ function chart(t, id, factory) {
         .children(layout.edges.flatMap((edge) => [over(line(edge), color(edge.kind)), over(head(edge), color(edge.kind))]))
         .child(mark(t, `${id}-start`, layout.start, "start", true))
         .child(mark(t, `${id}-end`, layout.end, "end", false))
-        .children(layout.boxes.map((place, i) => stepBox(t, `${id}-step-${i}`, place, factory.graph.steps[i], layout.chips?.[place.name] ?? [])))
+        .children(layout.boxes.map((place, i) => stepBox(t, `${id}-step-${i}`, place, graph.steps[i], layout.chips?.[place.name] ?? [], on[place.name] ?? [])))
         .children(layout.edges.flatMap((edge, i) => words(t, `${id}-edge-${i}`, edge)))));
 }
 
@@ -247,8 +269,8 @@ function mark(t, id, { x, y, w, h }, name, filled) {
     .child(h_flex().absolute().left(x - 10).top(y + h + 2).w(w + 20).justify_center().text_color(t.dim).child(name));
 }
 
-/** A step: its name, a diamond when it has gates, its agent and whose session, its model, its badges, and its edges back when they are chips. */
-function stepBox(t, id, { x, y, w, h }, { name, agent, main, model, web, push, card, gates }, chips) {
+/** A step: its name, a diamond when it has gates, its agent and whose session, its model, its badges, its edges back when they are chips, and the cards on it. */
+function stepBox(t, id, { x, y, w, h }, { name, agent, main, model, web, push, card, gates }, chips, cards) {
   const badges = [web ? "web" : null, push ? null : "push: false", card === "" ? null : `card ${card}`].filter((badge) => badge !== null);
   return v_flex().id(id).absolute().left(x).top(y).w(w).h(h).px(8).py(6).gap(2).overflow_hidden().rounded(4).border_1().border_color(t.border).bg(t.background).text_size(11)
     .child(h_flex().gap(6).items_center()
@@ -262,7 +284,18 @@ function stepBox(t, id, { x, y, w, h }, { name, agent, main, model, web, push, c
     .children(chips.map(({ to, when }, i) => {
       const text = `back to ${to}${when === undefined ? "" : `: ${when}`}`;
       return div().id(`${id}-chip-${i}`).truncate().px(4).rounded(3).bg(t.surface).text_size(10).text_color(t.dim).tooltip(text).child(text);
-    }));
+    }))
+    .when(cards.length > 0, (el) => el.child(onStep(t, `${id}-cards`, cards)));
+}
+
+/** The first cards on a step, each by its name in the colour of its status, and then how many more there are, which names them when pointed at. */
+function onStep(t, id, cards) {
+  const pill = () => div().flex_none().px(4).rounded(3).border_1().border_color(t.border).font_family(MONO).text_size(10);
+  const more = cards.slice(CARDS_SHOWN);
+  return h_flex().id(id).mt_auto().gap(4).items_center().overflow_hidden()
+    .children(cards.slice(0, CARDS_SHOWN).map(({ id: issue, name, title, status }, i) =>
+      pill().id(`${id}-${i}`).min_w(0).truncate().text_color(t[COLORS[status]] ?? t.muted).tooltip(`${title} · ${status}`).child(issue ?? name)))
+    .when(more.length > 0, (el) => el.child(pill().id(`${id}-more`).text_color(t.dim).tooltip(more.map(({ id: issue, name }) => issue ?? name).join(", ")).child(`+${more.length}`)));
 }
 
 /** What an edge says, its label and its when, where flow.js puts them, or nothing. */

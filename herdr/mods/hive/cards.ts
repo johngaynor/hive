@@ -83,6 +83,8 @@ export interface Card extends Stand {
   /** Its factory's steps, in order, less those that only a label it doesn't have leads to, and how many of them are behind it. It stands on the one after those. */
   steps: string[];
   at: number;
+  /** The folder of the factory that its run goes through, as the run saved it, or null when it has no run. */
+  factory: string | null;
   /** The model that the step it stands on runs on, as its factory names it. Empty when the factory names none, or it stands on no step. */
   model: string;
   /** What its steps have cost so far, in US dollars, as Claude Code works it out, or null when the log doesn't say. */
@@ -319,7 +321,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -328,7 +330,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
       const cut = cutOffStart(repo, worktree);
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
-    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null });
+    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.factory });
     const entries = linesOf(run, log);
     const entry = entries.at(-1);
     card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
