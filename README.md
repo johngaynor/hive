@@ -466,7 +466,7 @@ The line under a card's title starts with the model of the step it is on, such a
 
 Each card has a bar with a box for each of its steps, the one it is on in colour, then how long ago its last step began or ended, and what its steps have cost so far, as Claude Code works it out. A step that [only a label leads to](#starting-at-another-step-by-a-label) has a box only on a card that started there. Search looks in all the words of a card's row. Escape clears it.
 
-Herdr opens on the **Dashboard**, a tab over the side that your terminals are on. The terminal icon at the right end of the row of tabs shows your terminals. Click a card that asks you something to go to its question in the Dashboard. It has all that your cards ask, each in full, and you answer there:
+Herdr opens on the **Dashboard**, a tab over the side that your terminals are on. The terminal icon at the right end of the row of tabs shows your terminals. Click a card that asks you something to go to its question in the Dashboard. It has all that your cards ask, and you answer there. Each question starts closed, on its card's title and the first line of what it asks, so that you see all that wait at a glance. Click it to open it to the whole of what it asks, with the gate's prompt after it at a gate, and the buttons below. Click its title to close it again. A question stays as open as you left it while you are in another repo, and a card's next question starts closed. An open question has:
 
 - **Yes** takes what the step recommends, and **Approve** has the card go on.
 - **Send** answers with what you typed, such as what to change.
