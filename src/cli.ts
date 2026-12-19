@@ -34,7 +34,8 @@ import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
-import { factoryOf, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
+import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
+import type { SpaceListing } from "./space.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -53,6 +54,8 @@ const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
   hive show <factory> --mermaid
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
+  hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
+                              and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
@@ -117,6 +120,8 @@ try {
   if (args.some((arg) => arg.trim() === "")) fail(USAGE, 2);
   else if (command === "show" && args.length === 1) say(show(readFactory(args[0]!)));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(args[0]!))));
+  else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
+  else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
@@ -180,6 +185,30 @@ function show(factory: Factory): string {
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
   return lines.join("\n");
+}
+
+/** Each space, for a person: which factory it uses or why none, then its own factories and hive's, with what is wrong with each that can't be used. */
+function factoriesText(spaces: SpaceListing[]): string {
+  if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
+  const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
+  return spaces
+    .map(({ name, folder, uses, problem, factories }) => {
+      const lines = [`${name}, in ${folder}`];
+      if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
+      if (problem !== undefined) lines.push(`  No card of it starts:`, indent(problem, "    "));
+      for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
+        const listed = factories.filter((factory) => factory.whose === whose);
+        if (listed.length === 0) continue;
+        lines.push(`  ${title}`);
+        for (const factory of listed) {
+          const hides = factory.hides ? `, which hides hive's factory ${factory.name}` : "";
+          if (factory.problems === undefined) lines.push(`    ${factory.name}${hides}`);
+          else lines.push(`    ${factory.name}${hides}, ${hides === "" ? "which" : "and"} can't be used:`, ...factory.problems.map((one) => indent(`- ${one}`, "      ")));
+        }
+      }
+      return lines.join("\n");
+    })
+    .join("\n\n");
 }
 
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */

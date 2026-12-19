@@ -526,6 +526,17 @@
                   }
                 },
                 {
+                  "id": "routines",
+                  "type": "block",
+                  "background": "background",
+                  "content": {
+                    "mod": "hive",
+                    "props": {
+                      "part": "routines"
+                    }
+                  }
+                },
+                {
                   "id": "services-tab",
                   "type": "block",
                   "background": "background",

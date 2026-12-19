@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { graphOf, readFactory } from "../src/factory.ts";
 import { factoryOf } from "../src/space.ts";
 import { git, lockWatch, readRun } from "../src/store.ts";
 import { clonedRepo, fakeClaude, inSpace, ownSpaceFolder, setEnv } from "./fake-claude.ts";
@@ -226,6 +227,129 @@ for (const [what, make, says] of NO_ONE_REPO) {
     assert.deepEqual(claude.calls(), []);
   });
 }
+
+/** Runs `hive factories`, with `--json` or without, from a folder that is no repo, and gives back what it said. */
+const listed = (t: TestContext, ...args: string[]) => {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-nowhere-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  return hive(folder, "factories", ...args);
+};
+
+/** What `hive factories --json` says of a factory that can be used. */
+const usable = (folder: string, whose: "space" | "hive", used: boolean, hides = false) => ({
+  name: path.basename(folder),
+  whose,
+  folder,
+  called: whose === "hive" ? `hive's factory ${path.basename(folder)}` : `the space acme's factory ${path.basename(folder)}`,
+  used,
+  ...(hides ? { hides: true } : {}),
+  graph: graphOf(readFactory(FACTORY)),
+});
+
+for (const [what, factories, [written, own]] of LOOKUP) {
+  test(`hive factories --json lists each space, its own factories and hive's, and the one that it uses, when ${what.split(", and then")[0]}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: `factory: ${written}\n`, factories });
+    const name = written.slice(written.indexOf(":") + 1);
+    const folder = own ? path.join(space, "factories", name) : FACTORY;
+    const { status, stdout, stderr } = listed(t, "--json");
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(JSON.parse(stdout), {
+      spaces: [
+        {
+          name: "acme",
+          folder: space,
+          uses: { written, name, whose: own ? "space" : "hive", folder, called: own ? `the space acme's factory ${name}` : `hive's factory ${name}` },
+          factories: [
+            ...factories.map((one) => usable(path.join(space, "factories", one), "space", own && one === name, one === "default")),
+            usable(FACTORY, "hive", !own),
+          ],
+        },
+      ],
+    });
+  });
+}
+
+/** Each row is a way that a space can't be used, how it comes to that given the space's folder, and what hive says of it. */
+const BROKEN: [what: string, make: (space: string) => void, says: string[]][] = [
+  ["it has no hive.yaml", (space) => rmSync(path.join(space, "hive.yaml")), unusable("isn't there")()],
+  ["its hive.yaml isn't YAML", (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: [default"), unusable("isn't YAML")()],
+  ["its hive.yaml names no factory", (space) => writeFileSync(path.join(space, "hive.yaml"), "issues: LAB\n"), unusable("names no factory")()],
+  ["neither it nor hive has the factory", (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: nosuch\n"), unusable("names the factory nosuch, which neither the space nor hive has")()],
+  [
+    "its factory has a prefix that hive doesn't know",
+    (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: acme:small\n"),
+    unusable("names the factory acme:small, but acme: is no prefix that hive knows.")(),
+  ],
+  [
+    "its own factory that it names can't be used",
+    (space) => {
+      mkdirSync(path.join(space, "factories/default"), { recursive: true });
+      writeFileSync(path.join(space, "factories/default/factory.yaml"), "name: [default");
+    },
+    ["The factory default that the space names is the space's own, and hive uses none of its own in its place.\n", `\n${SPACES}/acme/factories/default can't be used:\n- factory.yaml: `],
+  ],
+];
+
+for (const [what, make, says] of BROKEN) {
+  test(`hive factories says what is wrong with a space when ${what}, lists the others, and exits with 0`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    const good = inSpace(t, checkout, { name: "good" });
+    make(space);
+    const { status, stdout, stderr } = listed(t, "--json");
+    assert.equal(status, 0, stderr);
+    const [acme, healthy] = JSON.parse(stdout).spaces;
+    assert.equal(acme.name, "acme");
+    for (const part of says) assert.ok(acme.problem.includes(part), `${part} is in ${acme.problem}`);
+    const ownUnusable = existsSync(path.join(space, "factories/default"));
+    if (ownUnusable) {
+      const ownFolder = path.join(space, "factories/default");
+      assert.deepEqual(acme.uses, { written: "default", name: "default", whose: "space", folder: ownFolder, called: "the space acme's factory default" });
+      const [own, shipped] = acme.factories;
+      assert.equal(own.hides, true);
+      assert.equal(own.used, true);
+      assert.equal(own.graph, undefined);
+      assert.ok(own.problems.length > 0 && own.problems[0].startsWith("factory.yaml: "), JSON.stringify(own.problems));
+      assert.deepEqual(shipped, usable(FACTORY, "hive", false));
+    } else {
+      assert.equal(acme.uses, undefined);
+      assert.deepEqual(acme.factories, [usable(FACTORY, "hive", false)]);
+    }
+    assert.deepEqual(healthy, {
+      name: "good",
+      folder: good,
+      uses: { written: "default", name: "default", whose: "hive", folder: FACTORY, called: "hive's factory default" },
+      factories: [usable(FACTORY, "hive", true)],
+    });
+    const text = listed(t);
+    assert.equal(text.status, 0, text.stderr);
+    for (const part of [`acme, in ${space}\n`, `good, in ${good}\n  Uses hive's factory default\n`]) assert.ok(text.stdout.includes(part), `${part} is in ${text.stdout}`);
+  });
+}
+
+test("hive factories says for a person which factory each space uses, which of its own hide hive's, and what is wrong with any", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { factories: ["default", "small"] });
+  const broken = inSpace(t, checkout, { name: "broken", factories: ["small"] });
+  writeFileSync(path.join(broken, "factories/small/factory.yaml"), "name: [small");
+  const { status, stdout, stderr } = listed(t);
+  assert.equal(status, 0, stderr);
+  for (const part of [
+    `acme, in ${space}\n  Uses the space acme's factory default\n  Its own factories:\n    default, which hides hive's factory default\n    small\n  hive's factories:\n    default\n`,
+    `broken, in ${broken}\n  Uses hive's factory default\n  Its own factories:\n    small, which can't be used:\n      - factory.yaml: `,
+  ])
+    assert.ok(stdout.includes(part), `${part} is in ${stdout}`);
+});
+
+test("with no spaces, hive factories says so and exits with 0", (t) => {
+  const text = listed(t);
+  assert.equal(text.status, 0, text.stderr);
+  assert.equal(text.stdout, `There are no spaces in ${SPACES}.\n`);
+  const json = listed(t, "--json");
+  assert.equal(json.status, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout), { spaces: [] });
+});
 
 test("a space's other keys, a second link to the repo, and what else is among the spaces change nothing", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
