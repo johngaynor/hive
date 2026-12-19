@@ -53,6 +53,8 @@ automerge-except:
   - src/reach.ts
   - src/no-limit.ts
   - src/guard.ts
+  # The notifier, which holds the token of the human's bot and will act for them.
+  - src/notify/
 
 # A routine's card becomes an issue of this Linear team, and starts. See "Where
 # a routine's card goes" in README.md.
