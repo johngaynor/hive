@@ -15,7 +15,9 @@
 // name, one choice for this computer too. ~/.hive/api-key has it, and api-key.ts
 // reads and writes that, and says whether the keychain has no item for it. The
 // choices are the names of the keys that keys.ts finds in the keychain. No key
-// gets here, only names.
+// that is there gets here, only names. Each has a Remove button, and below them
+// are the boxes for the name and the key of one to add or replace. Neither a save
+// nor a removal changes the pick.
 // Claude's also shows the usage of every account, with its figures or why it has
 // none, as the Usage section on the left last read it and shared it through
 // usage.js. Until that section's first read in this run of Herdr, it says that
@@ -23,14 +25,16 @@
 // Usage section show it at once, and the one it shows is marked. usage.js keeps
 // the pick, by the account's name.
 //
-// Each section ends with whether its API key is in the macOS keychain, as keys.ts
-// says when the dialog opens. A key that is set has a Remove button, which has
-// keys.ts take it out of there. No key that is there ever gets here. Each can be
-// set too: keys.ts gets the one in the box through a file, since all that a
-// program is given shows in the process list. It keeps Linear's only when Linear
-// takes it, and doesn't ask Anthropic about Anthropic's or the Admin key.
+// Linear's also has whether its API key is in the macOS keychain, as keys.ts says
+// when the dialog opens, and Claude's has that of the Admin key. A key that is set
+// has a Remove button, which has keys.ts take it out of there. No key that is there
+// ever gets here. Each can be set too, as an API key can: keys.ts gets the one in
+// the box through a file, since all that a program is given shows in the process
+// list. It keeps Linear's only when Linear takes it, and doesn't ask Anthropic
+// about an API key or the Admin key. The name of an API key is given to it as it
+// is, so it is checked here first: it could be a key that was pasted in that box.
 //
-// Claude's has a third key, an Anthropic Admin key, which is only ever used to
+// The Admin key is another kind of key of Anthropic's, which is only ever used to
 // read the organization's API spend this month. Once keys.ts says that it is set,
 // as the dialog opens and after it is saved, the dialog runs spend.ts, which reads
 // it, and shows the total, and how old Anthropic's figures are, or why it has none.
@@ -64,15 +68,15 @@ const KEYS_MS = 40_000;
 const SAVE_MS = 100_000;
 /** How long spend.ts gets. It gives the keychain 30 seconds and Anthropic 30, and then has to say so. */
 const SPEND_MS = 70_000;
-/** The keys, by the names that keys.ts has for them: what the dialog calls each, its item in the keychain, the id of its box, what is said above that, and what is said while it is saved. */
+/** The keys, by the names that keys.ts has for them: what the dialog calls each, its item in the keychain, the id of its box, what is said above that, and what is said while it is saved. An API key is called by a name of the user's, which its item has too, so `anthropic` has neither. */
 const KEYS = {
   linear: {
     name: "Linear", item: "hive-linear", box: "settings-key", saving: "Checking the key with Linear…",
     about: "A personal API key from Linear's settings, under Security & access. hive checks it with Linear, and then keeps it in place of the one before.",
   },
   anthropic: {
-    name: "Anthropic", item: "hive-anthropic", box: "settings-anthropic-key", saving: "Saving the key…",
-    about: "An API key from the Claude Console, for when Billing is API. hive keeps it in place of the one before, and doesn't check it with Anthropic.",
+    box: "settings-anthropic-key", saving: "Saving the key…",
+    about: "An API key from the Claude Console to add, under a name of your own. hive keeps it in place of any key of that name, and doesn't check it with Anthropic. The key called default is billed until you pick another.",
   },
   admin: {
     name: "Admin", item: "hive-anthropic-admin", box: "settings-admin-key", saving: "Saving the key…",
@@ -139,6 +143,13 @@ export function tellApiKey(pick) {
 /** The keychain item of the API key called `name`. */
 export const keyItem = (name) => (name === "default" ? "hive-anthropic" : `hive-anthropic/${name}`);
 
+/** Why `name` can't be that of an API key, or null when it can, by the rule of isKeyName in src/billing.ts. It quotes none of `name`, which could be a key. */
+function wrongName(name) {
+  if (name === "") return "The key needs a name of your own, such as work.";
+  if (/^[A-Za-z0-9._-]{1,64}$/.test(name)) return null;
+  return "What is in the name box can't be the name of a key: a name has only letters, digits, ., _ and -, up to 64 of them.";
+}
+
 /** The command that puts the key called `name` in the keychain, which asks for it. */
 const addKey = (name) => `security add-generic-password -U -s ${keyItem(name)} -a "$USER" -w`;
 
@@ -169,14 +180,14 @@ const SEVERAL = [
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, some have one of the agents' account, which is else the one that claude is signed in to, as Settings has it, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. */
 const STATES = [
   { space: null, say: null, billing: UNREAD, account: UNREAD_ACCOUNT, apiKey: UNREAD_API_KEY, keys: null, layout: "work", usage: null },
-  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: false }, admin: { set: false }, environment: false, apiKeys: ["default", "work"] }, apiKey: { on: { name: "default", missing: false }, busy: false, say: null }, account: { on: { folder: SEVERAL[1].name, signIn: null }, busy: true, say: { text: "Setting it to out…", bad: false } }, usage: SEVERAL, picked: SEVERAL[1].name },
-  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, anthropic: { set: true }, admin: { set: true }, environment: true, apiKeys: [] }, apiKey: { on: { name: "work", missing: true }, busy: false, say: null }, account: { on: { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }, busy: false, say: null }, usage: ONE, spend: { reading: true } },
-  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: true, apiKeys: ["default", "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-others-here", "work"] }, apiKey: { on: { name: "default", missing: false }, busy: true, say: { text: "Setting it to work…", bad: false } }, removals: { linear: removing("linear"), anthropic: refused("anthropic", "security: SecKeychainItemDelete: User interaction is not allowed."), admin: removing("admin") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } } },
-  { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, account: { on: null, busy: false, say: { text: "/Users/you/.hive/account has something other than the name of a folder in it, so hive can't tell which account its agents run on.", bad: true } }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
-  { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
-  { space: "api", say: null, credits: { busy: true }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z", used: 1234 }, credit: { dollars: 200, day: 15 } } },
-  { space: "api", say: null, credits: { busy: false, credit: { text: "The monthly credit has to be a positive number of dollars, such as 200.", bad: true }, day: { text: "The credit day has to be a whole number from 1 to 31.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, anthropic: { set: true }, admin: { set: true }, environment: false }, spend: { spend: { cents: 41280, refreshedAt: null, used: 19950 }, credit: { dollars: 199.5, day: 31 } } },
-  { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, anthropic: { problem: "it gave no answer in 30 seconds" }, admin: { set: false }, environment: false, apiKeys: { problem: "it gave no answer in 30 seconds" } }, apiKey: { on: null, busy: false, say: { text: "Which API key hive's agents are billed to can't be saved in /Users/you/.hive/api-key: EACCES: permission denied, open '/Users/you/.hive/api-key.new'", bad: true } }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
+  { space: "api", say: null, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false, apiKeys: ["default", "work"] }, apiKey: { on: { name: "default", missing: false }, busy: false, say: null }, account: { on: { folder: SEVERAL[1].name, signIn: null }, busy: true, say: { text: "Setting it to out…", bad: false } }, usage: SEVERAL, picked: SEVERAL[1].name },
+  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, admin: { set: true }, environment: true, apiKeys: [] }, apiKey: { on: { name: "work", missing: true }, busy: false, say: null }, account: { on: { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }, busy: false, say: null }, usage: ONE, spend: { reading: true } },
+  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, admin: { set: true }, environment: true, apiKeys: ["default", "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-others-here", "work"] }, apiKey: { on: { name: "default", missing: false }, busy: true, say: { text: "Setting it to work…", bad: false } }, removals: { "hive-linear": removing("Linear key"), "hive-anthropic": removing("API key default"), "hive-anthropic/work": refused("API key work", "security: SecKeychainItemDelete: User interaction is not allowed."), "hive-anthropic-admin": removing("Admin key") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } } },
+  { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, account: { on: null, busy: false, say: { text: "/Users/you/.hive/account has something other than the name of a folder in it, so hive can't tell which account its agents run on.", bad: true } }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
+  { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
+  { space: "api", say: null, credits: { busy: true }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z", used: 1234 }, credit: { dollars: 200, day: 15 } } },
+  { space: "api", say: null, credits: { busy: false, credit: { text: "The monthly credit has to be a positive number of dollars, such as 200.", bad: true }, day: { text: "The credit day has to be a whole number from 1 to 31.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, spend: { spend: { cents: 41280, refreshedAt: null, used: 19950 }, credit: { dollars: 199.5, day: 31 } } },
+  { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, admin: { set: false }, environment: false, apiKeys: { problem: "it gave no answer in 30 seconds" } }, apiKey: { on: null, busy: false, say: { text: "Which API key hive's agents are billed to can't be saved in /Users/you/.hive/api-key: EACCES: permission denied, open '/Users/you/.hive/api-key.new'", bad: true } }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
   {
     space: "api", say: { text: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear.", bad: true },
     keys: { ...unknown("security: SecKeychainSearchCopyNext: User interaction is not allowed."), environment: true },
@@ -197,8 +208,10 @@ export class Settings {
   keySays = {};
   /** Whether a key is being saved, whichever it is. Only one is at a time, since keys.ts deletes the folder that they go through each time it runs for a save or a read. */
   keyBusy = false;
-  /** The last removal of each key that failed or still goes on, by the key's name in KEYS: whether it goes on, and what is said of it. */
+  /** The last removal of each key that failed or still goes on, by the key's item in the keychain: whether it goes on, and what is said of it. */
   removals = {};
+  /** Whether a key came or went while the pick of the API key was being read or saved, so that what is then said of it may be old. */
+  pickIsOld = false;
   /** The organization's API spend this month: null while there is no line for it, `{ reading: true }` while spend.ts runs, and else what spend.ts said, as `{ spend }` or `{ problem }`, with `credit` when it said one. */
   spend = null;
   /** The same as `say`, for the box of the credit and of its day, by its name in CREDITS. */
@@ -211,6 +224,8 @@ export class Settings {
   constructor(cx) {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
     this.keyBoxes = { linear: keyBox(), anthropic: keyBox(), admin: keyBox() };
+    /** The box for the name of the API key in `keyBoxes.anthropic`. */
+    this.keyName = InputState.new({ placeholder: "Name, such as work" });
     this.creditBoxes = Object.fromEntries(Object.entries(CREDITS).map(([name, { placeholder }]) => [name, InputState.new({ placeholder })]));
     if (checking()) return;
     for (const [name, box] of Object.entries(this.creditBoxes)) {
@@ -226,6 +241,8 @@ export class Settings {
       box.on("submit", (_event, cx) => this.saveKey(key, cx));
       box.on("change", (_event, cx) => cx.notify());
     }
+    this.keyName.on("submit", (_event, cx) => this.saveKey("anthropic", cx));
+    this.keyName.on("change", (_event, cx) => cx.notify());
     this.askBilling(cx);
     this.askKeys(cx);
     this.askAccount(cx);
@@ -233,17 +250,23 @@ export class Settings {
   }
 
   draw(t) {
-    const of = (say, box) => (say?.of === box.value() ? say : null);
-    const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.entries(this.keyBoxes).map(([key, box]) => [key, of(this.keySays[key], box)])) };
-    const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box)])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits };
-    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx) };
-    return page(t, this.box, this.keyBoxes, this.creditBoxes, state, does);
+    const of = (say, text) => (say?.of === text ? say : null);
+    const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
+    const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits };
+    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx) };
+    return page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
+  }
+
+  /** What is typed for `key`, which is in two boxes for an API key. */
+  typed(key) {
+    const text = this.keyBoxes[key].value();
+    return key === "anthropic" ? `${this.keyName.value()}\n${text}` : text;
   }
 
   samples(t) {
-    const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, lay() {}, pickAccount() {}, setCredit() {} };
-    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, this.creditBoxes, state, does)));
+    const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, lay() {}, pickAccount() {}, setCredit() {} };
+    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does)));
   }
 
   /** Has spend.ts keep what is in the box of `name` in CREDITS, and shows the spend that it then reads. When spend.ts refuses it, it says why under the box, and the line stays as it was. */
@@ -370,15 +393,25 @@ export class Settings {
         // One that couldn't be picked says nothing of which is on.
         if (name !== undefined) on = await runApiKey().catch(() => null);
       }
+      while (this.pickIsOld) {
+        this.pickIsOld = false;
+        on = await runApiKey().catch((error) => {
+          say ??= { text: error.message, bad: true };
+          return null;
+        });
+      }
       this.apiKey = { on, busy: false, say };
       tellApiKey(on);
       cx.notify();
     });
   }
 
-  /** Reads again whether the API key that is picked is missing, unless a pick is being saved, which reads it once it is. */
+  /** Reads again whether the API key that is picked is missing, once any read or save of the pick that goes on has ended. */
   askAgain(cx) {
-    if (this.apiKey.busy) return;
+    if (this.apiKey.busy) {
+      this.pickIsOld = true;
+      return;
+    }
     this.apiKey = { ...this.apiKey, busy: true };
     this.askApiKey(cx);
   }
@@ -420,16 +453,19 @@ export class Settings {
     }
   }
 
-  /** Has keys.ts keep what is in the box of `key`, linear or anthropic, when it finds nothing wrong with it. The box is emptied once it is kept, and is else left as it is. */
+  /** Has keys.ts keep what is in the box of `key`, linear, anthropic or admin, when it finds nothing wrong with it. One of anthropic is kept under the name in its other box. The boxes are emptied once it is kept, and are else left as they are. */
   saveKey(key, cx) {
     if (this.keyBusy) return; // A click can come before the buttons are drawn as dimmed.
-    const box = this.keyBoxes[key];
-    const sent = box.value();
+    const boxes = [this.keyBoxes[key], ...(key === "anthropic" ? [this.keyName] : [])];
+    const [sent, named] = boxes.map((box) => box.value());
+    const name = named?.trim();
+    const all = this.typed(key);
     const say = (text, bad) => {
-      this.keySays[key] = { of: sent, text, bad };
+      this.keySays[key] = { of: all, text, bad };
     };
-    if (sent.trim() === "") {
-      say("The box is empty. Paste a key to save it.", true);
+    const wrong = (name === undefined ? null : wrongName(name)) ?? (sent.trim() === "" ? "The box is empty. Paste a key to save it." : null);
+    if (wrong !== null) {
+      say(wrong, true);
       return cx.notify();
     }
     this.keyBusy = true;
@@ -437,47 +473,73 @@ export class Settings {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await handOver(key, sent);
+        await handOver(key, sent, name);
         this.keySays[key] = null;
-        if (box.value() === sent) box.set_value(""); // Not over what was typed meanwhile.
+        [sent, named].forEach((text, i) => {
+          if (boxes[i]?.value() === text) boxes[i].set_value(""); // Not over what was typed meanwhile.
+        });
       } catch (error) {
         say(error.message, true);
       }
-      // What was said of the key before may be wrong now, also when the save failed partway.
-      this.keys = { ...this.keys, [key]: undefined };
+      // What was said of the key before may be wrong now, also when the save failed partway. The list of the API keys stays until it is read again.
+      if (key !== "anthropic") this.keys = { ...this.keys, [key]: undefined };
       cx.notify();
       await this.readKeys();
       this.keyBusy = false; // Only now, since keys.ts deletes the folder that the next key would go through.
       if (key === "admin") this.askSpend(cx); // The spend of the organization of the new key.
-      if (key === "anthropic") this.askAgain(cx); // The default key may no longer be missing.
+      if (key === "anthropic") this.askAgain(cx); // The picked key may no longer be missing.
       cx.notify();
     });
   }
 
-  /** Takes a key, linear or anthropic, out of the keychain. It shows as set until it is gone. The other key can be removed meanwhile, so this changes nothing of that one. */
+  /** Takes a key, linear or admin, out of the keychain. It shows as set until it is gone. Another key can be removed meanwhile, so this changes nothing of that one. */
   remove(key, cx) {
-    if (this.removals[key]?.busy) return; // A click can come before the button is drawn as dimmed.
-    this.removals[key] = removing(key);
+    const { item, name } = KEYS[key];
+    if (this.removals[item]?.busy) return; // A click can come before the button is drawn as dimmed.
+    this.removals[item] = removing(`${name} key`);
     cx.notify();
     cx.spawn(async (cx) => {
       let stands = { set: false };
       let removal;
       try {
-        await runKeys("remove", KEYS[key].item);
+        await runKeys("remove", item);
       } catch (error) {
-        removal = refused(key, error.message);
+        removal = refused(`${name} key`, error.message);
         // One that couldn't be removed may be there still, or not.
         stands = await runKeys().then(JSON.parse).catch((error) => unknown(error.message)).then((keys) => keys[key]);
       }
       this.keys = { ...this.keys, [key]: stands };
-      this.removals[key] = removal;
+      this.removals[item] = removal;
       if (key === "admin" && stands?.set !== true) this.askSpend(cx); // Which then runs nothing, and the line goes.
-      if (key === "anthropic") {
-        // The Anthropic key is the API key called default.
-        const names = this.keys.apiKeys;
-        if (removal === undefined && Array.isArray(names)) this.keys.apiKeys = names.filter((name) => name !== "default");
-        this.askAgain(cx);
+      cx.notify();
+    });
+  }
+
+  /** Takes the API key called `name` out of the keychain, as `remove` does. When it is the one that is picked, it stays picked, and is missing. */
+  removeApiKey(name, cx) {
+    const item = keyItem(name);
+    if (this.removals[item]?.busy) return; // A click can come before the button is drawn as dimmed.
+    this.removals[item] = removing(`API key ${name}`);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let gone = true;
+      let removal;
+      try {
+        await runKeys("remove", item);
+      } catch (error) {
+        removal = refused(`API key ${name}`, error.message);
+        // It may be there still, or not. When that can't be told, it stays in the list, with why it wasn't removed.
+        const names = await runKeys().then((text) => JSON.parse(text).apiKeys).catch(() => null);
+        gone = Array.isArray(names) && !names.includes(name);
       }
+      this.removals[item] = removal;
+      if (gone) {
+        const names = this.keys?.apiKeys;
+        if (Array.isArray(names)) this.keys = { ...this.keys, apiKeys: names.filter((one) => one !== name) };
+        const { on } = this.apiKey;
+        if (on?.name === name) this.apiKey = { ...this.apiKey, on: { ...on, missing: true } }; // Else it would be listed as the one that is on.
+      }
+      this.askAgain(cx);
       cx.notify();
     });
   }
@@ -606,13 +668,13 @@ export function readable(text) {
   return unreadable;
 }
 
-/** A removal that goes on, and one that failed. Functions, so that STATES can use them. */
+/** A removal of `key`, such as `Linear key`, that goes on, and one that failed. Functions, so that STATES can use them. */
 function removing(key) {
-  return { busy: true, say: { text: `Removing the ${KEYS[key].name} key…`, bad: false } };
+  return { busy: true, say: { text: `Removing the ${key}…`, bad: false } };
 }
 
 function refused(key, why) {
-  return { busy: false, say: { text: `hive can't remove the ${KEYS[key].name} key from the macOS keychain: ${why}`, bad: true } };
+  return { busy: false, say: { text: `hive can't remove the ${key} from the macOS keychain: ${why}`, bad: true } };
 }
 
 /** Why a script failed, by its line of stderr that starts with `Error: `. */
@@ -625,10 +687,11 @@ function keyBox() {
   return box;
 }
 
-/** Has keys.ts save `text` as `key`, linear or anthropic, which it gets through a file. It throws an Error that says why when that isn't kept, with none of `text` in it, and the file is then gone too. */
-async function handOver(key, text) {
+/** Has keys.ts save `text` as `key`, linear, admin, or anthropic and then under `name`, which it gets through a file. It throws an Error that says why when that isn't kept, with none of `text` in it, and the file is then gone too. */
+async function handOver(key, text, name) {
   const script = `${appHome()}/mods/hive/keys.ts`;
-  const ready = await exec("node", [script, "--ready", key]);
+  const which = name === undefined ? [key] : [key, name];
+  const ready = await exec("node", [script, "--ready", ...which]);
   if (ready.code !== 0) throw new Error(reason(ready.code, ready.stderr));
   const file = ready.stdout.trim();
   try {
@@ -636,7 +699,7 @@ async function handOver(key, text) {
       // What Herdr says isn't passed on, since it could quote the key.
       throw new Error(`hive couldn't write the key to the file ${file}, which its script reads it from.`);
     });
-    const { code, stderr } = await exec("node", [script, "--save", key], { timeout: SAVE_MS });
+    const { code, stderr } = await exec("node", [script, "--save", ...which], { timeout: SAVE_MS });
     if (code !== 0) throw new Error(reason(code, stderr));
   } catch (error) {
     await exec("rm", ["-f", file]).catch(() => {}); // The script deletes it, but may not have started. If this fails too, it goes when the keys are next read.
@@ -646,7 +709,7 @@ async function handOver(key, text) {
 
 /** How every key stands when the same is wrong with each. A function, so that STATES can use it. */
 function unknown(problem) {
-  return { linear: { problem }, anthropic: { problem }, admin: { problem }, apiKeys: { problem } };
+  return { linear: { problem }, admin: { problem }, apiKeys: { problem } };
 }
 
 /** What is said of the organization's API spend this month, as `spend` is in Settings, or null for no line. `now` is when it is drawn. */
@@ -672,16 +735,20 @@ export function money(cents, short = false) {
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
 
-function page(t, box, keyBoxes, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false } }, { close, save, saveKey, bill, workOn, payWith, remove, lay, pickAccount, setCredit }) {
+function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false } }, { close, save, saveKey, bill, workOn, payWith, remove, removeApiKey, lay, pickAccount, setCredit }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
-  /** All there is of a key: its box, what is said of its last save, and how it stands. */
+  /** The box to save a key with, what is said above it and of its last save, and what goes before it in its line. */
+  const savePart = (key, ...before) => [
+    div().text_color(t.muted).child(KEYS[key].about),
+    entry(t, keyBoxes[key], KEYS[key].box, `${KEYS[key].box}-save`, "Save", saves.busy, (cx) => saveKey(key, cx), ...before),
+    ...(saves[key] ? [said(t, saves[key])] : []),
+  ];
+  /** All there is of a key, linear or admin: its box, what is said of its last save, and how it stands. */
   const keyPart = (key) => [
     div().pt(4).text_color(t.foreground).child(`${KEYS[key].name} key`),
-    div().text_color(t.muted).child(KEYS[key].about),
-    entry(t, keyBoxes[key], KEYS[key].box, `${KEYS[key].box}-save`, "Save", saves.busy, (cx) => saveKey(key, cx)),
-    ...(saves[key] ? [said(t, saves[key])] : []),
+    ...savePart(key),
     ...keyLines(t, key, keys, removals, remove),
   ];
   /** The box of the credit or of its day, with what is said above it, and of its last set. Only with an Admin key. */
@@ -720,15 +787,15 @@ function page(t, box, keyBoxes, creditBoxes, { space, say, busy, saves = { busy:
       .when((account.on?.signIn ?? null) !== null, (el) => el.child(said(t, { text: missing(account.on), bad: true })))
       .child(div().pt(4).text_color(t.foreground).child("API keys"))
       .child(div().text_color(t.muted).child("The Anthropic API key in your keychain that hive's agents are billed to when Billing is API, from the next one that starts. Only the names of the keys show here."))
-      .child(apiKeysPart(t, keys?.apiKeys, apiKey, payWith))
+      .child(apiKeysPart(t, keys?.apiKeys, apiKey, removals, payWith, removeApiKey))
       .when(apiKey.say !== null, (el) => el.child(said(t, apiKey.say)))
       .when(apiKey.on?.missing === true, (el) => el.child(said(t, { text: missingKey(apiKey.on.name), bad: true })))
+      .children(savePart("anthropic", field(t, keyName, `${KEYS.anthropic.box}-name`).flex_none().w(150)))
       .child(div().pt(4).text_color(t.foreground).child("Usage"))
       .child(div().text_color(t.muted).child("How much of each Claude account's limits is used, as the Usage section last read it. With more than one, a click on an account has that section show it, and changes nothing for hive's agents."))
       .children(usage === null
         ? [said(t, { text: "Reading the usage of your Claude accounts…", bad: false })]
         : usage.map((account, i) => usageRow(t, account, i, on, pickAccount)))
-      .children(keyPart("anthropic"))
       .children(keyPart("admin"))
       .when(spent !== null, (el) => el.child(said(t, spent)))
       .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")]))
@@ -756,35 +823,50 @@ function usageRow(t, account, i, on, pickAccount) {
       : div().text_color(problem === null ? t.dim : t.ansi1).child(note));
 }
 
-/** The choices of API key, or what is said in their place. `names` is what keys.ts said of them, undefined before that, and `apiKey` is as in Settings. */
-function apiKeysPart(t, names, apiKey, payWith) {
+/** The choices of API key, each in a line with its Remove button, and what is said of its removal below that, or what is said in their place. `names` is what keys.ts said of them, undefined before that, and `apiKey` and `removals` are as in Settings. */
+function apiKeysPart(t, names, apiKey, removals, payWith, removeApiKey) {
   if (names === undefined) return said(t, { text: "Looking for your API keys…", bad: false });
   if (!Array.isArray(names)) return said(t, { text: `hive can't list your API keys: ${names.problem}`, bad: true });
   const choices = keyChoices(names, apiKey.on);
-  if (choices.length === 0) return said(t, { text: `There is no API key yet. Save one under Anthropic key below, or add one with a name of your own with: ${addKey("<name>")}`, bad: false });
-  return h_flex().flex_none().flex_wrap().gap(6).items_center().children(choices.map((one, i) =>
-    choice(t, `settings-api-key-${i}`, one.name, one.marked, apiKey.busy, (cx) => payWith(one.name, cx)).max_w_full().truncate().tooltip(`${one.name}, in the keychain item ${keyItem(one.name)}`)));
+  if (choices.length === 0) return said(t, { text: "There is no API key yet. Add one below.", bad: false });
+  return v_flex().flex_none().gap(6).children(choices.flatMap(({ name, marked }, i) => {
+    const item = keyItem(name);
+    const removal = removals[item];
+    return [
+      h_flex().flex_none().gap(8).items_center()
+        .child(h_flex().flex_1().min_w(0)
+          .child(choice(t, `settings-api-key-${i}`, name, marked, apiKey.busy, (cx) => payWith(name, cx)).max_w_full().truncate().tooltip(`${name}, in the keychain item ${item}`)))
+        .child(removeButton(t, `settings-remove-api-key-${i}`, removal, (cx) => removeApiKey(name, cx))),
+      ...(removal === undefined ? [] : [said(t, removal.say)]),
+    ];
+  }));
 }
 
 const heading = (t, text) => div().font_semibold().text_size(13).text_color(t.foreground).child(text);
 
 const said = (t, { text, bad }) => div().text_color(bad ? t.ansi1 : t.muted).child(text);
 
-/** A box to type in, and the button that saves what is in it. */
-const entry = (t, box, id, button, label, busy, save) => h_flex().flex_none().gap(8).items_center()
-  .child(h_flex().id(id).flex_1().min_w(0).h(26).pr(3).items_center().rounded(6).border_1().border_color(t.border)
-    .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground)))
+/** A box to type in. Whoever draws it says how wide it is. */
+const field = (t, box, id) => h_flex().id(id).h(26).pr(3).items_center().rounded(6).border_1().border_color(t.border)
+  .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground));
+
+/** A box to type in, and the button that saves what is in it, with `before` in front of them. */
+const entry = (t, box, id, button, label, busy, save, ...before) => h_flex().flex_none().gap(8).items_center()
+  .children(before)
+  .child(field(t, box, id).flex_1().min_w(0))
   .child(div().id(button).flex_none().px(12).py(4).rounded(6).bg(t.foreground).text_color(t.background).font_semibold().cursor_pointer().opacity(busy ? 0.5 : 1)
     .on_click((_event, cx) => save(cx)).child(label));
+
+/** The button that removes a key, dimmed while that goes on. `removal` is as in Settings. */
+const removeButton = (t, id, removal, remove) => div().id(id).flex_none().px(12).py(4).rounded(6).border_1().border_color(t.border).text_color(t.foreground).cursor_pointer().opacity(removal?.busy ? 0.5 : 1)
+  .hover((s) => s.bg(t.hover)).on_click((_event, cx) => remove(cx)).child("Remove");
 
 /** How a key stands, with a Remove button when it is set, and what is said of its removal. */
 function keyLines(t, key, keys, removals, remove) {
   const line = said(t, standing(KEYS[key].name, keys?.[key]));
-  const removal = removals?.[key];
-  const button = () => div().id(`settings-remove-${key}`).flex_none().px(12).py(4).rounded(6).border_1().border_color(t.border).text_color(t.foreground).cursor_pointer().opacity(removal?.busy ? 0.5 : 1)
-    .hover((s) => s.bg(t.hover)).on_click((_event, cx) => remove(key, cx)).child("Remove");
+  const removal = removals[KEYS[key].item];
   return [
-    keys?.[key]?.set ? h_flex().flex_none().gap(8).items_center().child(line.flex_1().min_w(0)).child(button()) : line,
+    keys?.[key]?.set ? h_flex().flex_none().gap(8).items_center().child(line.flex_1().min_w(0)).child(removeButton(t, `settings-remove-${key}`, removal, (cx) => remove(key, cx))) : line,
     ...(removal === undefined ? [] : [said(t, removal.say)]),
   ];
 }

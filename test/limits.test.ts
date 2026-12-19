@@ -403,7 +403,7 @@ async function dialog(billing = "subscription", names = ["default"], apiKey = DE
   const cx = context();
   const settings = new Settings(cx);
   world.reads.shift()({ code: 0, stdout: `${billing}\n`, stderr: "" });
-  world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, anthropic: { set: false }, environment: false, apiKeys: names }), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, environment: false, apiKeys: names }), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify(OWN), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify(apiKey), stderr: "" });
   await Promise.all(cx.spawned);
