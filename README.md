@@ -887,7 +887,7 @@ When nobody is signed in on the Mac's screen, as when you install it over SSH, i
 
 ### Telegram notifications
 
-hive can tell you things in a Telegram chat on your phone, through a bot of your own. For now it pairs one chat and sends it a test message. Telegram lets only one program read a bot's updates at a time, so one process on the computer, `hive notifier`, owns the bot.
+hive can tell you things in a Telegram chat on your phone, through a bot of your own. The chat mirrors [the Dashboard](#your-cards-in-herdr): it is told what your cards do, and its buttons do what the Dashboard's do. It isn't a chat with Claude, and it starts no card. Telegram lets only one program read a bot's updates at a time, so one process on the computer, `hive notifier`, owns the bot.
 
 First make a bot with [@BotFather](https://t.me/BotFather) in Telegram, and save the token that it gives you in the macOS keychain. This asks for it, so that it isn't in your shell's history:
 
@@ -905,9 +905,13 @@ hive notifier
 
 - **One runs on a computer at most.** A second one refuses and says that one runs already.
 - **Pair your chat** with `hive notifier pair` in another terminal. It prints a code of 8 characters. Send it to the bot, bare or as `/start <code>`, and the bot answers "Paired with hive". The first chat that sends it is the only one paired, and the code is spent then. It has no time limit, and a new `hive notifier pair` replaces it. While a chat is paired, `pair` refuses until you run `hive notifier unpair`, which forgets that chat.
-- **Every other chat is ignored.** It gets no answer, and the notifier notes only its chat id, never what it sent.
+- **Every other chat is ignored.** It gets no answer, and the notifier notes only its chat id, never what it sent. Its presses of buttons and its replies do nothing either.
 - **Check it all works** with `hive notifier test`, which sends the paired chat a test message, whether or not the notifier runs.
-- **What it keeps is in `~/.hive/notifier`,** which only you can read: the paired chat, the code that waits, and how far it has read the updates.
+- **Each new line of [the events file](#the-events-file) is sent to the paired chat, once.** `needs-human`, `failed` and `waiting-on-you` come with sound, and `started`, `pr-opened`, `merged` and `routine-ended` with none. A message has the card's name and title, or the routine's name, the event's one line on what happened, and **Open PR** and **Open in Linear** (**Open issue** for an issue elsewhere) where the card has them. The notifier remembers the last event it has seen to, so that one that starts again sends nothing twice, and sends what was written while it was off. The first time it runs, it starts from the end of the file, and sends nothing from before. With no chat paired, the events are passed over.
+- **When Telegram can't be reached,** the notifier says so and tries the same event again every 5 seconds, in order. Nothing in hive waits for it: a card writes its event and goes on. A message that Telegram refuses for good, as with a 400, is passed over, with why.
+- **Its buttons act on the card in its worktree, as the Dashboard's do.** **Yes**, on a question whose step recommends something, runs `hive answer yes`. **Approve**, at a gate, runs `hive answer approve`. **Resume**, on a card that is stuck, runs `hive resume`. **Stop**, on a card that is working, runs `hive stop`. A reply to the message of a question, or of a failed card that `hive answer` takes, runs `hive answer` with what you wrote. A card that goes on runs on by itself, as one that a chat started does. Which buttons a message has goes by how the card stood when it was sent.
+- **A button acts only while the card stands as it did when the message was sent:** still at that question, still stuck where it was, or still working. Otherwise nothing runs. Either way the message is then edited to say what was sent, or why not, such as `Not sent: this was already answered. It is now Working: build.`, with what the command said when it failed, and its action buttons go.
+- **What it keeps is in `~/.hive/notifier`,** which only you can read: the paired chat, the code that waits, how far it has read the updates, the last event it has seen to (`events`), and the messages that it sent of events for 8 days, so that their buttons and replies find their card (`sent`).
 
 **All of this can be done in Herdr too.** The settings, behind the gear, end with a **Telegram** section. Paste the bot's token there and press Save: hive asks Telegram's `getMe` whose bot it is, and keeps the token in `hive-telegram` only when Telegram takes it, and else says why in red. The token goes to hive through a file that only you can open and that is gone at once, never as an argument, and the dialog never shows it. The section says whether a token is set, with a **Remove token** button, and which chat is paired. **Pair**, **Unpair** and **Test message** run `hive notifier pair`, `unpair` and `test`, and show what each said, in red when it failed, such as with no token or no chat paired. While the code from Pair waits, the section looks every 3 seconds whether a chat has sent it, and then shows that chat as paired in place of the code. Start the notifier itself from [Services](#your-cards-in-herdr), whose bell shows whether it runs.
 
@@ -1422,7 +1426,7 @@ jq -rs 'map(select(.commit and (.uncommitted | not) and (.areas | not))) | group
 
 ### The events file
 
-hive writes a line to `~/.hive/events.jsonl` at each moment that you may care about, for something else to bring to your phone. There is one file for the whole computer, which only you can read. Every hive on the computer adds lines to it, each in one write, so that several can write at once. Writing an event never waits on the network, and it never stops a card: when the file can't be written, hive says why once on stderr, the event is lost, and the card goes on.
+hive writes a line to `~/.hive/events.jsonl` at each moment that you may care about, for something else to bring to your phone, such as [the notifier](#telegram-notifications), which sends each line to your Telegram chat. There is one file for the whole computer, which only you can read. Every hive on the computer adds lines to it, each in one write, so that several can write at once. Writing an event never waits on the network, and it never stops a card: when the file can't be written, hive says why once on stderr, the event is lost, and the card goes on.
 
 | Event | When |
 |---|---|
