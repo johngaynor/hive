@@ -906,7 +906,7 @@ for (const [what, apiKey, spent, before] of PICKED_BEFORE) {
   });
 }
 
-/** Each row is the name that a key is saved under, the billing, what api-key.ts answers as the dialog opens, or null when it does so only after the save, what it answers after the save, what spend.ts answers as the dialog opens, and whether it is run again after the save. */
+/** Each row is the name that a key is saved under, the billing, what api-key.ts answers as the dialog opens, or null when it does so only after the save, what it answers to the read after the save, what spend.ts answers as the dialog opens, and whether it is run again after the save. */
 const REPLACED: [what: string, saved: "default" | "work", mode: string, before: object | null, after: { stdout: string }, spent: { stdout: string }, again: boolean][] = [
   ["the default key is picked", "default", "api", PAYS("default"), PAYS("default"), SPENT_BY("default", 1234), true],
   ["the default key is picked and was missing", "default", "api", PAYS("default", true), PAYS("default"), SPENT_BY("default", 1234), true],
@@ -936,7 +936,11 @@ for (const [what, saved, mode, before, after, spent, again] of REPLACED) {
     }
     if (JSON.parse(spent.stdout).key === saved) assert.equal(world.kept["hive-spend"] ?? null, null, "the sidebar has no figure of the key before, also if the dialog closes now");
     else assert.deepEqual(world.kept["hive-spend"], kept);
-    (before === null ? answerApiKey : world.reads.shift())(after);
+    if (before === null) {
+      answerApiKey(PAYS(saved, true)); // From before the save, so the pick is read once more.
+      await setImmediate();
+    }
+    world.reads.shift()(after);
     await setImmediate();
     const scripts = world.asked.filter(([, [script]]: [string, string[]]) => script === SPEND_SCRIPT);
     assert.equal(scripts.length, again ? 1 : 0);
