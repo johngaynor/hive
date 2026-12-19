@@ -553,6 +553,8 @@ Each starts or stops only its own service, and neither can be pressed again whil
 
 Under the rows is one list of what both did, the newest first across both, each with its time, or the day too when it wasn't today, and what it is about. Each line starts with the icon of the service that did it, the ones the sidebar's Services section has: the eye for the watch and the queue for the dispatcher. A line is dimmed while its own service is off, so with the watch running and the dispatcher off only the dispatcher's lines are dimmed. With nothing from either, there is no list.
 
+Over the list, a toggle chooses which lines it shows: **Both**, only the **Watch**'s or only the **Dispatcher**'s, so that the dispatcher's many lines don't drown the watch's. The chosen one is drawn lit. Each shows its lines newest first, with their icons and dimming as above. Both is chosen each time Herdr starts, and the choice stays while you go to other tabs and spaces. When the chosen service has done nothing while the other has, the list says so in one dim line, `Nothing from the watch yet.` or `Nothing from the dispatcher yet.` With nothing from either, there is no toggle either.
+
 The watch's lines are about the card, machine or repo, and say:
 
 - **A card it sent back,** and what for, which is a conflict or the checks that failed, with why its branch couldn't be updated first, if that was so.
