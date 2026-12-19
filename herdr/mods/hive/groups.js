@@ -23,11 +23,21 @@ export function ownIssues(issues, label) {
 }
 
 /**
- * The groups of `issues`, one for each status, by its type and then by the team's own order. A row is an issue, how
- * many levels it is under another, and whether one of `cards` is of it. A sub-issue comes after its parent, in the
- * parent's group, when that is one of `issues` too. Other than that, the issues keep the order they come in.
+ * The space's label, `label`, when the issue has no label of a space at all, so that the watch won't start it from
+ * Todo until it has that one. Null when it has one, or when `label` is null, since the space can't be told.
  */
-export function groupsOf(issues, cards) {
+export function noSpaceOf({ labels = [] }, label) {
+  return label !== null && !labels.some((name) => name.startsWith(SPACE)) ? label : null;
+}
+
+/**
+ * The groups of `issues`, one for each status, by its type and then by the team's own order. A row is an issue, how
+ * many levels it is under another, whether one of `cards` is of it, and the space's label, `label`, as `noSpace` when
+ * the issue has no label of a space, as noSpaceOf gives it. A sub-issue comes after its parent, in the parent's group,
+ * when that is one of `issues` too. Other than that, the issues keep the order they come in.
+ * @param {string | null} [label]
+ */
+export function groupsOf(issues, cards, label = null) {
   const listed = new Set(issues.map(({ id }) => id));
   const under = new Map(); // The sub-issues of each issue that has any here, by its id.
   const groups = new Map();
@@ -38,7 +48,7 @@ export function groupsOf(issues, cards) {
   }
   return [...groups.values()]
     .sort(([{ state: a }], [{ state: b }]) => TYPES.indexOf(a.type) - TYPES.indexOf(b.type) || a.position - b.position)
-    .map((top) => ({ name: top[0].state.name, rows: rowsOf(top, under, cards) }));
+    .map((top) => ({ name: top[0].state.name, rows: rowsOf(top, under, cards).map((row) => ({ ...row, noSpace: noSpaceOf(row.issue, label) })) }));
 }
 
 /**
@@ -54,7 +64,8 @@ export function groupsOf(issues, cards) {
  *
  * `label` is the space's, as ownIssues has it. An issue of `all` that isn't the space's own, and that is the first blocker
  * of one in Blocked, is placed in Blocked too, as any blocker is, and nowhere else. Its rows have the name of its space,
- * after `Space/`, as `space`, where the others have null. With `label` null, every issue is the space's own.
+ * after `Space/`, as `space`, where the others have null. With `label` null, every issue is the space's own. Each row
+ * also has `noSpace`, as groupsOf gives it.
  */
 export function chainsOf(issues, all, cards, label) {
   const listed = new Map(all.map((issue) => [issue.id, issue]));
@@ -93,7 +104,7 @@ export function chainsOf(issues, all, cards, label) {
     .map(({ name, ready = false, dulled, under: below, top }) => ({
       name,
       dulled,
-      rows: rowsOf(top, below, cards).map((row) => ({ ...row, ready, space: spaceOf(row.issue), blockers: blockers.get(row.issue.id), head: below === under && isHead(row.issue) })),
+      rows: rowsOf(top, below, cards).map((row) => ({ ...row, ready, space: spaceOf(row.issue), noSpace: noSpaceOf(row.issue, label), blockers: blockers.get(row.issue.id), head: below === under && isHead(row.issue) })),
     }));
 }
 

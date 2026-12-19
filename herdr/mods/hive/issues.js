@@ -6,6 +6,9 @@
 // count is of those listed. Its blockers still come from the team's whole list,
 // so an issue that another space's issue blocks stays blocked, and in Block
 // Chains that issue shows over it, only there, with a tag that names its space.
+// While the space's label can be told, one with no Space label has a tag, no
+// space, in both tabs, since the watch won't start it from Todo until it has the
+// space's label, which pointing at the tag names. hive puts it on no issue.
 // One that has a card in the repo is marked. A click on one opens it in Linear.
 // The Block Chains tab has the same issues in four sections: at the top those that
 // are ready to start, then the blocked ones, each under what blocks it, then the
@@ -63,7 +66,7 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** The issues that `herdr-app check` draws. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. All but i8 are the space's own, api's: i6 and i7 have no label of a space. i8 is of the space web, and blocks i9, so Block Chains shows it over i9 with its space's tag. */
+/** The issues that `herdr-app check` draws. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. All but i8 are the space's own, api's: i6 and i7 have no label of a space, so each has the tag no space. i8 is of the space web, and blocks i9, so Block Chains shows it over i9 with its space's tag. */
 const ISSUES = [
   { id: "i9", identifier: "LAB-1240", title: "Email the receipts", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [{ id: "i8" }] },
   { id: "i8", identifier: "LAB-1239", title: "Send mail from the shop", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/web"], blockers: [] },
@@ -159,7 +162,7 @@ export class Issues {
 
 /** The Issues tab, by status. `cards` are the repo's. */
 export function body(t, state, search, cards) {
-  return found(t, state, search, "issues", (shown) => groupsOf(shown, cards));
+  return found(t, state, search, "issues", (shown, _all, label) => groupsOf(shown, cards, label));
 }
 
 /** The Block Chains tab, with the issues that are ready to start, the blocked ones, each under its blocker, the unblocked ones, and those with sub-issues. `cards` are the repo's. `starts` is for Start and Start all: why nothing can be started, or null, as `cant`, how the start `of` an issue stands by its identifier, as startOf in starting.js gives it, and what a click does with the identifiers of the issues to start, as `start`. */
@@ -200,8 +203,8 @@ function line(text, color) {
   return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
 }
 
-/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has a Start of its own. The elements of both have ids of their own, since the issue has a row in Unblocked too. One with a `space` is of that other space, and in Blocked only as a blocker: a tag says which. */
-function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false, space = null }, dulled, starts) {
+/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has a Start of its own. The elements of both have ids of their own, since the issue has a row in Unblocked too. One with a `space` is of that other space, and in Blocked only as a blocker: a tag says which. One with a `noSpace`, the space's label, has no label of a space, so the watch won't start it from Todo: a tag says so, and names that label. */
+function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false, space = null, noSpace = null }, dulled, starts) {
   const { starting, why } = ready ? starts.of(identifier) : { starting: false, why: null };
   const names = blockers.map((blocker) => blocker.identifier);
   const key = ready ? `ready-${id}` : head ? `head-${id}` : id;
@@ -215,6 +218,7 @@ function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, 
       .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(names.length > 0, (el) => el.child(div().id(`issue-blockers-${key}`).flex_none().text_color(t.muted).tooltip(`Blocked by ${names.join(" and ")}`).child(`by ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}`)))
     .when(space !== null, (el) => el.child(div().id(`issue-space-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(`Of the space ${space}, not this one`).child(space)))
+    .when(noSpace !== null, (el) => el.child(div().id(`issue-no-space-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(`The watch won't start it from Todo until it has the label ${noSpace}`).child("no space")))
     .when(hasCard, (el) => el.child(div().id(`issue-card-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip("It has a card in this repo already").child("card")))
     .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name))
     .when(ready, (el) => el.child(startButton(t, identifier, starting, starts)));

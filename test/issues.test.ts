@@ -163,14 +163,16 @@ test("both tabs leave out the issues of another space, and count only those they
   const { pick, draw, pill } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
   const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
   const rows = (name: string, status = "Backlog") => [name, `About ${name}`, status];
-  assert.deepEqual(listed("issues"), ["Todo", ...rows("LAB-1", "Todo"), "Backlog", ...rows("LAB-4"), ...rows("LAB-2")]);
+  /** The row of an issue with no Space label, which says so. */
+  const bare = (name: string, status = "Backlog") => [name, `About ${name}`, "no space", status];
+  assert.deepEqual(listed("issues"), ["Todo", ...bare("LAB-1", "Todo"), "Backlog", ...rows("LAB-4"), ...bare("LAB-2")]);
   assert.deepEqual(pill(), ["Issues", "3"]);
 
   pick("Block Chains");
   assert.deepEqual(listed("chains"), [
-    "Ready to start", "Start all", ...rows("LAB-2"), "Start",
+    "Ready to start", "Start all", ...bare("LAB-2"), "Start",
     "Blocked", "LAB-3", "About LAB-3", "web", "Todo", "LAB-4", "About LAB-4", "by LAB-3", "Backlog",
-    "Unblocked", ...rows("LAB-2"), ...rows("LAB-1", "Todo"),
+    "Unblocked", ...bare("LAB-2"), ...bare("LAB-1", "Todo"),
   ], "the one with no label is ready to start, and the one that another space's issue blocks stays blocked, under that one");
   const { ids } = draw();
   assert.ok(ids.has("start-LAB-2") && !ids.has("start-LAB-4"));
@@ -180,17 +182,40 @@ test("both tabs leave out the issues of another space, and count only those they
   assert.deepEqual(pill(), ["Issues", "3"]);
 });
 
+test("both tabs tag each issue with no Space label, and say that the watch won't start it from Todo until it has the space's", async () => {
+  const { pick, draw } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
+  const TIP = "The watch won't start it from Todo until it has the label Space/api";
+  const tags = (...keys: string[]) => {
+    const { ids } = draw();
+    return keys.map((key) => {
+      const tag = ids.get(`issue-no-space-${key}`);
+      assert.ok(tag !== undefined, `there is a tag on ${key}`);
+      return [read(tag).texts.map(({ text }) => text), tag.tip];
+    });
+  };
+  /** The ids of the tags on the issues that have a Space label. */
+  const others = () => [...draw().ids.keys()].filter((id) => /^issue-no-space-(.*-)?LAB-[34]$/.test(id));
+  assert.deepEqual(tags("LAB-2", "LAB-1"), [[["no space"], TIP], [["no space"], TIP]]);
+  assert.deepEqual(others(), []);
+  pick("Block Chains");
+  assert.deepEqual(tags("ready-LAB-2", "LAB-2", "LAB-1"), [[["no space"], TIP], [["no space"], TIP], [["no space"], TIP]]);
+  assert.deepEqual(others(), [], "neither the space's own issue nor another space's blocker is tagged");
+});
+
 /** Each row is what was read of the repo when the space's label can't be told. */
 const UNKNOWN: [what: string, seen: object][] = [
   ["the repo is in no space, or in several", { ...SEEN, label: null }],
   ["what was read is of the space you just left", { ...SEEN, space: "s2", label: "Space/api" }],
 ];
 for (const [what, seen] of UNKNOWN) {
-  test(`both tabs list every issue when ${what}`, async () => {
-    const { pick, texts, pill } = await spacesPanel(seen, "Issues");
+  test(`both tabs list every issue, and tag none as having no space, when ${what}`, async () => {
+    const { pick, texts, pill, draw } = await spacesPanel(seen, "Issues");
+    const tagged = () => [...draw().ids.keys()].filter((id) => id.startsWith("issue-no-space-"));
     assert.ok(["LAB-4", "LAB-3", "LAB-2", "LAB-1"].every((name) => texts().includes(name)));
+    assert.deepEqual(tagged(), []);
     pick("Block Chains");
     assert.ok(["LAB-4", "LAB-3", "LAB-2", "LAB-1"].every((name) => texts().includes(name)));
+    assert.deepEqual(tagged(), []);
     assert.deepEqual(pill(), ["Issues", "4"]);
   });
 }
