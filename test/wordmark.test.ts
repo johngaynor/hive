@@ -151,6 +151,8 @@ for (const [version, running, waiting, length, wings] of LINES) {
         near(line.left + line.width + 8 * scale, start, "the end of the line and the gap");
       }
       assert.deepEqual(bees.map(({ wings }) => wings), wings);
+      // A running test's bee beats its wings, as the GIF does, and a queued one's is still.
+      assert.deepEqual(bees.map(({ picture }) => picture), wings.map((wing) => (wing === "up" ? "bee-beat.gif" : "bee-flat.svg")));
       bees.forEach((bee, i) => {
         near(bee.left, (4 + 20 * i) * scale, `the left of bee ${i}`);
         near(bee.top, -4 * scale, `the top of bee ${i}`);
@@ -186,6 +188,48 @@ test("the bees on the line have the design's shapes and colours, with their wing
   assert.deepEqual(drawn(up), squares([...body, ["#e9e4dc", down("M6 0h4v4h-4z")], ["#e9e4dc", down("M4 -4h2v4h-2zM10 -4h2v4h-2z")]]));
   assert.match(up, /class="h-wing"[^>]*d="M4 0h2v4h-2zM10 0h2v4h-2z"/, "the wings are marked");
   assert.deepEqual(drawn(read("bee-flat.svg")), squares([...body, ["#e9e4dc", down("M4 0h8v4h-8z")]]));
+});
+
+test("a running test's bee is a GIF that beats its wings for ever, twice as big as the bee with a clear edge, in the bee's colours", () => {
+  const gif = readFileSync(path.join(import.meta.dirname, "../herdr/mods/hive/bee-beat.gif"));
+  assert.equal(gif.toString("latin1", 0, 6), "GIF89a");
+  // Twice the bee's 16, with a clear pixel of the bee on each side, which is cut off where it is drawn.
+  assert.deepEqual([gif.readUInt16LE(6), gif.readUInt16LE(8)], [36, 36]);
+  const flags = gif[10]!;
+  assert.ok(flags & 0x80, "it has a colour table");
+  const size = 2 << (flags & 7);
+  const table = Array.from({ length: size }, (_, i) => gif.toString("hex", 13 + 3 * i, 16 + 3 * i));
+  assert.deepEqual(table.slice(1, 4), ["ffaf00", "875f00", "e9e4dc"], "the bee's colours, after the clear one");
+  assert.ok(table.slice(4).every((color) => color === "000000"), "no other colour");
+  // The blocks after the colour table: the loop, then each frame with the time it shows for.
+  let at = 13 + 3 * size;
+  let loops: number | undefined;
+  const frames: { delay: number; clear: number | null }[] = [];
+  const skip = () => {
+    while (gif[at]! !== 0) at += gif[at]! + 1;
+    at++;
+  };
+  while (gif[at] !== 0x3b) {
+    if (gif[at] === 0x21 && gif[at + 1] === 0xff) {
+      assert.equal(gif.toString("latin1", at + 3, at + 14), "NETSCAPE2.0");
+      loops = gif.readUInt16LE(at + 16);
+      at += 2;
+      skip();
+    } else if (gif[at] === 0x21 && gif[at + 1] === 0xf9) {
+      frames.push({ delay: gif.readUInt16LE(at + 4), clear: gif[at + 3]! & 1 ? gif[at + 6]! : null });
+      at += 2;
+      skip();
+    } else {
+      assert.equal(gif[at], 0x2c, `a frame at byte ${at}`);
+      at += 10;
+      if (gif[at - 1]! & 0x80) at += 3 * (2 << (gif[at - 1]! & 7));
+      at++; // The size of its codes.
+      skip();
+    }
+    assert.ok(at < gif.length, "it ends");
+  }
+  assert.equal(loops, 0, "it goes round for ever");
+  assert.deepEqual(frames, [{ delay: 22, clear: 0 }, { delay: 22, clear: 0 }], "two frames of 22 hundredths of a second, with 0 clear");
 });
 
 test("the layout gives the wordmark and the version just the height they need", () => {
