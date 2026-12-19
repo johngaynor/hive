@@ -58,7 +58,7 @@ import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, s
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { LAYOUTS, layoutChoice, setLayout } from "./layout.js";
 import { keyOf } from "./teams.js";
-import { noteOf, pick, picked, row, shown, tellSpend, usage } from "./usage.js";
+import { noteOf, pick, picked, row, shown, spend, tellSpend, usage } from "./usage.js";
 
 const SIZE = { width: 520, height: 720 };
 /** How long keys.ts gets, in milliseconds. It gives the keychain 30 seconds, and then has to say so. */
@@ -195,6 +195,8 @@ export class Settings {
   billing = UNREAD;
   account = UNREAD_ACCOUNT;
   apiKey = UNREAD_API_KEY;
+  /** Whether the default API key was saved or removed since api-key.ts last answered. Its name is the same then, but the spend is another key's. */
+  defaultChanged = false;
   /** What keys.ts said, or null before that. */
   keys = null;
   /** The same as `say`, for the box of each key, by the key's name in KEYS. */
@@ -367,8 +369,9 @@ export class Settings {
     this.askApiKey(cx, name);
   }
 
-  /** Has api-key.ts pick the key called `name`, when there is one, and marks what it then says is on. Once another key is on than was read before, or it is missing or no longer is, the spend is read again in any mode but Subscription, since the one from before is another key's. */
+  /** Has api-key.ts pick the key called `name`, when there is one, and marks what it then says is on. The spend is read again in any mode but Subscription once another key is on than was known before, or it is missing or no longer is, or it is the default one and that was saved or removed, since the one from before is another key's. The dialog's first read finds no other key than askKeys has the spend read of. */
   askApiKey(cx, name) {
+    const first = this.apiKey === UNREAD_API_KEY;
     const was = this.apiKey.on;
     cx.spawn(async (cx) => {
       let on = null;
@@ -382,13 +385,18 @@ export class Settings {
       }
       this.apiKey = { on, busy: false, say };
       tellApiKey(on);
-      if (was !== null && this.billing.mode !== "subscription" && (on?.name !== was.name || on?.missing !== was.missing)) this.askSpend(cx);
+      const another = !first && (on?.name !== was?.name || on?.missing !== was?.missing);
+      const changed = this.defaultChanged && (on === null || on.name === "default");
+      this.defaultChanged = false;
+      if (this.billing.mode !== "subscription" && (another || changed)) this.askSpend(cx);
       cx.notify();
     });
   }
 
-  /** Reads again whether the API key that is picked is missing, unless a pick is being saved, which reads it once it is. */
+  /** Once the default API key was saved or removed, reads again whether the one that is picked is missing, unless that is being read or a pick is being saved, which reads it once it is. The sidebar's figure goes at once when it is the default key's, as it may be of the one before, and the dialog can close before the spend is read again. */
   askAgain(cx) {
+    this.defaultChanged = true;
+    if (spend()?.key === "default") tellSpend(null);
     if (this.apiKey.busy) return;
     this.apiKey = { ...this.apiKey, busy: true };
     this.askApiKey(cx);
@@ -462,7 +470,7 @@ export class Settings {
       await this.readKeys();
       this.keyBusy = false; // Only now, since keys.ts deletes the folder that the next key would go through.
       if (key === "admin") this.askSpend(cx); // The spend of the organization of the new key.
-      if (key === "anthropic") this.askAgain(cx); // The default key may no longer be missing.
+      if (key === "anthropic") this.askAgain(cx); // The default key may no longer be missing, or be another one.
       cx.notify();
     });
   }

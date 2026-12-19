@@ -759,26 +759,81 @@ test("with an Admin key, a change of billing has spend.ts read the spend again, 
   assert.deepEqual(world.kept["hive-spend"], { spend: { cents: 500, refreshedAt: FOUR_HOURS }, key: "work" });
 });
 
-test("with an Admin key, a pick of another API key has spend.ts read the spend again, so that the old key's never passes for the new one's", async () => {
-  const { settings, opened } = await open({}, KEYS({ admin: { set: true }, apiKeys: ["default", "work"] }));
-  world.reads.shift()(BILLED("api"));
-  await Promise.all(opened.spawned);
-  const SPENT_BY = (key: string, cents: number) => ({ code: 0, stdout: JSON.stringify({ spend: { cents, refreshedAt: FOUR_HOURS }, key }), stderr: "" });
-  world.reads.shift()(SPENT_BY("default", 1234));
-  await Promise.all(opened.spawned);
-  const line = () => read(settings.draw(THEME)).texts.filter(({ text }) => /API spend/.test(text)).map(({ text }) => text);
-  assert.deepEqual(line(), ["API spend of default this month: about $12.34, as of 4h ago"]);
+/** What spend.ts answers when the API key called `key` has spent `cents` this month. */
+const SPENT_BY = (key: string, cents: number) => ({ code: 0, stdout: JSON.stringify({ spend: { cents, refreshedAt: FOUR_HOURS }, key }), stderr: "" });
+const spendLines = (settings: any) => read(settings.draw(THEME)).texts.filter(({ text }) => /API spend/.test(text)).map(({ text }) => text);
+const DEFAULT_SPENT = "API spend of default this month: about $12.34, as of 4h ago";
+const NOT_A_NAME = "~/.hive/api-key has something other than the name of a key in it";
 
-  world.asked = [];
-  const { spawned } = apiKeys(settings).click("work");
-  world.reads.shift()(PAYS("work"));
-  await Promise.all(spawned);
-  assert.deepEqual(world.asked.map((asked: unknown[]) => asked.slice(0, 2)), [["node", [API_KEY_SCRIPT, "--name", "work"]], ["node", [SPEND_SCRIPT]]]);
-  assert.deepEqual(line(), ["Reading the API spend this month…"], "the spend of the key before is gone");
-  world.reads.shift()(SPENT_BY("work", 500));
-  await Promise.all(spawned);
-  assert.deepEqual(line(), ["API spend of work this month: about $5.00, as of 4h ago"]);
-});
+/** Each row is what api-key.ts and spend.ts answer as the dialog opens, and what the line of the spend then says. */
+const PICKED_BEFORE: [what: string, apiKey: object, spent: object, line: string][] = [
+  ["another API key was picked", PAYS("default"), SPENT_BY("default", 1234), DEFAULT_SPENT],
+  ["the API key wasn't known", FAILED(NOT_A_NAME), { code: 0, stdout: JSON.stringify({ problem: NOT_A_NAME }), stderr: "" }, CANT(NOT_A_NAME)[0]!],
+];
+for (const [what, apiKey, spent, before] of PICKED_BEFORE) {
+  test(`with an Admin key, a pick of an API key when ${what} has spend.ts read the spend again, so that what was said before never passes for the new key's`, async () => {
+    const { settings, opened } = await open({}, KEYS({ admin: { set: true }, apiKeys: ["default", "work"] }), ON(null), apiKey);
+    world.reads.shift()(BILLED("api"));
+    await Promise.all(opened.spawned);
+    assert.equal(world.asked.filter(([, [script]]: [string, string[]]) => script === SPEND_SCRIPT).length, 1, "the dialog's first read of the key adds no read of the spend");
+    world.reads.shift()(spent);
+    await Promise.all(opened.spawned);
+    assert.deepEqual(spendLines(settings), [before]);
+
+    world.asked = [];
+    const { spawned } = apiKeys(settings).click("work");
+    world.reads.shift()(PAYS("work"));
+    await Promise.all(spawned);
+    assert.deepEqual(world.asked.map((asked: unknown[]) => asked.slice(0, 2)), [["node", [API_KEY_SCRIPT, "--name", "work"]], ["node", [SPEND_SCRIPT]]]);
+    assert.deepEqual(spendLines(settings), ["Reading the API spend this month…"], "what was said before is gone");
+    world.reads.shift()(SPENT_BY("work", 500));
+    await Promise.all(spawned);
+    assert.deepEqual(spendLines(settings), ["API spend of work this month: about $5.00, as of 4h ago"]);
+  });
+}
+
+/** Each row is the billing, what api-key.ts answers as the dialog opens, or null when it does so only after the save, what it answers after the save, what spend.ts answers as the dialog opens, and whether it is run again after the save. */
+const REPLACED: [what: string, mode: string, before: object | null, after: { stdout: string }, spent: { stdout: string }, again: boolean][] = [
+  ["the default key is picked", "api", PAYS("default"), PAYS("default"), SPENT_BY("default", 1234), true],
+  ["the default key is picked and was missing", "api", PAYS("default", true), PAYS("default"), SPENT_BY("default", 1234), true],
+  ["the picked key is still being read", "api", null, PAYS("default"), SPENT_BY("default", 1234), true],
+  ["the picked key wasn't known, and now is", "api", FAILED("no"), PAYS("work"), SPENT_BY("work", 1234), true],
+  ["another key is picked", "api", PAYS("work"), PAYS("work"), SPENT_BY("work", 1234), false],
+  ["the billing is Subscription", "subscription", PAYS("default"), PAYS("default"), SPENT(1234, FOUR_HOURS), false],
+];
+for (const [what, mode, before, after, spent, again] of REPLACED) {
+  test(`with an Admin key, a save of the Anthropic key when ${what} ${again ? "has spend.ts read the spend again, once" : "leaves the spend as it is"}`, async () => {
+    const { settings, opened, answerApiKey } = await open({}, KEYS({ admin: { set: true } }), ON(null), before);
+    world.reads.shift()(BILLED(mode));
+    await setImmediate();
+    world.reads.shift()(spent);
+    await setImmediate();
+    const [line, kept] = [spendLines(settings), world.kept["hive-spend"]];
+    assert.match(line[0]!, /\$12\.34/);
+
+    world.asked = [];
+    settings.keyBoxes.anthropic.set_value(SAVED.anthropic.pasted);
+    const cx = context();
+    settings.saveKey("anthropic", cx);
+    for (const answer of [READY("anthropic"), DONE, KEYS({ anthropic: { set: true }, admin: { set: true } })]) {
+      world.reads.shift()(answer);
+      await setImmediate();
+    }
+    if (JSON.parse(spent.stdout).key === "default") assert.equal(world.kept["hive-spend"] ?? null, null, "the sidebar has no figure of the key before, also if the dialog closes now");
+    else assert.deepEqual(world.kept["hive-spend"], kept);
+    (before === null ? answerApiKey : world.reads.shift())(after);
+    await setImmediate();
+    const scripts = world.asked.filter(([, [script]]: [string, string[]]) => script === SPEND_SCRIPT);
+    assert.equal(scripts.length, again ? 1 : 0);
+    if (!again) return assert.deepEqual([spendLines(settings), world.kept["hive-spend"]], [line, kept]);
+    assert.deepEqual(spendLines(settings), ["Reading the API spend this month…"]);
+    const { name } = JSON.parse(after.stdout);
+    world.reads.shift()(SPENT_BY(name, 500));
+    await setImmediate();
+    assert.deepEqual(spendLines(settings), [`API spend of ${name} this month: about $5.00, as of 4h ago`]);
+    assert.equal(world.kept["hive-spend"].key, name);
+  });
+}
 
 test("with no Admin key, the dialog runs no spend.ts and shows no spend, and shares none", async () => {
   const { settings, opened } = await open();
