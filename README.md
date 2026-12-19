@@ -507,7 +507,9 @@ Both are what the watch that runs now saw when it last looked. With no watch run
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
-The **Routines** tab, right after the Dashboard's, has a row for each [routine](#routines) that runs on the repo, whether you started it in a terminal or a chat did. The row is there only while the routine runs, and follows within about five seconds. It says:
+The **Routines** tab, right after the Dashboard's, starts with a row for each [routine](#routines) that `hive do` lists (`flaky-tests` and `security` today), in its order, with what the routine does and **Start**. Start does what `hive do <name>` does in a chat: it runs that in the repo's main folder, through your login shell, as Start on an issue runs `hive run`, and the routine then [runs on by itself](#what-a-routine-does-and-keeps), also once Herdr is closed. While `hive do` starts it, the row says "starting…" and Start can't be pressed. Once the routine's agent has started, Start can be pressed again, since two of a routine can run at once, and the routine shows among those that run within about five seconds. When it can't start, as in a repo with no remote called origin, the row says in red what `hive do` said, and Start can be pressed again. When hive can't tell whether it started, as when `hive do` takes more than two minutes, the row says so: look for the routine among those that run before you start it again.
+
+Under those, the tab has a row for each routine that runs on the repo, whether you started it in a terminal, a chat or Start did. The row is there only while the routine runs, and follows within about five seconds. It says:
 
 - **The routine's name,** and since when it runs. Two that run at once have a row each.
 - **How many of its runs of the tests have ended.**
@@ -534,7 +536,7 @@ A routine that ended with no report has a row there too, which has nothing to cl
 
 The newest 100 are listed, also after Herdr starts again. A routine that ended before hive kept [the record](#what-a-routine-does-and-keeps) of them has no row.
 
-With no routine running or ended, the tab says so. With no repo, or when the cards can't be read, it says what the Dashboard says then. No routine needs anything from you, so the Routines tab has no number. As on the Dashboard, another space shows its own repo here, and going to another tab of the same space shows your terminals again.
+With no routine running or ended, the tab says so, under the routines that can be started. With no repo, or when the cards can't be read, it has no Start and says what the Dashboard says then. Just after you go to another space, Start can't be pressed until the tab shows that space's repo. No routine needs anything from you, so the Routines tab has no number. As on the Dashboard, another space shows its own repo here, and going to another tab of the same space shows your terminals again.
 
 The **Services** tab, right after the Routines tab, has a row for the watch and then one for the dispatcher, each with its own Start or Stop, and under them one list of what both did.
 

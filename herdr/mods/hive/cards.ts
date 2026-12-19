@@ -1,9 +1,9 @@
 // Prints how each card of a repo stands, the label in Linear of its space, whether the repo has a watch, the
 // command that starts a card in it, which routines run on it and which ended,
-// this computer's dispatcher and what it did, its hive web, and the version of
-// this hive, as JSON, for the panel to draw. It is given folders, and the repo is
-// that of the first one in a checkout, or the one repo of the first that is a
-// space's folder. With none, it still prints the last three. Of the
+// which can be started there and the command that does it, this computer's
+// dispatcher and what it did, its hive web, and the version of this hive, as
+// JSON, for the panel to draw. It is given folders, and the repo is that of the
+// first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -14,12 +14,13 @@ import path from "node:path";
 import { headOf, sourceOf } from "../../../src/card.ts";
 import { readEnded } from "../../../src/ended.ts";
 import type { EndedRoutine } from "../../../src/ended.ts";
-import { END, readFactory } from "../../../src/factory.ts";
+import { END, readFactory, readRoutine } from "../../../src/factory.ts";
 import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/log.ts";
 import type { Did, Entry } from "../../../src/log.ts";
 import { progressOf } from "../../../src/progress.ts";
 import { dispatcherOf } from "../../../src/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/run.ts";
+import { routines } from "../../../src/routine.ts";
 import { readRuns } from "../../../src/runs.ts";
 import { standsHere } from "../../../src/stands.ts";
 import { HiveError } from "../../../src/error.ts";
@@ -151,6 +152,10 @@ export interface Routines {
   running: RunningRoutine[];
   /** Those that ended, with a report or without one, the newest first. */
   ended: EndedRoutine[];
+  /** Each routine that hive do lists, in its order, with what it does. None with no checkout. */
+  can: { name: string; description: string }[];
+  /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. It is of the hive that the panel is linked from. */
+  start: string[] | null;
 }
 
 export interface Dispatcher {
@@ -209,21 +214,31 @@ function cardsIn(checkout: string) {
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
 const ASKS = 2000;
 
-/** The routines that run on the repo that `checkout` is of, and those that ended. With no checkout, there are none. The dispatcher is asked only when one runs. */
+/** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, and the command that starts one. With no checkout, there are none. The dispatcher is asked only when one runs. */
 export async function routinesOf(checkout: string | null): Promise<Routines> {
   const { repo, worktrees } = checkout === null ? { repo: null, worktrees: [] } : worktreesOf(checkout);
   const ended = repo === null ? [] : readEnded(repo);
+  const can = repo === null ? [] : routinesToStart();
+  const start = repo === null ? null : [...HIVE, "do"];
   const found = worktrees.flatMap(({ folder }) => {
     const routine = unlessGone(() => routineRunning(folder));
     return routine === null ? [] : [{ folder, ...routine }];
   });
-  if (found.length === 0) return { running: [], ended };
+  if (found.length === 0) return { running: [], ended, can, start };
   const testing = await standsHere(ASKS).then((stands) => stands?.running ?? [], () => null);
   const running = found.flatMap(({ folder, name, pid, since }) => unlessGone(() => {
     const ended = readRuns(folder).ended.length;
     return { name, pid, since: since.getTime(), ended, waiting: testing && waitingIn(folder, testing) };
   }) ?? []);
-  return { running, ended };
+  return { running, ended, can, start };
+}
+
+/** Each routine that hive do lists, in its order, with what it does. One that can't be read is left out, as hive do would say why when it is started. */
+function routinesToStart(): Routines["can"] {
+  return routines().flatMap((folder) => {
+    const routine = unlessGone(() => readRoutine(folder));
+    return routine === null ? [] : [{ name: routine.name, description: routine.description }];
+  });
 }
 
 /** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it. */

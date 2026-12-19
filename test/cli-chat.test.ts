@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import { cardsOf, routinesOf } from "../herdr/mods/hive/cards.ts";
 import { startWith } from "../herdr/mods/hive/starting.js";
 import { git, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
@@ -61,27 +61,37 @@ for (const [args, handoffs, [where, from]] of FROM_CHAT) {
   });
 }
 
-test("Start in Herdr ends once the card is under way, which runs on to its hand-off, and one that fails prints only hive's own words", async (t) => {
-  const { started, finish } = workingClaude(t);
-  const { checkout } = clonedRepo(t);
-  const folder = path.join(`${checkout}-worktrees`, "a-card");
+/**
+ * What a Start in Herdr runs, as startWith gives it, from an app with none of what the shell's own files set. Those
+ * files set the PATH, and do all that must not get in the way: they print, go elsewhere, and leave a program running.
+ * It gives back how `command` ended in `checkout`, once nothing holds its output, and remembers the processes in
+ * `goes` then, and what the shell's files left running.
+ */
+function fromHerdr(t: TestContext) {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(home, { recursive: true }));
   symlinkSync(path.join(homedir(), ".hive"), path.join(home, ".hive")); // It has the repo's space.
-  // The shell's own files set the PATH, and do all that must not get in the way: they print, go elsewhere, and leave a program running.
   writeFileSync(path.join(home, ".profile"), `PATH='${process.env.PATH}'\necho noise\necho noise >&2\nsleep 1000 &\necho $! >> "$HOME/left"\ncd /\n`);
-  const start = async () => {
-    const [command, args] = startWith([...cardsOf([checkout]).start!, "A card"], checkout) as [string, string[]];
+  return async (command: string[], checkout: string, goes: () => number[] = () => []) => {
+    const [file, args] = startWith(command, checkout) as [string, string[]];
     // Detached, since an interactive sh takes over the terminal that the tests run in.
-    const run = spawn(command, args, { cwd: checkout, env: { HOME: home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const run = spawn(file, args, { cwd: checkout, env: { HOME: home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
     let stderr = "";
     run.stderr.setEncoding("utf8").on("data", (text) => (stderr += text));
     run.stdout.resume();
     const left = () => (existsSync(path.join(home, "left")) ? readFileSync(path.join(home, "left"), "utf8").trim().split("\n").map(Number) : []);
     const [code] = await once(run, "close"); // It comes only once nothing holds its output any more.
-    remember(...left(), ...[existsSync(folder) ? runnerOf(folder) : null].filter((pid) => pid !== null));
+    remember(...left(), ...goes());
     return { code, stderr };
   };
+}
+
+test("Start in Herdr ends once the card is under way, which runs on to its hand-off, and one that fails prints only hive's own words", async (t) => {
+  const { started, finish } = workingClaude(t);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  const shell = fromHerdr(t);
+  const start = () => shell([...cardsOf([checkout]).start!, "A card"], checkout, () => [existsSync(folder) ? runnerOf(folder) : null].flatMap((pid) => (pid === null ? [] : [pid])));
 
   assert.deepEqual(await start(), { code: 0, stderr: "" });
   await until("the agent is at work", () => existsSync(started) && readFileSync(started, "utf8") !== "");
@@ -97,6 +107,27 @@ test("Start in Herdr ends once the card is under way, which runs on to its hand-
   finish();
   await until("the run has stopped", () => !isLocked(folder));
   assert.deepEqual(readRun(folder)!.handoffs.map(({ text }) => text), ["Text or a number?"]);
+});
+
+test("Start on a routine in Herdr ends once its agent is under way, and the routine runs on, and in a repo with no origin it prints only hive's own words", async (t) => {
+  const { started, finish } = workingClaude(t);
+  const { checkout } = clonedRepo(t);
+  const shell = fromHerdr(t);
+  const { start } = await routinesOf(checkout);
+  const running = async () => (await routinesOf(checkout)).running;
+
+  assert.deepEqual(await shell([...start!, "flaky-tests"], checkout), { code: 0, stderr: "" });
+  await until("the agent is at work", () => existsSync(started) && readFileSync(started, "utf8") !== "");
+  const shown = await running();
+  remember(...shown.map(({ pid }) => pid));
+  assert.deepEqual(shown.map(({ name }) => name), ["flaky-tests"], "the panel has it");
+
+  finish();
+  await until("the routine has ended", async () => (await running()).length === 0, 60);
+
+  git(checkout, "remote", "remove", "origin");
+  const failed = await shell([...start!, "flaky-tests"], checkout);
+  assert.deepEqual(failed, { code: 1, stderr: "A routine works on the default branch of the repo's origin, and this repo has no remote called origin.\n" });
 });
 
 /** Each row is where hive breaks a card down, its marks in the environment, and the files that are left with what it printed itself. */
