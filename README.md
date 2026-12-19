@@ -448,6 +448,8 @@ just herdr
 herdr-app do layout.switch '{"name":"hive"}'
 ```
 
+The panel is for one repo: that of the terminal you are in, or else of another terminal of the Herdr space, or else of the Herdr space's folder. So when that folder is a [space's folder](#spaces), such as `~/.hive/spaces/acme`, the panel is for the space's one repo with no terminal open in it: it has its cards, its issues and its watch, and Start starts a card in it. Where the space has several repos, or none, or only a link that leads nowhere, the panel says so, as `hive run` does there, in place of "Open a terminal in a repo".
+
 **Agents** lists the cards of the repo that your terminal is in, and looks again every five seconds. Those that need you come first:
 
 - **Stuck:** it failed, or stopped before its step was done. So is one whose start was cut off, and one that has been through all its steps and whose worktree is on no branch. The line under its title says why, and a click shows all of it.

@@ -27,6 +27,7 @@ import { seen, sent, tellSent } from "./seen.js";
 import { SHOWS_MS, pressKey, startOf, startWith } from "./starting.js";
 import { small } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
+import { NO_REPO } from "./watching.js";
 
 /** How often a card's time is drawn again, which counts in minutes. */
 const AGE_MS = 30_000;
@@ -167,6 +168,7 @@ export class AgentsSection {
       [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
       [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: { ...READ, list: null } }],
       [{ repo: null, cards: [] }, "", agents],
+      [{ repo: null, cards: [], noRepo: NO_REPO }, "", agents],
       ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, issues, pick: none, starts: SAMPLE_STARTS }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
   }
@@ -192,11 +194,11 @@ export function noteOf(at) {
   return unreadNote(at) ?? (at.cards.length === 0 ? "No cards yet. Start one with hive run." : null);
 }
 
-/** What is said when the cards couldn't be read, or there is no repo to read them of, or null. The Dashboard has its own words for no cards. */
-export function unreadNote({ repo, problem }) {
+/** What is said when the cards couldn't be read, or there is no repo to read them of, or null. That is why the space can't be used, when its folder is that of a space with several repos or none. The Dashboard has its own words for no cards. */
+export function unreadNote({ repo, problem, noRepo }) {
   if (problem) return `Couldn't read the cards: ${problem}`;
   if (repo === undefined) return "Looking for cards.";
-  if (repo === null) return "Open a terminal in a repo to see its cards.";
+  if (repo === null) return noRepo ?? "Open a terminal in a repo to see its cards.";
   return null;
 }
 
