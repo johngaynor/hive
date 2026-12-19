@@ -7,7 +7,9 @@ const TEAMS = { "hive-teams": { s1: "LAB", s2: "OPS" } };
 const ISSUE = (name: string, ...blockers: string[]) => ({ id: name, identifier: name, title: `About ${name}`, url: `https://linear.app/acme/issue/${name}`, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: blockers.map((id) => ({ id })) });
 const LISTS = (...issues: object[]) => ({ code: 0, stdout: JSON.stringify({ issues }), stderr: "" });
 const OK = (...names: string[]) => LISTS(...names.map((name) => ISSUE(name)));
-const NO_CONNECTION = { code: 1, stdout: "", stderr: "Error: Couldn't reach Linear. Check your connection, and try again.\n" };
+/** numberWidth of the panel's issues.js. tsc reads issues.ts, the script beside it, for the types of that path, so it is typed here. */
+const numberWidthOf = async () => ((await import("../herdr/mods/hive/issues.js")) as unknown as { numberWidth: (identifiers: (string | null)[]) => number }).numberWidth;
+const NO_CONNECTION ={ code: 1, stdout: "", stderr: "Error: Couldn't reach Linear. Check your connection, and try again.\n" };
 
 /** The Agents section as it is when Herdr starts, with what a person and the clock do to it. */
 async function panel() {
@@ -194,6 +196,38 @@ for (const [what, seen] of UNKNOWN) {
     assert.deepEqual(pill(), ["Issues", "4"]);
   });
 }
+
+for (const tab of ["Issues", "Block Chains"]) {
+  test(`in ${tab}, a long number shows whole, in a column as wide as it needs, and a short one lines up with it`, async () => {
+    newWorld({ kept: { ...TEAMS } });
+    const { pick, answer, draw } = await panel();
+    const numberWidth = await numberWidthOf();
+    pick(tab);
+    await answer(OK("LAB-12345", "LAB-9"));
+    const { ids } = draw();
+    const [long, short] = [ids.get("issue-id-LAB-12345"), ids.get("issue-id-LAB-9")];
+    assert.deepEqual(read(long).texts.map(({ text }) => text), ["LAB-12345"]);
+    assert.deepEqual(read(short).texts.map(({ text }) => text), ["LAB-9"]);
+    assert.equal(long.wide, numberWidth(["LAB-12345"]));
+    assert.ok(long.wide > 64, "wider than the column that would cut it off");
+    assert.equal(short.wide, long.wide, "the numbers line up");
+  });
+}
+
+test("the number column is as wide as the longest number needs, in the monospace font, and none without numbers", async () => {
+  fakeHerdr();
+  const numberWidth = await numberWidthOf();
+  const nine = numberWidth(["LAB-12345"]);
+  const rows: [identifiers: (string | null)[], width: number][] = [
+    [[], 0],
+    [[null], 0],
+    [["LAB-9"], Math.ceil(5 * 0.6 * 12) + 2],
+    [["LAB-984", "LAB-12345"], nine],
+    [[null, "LAB-12345", "LAB-1"], nine],
+  ];
+  for (const [identifiers, width] of rows) assert.equal(numberWidth(identifiers), width, JSON.stringify(identifiers));
+  assert.equal(nine, Math.ceil(9 * 0.6 * 12) + 2);
+});
 
 /** The panel with Block Chains showing, and the issues `names` ready to start there. */
 async function readyPanel(seen: object = SEEN, names = ["LAB-1", "LAB-2"]) {
