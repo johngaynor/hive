@@ -13,11 +13,11 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
-import { HIVE, hasChanged } from "./code.ts";
+import { hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
 import { saidBy } from "./error.ts";
 import { KEYS, keylessEnv } from "./keys.ts";
@@ -26,7 +26,7 @@ import { askOrigin } from "./origin.ts";
 import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "./store.ts";
-import { noting, quoted, scriptText } from "./tests.ts";
+import { noting, sandboxSettings, scriptText } from "./tests.ts";
 import { pullDefaultBranch, wrongWith } from "./worktree.ts";
 
 /** How long worker.sh has to say whether this machine can take a run, in milliseconds. It is never a limit on a run. */
@@ -285,8 +285,7 @@ function whyNot(error: unknown, name: string): string {
 /** The text of worker.sh, with the functions it uses, the options for env that keep hive's keys from the tests, since the login shell that they run in may set those again, and the sandbox for the tests with the checkout of hive that it keeps them from. */
 export function runScript(): string {
   const keyless = `keyless='${KEYS.map((name) => `-u ${name}`).join(" ")}'\n`;
-  const sandbox = `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\n`;
-  return keyless + sandbox + scriptText("overdue.sh") + scriptText("worker.sh");
+  return keyless + sandboxSettings() + scriptText("overdue.sh") + scriptText("sandbox.sh") + scriptText("worker.sh");
 }
 
 /** What worker.sh runs the tests in on a Mac. */

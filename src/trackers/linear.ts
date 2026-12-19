@@ -126,14 +126,15 @@ export const linear: Tracker = {
   isPlace(name) {
     return /^[A-Z][A-Z\d]*$/.test(name);
   },
-  /** It is made in the team's to do, as a sub-issue is. */
-  async addIssue(place, title, text, label) {
+  /** It is made in the team's to do, as a sub-issue is, with the label of the repo's space when there is one, so that the watch can start it from there too. */
+  async addIssue(place, title, text, label, space) {
     const team = await teamOf(place);
     if (team === null) throw new HiveError(`Linear has no team with the key ${place}, or the account that hive's key belongs to can't see it.`);
     const what = `make the issue ${title}`;
     const state = (await firstState(team.id, "unstarted", what))?.id;
     const labels = await labelsOf(team.id, label);
-    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD_ALONE, { home: team.id, state, title, text, labels });
+    const spaces = space === null ? [] : await labelsOf(team.id, space);
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD_ALONE, { home: team.id, state, title, text, labels: [...labels, ...spaces] });
     return { issue: nameOf(issueCreate.issue), labelled: labels.length > 0 };
   },
   /** A label that the team or the whole workspace has will do. Its group is the team's when both have one, and the label is the workspace's only when its group is, as Linear has a group's labels share its owner. */

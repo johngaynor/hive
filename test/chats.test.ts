@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ENDED, LABEL, besideOf, chatsOf, claudeWith, nameOf } from "../herdr/mods/hive/chats.js";
+import { ENDED, LABEL, aboutSpace, besideOf, chatsOf, claudeWith, nameOf } from "../herdr/mods/hive/chats.js";
+import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 import "./leftovers.ts";
 
 /** A terminal as Herdr lists it. */
@@ -57,8 +58,8 @@ const HOLDS = '[ "$*" = "find-generic-password -s hive-linear -w" ] && echo lin_
 const AWKWARD = `Say "yes" or 'no'.\n\n- It's $HOME, \`hive run\`, $(hive run) and C:\\new * ; exit`;
 const OWN = readFileSync(path.join(import.meta.dirname, "../herdr/mods/hive/chat.md"), "utf8").trimEnd();
 
-/** Each row is a chat that starts: the key in its environment, what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, and what the file with hive's prompt holds, if there is one. */
-const STARTS: [what: string, env: Record<string, string>, profile: string, security: string | null, key: string, asked: boolean, prompt: string | null][] = [
+/** Each row is a chat that starts: the key in its environment, what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, what the file with hive's prompt holds, if there is one, and the line about its space that it is given, if any. */
+const STARTS: [what: string, env: Record<string, string>, profile: string, security: string | null, key: string, asked: boolean, prompt: string | null, about?: string][] = [
   ["has the key that the keychain holds", {}, "", HOLDS, "lin_api_keychain", true, null],
   ["keeps a key that is in its environment", { LINEAR_API_KEY: "lin_api_env" }, "", HOLDS, "lin_api_env", false, null],
   ["keeps a key that your shell's profile sets", {}, "export LINEAR_API_KEY=lin_api_profile", HOLDS, "lin_api_profile", false, null],
@@ -67,8 +68,10 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
   ["has hive's prompt, just as its file has it", {}, "", null, "unset", false, AWKWARD],
   ["has the prompt that is in the repo", {}, "", null, "unset", false, OWN],
   ["has no prompt from hive when its file is empty", {}, "", null, "unset", false, ""],
+  ["has the line about its space after the file's prompt, just as it was given", {}, "", null, "unset", false, OWN, AWKWARD],
+  ["has the line about its space as its whole prompt when the file is empty", {}, "", null, "unset", false, "", AWKWARD],
 ];
-for (const [what, env, profile, security, key, asked, prompt] of STARTS) {
+for (const [what, env, profile, security, key, asked, prompt, about] of STARTS) {
   test(`a chat ${what}`, async (t) => {
     const home = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(home, { recursive: true }));
@@ -82,7 +85,7 @@ for (const [what, env, profile, security, key, asked, prompt] of STARTS) {
     writeFileSync(path.join(home, ".profile"), `PATH='${bin}'\n${profile}\n`);
 
     const file = path.join(home, `Jo's "new" $HOME chat.md`);
-    const [command, ...args] = claudeWith(file) as [string, ...string[]];
+    const [command, ...args] = claudeWith(file, about) as [string, ...string[]];
     if (prompt !== null) writeFileSync(file, prompt === "" ? "" : `${prompt}\n`); // Only now, since a chat has the file as it is when it starts.
     // Detached, since an interactive sh takes over the terminal that the tests run in.
     const chat = spawn(command, args, { cwd: home, env: { HOME: home, PATH: bin, SHELL: "/bin/sh", ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -90,10 +93,58 @@ for (const [what, env, profile, security, key, asked, prompt] of STARTS) {
     for (const stream of [chat.stdout, chat.stderr]) stream.setEncoding("utf8").on("data", (text: string) => (output += text));
     await once(chat, "close");
 
-    const added = prompt ? [`--append-system-prompt=${prompt}`] : [];
+    const whole = [prompt, about].filter(Boolean).join("\n\n");
+    const added = whole ? [`--append-system-prompt=${whole}`] : [];
     assert.deepEqual(readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), [key, "1", "--permission-mode=auto", ...added]);
     assert.equal(existsSync(path.join(home, "asked")), asked);
     assert.ok(output.includes(ENDED));
     assert.doesNotMatch(output, /lin_api|security/); // It can have other lines, such as that sh has no terminal.
+  });
+}
+
+const SPACE = "/Users/jo/.hive/spaces/acme";
+const NO_REPO = "The space acme has several repos: api, web.\nhive works from a space's folder only when it has one.";
+const ONE_REPO = `This chat is in the folder of the hive space acme, ${SPACE}. Its one repo is api, whose main folder is /Users/jo/projects/api: the code is there. \`hive\` commands that you run in the space's folder act on that repo.`;
+
+/** Each row is what `cards.ts` gave for a chat's folder, and the line about its space that the chat is told, if any. */
+const ABOUTS: [what: string, read: object, line: string | null][] = [
+  ["a space with one repo", { repo: "/Users/jo/projects/api", space: SPACE, noRepo: null }, ONE_REPO],
+  ["a space that can't be used", { repo: null, space: SPACE, noRepo: NO_REPO }, `This chat is in the folder of the hive space acme, ${SPACE}. hive can't work from there, and says why:\n\n${NO_REPO}`],
+  ["a folder that is no space's", { repo: "/Users/jo/projects/api", space: null, noRepo: null }, null],
+  ["a folder that an older cards.ts said nothing of", { repo: "/Users/jo/projects/api" }, null],
+];
+for (const [what, read, line] of ABOUTS) {
+  test(`a chat in ${what} is told ${line === null ? "nothing of it" : "of it"}`, () => {
+    assert.equal(aboutSpace(read), line);
+  });
+}
+
+/** Each row is how the read of `cards.ts` ends when Start a chat is pressed in the space's folder, and the line about the space that the chat is given. */
+const PRESSES: [what: string, ends: object, about: string][] = [
+  ["is told of its space's one repo", { code: 0, stdout: JSON.stringify({ repo: "/Users/jo/projects/api", label: null, cards: [], watch: null, start: null, space: SPACE, noRepo: null }), stderr: "" }, ONE_REPO],
+  ["in a folder that is no space's is told nothing of it", { code: 0, stdout: JSON.stringify({ repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null }), stderr: "" }, ""],
+  ["starts anyway when cards.ts fails", { code: 1, stdout: "", stderr: "Error: no node\n" }, ""],
+  ["starts anyway when cards.ts gives what isn't JSON", { code: 0, stdout: "{", stderr: "" }, ""],
+];
+for (const [what, ends, about] of PRESSES) {
+  test(`a chat that Start a chat starts ${what}`, async () => {
+    newWorld({ spaces: [{ id: "s1", name: "acme", active: true, folder: SPACE, tabs: [] }] });
+    fakeHerdr();
+    const { NoChat }: any = await import("../herdr/mods/hive/chat.js");
+    const page = new NoChat();
+    const press = context();
+    read(page.draw(THEME)).ids.get("chat-start").click({}, press);
+    press.open = false;
+
+    assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/cards.ts", SPACE], { timeout: 10_000 }]]);
+    world.reads.shift()(ends);
+    await Promise.all(press.spawned);
+
+    assert.equal(world.hcs.length, 1);
+    const [args] = world.hcs[0];
+    assert.deepEqual(args.slice(0, 8), ["run", "--bg", "--json", "--no-parent", "--cwd", SPACE, "--label", `${LABEL}=${SPACE}`]);
+    assert.deepEqual(args.slice(-3), ["sh", "/home/herdr/mods/hive/chat.md", about]);
+    assert.deepEqual(world.kept["hive-chats"], { [SPACE]: "t1" });
+    assert.equal(page.starter.problem, null);
   });
 }
