@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -223,7 +223,8 @@ test("the main agent is allowed each git and gh command that its steps tell it t
   };
   const said = await Promise.all(own.map(async (command): Promise<[string, string]> => [filled(command), await guardSays(args, folder, { command: filled(command) })]));
   assert.deepEqual(said.filter(([, says]) => says === "refused"), [], "the guard refuses none");
-  assert.ok(said.some(([command, says]) => command.startsWith("gh pr create") && says.includes("--body 'A body'")), "a body on stdin is given as text");
+  const bodies = path.join(process.env.HOME!, ".hive", "bodies");
+  assert.ok(said.some(([command, says]) => command.startsWith("gh pr create") && says.startsWith("gh pr create ") && says.includes(` --body-file ${bodies}/`)), "a body on stdin is given in a file of hive's");
 });
 
 /** The commands of a card's main agent that run outside its sandbox, with what it may push. */
@@ -340,9 +341,6 @@ const GUARDED: [command: string, says: string][] = [
   ["git commit -m 'push what fetch got'", "nothing"],
   ["cat README.md | grep gh", "nothing"],
   ["find . -name '*.ts'", "nothing"],
-  [`gh pr create --base main --title "It's done" --body-file - <<'EOF'\nIt's $(done), with \`this\`.\n\nEOF`, `gh pr create --base main --title 'It'\\''s done' --body 'It'\\''s $(done), with \`this\`.\n'`],
-  ["gh pr edit --body-file - <<'EOF'\nA body\nEOF", "gh pr edit --body 'A body'"],
-  ["gh pr edit 12 -F - <<\"EOF\"\nA body\nEOF", "gh pr edit 12 --body 'A body'"],
   ["git fetch --upload-pack=touch origin", "refused"],
   ["git fetch --upload-pack touch origin", "refused"],
   ["git fetch --upl=touch origin", "refused"],
@@ -391,6 +389,7 @@ const GUARDED: [command: string, says: string][] = [
   ["gh pr create --body-file body.md", "refused"],
   ["gh pr create --body-file=body.md", "refused"],
   ["gh pr create -F body.md", "refused"],
+  ["gh pr create --body-file ~/.hive/bodies/x.md", "refused"],
   ["gh pr create -Fbody.md", "refused"],
   ["gh pr create -F=body.md", "refused"],
   ["gh pr edit -F ~/.hive/name", "refused"],
@@ -429,6 +428,43 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
   writeFileSync(commondir, shared);
   assert.equal(await guardSays(args, folder, { command: "git fetch origin" }), "nothing", "and runs again once it has that");
+});
+
+/** Each row is a gh command with a body of many lines, what the guard hands Claude Code in its place before the path of the file with the body, and the body that the file holds. */
+const BODIES: [command: string, before: string, body: string][] = [
+  ["gh pr create --base main --title 'A title' --body-file - <<'EOF'\nA body\nof lines\nEOF", "gh pr create --base main --title 'A title' --body-file ", "A body\nof lines"],
+  ["gh pr create --base main --title 'A title' --body-file - <<'EOF'\n## Try it\n\nRun it.\n\n## Why\nEOF", "gh pr create --base main --title 'A title' --body-file ", "## Try it\n\nRun it.\n\n## Why"],
+  [`gh pr create --base main --title "It's done" --body-file - <<'EOF'\nIt's $(done), with \`this\` and "that".\n\nEOF`, "gh pr create --base main --title 'It'\\''s done' --body-file ", `It's $(done), with \`this\` and "that".\n`],
+  ["gh pr edit --body-file - <<'EOF'\nA body\nEOF", "gh pr edit --body-file ", "A body"],
+  ["gh pr edit 12 -F - <<\"EOF\"\nA body\n# of lines\nEOF", "gh pr edit 12 --body-file ", "A body\n# of lines"],
+  ["gh pr edit https://github.com/acme/api/pull/1 --title 'A title' --body-file - <<'EOF'\n# A heading\n\nA line.\nEOF", "gh pr edit https://github.com/acme/api/pull/1 --title 'A title' --body-file ", "# A heading\n\nA line."],
+  ["gh pr create --title 'A title' --body '## Try it\n\nRun it.'", "gh pr create --title 'A title' --body-file ", "## Try it\n\nRun it."],
+  ["gh pr edit 12 -b \"# A\nB\"", "gh pr edit 12 --body-file ", "# A\nB"],
+];
+
+/** Whether one of the sandbox's `excludedCommands` lets the whole command out, with each `*` as any text on one line. */
+const letsOut = (entries: string[], command: string) => entries.some((entry) => new RegExp(`^${entry.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^\\n]*")}$`).test(command));
+
+test("a gh command with a body of many lines is handed to Claude Code as one line, with the body in a file of hive's, so that the sandbox lets it out", async (t) => {
+  const { args, folder } = await cardSession(t);
+  const bodies = path.join(process.env.HOME!, ".hive", "bodies");
+  const { excludedCommands } = settingsIn(args).sandbox;
+  const old = path.join(bodies, "old.md");
+  mkdirSync(bodies, { recursive: true });
+  writeFileSync(old, "An old body");
+  utimesSync(old, new Date(Date.now() - 2 * 24 * 3600 * 1000), new Date(Date.now() - 2 * 24 * 3600 * 1000));
+  for (const [command, before, body] of BODIES) {
+    const said = await guardSays(args, folder, { command });
+    assert.ok(!said.includes("\n"), `${command} is handed on as one line, not as ${said}`);
+    assert.ok(said.startsWith(before), `${command} is handed on as ${before}…, not as ${said}`);
+    const file = said.slice(before.length);
+    assert.equal(path.dirname(file), bodies, `${command} has its body in hive's folder of bodies`);
+    assert.equal(readFileSync(file, "utf8"), body, `${command} has its body in the file as it was given`);
+    assert.equal(statSync(file).mode & 0o777, 0o600, "only the user can read the file");
+    assert.ok(letsOut(excludedCommands, said), `the sandbox lets ${said} out`);
+  }
+  assert.ok(!existsSync(old), "a body more than a day old is deleted");
+  assert.equal(await guardSays(args, folder, { command: "gh pr create --title 'A title' --body 'Some text'" }), "nothing", "a body of one line runs as it is");
 });
 
 /** Each row is a step, and what its agent may run in a repo that names the commands `just lint` and `gh api user`. */
