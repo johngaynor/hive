@@ -365,6 +365,27 @@ for (const [what, handoffs, model] of MODELS) {
   });
 }
 
+/** Each row is a card's run, and whether it is saved with a copy of its factory in a folder of its own. */
+const FACTORIES: [what: string, copied: boolean][] = [
+  ["through hive's default factory", false],
+  ["through a factory in another folder", true],
+];
+for (const [what, copied] of FACTORIES) {
+  test(`the panel's card ${what} has its run's factory folder`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    let factory = run.factory;
+    if (copied) {
+      factory = mkdtempSync(path.join(tmpdir(), "hive-"));
+      t.after(() => rmSync(factory, { recursive: true }));
+      cpSync(run.factory, factory, { recursive: true });
+      saveRun({ ...run, factory });
+    }
+    const [card] = cardsOf([checkout]).cards;
+    assert.deepEqual([card!.factory, card!.steps[card!.at]], [factory, "build"]);
+  });
+}
+
 test("the panel has a card that waits for your approval on the step you are to approve", (t) => {
   const { checkout } = clonedRepo(t);
   const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
