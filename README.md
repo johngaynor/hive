@@ -1435,7 +1435,7 @@ Only the commands that need your sign-in run outside the sandbox, and only in th
 - **`hive test`**, with plain names of areas or none.
 - **`git fetch origin`**, exactly.
 - **`git push origin <the card's branch>`**, also with `-u` or `--set-upstream`. It is never forced and goes to no other branch, and it isn't allowed at all when the worktree is on the default branch.
-- **`gh`** with one of the commands above, and only the flags that name no file, open no editor or browser, and pick no other repo. A body is given as text with `--body`, or on stdin, as in `gh pr create --body-file - <<'EOF'`. hive gives that text to gh with `--body`, since Claude Code keeps a command with a heredoc in the sandbox, where gh can't sign in.
+- **`gh`** with one of the commands above, and only the flags that name no file, open no editor or browser, and pick no other repo. A body is given as text with `--body`, or on stdin, as in `gh pr create --body-file - <<'EOF'`. hive gives a body on stdin, or one of many lines, to gh in a file of its own in `~/.hive/bodies`, with `--body-file <that file>`, so that the command is one line. Claude Code keeps a command of many lines in the sandbox, where gh can't sign in, and asks before it runs one with a line that starts with `#` inside quotes, which nobody can answer in a run. Nothing in the sandbox can read or write `~/.hive`, and hive deletes the files after a day.
 
 A hook of hive's, `src/guard.ts`, runs before each command and refuses any other spelling of these: such as `--upload-pack`, `--receive-pack`, a push to another branch, a forced push, `--body-file <path>`, `-F<path>`, `git -C`, a variable set before the command, or one of them inside `sh -c`, a substitution or a pipe. It also refuses these commands once the worktree's `.git` points at another git folder, or its git folder at another shared one, and refuses `security`, which reaches the keychain.
 
@@ -1449,7 +1449,7 @@ Sessions load the factory and these parts of the repo, and no settings of yours,
 Nothing else in the repo's `.claude` folder is loaded: no skills, commands, subagents or `.claude/rules`.
 A script in the repo that one of those hooks runs, or a command in `hive.yaml`, is the card's own version of it, which an agent can have changed.
 
-The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, follows `CLAUDE.md`, and runs commands in the sandbox, run `node test/real-claude.ts` in hive's own checkout. It starts three short sessions, on your sign-in, or the account that `~/.hive/account` names, in Subscription mode and on your key in API mode.
+The tests show what hive gives Claude Code, with a stand-in for it. To see that the real one runs only the hooks that count, follows `CLAUDE.md`, runs commands in the sandbox, and lets `gh pr create` with a body of many lines, a `#` heading among them, out of it, run `node test/real-claude.ts` in hive's own checkout. It starts three short sessions, on your sign-in, or the account that `~/.hive/account` names, in Subscription mode and on your key in API mode.
 
 ### Designs on claude.ai
 
