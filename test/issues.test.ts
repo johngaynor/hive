@@ -196,7 +196,7 @@ test("both tabs tag each issue with no Space label, and say that the watch won't
     });
   };
   /** The ids of the tags on the issues that have a Space label. */
-  const others = () => [...draw().ids.keys()].filter((id) => /^issue-no-space-(.*-)?LAB-[34]$/.test(id));
+  const others = () => [...draw().ids.keys()].filter((id) => /^issue-no-space-(.*-)?LAB-[34]$/.test(String(id)));
   assert.deepEqual(tags("LAB-2", "LAB-1"), [[["no space"], TIP], [["no space"], TIP]]);
   assert.deepEqual(others(), []);
   pick("Block Chains");
@@ -212,7 +212,7 @@ const UNKNOWN: [what: string, seen: object][] = [
 for (const [what, seen] of UNKNOWN) {
   test(`both tabs list every issue, and tag none as having no space, when ${what}`, async () => {
     const { pick, texts, pill, draw } = await spacesPanel(seen, "Issues");
-    const tagged = () => [...draw().ids.keys()].filter((id) => id.startsWith("issue-no-space-"));
+    const tagged = () => [...draw().ids.keys()].filter((id) => String(id).startsWith("issue-no-space-"));
     assert.ok(["LAB-4", "LAB-3", "LAB-2", "LAB-1"].every((name) => texts().includes(name)));
     assert.deepEqual(tagged(), []);
     pick("Block Chains");
