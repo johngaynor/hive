@@ -11,10 +11,11 @@ import { cardsOf, routinesOf } from "../herdr/mods/hive/cards.ts";
 import type { Dispatcher, Routines } from "../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../herdr/mods/hive/issues.ts";
 import { SessionError } from "../src/claude.ts";
-import { END } from "../src/factory.ts";
+import { END, readRoutine } from "../src/factory.ts";
 import { appendLine, logStep, logTests } from "../src/log.ts";
 import { DISPATCHING, OWN, dispatcherFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
+import { routines } from "../src/routine.ts";
 import { MOST_TIMES } from "../src/run.ts";
 import { keepRun } from "../src/runs.ts";
 import type { Handoff } from "../src/step.ts";
@@ -538,7 +539,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [] }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -825,6 +826,20 @@ function holding(t: TestContext, folder: string, name: (pid: number) => string) 
   return holder;
 }
 
+/** The routines that the panel can start in a repo, as hive do lists them, and the command that starts one. */
+const CAN = routines().map(readRoutine).map(({ name, description }) => ({ name, description }));
+const DO = ["node", path.join(import.meta.dirname, "../src/cli.ts"), "do"];
+
+test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, and the command that starts one", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { can, start } = await routinesOf(checkout);
+  assert.deepEqual(can.map(({ name }) => name), ["flaky-tests", "security"]);
+  assert.deepEqual(can, CAN);
+  assert.match(can[0]!.description, /^Runs the repo's tests many times /);
+  assert.deepEqual(start, DO);
+  assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null });
+});
+
 const worker = (name: string, checkout: string | null): WorkerState => ({ name, state: checkout === null ? "idle" : "busy", why: null, since: 5, checkout });
 
 test("the panel has each of two routines that run at once, until its hive is killed, though its checkout is still there", async (t) => {
@@ -841,7 +856,7 @@ test("the panel has each of two routines that run at once, until its hive is kil
     { name: "flaky-tests", pid: other.pid, ended: 1, waiting: 0 },
   ]);
   for (const { since } of running) assert.ok(Math.abs(since - began) < 10_000, String(since));
-  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running, ended: [] }, "it is printed so, from any checkout of the repo");
+  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running, ended: [], can: CAN, start: DO }, "it is printed so, from any checkout of the repo");
 
   other.kill("SIGKILL");
   await once(other, "exit");
