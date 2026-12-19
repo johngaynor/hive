@@ -9,8 +9,11 @@
 // shows. This works out nothing about spaces or factories. It only puts the
 // current space first and draws what that says.
 //
-// Below the groups, it draws the factory that the current space uses as a
-// flowchart, from its graph alone, where flow.js says each part goes.
+// Below the groups, it draws a factory as a flowchart, from its graph alone,
+// where flow.js says each part goes: the one clicked in the list, told apart by
+// its folder, or else the one that the current space uses. A click only chooses
+// what is drawn, and once the clicked one is no longer in the list, the one in
+// use is drawn again.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -67,6 +70,13 @@ const LOOPS = {
   starts: [{ step: "draft" }],
   edges: [{ from: "draft", to: "draft", when: "It isn't done." }, { from: "draft", to: "edit" }, { from: "edit", to: "end", when: "It reads well." }, { from: "edit", to: "draft", when: "It needs more." }],
 };
+/** A space's own, with steps of its own. */
+const SMALL = {
+  name: "Small",
+  steps: [step("draft", { agent: "writer", model: "sonnet" }), step("check", { agent: "checker", main: false })],
+  starts: [{ step: "draft" }],
+  edges: [{ from: "draft", to: "check" }, { from: "check", to: "end", when: "It passed." }],
+};
 const factory = (space, name, whose, more = {}) => ({
   name, whose, folder: whose === "hive" ? `${SHIPPED}/${name}` : `${HOME}/spaces/${space}/factories/${name}`,
   called: whose === "hive" ? `hive's factory ${name}` : `the space ${space}'s factory ${name}`, used: false, graph: DEFAULT, ...more,
@@ -83,7 +93,7 @@ const SPACES_READ = {
       name: "api", folder: `${HOME}/spaces/api`, uses: uses("api", "default", "space"),
       factories: [
         factory("api", "default", "space", { used: true, hides: true }),
-        factory("api", "small", "space"),
+        factory("api", "small", "space", { graph: SMALL }),
         factory("api", "broken", "space", { graph: undefined, problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }),
         factory("api", "default", "hive"),
       ],
@@ -95,10 +105,11 @@ const SPACES_READ = {
     },
   ],
 };
-// Each is what was read, and the space of the repo you are in.
+// Each is what was read, the space of the repo you are in, and the folder of the factory clicked, if one was.
 const SAMPLES = [
   [null, null],
   [SPACES_READ, "hive"],
+  [SPACES_READ, "hive", `${HOME}/spaces/api/factories/small`],
   [{ spaces: [] }, null],
   [{ problem: "hive can't read your spaces, so it can't tell which factory this repo's cards go through: EACCES: permission denied, scandir '/Users/you/.hive/spaces'" }, null],
   [using("gates", { name: "gated", graph: GATED }), "gates"],
@@ -131,6 +142,8 @@ export class FactoriesView {
   open = false;
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
+  /** The folder of the factory clicked, which is drawn while it is in the list, or null. */
+  chosen = null;
 
   constructor(cx) {
     if (checking()) return;
@@ -147,6 +160,7 @@ export class FactoriesView {
       const before = JSON.stringify(this.data);
       this.data = await take();
       this.busy = false;
+      if (this.chosen !== null && Array.isArray(this.data.spaces) && find(this.data.spaces, this.chosen) === null) this.chosen = null; // It is gone, so it isn't drawn again unasked.
       if (JSON.stringify(this.data) !== before) cx.notify(); // A redraw draws the whole window again.
     });
   }
@@ -159,25 +173,41 @@ export class FactoriesView {
     this.open = shown() === "factories"; // It is also drawn while it doesn't show.
     if (this.open && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     else if (!open || over.asked !== asked) this.read(cx);
-    return page(t, "factories", this.data, current());
+    const choose = (folder, cx) => {
+      this.chosen = folder;
+      cx.notify();
+    };
+    return page(t, "factories", this.data, current(), this.chosen, choose);
   }
 }
 
 export function samples(t) {
-  return SAMPLES.map(([data, here], i) => div().id(`factories-sample-${i}`).w(720).h(900).flex_none().child(page(t, `factories-sample-${i}-view`, data, here)));
+  return SAMPLES.map(([data, here, chosen = null], i) => div().id(`factories-sample-${i}`).w(720).h(900).flex_none().child(page(t, `factories-sample-${i}-view`, data, here, chosen, () => {})));
 }
 
-function page(t, id, data, here) {
+/** `chosen` is the folder of the factory clicked, or null, and `choose` what a click on a factory calls with its folder. */
+function page(t, id, data, here, chosen, choose) {
+  const shows = Array.isArray(data?.spaces) ? drawn(data.spaces, here, chosen) : null;
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(PAD).gap(BETWEEN).text_size(12).text_color(t.muted)
     .children(data === null ? [div().child("Looking…")]
       : data.problem !== undefined ? [div().text_color(t.ansi1).child(`Couldn't read the factories: ${data.problem}`)]
       : data.spaces.length === 0 ? [div().child(NO_SPACES)]
-      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space)), chart(t, `${id}-chart`, inUse(data.spaces, here))]);
+      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space, shows?.folder, choose)), chart(t, `${id}-chart`, shows)]);
 }
 
 /** The factory that the space of the repo you are in uses, or null when that can't be told. */
 function inUse(all, here) {
   return all.find(({ name }) => name === here)?.factories.find(({ used }) => used === true) ?? null;
+}
+
+/** The factory in any space whose folder is `folder`, or null. */
+function find(all, folder) {
+  return all.flatMap(({ factories }) => factories).find((each) => each.folder === folder) ?? null;
+}
+
+/** The factory to draw: the one clicked while it is in the list, or else the one in use. */
+function drawn(all, here, chosen) {
+  return (chosen === null ? null : find(all, chosen)) ?? inUse(all, here);
 }
 
 /** The factory as a flowchart, what is wrong with it when it can't be used, or that none is drawn. */
@@ -252,21 +282,23 @@ function ordered(all, here) {
   return [...first, ...all.filter(({ name }) => name !== here)];
 }
 
-/** A space's group: its name and folder, the factory that it uses or why none, and its factories. */
-function group(t, id, { name, folder, uses, problem, factories }) {
+/** A space's group: its name and folder, the factory that it uses or why none, and its factories. `shows` is the folder of the factory drawn, and `choose` what a click on one calls. */
+function group(t, id, { name, folder, uses, problem, factories }, shows, choose) {
   const hidden = new Set(factories.filter(({ whose, hides }) => whose === "space" && hides === true).map(({ name }) => name));
   return v_flex().id(id).flex_none().w_full().px(PAD).py(14).gap(10).rounded(4).border_1().border_color(t.border).bg(t.chrome)
     .child(h_flex().w_full().flex_wrap().gap_x(8).gap_y(2).items_baseline()
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child(name))
       .child(div().min_w(0).truncate().text_color(t.dim).child(folder)))
     .child(problem !== undefined ? div().id(`${id}-problem`).text_color(t.ansi1).child(problem) : div().id(`${id}-uses`).text_color(t.foreground).child(`Uses ${uses?.called}`))
-    .child(v_flex().w_full().gap(6).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, each.whose === "hive" && hidden.has(each.name)))));
+    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, each.whose === "hive" && hidden.has(each.name), each.folder === shows, choose))));
 }
 
-/** A factory: a mark when it is the one in use, its name, whose it is, a note when one of the space's own hides it, and what is wrong with it when it can't be used. */
-function row(t, id, { name, whose, used, problems }, hiddenBy) {
+/** A factory: a mark when it is the one in use, its name, whose it is, a note when one of the space's own hides it, and what is wrong with it when it can't be used. It is lit while it is the one drawn, and a click draws it. A press on it is kept from what is around it, as on a tab in views.js. */
+function row(t, id, { name, whose, used, problems, folder }, hiddenBy, lit, choose) {
   const broken = problems !== undefined;
-  return v_flex().id(id).w_full().gap(2)
+  return v_flex().id(id).w_full().gap(2).px(4).py(2).rounded(4).cursor_pointer()
+    .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.hover((s) => s.bg(t.hover))).tooltip("Draw it")
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click((_event, cx) => choose(folder, cx))
     .child(h_flex().w_full().flex_wrap().gap(8).items_center()
       .child(div().id(`${id}-mark`).flex_none().w(10).text_color(t.accent).when(used, (el) => el.child("●")))
       .child(div().flex_none().font_family(MONO).text_color(used ? t.foreground : t.muted).when(used, (el) => el.font_semibold()).child(name))

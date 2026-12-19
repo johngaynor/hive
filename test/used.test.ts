@@ -445,3 +445,65 @@ for (const [what, label, said, texts, red] of FACTORIES) {
     assert.deepEqual(shown.filter(({ color }) => color === "ansi1").map(({ text }) => text), red);
   });
 }
+
+/** A space's own factory with a graph of its own, unlike ONE's. */
+const SMALL = {
+  name: "Small",
+  steps: [
+    { name: "draft", agent: "writer", main: true, model: "sonnet", web: false, push: true, card: "", gates: [] },
+    { name: "check", agent: "checker", main: false, model: "opus", web: false, push: true, card: "", gates: [] },
+  ],
+  starts: [{ step: "draft" }],
+  edges: [{ from: "draft", to: "check" }, { from: "check", to: "end", when: "It passed." }],
+};
+const SMALL_DRAWN = ["space's small", "start", "end", "draft", "writer", "main session", "sonnet", "check", "checker", "fresh session", "opus", "It passed."];
+/** The current space acme, with its own small and broken and hive's default in use, and other, which uses the same default of hive's. */
+const CLICKED = (mine = [factory("small", "space", { graph: SMALL }), factory("broken", "space", { graph: undefined, problems: ["factory.yaml: isn't YAML"] })]) =>
+  says({ spaces: [space("acme", { factories: [...mine, factory("default", "hive", { used: true })] }), space("other")] });
+const IN_USE = ["factories-acme-factory-2", "factories-other-factory-0"];
+
+/** Each row is the factory clicked, what each read after the click says, what the chart then says, which of that is in red, and the rows marked as the one drawn. */
+const CLICKS: [what: string, row: string, after: object[], chart: string[], red: string[], marked: string[]][] = [
+  ["a space's own factory is drawn with its own steps", "factories-acme-factory-0", [], SMALL_DRAWN, [], ["factories-acme-factory-0"]],
+  ["a factory that can't be used shows its problems in place of the chart", "factories-acme-factory-1", [], ["space's broken", "can't be used", "- factory.yaml: isn't YAML"], ["can't be used", "- factory.yaml: isn't YAML"], ["factories-acme-factory-1"]],
+  ["a chosen factory stays after another read", "factories-acme-factory-0", [CLICKED()], SMALL_DRAWN, [], ["factories-acme-factory-0"]],
+  ["a chosen factory that is gone falls back to the one in use, and isn't drawn again when it comes back", "factories-acme-factory-0", [CLICKED([]), CLICKED()], ["hive's default", ...ONE_DRAWN], [], IN_USE],
+];
+for (const [what, clicked, after, chart, red, marked] of CLICKS) {
+  test(`a click on a factory in the Factories tab: ${what}, and the tab changes nothing`, async () => {
+    fakeHerdr();
+    newWorld({ layout: stack("factories"), tabs: [{ id: "t1", active: true }], kept: { "hive-seen": { label: "Space/acme" } } });
+    const { FactoriesView }: any = await import("../herdr/mods/hive/factories.js");
+    const start = context();
+    const view = new FactoriesView(start);
+    const see = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx)).ids;
+    /** The words of each space's group, and the rows marked as the one drawn. */
+    const listed = (ids: Map<string, any>) => ["factories-acme", "factories-other"].map((id) => drawn(ids.get(id)).texts.map(({ text }) => text));
+    const marks = (ids: Map<string, any>) => [...ids.keys()].filter((id) => /^factories-\w+-factory-\d+$/.test(id) && ids.get(id).fill === "selected");
+    const cx = context();
+    see(cx);
+    world.reads.shift()(CLICKED());
+    await Promise.all(cx.spawned);
+    const before = see();
+    assert.deepEqual(drawn(before.get("factories-chart")).texts.map(({ text }) => text), ["hive's default", ...ONE_DRAWN]);
+    assert.deepEqual(marks(before), IN_USE, "the one in use is drawn at first");
+
+    const click = context();
+    before.get(clicked).click(undefined, click);
+    assert.equal(click.notified, 1);
+    for (const said of after) {
+      const tick = context();
+      start.timers[0]!.tick(tick);
+      world.reads.shift()(said);
+      await Promise.all(tick.spawned);
+    }
+    const ids = see();
+    if (after.length === 0) assert.deepEqual(listed(ids), listed(before), "the list still draws as it did");
+    const texts = drawn(ids.get("factories-chart")).texts;
+    assert.deepEqual(texts.map(({ text }) => text), chart);
+    assert.deepEqual(texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), red);
+    assert.deepEqual(marks(ids), marked);
+    assert.deepEqual(world.runs, []);
+    assert.deepEqual(world.asked, Array.from({ length: 1 + after.length }, () => ["node", ["/home/herdr/mods/hive/factories.ts"]]), "it only reads the factories");
+  });
+}
