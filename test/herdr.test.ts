@@ -530,16 +530,18 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const { folder } = cardAt(checkout, "A card", []);
   const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(nowhere, { recursive: true }));
-  const read = (...folders: string[]) => printed<ReturnType<typeof cardsOf> & { version: string; web: object }>(...folders);
+  const read = (...folders: string[]) => printed<ReturnType<typeof cardsOf> & { version: string }>(...folders);
   const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8")) as { version: string };
-  const { repo, cards, watch, start, version, dispatcher, web } = read(path.join(nowhere, "gone"), nowhere, folder);
+  const all = read(path.join(nowhere, "gone"), nowhere, folder);
+  const { repo, cards, watch, start, version, dispatcher } = all;
+  assert.equal(Object.hasOwn(all, "web"), false, "nothing of hive web");
   assert.equal(repo, checkout);
   assert.deepEqual(start, ["node", path.join(import.meta.dirname, "../src/cli.ts"), "run"]);
   assert.equal(version, hive.version, "hive's own, whatever the repo");
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, web, version: hive.version }, "the dispatcher and hive web are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, version: hive.version }, "the dispatcher is the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -635,27 +637,6 @@ test("the panel says whether this computer has a dispatcher, and how to start on
   assert.match(stderr, /^A dispatcher is running already on this computer/);
   free();
   assert.equal(running(), null);
-});
-
-test("the panel says whether this computer has a hive web, on which port and since when, in a repo and with no repo", (t) => {
-  const locks = path.join(process.env.HOME!, ".hive");
-  const file = path.join(locks, "web-4484.lock");
-  rmSync(locks, { recursive: true, force: true });
-  mkdirSync(locks, { recursive: true });
-  t.after(() => rmSync(locks, { recursive: true, force: true }));
-  const { checkout } = clonedRepo(t);
-  assert.deepEqual(printed<{ web: object }>().web, { running: null });
-
-  const free = lock(file, "a test holds it")!;
-  for (const folders of [[], [checkout]]) {
-    const { pid, port, since } = printed<{ web: { running: { pid: number; port: number; since: number } } }>(...folders).web.running;
-    assert.deepEqual([pid, port], [process.pid, 4484]);
-    assert.ok(Math.abs(Date.now() - since) < 10_000);
-  }
-  free();
-
-  mkdirSync(file); // No file, so it can't be read.
-  for (const folders of [[], [checkout]]) assert.deepEqual(printed<{ web: object }>(...folders).web, { problem: "EISDIR: illegal operation on a directory, read" });
 });
 
 test("the panel says whether the repo has a watch, and how to start one", (t) => {

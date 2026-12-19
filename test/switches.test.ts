@@ -164,9 +164,6 @@ test("a Start and a Stop in the sidebar's Services row show in the Dispatcher ro
 const THERE = { ...UNREAD, away: true };
 const BROKEN = { problem: "Error: broken" };
 const UNREAD_WATCH = { repo: "/code/api", watch: null, ...BROKEN, away: false };
-/** hive web as the panel reads it: one that runs as the process 9, which the Services button is never to interrupt, and none. */
-const WEB_ON = { running: { pid: 9, since: SINCE, port: 4484 } };
-const WEB_OFF = { running: null };
 /** Each row is what the panel read, the spaces there are, the button's word, its tip, which it has only when it can be pressed, and the tabs that a click opens or the processes that it interrupts. */
 const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "Stop", tip?: string, does?: unknown[]][] = [
   ["both are off", both(null, null), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
@@ -184,9 +181,6 @@ const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "S
   ["the dispatcher can't be read and the watch is off", { ...both(null, null), dispatcher: BROKEN }, [HERE], "Start", "Run hive watch in a tab of its own", [WATCH_TAB]],
   ["neither can be read", { ...UNREAD_WATCH, dispatcher: BROKEN }, [HERE], "Start"],
   ["neither has been looked at", {}, [HERE], "Start"],
-  ["both are off and hive web runs", { ...both(null, null), web: WEB_ON }, [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
-  ["both run and hive web is off", { ...both(WATCHING, RUNNING), web: WEB_OFF }, [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
-  ["both run and so does hive web", { ...both(WATCHING, RUNNING), web: WEB_ON }, [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
 ];
 for (const [what, seen, spaces, word, tip, does] of BUTTONS) {
   test(`the Services row's button is ${does === undefined ? "a dimmed " : ""}${word} while ${what}`, async () => {
@@ -274,15 +268,11 @@ for (const [where, more] of [["in a tab", IN_TAB], ["outside Herdr", ELSEWHERE]]
   });
 }
 
-const ICONS = { watch: "mods/hive/eye.svg", dispatcher: "mods/hive/queue.svg", web: "mods/hive/globe.svg" };
+const ICONS = { watch: "mods/hive/eye.svg", dispatcher: "mods/hive/queue.svg" };
 const WATCH_OFF = { repo: "/code/api", watch: { running: null, start: WATCH } };
 const WATCH_RUNS = { repo: "/code/api", watch: { running: RUNNING } };
-/** A hive web that runs as the process that IN_TAB has in a tab. */
-const WEB_RUNS = { running: { ...RUNNING, port: 4484 } };
-const WEB_TIP = "Web: Running. Port 4484, since 14:02";
-const WEB_OFF_TIP = "Web: Off. The page for your phone isn't up until it runs.";
 /** Each row is a service, how it stands, what the panel read, the colour and the tip of its icon, what differs in Herdr, and whether Start was just pressed. */
-const LOOKS: [file: "dispatcher" | "watch" | "web", how: string, seen: object, color: string, tip: string, more?: object, pressed?: boolean][] = [
+const LOOKS: [file: "dispatcher" | "watch", how: string, seen: object, color: string, tip: string, more?: object, pressed?: boolean][] = [
   ["watch", "runs", WATCH_RUNS, "ansi2", "Watch: Running. api, since 14:02"],
   ["watch", "runs outside Herdr", WATCH_RUNS, "ansi2", "Watch: Running. api, since 14:02, outside Herdr", ELSEWHERE],
   ["watch", "is off", WATCH_OFF, "dim", "Watch: Off. The pull requests of api wait until it runs."],
@@ -299,14 +289,6 @@ const LOOKS: [file: "dispatcher" | "watch" | "web", how: string, seen: object, c
   ["dispatcher", "was just started", { dispatcher: dispatcher(null) }, "ansi3", "Dispatcher: Starting…. hive test runs the tests at once on this Mac until it runs.", {}, true],
   ["dispatcher", "hasn't been looked at", {}, "dim", "Dispatcher: Looking…. "],
   ["dispatcher", "can't be read from a space on another computer", { ...THERE, dispatcher: BROKEN }, "ansi1", "Dispatcher: Unknown. Error: broken"],
-  ["web", "runs", { ...both(null, null), web: WEB_RUNS }, "ansi2", WEB_TIP],
-  ["web", "runs outside Herdr", { ...both(null, null), web: WEB_RUNS }, "ansi2", `${WEB_TIP}, outside Herdr`, ELSEWHERE],
-  ["web", "runs while there is no repo", { repo: null, watch: null, web: WEB_RUNS }, "ansi2", WEB_TIP],
-  ["web", "runs while the space is on another computer", { ...THERE, web: WEB_RUNS }, "ansi2", WEB_TIP, { ...IN_TAB, spaces: [AWAY] }],
-  ["web", "is off", { ...both(null, null), web: { running: null } }, "dim", WEB_OFF_TIP],
-  ["web", "is off while Start was just pressed for the others", { ...both(null, null), web: { running: null } }, "dim", WEB_OFF_TIP, {}, true],
-  ["web", "can't be read", { ...both(null, null), web: BROKEN }, "ansi1", "Web: Unknown. Error: broken"],
-  ["web", "hasn't been looked at", {}, "dim", "Web: Looking…. "],
 ];
 for (const [file, how, seen, color, tip, more = IN_TAB, pressed = false] of LOOKS) {
   test(`a ${file} that ${how} has an icon with the colour ${color} and a tip that says so, also in the folded sidebar, which has no button`, async () => {
@@ -316,7 +298,7 @@ for (const [file, how, seen, color, tip, more = IN_TAB, pressed = false] of LOOK
       const row = draw(folded);
       const { kids: [svg], color: drawn, tip: says } = row.ids.get(`${file}-icon`);
       assert.deepEqual([svg.file, drawn, says], [ICONS[file], color, tip]);
-      if (folded) assert.deepEqual([named(row), row.texts], [["watch-icon", "dispatcher-icon", "web-icon"], []]);
+      if (folded) assert.deepEqual([named(row), row.texts], [["watch-icon", "dispatcher-icon"], []]);
     }
     assert.ok(existsSync(new URL(`../herdr/${ICONS[file]}`, import.meta.url)));
   });
@@ -334,16 +316,16 @@ test("the layout has one block for the services, as high as the row, which asks 
 });
 
 const FAILS = { code: 1, stdout: "", stderr: "Error: broken\n" };
-const FOUND = { code: 0, stdout: JSON.stringify({ repo: null, cards: [], watch: null, dispatcher: dispatcher(RUNNING), web: WEB_ON, version: "1.2.3" }), stderr: "" };
-/** Each row is the space you are in, how each read of it ends, the folders that each is given, what the panel then says of the cards, and the dispatcher and hive web. */
-const READS: [what: string, space: object, ends: object[], folders: string[][], problem: string | undefined, found: object, web: object][] = [
-  ["in a space with no repo", { ...HERE, folder: "/home" }, [FOUND], [["/home"]], undefined, dispatcher(RUNNING), WEB_ON],
-  ["in a space on another computer", { ...AWAY, folder: "/home" }, [FOUND], [[]], "this space is on another computer", dispatcher(RUNNING), WEB_ON],
-  ["in a repo whose cards can't be read", { ...HERE, folder: "/code/api" }, [FAILS, FOUND], [["/code/api"], []], "Error: broken", dispatcher(RUNNING), WEB_ON],
-  ["where nothing can be read", { ...AWAY, folder: "/home" }, [FAILS], [[]], "this space is on another computer", { problem: "Error: broken" }, { problem: "Error: broken" }],
+const FOUND = { code: 0, stdout: JSON.stringify({ repo: null, cards: [], watch: null, dispatcher: dispatcher(RUNNING), version: "1.2.3" }), stderr: "" };
+/** Each row is the space you are in, how each read of it ends, the folders that each is given, what the panel then says of the cards, and the dispatcher. */
+const READS: [what: string, space: object, ends: object[], folders: string[][], problem: string | undefined, found: object][] = [
+  ["in a space with no repo", { ...HERE, folder: "/home" }, [FOUND], [["/home"]], undefined, dispatcher(RUNNING)],
+  ["in a space on another computer", { ...AWAY, folder: "/home" }, [FOUND], [[]], "this space is on another computer", dispatcher(RUNNING)],
+  ["in a repo whose cards can't be read", { ...HERE, folder: "/code/api" }, [FAILS, FOUND], [["/code/api"], []], "Error: broken", dispatcher(RUNNING)],
+  ["where nothing can be read", { ...AWAY, folder: "/home" }, [FAILS], [[]], "this space is on another computer", { problem: "Error: broken" }],
 ];
-for (const [what, space, ends, folders, problem, found, web] of READS) {
-  test(`the panel reads the dispatcher and hive web ${what}`, async () => {
+for (const [what, space, ends, folders, problem, found] of READS) {
+  test(`the panel reads the dispatcher ${what}`, async () => {
     newWorld({ spaces: [space] });
     fakeHerdr();
     const Hive = (await import("../herdr/mods/hive/main.js")).default;
@@ -361,6 +343,6 @@ for (const [what, space, ends, folders, problem, found, web] of READS) {
     assert.equal(seen.space, (space as { id: string }).id, "the other sections can tell which space it is of");
     assert.equal(Boolean(seen.away), "machine" in space);
     assert.deepEqual(seen.dispatcher, found);
-    assert.deepEqual(seen.web, web);
+    assert.equal(Object.hasOwn(seen, "web"), false, "nothing of hive web");
   });
 }

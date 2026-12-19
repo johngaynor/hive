@@ -2,9 +2,9 @@
 // command that starts a card in it, which routines run on it and which ended,
 // which can be started there, whether each gives a card, where its hive.yaml
 // says such a card goes, and the command that does it, this computer's
-// dispatcher and what it did, its hive web, and the version of this hive, as
+// dispatcher and what it did, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
-// first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last three. Of the
+// first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last two. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -28,7 +28,6 @@ import { readRuns } from "../../../src/runs.ts";
 import { standsHere } from "../../../src/stands.ts";
 import { HiveError } from "../../../src/error.ts";
 import { repoOfSpace, spaceLabel } from "../../../src/space.ts";
-import { runningWeb } from "../../../src/web.ts";
 import { checkoutOf, isLocked, isTesting, readLook, readRun, readSeen, readTests, routineRunning, runnerOf, savedAt, testersIn, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
@@ -175,11 +174,6 @@ export interface Dispatcher {
   folder: string;
 }
 
-export interface Web {
-  /** The process of the hive web that runs on this computer, since when, in milliseconds since 1970, and the port that it serves on, or null when none does. */
-  running: (NonNullable<Watch["running"]> & { port: number }) | null;
-}
-
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end.
  * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no repo, there is none of these, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
@@ -294,16 +288,6 @@ function readWatch(repo: string): Watch {
 function readDispatcher(): Dispatcher | { problem: string } {
   try {
     return { running: inMilliseconds(dispatcherOf()), did: readDispatched().reverse(), start: [...HIVE, "dispatcher"], folder: homedir() };
-  } catch (error) {
-    return { problem: firstLine((error as Error).message) };
-  }
-}
-
-/** The hive web of this computer, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
-function readWeb(): Web | { problem: string } {
-  try {
-    const running = runningWeb();
-    return { running: running && { ...inMilliseconds(running)!, port: running.port } };
   } catch (error) {
     return { problem: firstLine((error as Error).message) };
   }
@@ -458,5 +442,5 @@ function showNewest(panel: string): void {
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
   const read = cardsOf(process.argv.slice(2));
-  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), web: readWeb(), version: hiveVersion() }));
+  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), version: hiveVersion() }));
 }
