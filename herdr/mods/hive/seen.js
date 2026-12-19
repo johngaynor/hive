@@ -29,8 +29,8 @@ const PRESSES = "hive-watch-presses";
 
 /**
  * When Start was last pressed, by the repo of the watch or as `dispatcher`, and
- * Stop, by watching.js's keyOf, with why it failed if it did. The Watch and
- * Dispatcher tabs go by these, for a press in the sidebar's Services too, and so
+ * Stop, by watching.js's keyOf, with why it failed if it did. The Services tab
+ * goes by these, for a press in the sidebar's Services too, and so
  * do the routines of the Routines tab, which have only Stop.
  * watching.js says for how long each counts, so nothing has to clear them.
  */

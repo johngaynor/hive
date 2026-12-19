@@ -1,5 +1,5 @@
 // How high the sidebar's Services section is, as the layout has it, what its
-// icons say when hovered, and what the Watch, Dispatcher and Web tabs say of what
+// icons say when hovered, and what the Services and Web tabs say of what
 // runs. It imports nothing of Herdr's, so that the tests can run it.
 
 /** One row, with room above and below it for the button. Folded, three icons of 16, one above the other, with 8 between them and 10 above and below. It is the same in every state. */
@@ -29,7 +29,7 @@ export function age(since, now = Date.now()) {
 }
 
 /**
- * The Watch tab's status: its dot's colour in the theme, its words, its button
+ * The watch's status, as the Services tab has it: its dot's colour in the theme, its words, its button
  * and whether that can be pressed, and what is said below it, with whether that
  * is a fault. `at` is what the panel last read, and `presses` what was pressed,
  * as seen.js has them. There is no button when there is nothing to start or
@@ -52,7 +52,7 @@ export function watchLine(at, presses, now) {
 }
 
 /**
- * The Dispatcher tab's status, in the form that watchLine gives. `dispatcher` is
+ * The dispatcher's status, as the Services tab has it, in the form that watchLine gives. `dispatcher` is
  * what the panel last read of it, and undefined before the first look. `cant` is
  * why it can't be started from here, if so, and `name` the one that this computer
  * was given, if any.

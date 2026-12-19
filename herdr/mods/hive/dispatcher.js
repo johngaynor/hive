@@ -1,6 +1,6 @@
 // Starts and stops `hive dispatcher` on this computer, for the sidebar's Services
-// section, which services.js draws, and for the Dispatcher tab, which
-// dispatchers.js draws and which goes by what was pressed in either. There is one
+// section, which services.js draws, and for the Services tab, which
+// services-tab.js draws and which goes by what was pressed in either. There is one
 // dispatcher for the computer, whatever repo you are in.
 import { run, spaces } from "herdr";
 import { noteStart, stopNoted } from "./switch.js";

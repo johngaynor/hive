@@ -14,8 +14,8 @@
 // isn't a card: the repo's main folder, when its default branch can't be brought
 // up to date, and each machine that can't run the tests.
 //
-// All else of the watch is in the Watch tab, which watches.js draws, and the
-// routines are in the Routines tab, which routineview.js draws.
+// All else of the watch is in the Services tab, which services-tab.js draws, and
+// the routines are in the Routines tab, which routineview.js draws.
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, in place of an idle tab of the card's, which it
@@ -293,7 +293,7 @@ function notACard(t, { kind, name, text }) {
     .child(div().id(`need-text-${kind}-${name}`).text_color(t.muted).tooltip(text).child(text));
 }
 
-/** A box on the page, also for the Watch and Routines tabs. */
+/** A box on the page, also for the Services and Routines tabs. */
 export const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);
 
 /** An answer that hive didn't get, with what it said, so that you can use it elsewhere. */
