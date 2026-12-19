@@ -1,14 +1,15 @@
-// The Web tab, over the side that your terminals are on: whether hive web runs on
+// The Web view, which the globe at the end of the row of tabs shows, over the side
+// that your terminals are on: whether hive web runs on
 // this computer, and since when, with Start or Stop for it, as the rows of the
 // Services tab have, and watching.js has its words and when each can be
 // pressed. Under that is what hive web's page shows, in a phone, while it
 // answers. Above the phone is its address, which opens the page in the browser.
-// When it doesn't answer, the tab has the commands that end it in place of the
+// When it doesn't answer, the view has the commands that end it in place of the
 // phone. There is one for the computer, so this is the same in every space.
 //
-// web.ts finds hive web and asks it, every few seconds while the tab shows. This
+// web.ts finds hive web and asks it, every few seconds while the view shows. This
 // only draws what that says, and the words of the phone and their order are those
-// of src/shows.ts, as on the page. It forgets what it was told once the tab doesn't
+// of src/shows.ts, as on the page. It forgets what it was told once the view doesn't
 // show, and once that is old, so that an old state never passes for the one now.
 import { div } from "gpui-kit";
 import { TextView, h_flex, v_flex } from "gpui-base";

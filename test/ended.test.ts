@@ -130,7 +130,7 @@ test("the Dashboard has no Routines, also while routines run and have ended", as
   assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string" && /^(routine|ended)-/.test(id)), []);
 });
 
-const NONE = "No routine runs or has ended on this repo. Start one with hive do.";
+const NONE = "No routine runs or has ended on this repo.";
 /** Each row is what the panel read, and what the Routines tab says with no row to show. */
 const EMPTY: [what: string, at: object, says: string][] = [
   ["an older cards.ts read the repo", { repo: "/code/api", cards: [] }, NONE],

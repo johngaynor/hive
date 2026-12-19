@@ -567,7 +567,7 @@ test("hive web serves the page and its script, which may reach nothing but hive 
   for (const { headers } of [page!, script!, json!]) assert.deepEqual([headers["cache-control"], headers["x-content-type-options"]], ["no-store", "nosniff"]);
 });
 
-/** What the Web tab's script prints. */
+/** What the Web view's script prints. */
 function webSays(): Web {
   const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../herdr/mods/hive/web.ts")], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
   assert.equal(status, 0, stderr);
@@ -576,9 +576,9 @@ function webSays(): Web {
 
 const locksOfWeb = () => path.join(process.env.HOME!, ".hive");
 const lockOfWeb = (port: number) => path.join(locksOfWeb(), `web-${port}.lock`);
-/** Since when the hive web on that port runs, as the Web tab's script gives it. */
+/** Since when the hive web on that port runs, as the Web view's script gives it. */
 const sinceOf = (port: number) => statSync(lockOfWeb(port)).mtime.getTime();
-/** The command that the Web tab's script gives for Start. */
+/** The command that the Web view's script gives for Start. */
 const START_WEB = ["node", CLI, "web"];
 
 /** Holds the lock of a hive web on that port, as this process, until the test is over. */
@@ -587,7 +587,7 @@ function holdWeb(t: TestContext, port: number): void {
   t.after(lock(lockOfWeb(port), "a test holds it")!);
 }
 
-test("the Web tab's script follows a hive web as it starts and stops, with its port and what its page shows, also one that was killed", async (t) => {
+test("the Web view's script follows a hive web as it starts and stops, with its port and what its page shows, also one that was killed", async (t) => {
   const { checkout } = clonedRepo(t);
   rmSync(locksOfWeb(), { recursive: true, force: true });
   assert.deepEqual(webSays(), { state: "off", start: START_WEB });
@@ -650,13 +650,13 @@ const SILENT: [how: string, make: (t: TestContext) => Promise<{ port: number; pi
   }, (port) => `connect ECONNREFUSED ${HOST}:${port}`],
 ];
 for (const [how, make, why] of SILENT) {
-  test(`a hive web that ${how} runs but doesn't answer, and the Web tab's script says why`, async (t) => {
+  test(`a hive web that ${how} runs but doesn't answer, and the Web view's script says why`, async (t) => {
     const { port, pid } = await make(t);
     assert.deepEqual(await webNow(500), { state: "silent", port, pid, since: sinceOf(port), why: why(port), start: START_WEB });
   });
 }
 
-test("a hive web that has no description to give is of an older hive, and the Web tab's script says so", async (t) => {
+test("a hive web that has no description to give is of an older hive, and the Web view's script says so", async (t) => {
   const { port, pid } = await fakeWeb(t, ({ url }, to) => void to.writeHead(url === "/state" ? 200 : 404).end());
   assert.deepEqual(await webNow(LIMIT), { state: "older", port, pid, since: sinceOf(port), start: START_WEB });
 });
@@ -687,10 +687,10 @@ const GRID: Section[] = ofMachines({ problem: "macOS didn't say its memory press
   { name: "mini-5", reading: null, history: [30, 95].map(busy) },
 ] }, 40_000);
 
-/** What the Web tab's script prints of a hive web that gives this. */
+/** What the Web view's script prints of a hive web that gives this. */
 const printed = (page: unknown): Web => ({ state: "on", port: 4484, pid: 7, since: Date.now(), at: Date.now(), page: page as Shows, start: START_WEB });
 
-/** Each row is a description, and how the Web tab's script comes to print it. */
+/** Each row is a description, and how the Web view's script comes to print it. */
 const DESCRIBED: [what: string, says: (t: TestContext) => Promise<Web>][] = [
   ["that no hive gives", async () => printed(MADE)],
   ["with machines in every state", async () => printed({ note: "Last read at 01:02:03", sections: GRID })],
@@ -704,7 +704,7 @@ const DESCRIBED: [what: string, says: (t: TestContext) => Promise<Web>][] = [
   }],
 ];
 for (const [what, says] of DESCRIBED) {
-  test(`the page and the Web tab have the same words in the same order and colours for a description ${what}`, async (t) => {
+  test(`the page and the Web view have the same words in the same order and colours for a description ${what}`, async (t) => {
     const said = await says(t);
     assert.ok(said.state === "on", JSON.stringify(said));
     fakeHerdr();
@@ -762,7 +762,7 @@ const LINKED: [what: string, link: string | null, issue: string | null, opens: s
   ["a pull request that is no address, and an issue that is http in another case", "see LAB-7", "HTTPS://linear.app/acme/issue/LAB-7", "https://linear.app/acme/issue/LAB-7"],
 ];
 for (const [what, link, issue, opens] of LINKED) {
-  test(`a card's row with ${what} opens ${opens ?? "nothing"}, on the page and in the Web tab`, async (t) => {
+  test(`a card's row with ${what} opens ${opens ?? "nothing"}, on the page and in the Web view`, async (t) => {
     const card = { id: "LAB-7", title: "Export orders", status: "See PR", text: "ready to merge", since: 0, link, issue } as const;
     const page = showsOf([{ kind: "repo", name: "api", folder: "/code/api", watch: null, working: 0, cards: [card] }], Date.now());
     const row = page.sections[0]!.rows.at(-1)!;
@@ -790,7 +790,7 @@ for (const [what, link, issue, opens] of LINKED) {
   });
 }
 
-test("the Web tab's colours are the page's dark ones", () => {
+test("the Web view's colours are the page's dark ones", () => {
   const { colors } = JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8"));
   const names = { ...COLOURS, back: "background", raised: "chrome" };
   const dark = Object.keys(names).map((name) => [name, new RegExp(`--${name}: light-dark\\(#\\w+, (#\\w+)\\);`).exec(PAGE)?.[1]]);

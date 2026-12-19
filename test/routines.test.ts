@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routineRows } from "../herdr/mods/hive/routines.js";
+import { routineRows, startState } from "../herdr/mods/hive/routines.js";
+import { startWith } from "../herdr/mods/hive/starting.js";
 import { STOPS_MS } from "../herdr/mods/hive/watching.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
@@ -67,3 +68,110 @@ test("Stop on a routine's row interrupts only that routine, once however often i
   assert.deepEqual(can(), [true, true]);
   assert.deepEqual(draw().texts.filter(({ text }) => text.startsWith("Couldn't")), [{ text: "Couldn't stop it: no", color: "ansi1" }]);
 });
+
+const NO_ORIGIN = "A routine works on the default branch of the repo's origin, and this repo has no remote called origin.";
+const TIMED_OUT = "Couldn't see whether it started: timed out. Look for its row among the routines that run before you start it again.";
+
+/** Each row is the last press of a routine's Start, and how its Start then stands. */
+const PRESSED: [what: string, press: object | undefined, stands: { can: boolean; starting: boolean; why: string | null }][] = [
+  ["it was never pressed", undefined, { can: true, starting: false, why: null }],
+  ["hive do still runs", {}, { can: false, starting: true, why: null }],
+  ["hive do has ended well", { ended: NOW, why: null }, { can: true, starting: false, why: null }],
+  ["hive do failed", { ended: NOW, why: NO_ORIGIN }, { can: true, starting: false, why: NO_ORIGIN }],
+  ["hive do couldn't be seen through", { ended: NOW, why: TIMED_OUT }, { can: true, starting: false, why: TIMED_OUT }],
+];
+for (const [what, press, stands] of PRESSED) {
+  test(`a routine's Start ${stands.can ? "can" : "can't"} be pressed when ${what}`, () => {
+    assert.deepEqual(startState(press), stands);
+  });
+}
+
+const CAN = [
+  { name: "flaky-tests", description: "Runs the tests many times." },
+  { name: "security", description: "Looks for vulnerabilities." },
+];
+const START = ["node", "/hive/src/cli.ts", "do"];
+const SEEN = { repo: "/code/api", cards: [], space: "s1", routines: { running: [], ended: [], can: CAN, start: START } };
+
+/** The Routines tab of a fresh view over what the panel read as `seen`, and what a person does to it. */
+async function routinesTab(seen: object = SEEN) {
+  fakeHerdr();
+  newWorld({ kept: { "hive-seen": seen } });
+  const { RoutinesView } = await import("../herdr/mods/hive/routineview.js");
+  const tab = new RoutinesView();
+  const draw = () => read((tab as any).draw(THEME));
+  return {
+    draw,
+    /** Whether the routine's Start can be clicked, or null when it has none. */
+    can: (name = "flaky-tests") => {
+      const button = draw().ids.get(`routine-start-${name}`);
+      return button === undefined ? null : "click" in button;
+    },
+    /** What the routine's row says below what it does, and in which colour. */
+    says: (name = "flaky-tests") => read(draw().ids.get(`routine-can-${name}`)).texts.slice(2, -1),
+  };
+}
+
+/** Lets what was spawned on a click go on to its end. */
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+test("the Routines tab has a row with Start for each routine that hive do lists, in its order, over those that run", async () => {
+  const { draw, can } = await routinesTab({ ...SEEN, routines: { ...SEEN.routines, running: [running()] } });
+  const { ids, texts } = draw();
+  assert.deepEqual([can("flaky-tests"), can("security")], [true, true]);
+  assert.deepEqual(texts.slice(0, 6).map(({ text }) => text), ["flaky-tests", "Runs the tests many times.", "Start", "security", "Looks for vulnerabilities.", "Start"]);
+  assert.ok(ids.has(`routine-stop-${KEY}`), "the routine that runs is still there, below");
+});
+
+test("Start on a routine runs hive do for it once in the repo's folder, however often it is clicked, and can be pressed again once that has ended, or says why in red when it failed", async () => {
+  const { draw, can, says } = await routinesTab();
+  const before = draw();
+  const cxs = [context(), context()];
+  for (const cx of cxs) {
+    before.ids.get("routine-start-flaky-tests").click({}, cx); // The second can come before the button is drawn as dimmed.
+    cx.open = false;
+  }
+  assert.deepEqual(world.asked, [[...startWith([...START, "flaky-tests"], "/code/api"), { cwd: "/code/api", timeout: 120_000 }]]);
+  assert.deepEqual([can(), says()], [false, [{ text: "starting…", color: "muted" }]]);
+  assert.deepEqual([can("security"), says("security")], [true, []], "another routine can be started meanwhile");
+
+  world.reads.shift()({ code: 0, stdout: "", stderr: "" });
+  await Promise.all(cxs.flatMap(({ spawned }) => spawned));
+  assert.deepEqual([can(), says()], [true, []], "two can run at once");
+
+  draw().ids.get("routine-start-flaky-tests").click({}, context());
+  assert.equal(world.asked.length, 2);
+  world.reads.shift()({ code: 1, stdout: "", stderr: `${NO_ORIGIN}\n` });
+  await settled();
+  assert.deepEqual([can(), says()], [true, [{ text: NO_ORIGIN, color: "ansi1" }]]);
+});
+
+/** Each row is how hive do ends when it can't be seen through or says nothing, and what the row then says. */
+const UNSEEN: [what: string, ends: () => object, says: string][] = [
+  ["takes too long", () => Promise.reject(new Error("timed out")), TIMED_OUT],
+  ["says nothing", () => ({ code: 127, stdout: "", stderr: "" }), "Couldn't start it: hive do ended with 127"],
+];
+for (const [what, ends, why] of UNSEEN) {
+  test(`a routine's row says why in red when hive do ${what}`, async () => {
+    const { draw, can, says } = await routinesTab();
+    draw().ids.get("routine-start-flaky-tests").click({}, context());
+    world.reads.shift()(ends());
+    await settled();
+    assert.deepEqual([can(), says()], [true, [{ text: why, color: "ansi1" }]]);
+  });
+}
+
+/** Each row is what the panel read, whether each routine's Start can be pressed, or null when it has none, and what the tab says. */
+const CANT: [what: string, seen: object, can: (boolean | null)[], note: string][] = [
+  ["no repo", { repo: null, cards: [], space: "s1", routines: { running: [], ended: [], can: [], start: null } }, [null, null], "Open a terminal in a repo to see its cards."],
+  ["cards that can't be read", { ...SEEN, problem: "node ended with 1" }, [null, null], "Couldn't read the cards: node ended with 1"],
+  ["the repo of the space before", { ...SEEN, space: "s2" }, [false, false], "No routine runs or has ended on this repo."],
+  ["an older cards.ts", { ...SEEN, routines: { running: [], ended: [] } }, [null, null], "No routine runs or has ended on this repo."],
+];
+for (const [what, seen, stands, note] of CANT) {
+  test(`with ${what}, no routine can be started from the Routines tab, which says why`, async () => {
+    const { draw, can } = await routinesTab(seen);
+    assert.deepEqual([can("flaky-tests"), can("security")], stands);
+    assert.ok(draw().texts.some(({ text }) => text === note), JSON.stringify(draw().texts));
+  });
+}

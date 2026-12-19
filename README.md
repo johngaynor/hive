@@ -508,7 +508,9 @@ Both are what the watch that runs now saw when it last looked. With no watch run
 
 The Dashboard's tab says how many questions, other cards, machines and main folders need you, without the cards whose answer or resume is on its way. With nothing, it has no number, and the Dashboard says that nothing needs you. Another space shows the cards of its own repo there, and going to another tab of the same space shows your terminals again.
 
-The **Routines** tab, right after the Dashboard's, has a row for each [routine](#routines) that runs on the repo, whether you started it in a terminal or a chat did. The row is there only while the routine runs, and follows within about five seconds. It says:
+The **Routines** tab, right after the Dashboard's, starts with a row for each [routine](#routines) that `hive do` lists (`flaky-tests` and `security` today), in its order, with what the routine does and **Start**. Start does what `hive do <name>` does in a chat: it runs that in the repo's main folder, through your login shell, as Start on an issue runs `hive run`, and the routine then [runs on by itself](#what-a-routine-does-and-keeps), also once Herdr is closed. While `hive do` starts it, the row says "starting…" and Start can't be pressed. Once the routine's agent has started, Start can be pressed again, since two of a routine can run at once, and the routine shows among those that run within about five seconds. When it can't start, as in a repo with no remote called origin, the row says in red what `hive do` said, and Start can be pressed again. When hive can't tell whether it started, as when `hive do` takes more than two minutes, the row says so: look for the routine among those that run before you start it again.
+
+Under those, the tab has a row for each routine that runs on the repo, whether you started it in a terminal, a chat or Start did. The row is there only while the routine runs, and follows within about five seconds. It says:
 
 - **The routine's name,** and since when it runs. Two that run at once have a row each.
 - **How many of its runs of the tests have ended.**
@@ -535,7 +537,7 @@ A routine that ended with no report has a row there too, which has nothing to cl
 
 The newest 100 are listed, also after Herdr starts again. A routine that ended before hive kept [the record](#what-a-routine-does-and-keeps) of them has no row.
 
-With no routine running or ended, the tab says so. With no repo, or when the cards can't be read, it says what the Dashboard says then. No routine needs anything from you, so the Routines tab has no number. As on the Dashboard, another space shows its own repo here, and going to another tab of the same space shows your terminals again.
+With no routine running or ended, the tab says so, under the routines that can be started. With no repo, or when the cards can't be read, it has no Start and says what the Dashboard says then. Just after you go to another space, Start can't be pressed until the tab shows that space's repo. No routine needs anything from you, so the Routines tab has no number. As on the Dashboard, another space shows its own repo here, and going to another tab of the same space shows your terminals again.
 
 The **Services** tab, right after the Routines tab, has a row for the watch and then one for the dispatcher, each with its own Start or Stop, and under them one list of what both did.
 
@@ -703,7 +705,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, as
 
 When the dispatcher can't say how its machines stand, the section says why in place of the rows. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
 
-**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Routines**, **Services**, **Web**, **Tests**, **Machines** and **Factories**, and at its right end three icons: a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
+**Click the word hive** at the top of the sidebar to see the same machines as a pixel hive, over the side that your terminals are on. The row at the top of that side has the tabs **Dashboard**, **Routines**, **Services**, **Tests**, **Machines** and **Factories**, and at its right end four icons: a globe, which shows the Web view, a terminal, which shows your terminals, a bee, which shows the pixel hive too, and the cog, which opens the settings. The globe, the terminal and the bee are each lit while their view shows. The hive is your own computer, and the three minis around it are the first three others. There are four kinds of bee:
 
 - **A calm bee around the hive is a card that is working,** in the repo you are in. There is one for each card with the status **Working**, and it flies in a smooth loop.
 - **An agitated bee around the hive is a card that waits for your answer,** in the repo you are in. There is one for each card with the status **Asking** or **Approve?**. It is a little flushed, with a furrowed brow, and wobbles on its loop. Once you answer the card, a calm bee takes its place.
@@ -770,24 +772,24 @@ hive takes all the readings of a machine over one SSH connection, by the machine
 
 The **Factories** tab, after Machines, shows what [`hive factories`](#spaces) says: a group for each space in `~/.hive/spaces`, the space of the repo you are in first and the rest by name. Each group has the space's name and folder, then the factory that its cards go through in hive's words, such as `Uses hive's factory default`, or, in red, why no card of the space starts. Below that are the space's own factories and then hive's, each marked as the space's or hive's. The one in use has a dot and says `in use`, and one of hive's that a factory of the space's own of the same name hides says so. A factory that can't be used says so in red, with each of its problems below it, and the rest of the tab still shows. With no spaces it says `There are no spaces in ~/.hive/spaces.`, and when the list can't be read it says why. It reads the list as you open it, and every 5 seconds while it shows. It only shows: nothing in it changes a space or a factory. Going to another of Herdr's tabs shows your terminals again.
 
-The **Web** tab, right after the Services tab, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows.
+The **Web** view, which the globe at the right end of the row of tabs opens, shows what your phone would: the page of [`hive web`](#seeing-hive-on-your-phone), while that runs on your computer and answers. It is the same in every space. It looks as you open it, and every 5 seconds while it shows.
 
 At its top, as in the Services tab, a row says whether `hive web` runs, and has one button to start or stop it:
 
 - **While none runs,** the row says `off, so the page for your phone isn't up`, with **Start**. Start runs `hive web` in a new tab of its own, called `hive web`, which stays in the background, in the space you are in and in the main folder of its repo, so the page shows that repo's cards. The row says `starting…` and Start is dimmed until it runs, or for 10 seconds, after which you can press it again. In a space with no repo, or one on another computer, Start is dimmed, and the row says to open a terminal in a repo on this computer.
 - **While one runs,** the row says on which port and since when, such as `running on port 4484 since 14:02`, with **Stop**. That is so whether it answers or not, and also for one that was started outside Herdr, such as in a terminal of its own or at login. Stop interrupts it, as Ctrl-C does, and the row says `stopping…` with Stop dimmed. If it hasn't ended after 20 seconds, the row says so, and you can press Stop again, which ends it at once. If it couldn't be interrupted, the row says why, in red, and you can press Stop again at once.
-- **One that [starts at login](#a-page-that-starts-at-login)** ends with exit code 0 when it is stopped, so launchd leaves it off until the next login, another `hive install web`, or a Start. Should it run again, under another process, the tab shows it running, with Stop, at its next look.
-- **Before the first look,** the row says `Looking…`, and when the tab can't tell whether `hive web` runs, it says `unknown` and why, in red. Neither has a button.
+- **One that [starts at login](#a-page-that-starts-at-login)** ends with exit code 0 when it is stopped, so launchd leaves it off until the next login, another `hive install web`, or a Start. Should it run again, under another process, the view shows it running, with Stop, at its next look.
+- **Before the first look,** the row says `Looking…`, and when the view can't tell whether `hive web` runs, it says `unknown` and why, in red. Neither has a button.
 
 Under the row:
 
-- **While it answers,** the tab has the page in a phone's frame, as wide as a phone's screen, with the same sections, cells, rows, words and colours as the page has in the dark. The screen scrolls, and a tab that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
+- **While it answers,** the view has the page in a phone's frame, as wide as a phone's screen, with the same sections, cells, rows, words and colours as the page has in the dark. The screen scrolls, and a view that is narrower than the phone scrolls sideways. A click on a card's row opens in your browser what a tap on it opens on the page: its pull request, or else its issue. A row that opens nothing on the page does nothing here either.
 - **Above the phone** is the address that it listens on, such as `http://127.0.0.1:4484`. **Open in browser** opens the page there.
-- **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the tab, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
-- **When it is of an older hive,** which can't say what its page shows, the tab says so in place of the phone.
+- **It never shows old figures as the ones now.** The phone goes once `hive web` stops, when you come back to the view, and when its figures are over 20 seconds old, such as after your Mac slept. It is back with the next answer.
+- **When it is of an older hive,** which can't say what its page shows, the view says so in place of the phone.
 - **When it doesn't run,** the row says so, and there is nothing under it.
-- **When it runs but doesn't answer,** such as when it gave no answer in 15 seconds, the tab says why, in red, with the commands that end it and start it again, since one that hangs doesn't hear Ctrl-C. One that [starts at login](#a-page-that-starts-at-login) comes back by itself once it is ended.
-- **With more than one,** the tab has the one on the port in `HIVE_WEB_PORT`, when Herdr runs programs with that set, or else the one on 4484, or else the one that started last.
+- **When it runs but doesn't answer,** such as when it gave no answer in 15 seconds, the view says why, in red, with the commands that end it and start it again, since one that hangs doesn't hear Ctrl-C. One that [starts at login](#a-page-that-starts-at-login) comes back by itself once it is ended.
+- **With more than one,** the view has the one on the port in `HIVE_WEB_PORT`, when Herdr runs programs with that set, or else the one on 4484, or else the one that started last.
 
 Going to another of Herdr's tabs shows your terminals again.
 
@@ -848,7 +850,7 @@ Machines is a grid with a cell for each machine, two to a row: this computer fir
 
 It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
 
-The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`. The Web tab [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
+The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`. The Web view [in Herdr](#your-cards-in-herdr) shows the same as the page, in a phone's frame, and opens it in your browser.
 
 - **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
 - **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. Only this computer's own figures differ: its cell has dashes, and why is under the grid. It needs to be a Mac for them.
