@@ -42,21 +42,31 @@ const FRAME = 10;
 const SIDE = 16;
 const GAP = 10;
 const CELL = (SCREEN - 2 * SIDE - GAP) / 2;
+/** How high a cell's chart is, how wide a bar of it, with a gap of 1 between two, and how many fit in a cell, without its padding and border. All as in page.html. */
+const CHART = 40;
+const BAR = 3;
+const BARS_FIT = Math.floor((CELL - 2 * 12 - 2 + 1) / (BAR + 1));
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: each is what web.ts said, what was pressed and whether Start can't be pressed here. */
 const NOW = new Date(2026, 0, 5, 14, 31).getTime();
 const START = ["node", "/code/hive/src/cli.ts", "web"];
 const RUNS = { port: 4484, pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime(), start: START };
 const NONE = { starts: {}, stops: {} };
+/** A cell's bars for these shares, in the colours that shows.ts gives them, or all in `stands`. */
+const bars = (shares, stands) => shares.map((share) => {
+  const own = stands ?? (share >= 90 ? "stuck" : share >= 75 ? "needs" : undefined);
+  return own === undefined ? { share } : { share, stands: own };
+});
 const SAMPLES = [
   [{ state: "on", ...RUNS, at: NOW, page: { note: "Last read at 14:05:10", sections: [
     { heading: "Dispatcher", rows: [{ box: false, lines: [[{ text: "On for 4m", stands: "on" }]] }] },
     { heading: "Machines", cells: [
-      { name: { text: "this Mac", title: true }, processors: { text: "–", title: true, stands: "quiet", label: "Processors unknown" }, memory: { text: "–", stands: "quiet", label: "Memory unknown", share: 0 } },
-      { name: { text: "mini-1", title: true }, processors: { text: "12%", title: true, label: "Processors 12%" }, memory: { text: "40%", label: "Memory 40%", share: 40.2 } },
-      { name: { text: "a-mini-with-a-very-long-name", title: true }, processors: { text: "100%", title: true, stands: "stuck", label: "Processors 100%" }, memory: { text: "80%", stands: "needs", label: "Memory 80%, pressure warning", share: 80 } },
-      { name: { text: "mini-3", title: true, stands: "quiet" }, processors: { text: "–", title: true, stands: "quiet", label: "Processors unknown" }, memory: { text: "Unreachable", stands: "stuck" } },
-      { name: { text: "mini-4", title: true }, processors: { text: "0%", title: true, label: "Processors 0%" }, memory: { text: "100%", stands: "stuck", label: "Memory 100%", share: 100 } },
+      { name: { text: "this Mac", title: true }, processors: { text: "–", title: true, stands: "quiet", label: "Processors unknown" }, bars: bars([12, 18, 9, 30]), memory: { text: "–", stands: "quiet", label: "Memory unknown", share: 0 } },
+      { name: { text: "mini-1", title: true }, processors: { text: "12%", title: true, label: "Processors 12%" }, bars: bars([12, 18, 9, 30, 44, 38, 21, 15, 27, 12]), memory: { text: "40%", label: "Memory 40%", share: 40.2 } },
+      { name: { text: "a-mini-with-a-very-long-name", title: true }, processors: { text: "100%", title: true, stands: "stuck", label: "Processors 100%" }, bars: bars(Array.from({ length: 50 }, (_, i) => (i * 7) % 101)), memory: { text: "80%", stands: "needs", label: "Memory 80%, pressure warning", share: 80 } },
+      { name: { text: "mini-3", title: true, stands: "quiet" }, processors: { text: "–", title: true, stands: "quiet", label: "Processors unknown" }, bars: [], memory: { text: "Unreachable", stands: "stuck" } },
+      { name: { text: "mini-5", title: true, stands: "quiet" }, processors: { text: "–", title: true, stands: "quiet", label: "Processors unknown" }, bars: bars([30, 80, 95], "quiet"), memory: { text: "75%", stands: "quiet", label: "Memory 75% when last read", share: 75 }, note: { text: "Unreachable", stands: "stuck" } },
+      { name: { text: "mini-4", title: true }, processors: { text: "0%", title: true, label: "Processors 0%" }, bars: bars([0]), memory: { text: "100%", stands: "stuck", label: "Memory 100%", share: 100 } },
     ], rows: [{ box: false, lines: [[{ text: "This computer can't be read: macOS didn't say its memory pressure", stands: "stuck" }]] }] },
     { heading: "api", folder: "/code/api", rows: [
       { box: false, lines: [[{ text: "Watch off", stands: "stuck" }]] },
@@ -212,14 +222,18 @@ function sectionOf(t, id, { heading, folder, cells = [], rows }) {
       .children(lines.map((parts) => lineOf(t, parts)))));
 }
 
-/** A machine of the grid: its name and how busy its processors are, and under that a meter for its memory, or the words in its place. */
-function cellOf(t, { name, processors, memory }) {
+/** A machine of the grid: its name and how busy its processors are, under that a chart of how busy they were, and then a meter for its memory, or the words in its place, and a note, if any. */
+function cellOf(t, { name, processors, bars = [], memory, note }) {
   return v_flex().flex_none().w(CELL).p(12).gap(6).overflow_hidden().rounded(10).border_1().border_color(t.border).bg(t.chrome)
     .child(h_flex().w_full().gap(12).items_center().child(partOf(t, name).flex_1().truncate()).child(partOf(t, processors).flex_none()))
+    // The newest bar is the last, so only as many as fit are drawn, as the page cuts off the others at the left.
+    .child(h_flex().flex_none().w_full().h(CHART).overflow_hidden().items_end().justify_end().gap(1).rounded(4).bg(t.border)
+      .children(bars.slice(-BARS_FIT).map(({ share, stands }) => div().flex_none().w(BAR).h(`${share}%`).bg(t[COLORS.get(stands) ?? "accent"]))))
     .child(h_flex().w_full().gap(8).items_center().text_size(14)
       .when(memory.share !== undefined, (el) => el.child(div().flex_1().h(6).rounded(3).overflow_hidden().bg(t.border)
         .child(div().h_full().w(`${memory.share}%`).rounded(3).bg(t[COLORS.get(memory.stands) ?? "accent"]))))
-      .child(partOf(t, memory).flex_none()));
+      .child(partOf(t, memory).flex_none()))
+    .when(note !== undefined, (el) => el.child(partOf(t, note ?? { text: "" }).w_full().text_size(14)));
 }
 
 /** Words of the phone, which can be as narrow as there is room for. */
