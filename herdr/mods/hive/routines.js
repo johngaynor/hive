@@ -19,16 +19,30 @@ export function startState(press) {
 }
 
 /**
+ * What a routine's Start says of the card it can make, where the repo's
+ * hive.yaml says in `issues` that a routine's card goes, such as `github` or the
+ * key of a team, and `card` says whether the routine gives one. Null when
+ * either isn't so.
+ */
+export function cardLine(issues, card) {
+  if (!issues || !card) return null;
+  const where = issues === "github" ? "on GitHub" : `in ${issues}`;
+  return `Can make a card ${where} and start it, or add to its open issue.`;
+}
+
+/**
  * A row for each routine that can be started on the repo that was read as `at`,
- * in the order hive do lists them: its name, what it does, and how its Start
- * stands, as startState says. `starts` has the presses of Start by pressKey, of
- * the repo and the routine's name. With `cant`, why no routine can be started
- * now, none has a Start that can be pressed.
+ * in the order hive do lists them: its name, what it does, what it says of the
+ * card it can make, as cardLine says, and how its Start stands, as startState
+ * says. `starts` has the presses of Start by pressKey, of the repo and the
+ * routine's name. With `cant`, why no routine can be started now, none has a
+ * Start that can be pressed. An older cards.ts gives no `issues` and no `card`,
+ * and so no line.
  */
 export function startRows(at, starts, cant) {
-  return (at.routines?.can ?? []).map(({ name, description }) => {
+  return (at.routines?.can ?? []).map(({ name, description, card }) => {
     const state = startState(starts.get(pressKey(at.repo, name)));
-    return { name, description, ...state, can: state.can && cant === null };
+    return { name, description, line: cardLine(at.routines.issues, card), ...state, can: state.can && cant === null };
   });
 }
 

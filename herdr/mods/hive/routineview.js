@@ -1,5 +1,7 @@
 // The Routines tab, over the side that your terminals are on. First a row for
-// each routine that hive do lists, with what it does and a Start, which runs
+// each routine that hive do lists, with what it does, where the repo's hive.yaml
+// names a place for a routine's card and the routine gives one, that it can make
+// a card there and start it, or add to its open issue, and a Start, which runs
 // `hive do <name>` in the repo's main folder as a chat does, as starting.js says,
 // so that the routine runs on by itself, also once Herdr is closed. While that
 // runs, the row says it is starting. Once it has ended well, Start can be pressed
@@ -38,8 +40,8 @@ const START_MS = 120_000;
 
 /** What `herdr-app check` draws of the routines that can be started. */
 const CAN = [
-  { name: "flaky-tests", description: "Runs the repo's tests many times on the latest commit of the default branch, and gives one card that lists each test that passes in some runs and fails in others" },
-  { name: "security", description: "Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is" },
+  { name: "flaky-tests", description: "Runs the repo's tests many times on the latest commit of the default branch, and gives one card that lists each test that passes in some runs and fails in others", card: true },
+  { name: "security", description: "Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is", card: true },
 ];
 const START = ["node", "/hive/src/cli.ts", "do"];
 /** Presses of Start: one that runs, one that failed, and one whose end couldn't be seen. */
@@ -79,9 +81,9 @@ const API = { repo: "/code/api", cards: [], space: "s1" };
 const NO_STOPS = { starts: {}, stops: {} };
 /** Herdr's check gives all the samples together little time, so each has a state that no other has. */
 const SAMPLES = [
-  [{ ...API, routines: { running: RUNNING, ended: ENDED, can: CAN, start: START } }, { reports: REPORTS, presses: { starts: {}, stops: STOPS }, starts: STARTS(API.repo, ["flaky-tests", {}]) }],
+  [{ ...API, routines: { running: RUNNING, ended: ENDED, can: CAN, start: START, issues: "LAB" } }, { reports: REPORTS, presses: { starts: {}, stops: STOPS }, starts: STARTS(API.repo, ["flaky-tests", {}]) }],
   [
-    { ...API, routines: { running: RUNNING.slice(0, 1), ended: [], can: CAN, start: START } },
+    { ...API, routines: { running: RUNNING.slice(0, 1), ended: [], can: CAN, start: START, issues: "github" } },
     { starts: STARTS(API.repo, ["flaky-tests", { ended: NOW, why: NO_ORIGIN }], ["security", { ended: NOW, why: "Couldn't see whether it started: timed out. Look for its row among the routines that run before you start it again." }]) },
   ],
   [{ ...API, routines: { running: [], ended: [], can: CAN, start: START } }, {}],
@@ -183,14 +185,15 @@ function page(t, at, on) {
       .when(ended.length > 0, (el) => el.child(endedBox(t, ended, on))));
 }
 
-/** A routine that can be started, as startRows says it, with its Start, and below that whether it is starting or why it couldn't. */
-function startRow(t, { name, description, can, starting, why }, start) {
+/** A routine that can be started, as startRows says it, with its Start, the card it can make, and below that whether it is starting or why it couldn't. */
+function startRow(t, { name, description, line, can, starting, why }, start) {
   const click = can && start ? ["Run hive do for it here, as a chat does, so that it runs on by itself", (_event, cx) => start(name, cx)] : [];
   const below = starting ? "starting…" : why;
   return h_flex().id(`routine-can-${name}`).flex_none().w_full().px(10).py(5).gap(10).items_start()
     .child(v_flex().flex_1().min_w(0).gap(2)
       .child(div().w_full().truncate().font_semibold().child(name))
       .child(div().w_full().text_size(12).text_color(t.muted).child(description))
+      .when(line !== null, (el) => el.child(div().w_full().text_size(12).text_color(t.muted).child(line)))
       .when(below !== null, (el) => el.child(div().w_full().text_size(12).text_color(starting ? t.muted : t.ansi1).child(below))))
     .child(div().flex_none().child(small(t, `routine-start-${name}`, "Start", ...click)));
 }

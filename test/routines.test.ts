@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routineRows, startState } from "../herdr/mods/hive/routines.js";
+import { cardLine, routineRows, startState } from "../herdr/mods/hive/routines.js";
 import { startWith } from "../herdr/mods/hive/starting.js";
 import { STOPS_MS } from "../herdr/mods/hive/watching.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
@@ -86,9 +86,22 @@ for (const [what, press, stands] of PRESSED) {
   });
 }
 
+/** Each row is where hive.yaml says a routine's card goes, whether the routine gives a card, and what its Start's row says of that. */
+const CARD_LINES: [issues: string | null, card: boolean, line: string | null][] = [
+  ["LAB", true, "Can make a card in LAB and start it, or add to its open issue."],
+  ["github", true, "Can make a card on GitHub and start it, or add to its open issue."],
+  [null, true, null],
+  ["LAB", false, null],
+];
+for (const [issues, card, line] of CARD_LINES) {
+  test(`a routine's Start ${line === null ? "says nothing of a card" : `says "${line}"`} with issues ${issues} and ${card ? "a card" : "no card"}`, () => {
+    assert.equal(cardLine(issues, card), line);
+  });
+}
+
 const CAN = [
-  { name: "flaky-tests", description: "Runs the tests many times." },
-  { name: "security", description: "Looks for vulnerabilities." },
+  { name: "flaky-tests", description: "Runs the tests many times.", card: true },
+  { name: "security", description: "Looks for vulnerabilities.", card: false },
 ];
 const START = ["node", "/hive/src/cli.ts", "do"];
 const SEEN = { repo: "/code/api", cards: [], space: "s1", routines: { running: [], ended: [], can: CAN, start: START } };
@@ -115,13 +128,21 @@ async function routinesTab(seen: object = SEEN) {
 /** Lets what was spawned on a click go on to its end. */
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-test("the Routines tab has a row with Start for each routine that hive do lists, in its order, over those that run", async () => {
-  const { draw, can } = await routinesTab({ ...SEEN, routines: { ...SEEN.routines, running: [running()] } });
-  const { ids, texts } = draw();
-  assert.deepEqual([can("flaky-tests"), can("security")], [true, true]);
-  assert.deepEqual(texts.slice(0, 6).map(({ text }) => text), ["flaky-tests", "Runs the tests many times.", "Start", "security", "Looks for vulnerabilities.", "Start"]);
-  assert.ok(ids.has(`routine-stop-${KEY}`), "the routine that runs is still there, below");
-});
+/** Each row is where hive.yaml says a routine's card goes, as the panel read it, and what the rows of the routines that can be started say, the first of which gives a card. */
+const START_ROWS: [issues: string | null | undefined, texts: string[]][] = [
+  [undefined, ["flaky-tests", "Runs the tests many times.", "Start", "security", "Looks for vulnerabilities.", "Start"]],
+  [null, ["flaky-tests", "Runs the tests many times.", "Start", "security", "Looks for vulnerabilities.", "Start"]],
+  ["LAB", ["flaky-tests", "Runs the tests many times.", "Can make a card in LAB and start it, or add to its open issue.", "Start", "security", "Looks for vulnerabilities.", "Start"]],
+];
+for (const [issues, rows] of START_ROWS) {
+  test(`the Routines tab has a row with Start for each routine that hive do lists, in its order, over those that run, with issues ${issues}`, async () => {
+    const { draw, can } = await routinesTab({ ...SEEN, routines: { ...SEEN.routines, running: [running()], ...(issues === undefined ? {} : { issues }) } });
+    const { ids, texts } = draw();
+    assert.deepEqual([can("flaky-tests"), can("security")], [true, true]);
+    assert.deepEqual(texts.slice(0, rows.length).map(({ text }) => text), rows);
+    assert.ok(ids.has(`routine-stop-${KEY}`), "the routine that runs is still there, below");
+  });
+}
 
 test("Start on a routine runs hive do for it once in the repo's folder, however often it is clicked, and can be pressed again once that has ended, or says why in red when it failed", async () => {
   const { draw, can, says } = await routinesTab();
