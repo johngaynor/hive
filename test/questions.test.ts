@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
-/** A card of the repo /code/api that asks something, with `asks` as `more` has it. */
-const card = (name: string, status: string, key: string, quick: string, text: string) => ({
+/** A card of the repo /code/api that asks something, with its step's brief, if any. */
+const card = (name: string, status: string, key: string, quick: string, text: string, brief: string | null = null) => ({
   id: "LAB-12",
   title: `The card ${name}`,
   name,
@@ -21,7 +21,7 @@ const card = (name: string, status: string, key: string, quick: string, text: st
   answer: null,
   said: null,
   clear: null,
-  asks: { key, quick, text, command: ["node", "cli.ts", "answer"] },
+  asks: { key, quick, text, brief, command: ["node", "cli.ts", "answer"] },
 });
 
 /** The Dashboard of a repo with these cards, and what a person does to it. */
@@ -70,9 +70,48 @@ for (const [what, status, quick, line, text] of ASKS) {
     assert.ok(says().includes(text), "all that it asks is there");
     if (status === "Approve?") assert.ok(text.endsWith("Approve the plan."));
     for (const id of ["question-text-q1", "quick-q1", "send-q1", "terminal-q1"]) assert.ok(ids.has(id), `${id} is there`);
-    assert.ok(!ids.has("question-line-q1"), "the one line isn't");
+    for (const id of ["question-line-q1", "question-brief-q1", "question-all-q1", "question-less-q1"]) assert.ok(!ids.has(id), `${id} isn't there, since it has no brief`);
     assert.ok(!("click" in ids.get("question-q1")), "a click on what it asks doesn't close it");
     assert.equal(ids.get("question-head-q1").tip, "Close it");
+    click("question-head-q1");
+    closed();
+  });
+}
+
+const BRIEF = "Export orders as CSV.\nThe button is there.\nIt needs to know about the header.";
+for (const [what, status, quick, line, text] of ASKS) {
+  test(`the question of ${what} with a brief opens to the brief, Show all opens it to all of it, Show less goes back, and a click on its title closes it`, async () => {
+    const { draw, says, click } = await dashboard([card("export", status, "q1", quick, text, BRIEF)]);
+    const closed = () => {
+      const { ids } = draw();
+      assert.ok(says().includes(line), "its first line is there");
+      for (const id of ["question-brief-q1", "question-text-q1", "quick-q1", "send-q1", "terminal-q1", "question-all-q1", "question-less-q1"]) assert.ok(!ids.has(id), `${id} isn't there while it is closed`);
+    };
+    const atBrief = () => {
+      const { ids } = draw();
+      assert.ok(says().includes(BRIEF), "the brief is there");
+      assert.ok(!says().includes(text), "all that it asks isn't");
+      for (const id of ["question-brief-q1", "quick-q1", "send-q1", "terminal-q1", "question-all-q1", "question-head-q1"]) assert.ok(ids.has(id), `${id} is there at the brief`);
+      for (const id of ["question-line-q1", "question-text-q1", "question-less-q1"]) assert.ok(!ids.has(id), `${id} isn't there at the brief`);
+      assert.deepEqual(read(ids.get("question-all-q1")).texts.map(({ text }) => text), ["Show all"]);
+    };
+    closed();
+    click("question-q1");
+    atBrief();
+    assert.ok(click("question-all-q1").notified > 0, "it is drawn again");
+    const { ids } = draw();
+    assert.ok(says().includes(text), "all that it asks is there");
+    if (status === "Approve?") assert.ok(text.endsWith("Approve the plan."), "with the gate's prompt after it");
+    for (const id of ["question-text-q1", "quick-q1", "send-q1", "terminal-q1", "question-less-q1", "question-head-q1"]) assert.ok(ids.has(id), `${id} is there at all of it`);
+    for (const id of ["question-line-q1", "question-brief-q1", "question-all-q1"]) assert.ok(!ids.has(id), `${id} isn't there at all of it`);
+    assert.deepEqual(read(ids.get("question-less-q1")).texts.map(({ text }) => text), ["Show less"]);
+    click("question-less-q1");
+    atBrief();
+    click("question-head-q1");
+    closed();
+    click("question-q1");
+    atBrief();
+    click("question-all-q1");
     click("question-head-q1");
     closed();
   });

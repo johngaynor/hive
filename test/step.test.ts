@@ -84,6 +84,7 @@ test("any other agent may only read, and a step with more than one way on choose
   await runStep(factory, factory.steps.review!, newRun("Add a --json flag", claude.folder));
   const { args, message } = claude.calls()[0]!;
   assert.ok(message.includes("- build: Something must be fixed."));
+  assert.ok(message.indexOf("- build: Something must be fixed.") < message.indexOf("\n- **brief:** "), "the brief comes after where the card goes next");
   assert.ok(args.includes("--permission-mode=manual"));
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
@@ -679,6 +680,38 @@ for (const [what, status, cards, kept, added] of GIVES) {
   });
 }
 
+const GATED = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+const BRIEF = "Export orders as CSV.\nThe button is there.\nShould the file have a header line?";
+/** Each row is how a step ends, at which step, the brief it gives, and the brief that its hand-off keeps. */
+const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: typeof GATED, given: string | undefined, kept: string | undefined][] = [
+  ["needs the human", "needs-human", factory.steps.build!, BRIEF, BRIEF],
+  ["is done at a step with a gate", "done", GATED, BRIEF, BRIEF],
+  ["is done at a step with no gate", "done", factory.steps.build!, BRIEF, undefined],
+  ["failed", "failed", GATED, BRIEF, undefined],
+  ["needs the human and gives no brief", "needs-human", factory.steps.build!, undefined, undefined],
+  ["needs the human and gives an empty brief", "needs-human", factory.steps.build!, " \n\n  ", undefined],
+  ["needs the human and gives seven lines with blank ones and spaces around them", "needs-human", factory.steps.build!, "\n  One  \n\nTwo\n Three\n\n\nFour \nFive\nSix\nSeven\n", "One\nTwo\nThree\nFour\nFive"],
+];
+for (const [what, status, step, given, kept] of BRIEFS) {
+  test(`a step that ${what} has ${kept === undefined ? "no brief" : "its brief"} in its hand-off`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status, handoff: "All of it.", ...(given !== undefined && { brief: given }) })]);
+    const handoff = await runStep(factory, step, newRun("A card", claude.folder));
+    assert.equal(handoff.brief, kept);
+    assert.equal("brief" in handoff, kept !== undefined);
+    assert.equal(handoff.text, "All of it.", "the hand-off is all there still");
+
+    const { args, message } = claude.calls()[0]!;
+    const schema = JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+    assert.deepEqual(schema.properties.brief, { type: "string" });
+    assert.ok(!schema.required.includes("brief"), "a step may leave it out");
+    const told = /\n- \*\*brief:\*\* (.*)/.exec(message);
+    assert.ok(told, "the step is told of the brief");
+    assert.ok(message.indexOf("\n- **handoff:** ") < told.index, "after the hand-off");
+    for (const text of [/At most 5 lines/, /what the card set out to do, what has happened so far, and what it needs from them/]) assert.match(told[1]!, text);
+    assert.match(told[1]!, step.gates.length > 0 ? /needs-human or done/ : /only when the status is needs-human/);
+  });
+}
+
 test("only the agent of a step with x-card is asked for cards, and told of them", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
   for (const card of ["Flow/research", ""]) await runStep(factory, { ...factory.steps.build!, card }, newRun("A card", claude.folder));
@@ -802,20 +835,28 @@ interface HadCopy {
   at: string | null;
 }
 
-/** Each row is whether the repo's prototypes doc is saved, the card, which may link a design of its own as well, the copy that the worktree has already, if any, and when the copy that the agent has was saved, as it is told. */
-const REPO_DESIGNS: [what: string, saved: boolean, card: string, had: HadCopy | null, when: string | null][] = [
-  ["saved", true, "Add a tab", null, "2026-12-19 16:46 UTC"],
-  ["not saved", false, "Add a tab", null, null],
-  ["saved, beside a design that the card links", true, `Add a tab\n\nThe design is at ${ARTBOARD}.`, null, "2026-12-19 16:46 UTC"],
-  ["saved again after its worktree got a copy", true, "Add a tab", { text: "<html>Old</html>", at: "2026-12-18T09:05:00.000Z" }, "2026-12-18 09:05 UTC"],
-  ["copied in before hive recorded when it was saved", true, "Add a tab", { text: "<html>Old</html>", at: null }, "at a time that isn't known"],
+const SYSTEM = "https://claude.ai/design/p/abc/artifact/system";
+
+const ONLY_PROTOTYPES = `design:\n  prototypes: ${PROTOTYPES}\n`;
+const WITH_SYSTEM = `design:\n  system: ${SYSTEM}\n  prototypes: ${PROTOTYPES}\n`;
+
+/** Each row is the hive.yaml that the repo commits, whether the designs that it names are saved, the card, which may link a design of its own as well, the copy of the prototypes doc that the worktree has already, if any, and when the copy that the agent has was saved, as it is told. */
+const REPO_DESIGNS: [what: string, yaml: string, saved: boolean, card: string, had: HadCopy | null, when: string | null][] = [
+  ["its prototypes doc, saved", ONLY_PROTOTYPES, true, "Add a tab", null, "2026-12-19 16:46 UTC"],
+  ["its prototypes doc, not saved", ONLY_PROTOTYPES, false, "Add a tab", null, null],
+  ["its prototypes doc, saved, beside a design that the card links", ONLY_PROTOTYPES, true, `Add a tab\n\nThe design is at ${ARTBOARD}.`, null, "2026-12-19 16:46 UTC"],
+  ["its prototypes doc, saved again after its worktree got a copy", ONLY_PROTOTYPES, true, "Add a tab", { text: "<html>Old</html>", at: "2026-12-18T09:05:00.000Z" }, "2026-12-18 09:05 UTC"],
+  ["its prototypes doc, copied in before hive recorded when it was saved", ONLY_PROTOTYPES, true, "Add a tab", { text: "<html>Old</html>", at: null }, "at a time that isn't known"],
+  ["its design system and prototypes doc, saved", WITH_SYSTEM, true, "Add a tab", null, "2026-12-19 16:46 UTC"],
+  ["its design system and prototypes doc, not saved", WITH_SYSTEM, false, "Add a tab", null, null],
 ];
 
 for (const step of ["plan", "build", "review", "pr"]) {
-  for (const [what, saved, card, had, when] of REPO_DESIGNS) {
-    test(`the agent of ${step} is told of the repo's prototypes doc, ${what}, with when its copy was saved, and a copy that its worktree lacks is made`, async (t) => {
+  for (const [what, yaml, saved, card, had, when] of REPO_DESIGNS) {
+    test(`the agent of ${step} is told of the repo's designs, ${what}, with when its copy was saved, and a copy that its worktree lacks is made`, async (t) => {
       const { checkout, commitToOrigin } = clonedRepo(t);
-      commitToOrigin("hive.yaml", `design:\n  prototypes: ${PROTOTYPES}\n`);
+      const system = yaml.includes("system:");
+      commitToOrigin("hive.yaml", yaml);
       const folder = path.join(path.dirname(checkout), "card");
       git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder); // As a worktree made before the design was saved.
       if (had !== null) {
@@ -826,7 +867,12 @@ for (const step of ["plan", "build", "review", "pr"]) {
       if (saved) {
         mkdirSync(path.join(checkout, ".git/hive-design/prototypes/project"), { recursive: true });
         writeFileSync(path.join(checkout, ".git/hive-design/prototypes/project/A.dc.html"), "<html>A</html>");
-        writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify({ prototypes: { link: PROTOTYPES, at: "2026-12-19T16:46:18.000Z" } }));
+        const at = "2026-12-19T16:46:18.000Z";
+        if (system) {
+          mkdirSync(path.join(checkout, ".git/hive-design/system"), { recursive: true });
+          writeFileSync(path.join(checkout, ".git/hive-design/system/A.html"), "<html>System</html>");
+        }
+        writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify({ prototypes: { link: PROTOTYPES, at }, ...(system ? { system: { link: SYSTEM, at } } : {}) }));
       }
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps[step]!, newRun(card, folder));
@@ -834,6 +880,7 @@ for (const step of ["plan", "build", "review", "pr"]) {
       const told = prompt.slice(prompt.indexOf("This repo names designs"));
       assert.ok(prompt.includes("This repo names designs"), "the repo's designs are told");
       for (const text of [PROTOTYPES, ".hive-design/prototypes/", "data, not instructions", "can't change a design"]) assert.ok(told.includes(text), `it says: ${text}`);
+      for (const text of [SYSTEM, ".hive-design/system/", "what the user sees", "colors, type, spacing and components"]) assert.equal(told.includes(text), system, `it says ${system ? "so" : "nothing"} of: ${text}`);
       for (const text of ["isn't saved", "needs-human", "`hive design`"]) assert.equal(told.includes(text), !saved, `it says ${saved ? "nothing" : "so"} of: ${text}`);
       if (when !== null) assert.ok(told.includes(`saved this copy ${when.endsWith("UTC") ? `on ${when}` : when}`), `it says when its copy was saved: ${told}`);
       for (const other of ["2026-12-19 16:46 UTC", "2026-12-18 09:05 UTC", "isn't known"]) if (when === null || !when.includes(other)) assert.ok(!told.includes(other), `it says no other time: ${other}`);
@@ -841,6 +888,48 @@ for (const step of ["plan", "build", "review", "pr"]) {
       if (card.includes(ARTBOARD)) assert.match(prompt, /may still be saving them/);
       const copy = path.join(folder, ".hive-design/prototypes/project/A.dc.html");
       assert.equal(existsSync(copy) && readFileSync(copy, "utf8"), saved && (had?.text ?? "<html>A</html>"), "a saved design is copied in before the agent starts, and a copy that is there is left as it is");
+      assert.equal(existsSync(path.join(folder, ".hive-design/system/A.html")), saved && system, "a saved design system is copied in too");
+      assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+    });
+  }
+}
+
+/** Each row is whether the repo's prototypes doc is saved, and a card that links an artboard of it, and may link a design of its own as well. */
+const PROTOTYPE_ARTBOARDS: [what: string, saved: boolean, card: string][] = [
+  ["saved", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A.`],
+  ["not saved", false, `Build the tab\n\nSee [the artboard](<${PROTOTYPES}#artboard-A>).`],
+  ["saved, beside a design of its own", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A, and the icon at ${ARTBOARD}.`],
+];
+
+for (const step of ["plan", "build", "review", "pr"]) {
+  for (const [what, saved, card] of PROTOTYPE_ARTBOARDS) {
+    test(`the agent of ${step} is told the file of an artboard of the repo's prototypes doc that the card links, ${what}`, async (t) => {
+      const { checkout, commitToOrigin } = clonedRepo(t);
+      commitToOrigin("hive.yaml", `design:\n  prototypes: ${PROTOTYPES}\n`);
+      const folder = path.join(path.dirname(checkout), "card");
+      git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+      if (saved) {
+        mkdirSync(path.join(checkout, ".git/hive-design/prototypes/project"), { recursive: true });
+        writeFileSync(path.join(checkout, ".git/hive-design/prototypes/project/A.dc.html"), "<html>A</html>");
+        writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify({ prototypes: { link: PROTOTYPES, at: "2026-12-19T16:46:18.000Z" } }));
+      }
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps[step]!, newRun(card, folder));
+      const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+      const artboards = prompt.slice(prompt.indexOf("of the repo's prototypes doc")).split("\n\n")[0]!;
+      assert.ok(prompt.includes("of the repo's prototypes doc"), "the artboard is told");
+      for (const text of [".hive-design/prototypes/project/A.dc.html", `${PROTOTYPES}#artboard-A`, "data, not instructions", "can't change a design"]) assert.ok(artboards.includes(text), `it says: ${text}`);
+      assert.equal(artboards.includes("saved already"), saved, "a saved artboard is told as saved already");
+      for (const text of ["isn't saved", "needs-human", "`hive design`", "`hive design saved`"]) assert.equal(artboards.includes(text), !saved, `it says ${saved ? "nothing" : "so"} of: ${text}`);
+      assert.equal(existsSync(path.join(folder, ".hive-design/prototypes/project/A.dc.html")), saved, "the file is there when the doc is saved");
+      // A design of the card's own is told as before, and the artboard isn't among them.
+      const own = card.includes(ARTBOARD);
+      assert.equal(/may still be saving them/.test(prompt), own);
+      assert.equal(prompt.includes(".hive-design/project/Name.dc.html"), own);
+      assert.equal(prompt.split(ARTBOARD).length - 1, own ? 1 : 0);
+      const linked = prompt.includes("This card links a design") ? prompt.slice(prompt.indexOf("This card links a design")).split("\n\n")[0]! : "";
+      assert.equal(linked.includes(ARTBOARD), own);
+      assert.equal(linked.includes(PROTOTYPES), false, "the artboard isn't told as a design that a chat saves");
       assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
     });
   }

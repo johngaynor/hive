@@ -380,6 +380,32 @@ test("the panel has a card that waits for your approval on the step you are to a
   assert.deepEqual([card!.asks!.text, card!.asks!.quick], ["What plan said.\nMore.\n\nApprove the plan.", "approve"]);
 });
 
+/** Each row is a card that waits for the human, with the step's hand-off, and whether the plan step has a gate. */
+const WAITS: [status: string, last: Handoff, gated: boolean][] = [
+  ["Asking", handoff("plan", null, { needsHuman: true }), false],
+  ["Approve?", handoff("plan", "build"), true],
+];
+for (const [status, last, gated] of WAITS) {
+  test(`the panel gives the brief of a card that is ${status}, or null when its hand-off has none`, (t) => {
+    const { checkout } = clonedRepo(t);
+    for (const brief of ["Export orders as CSV.\nShould it have a header line?", undefined]) {
+      const { folder, run } = cardAt(checkout, `A card ${brief === undefined ? "without" : "with"} a brief`, [{ ...last, ...(brief !== undefined && { brief }) }]);
+      if (gated) {
+        const factory = mkdtempSync(path.join(tmpdir(), "hive-"));
+        t.after(() => rmSync(factory, { recursive: true }));
+        cpSync(run.factory, factory, { recursive: true });
+        const spec = path.join(factory, "factory.yaml");
+        writeFileSync(spec, readFileSync(spec, "utf8").replace("      to: build\n", "      to: build\n      gates:\n        approval: { prompt: Approve the plan., outputs: Approved. }\n"));
+        saveRun({ ...run, factory });
+      }
+      const [card] = cardsOf([folder]).cards;
+      assert.equal(card!.status, status);
+      assert.equal(card!.asks!.brief, brief ?? null);
+      assert.ok(card!.asks!.text.startsWith("What plan said.\nMore."), "what it asks is all there still");
+    }
+  });
+}
+
 test("the panel adds up what a card's steps have cost, and says which hive runs it", async (t) => {
   const { checkout } = clonedRepo(t);
   const { folder, run } = cardAt(checkout, "A card", []);
