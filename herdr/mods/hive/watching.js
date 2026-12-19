@@ -1,5 +1,5 @@
 // How high the sidebar's Services section is, as the layout has it, what its
-// icons say when hovered, and what the Services and Web tabs say of what
+// icons say when hovered, and what the Services tab and the Web view say of what
 // runs. It imports nothing of Herdr's, so that the tests can run it.
 
 /** One row, with room above and below it for the button. Folded, three icons of 16, one above the other, with 8 between them and 10 above and below. It is the same in every state. */
@@ -10,9 +10,9 @@ export function heightOf(narrow) {
 /** What cards.ts says of the folder of a space with several repos, for the samples that `herdr-app check` draws. */
 export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one repo, so hive can't tell which one this is for:\n  api → /code/api\n  web → /code/web\nhive works from a space's folder only when the space has one repo. Run this from the main folder of the repo that you mean.";
 
-/** How long Start reads as starting at most, in that section and those tabs. The panel sees what was started within five seconds. */
+/** How long Start reads as starting at most, in that section, the Services tab and the Web view. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the tabs give a watch, a dispatcher or a hive web to end, and the Routines tab a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
+/** How long the Services tab and the Web view give a watch, a dispatcher or a hive web to end, and the Routines tab a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */
@@ -68,7 +68,7 @@ export function dispatcherLine(dispatcher, presses, now, { cant, name } = {}) {
 }
 
 /**
- * The Web tab's status, in the form that watchLine gives. `data` is what web.ts
+ * The Web view's status, in the form that watchLine gives. `data` is what web.ts
  * last said, or null before it has. `cant` is why hive web can't be started from
  * here, if so. One that runs counts as running whether it answers or not, since
  * Stop is for it either way.
