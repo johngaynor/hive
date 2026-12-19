@@ -2,7 +2,8 @@
 // command that starts a card in it, which routines run on it and which ended,
 // this computer's dispatcher and what it did, its hive web, and the version of
 // this hive, as JSON, for the panel to draw. It is given folders, and the repo is
-// that of the first one in a checkout. With none, it still prints the last three. Of the
+// that of the first one in a checkout, or the one repo of the first that is a
+// space's folder. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -21,7 +22,8 @@ import { dispatcherOf } from "../../../src/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/run.ts";
 import { readRuns } from "../../../src/runs.ts";
 import { standsHere } from "../../../src/stands.ts";
-import { spaceLabel } from "../../../src/space.ts";
+import { HiveError } from "../../../src/error.ts";
+import { repoOfSpace, spaceLabel } from "../../../src/space.ts";
 import { runningWeb } from "../../../src/web.ts";
 import { checkoutOf, isLocked, isTesting, readLook, readRun, readSeen, readTests, routineRunning, runnerOf, savedAt, testersIn, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
@@ -167,12 +169,36 @@ export interface Web {
 }
 
 /**
- * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end. With no repo, since none of the folders is in a checkout, there is none of these.
- * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own.
+ * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end.
+ * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no repo, there is none of these, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
+ * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null } {
-  const checkout = folders.find((folder) => checkoutOf(folder) !== null);
-  if (checkout === undefined) return { repo: null, label: null, cards: [], watch: null, start: null };
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null } {
+  const spaces = folders.map(oneRepoOf);
+  const space = folders.find((_, i) => spaces[i] !== null) ?? null;
+  const none = { repo: null, label: null, cards: [], watch: null, start: null, space };
+  for (const [i, folder] of folders.entries()) {
+    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null };
+    const found = spaces[i];
+    if (found?.repo) return { ...cardsIn(found.repo), space, noRepo: null };
+    if (found) return { ...none, noRepo: found.noRepo };
+  }
+  return { ...none, noRepo: null };
+}
+
+/** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError. Null when the folder is no space's. */
+function oneRepoOf(folder: string): { repo: string; noRepo: null } | { repo: null; noRepo: string } | null {
+  try {
+    const repo = repoOfSpace(folder);
+    return repo === null ? null : { repo, noRepo: null };
+  } catch (error) {
+    if (error instanceof HiveError) return { repo: null, noRepo: error.message };
+    throw error;
+  }
+}
+
+/** All that cardsOf gives of the repo that `checkout` is of. */
+function cardsIn(checkout: string) {
   const { repo, worktrees } = worktreesOf(checkout);
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
@@ -334,7 +360,7 @@ function ended(run: Run, watch: Watch["running"]): Stand {
     const waits = waitsFor(run);
     if (waits !== null) {
       const [it, is] = waits.length === 1 ? ["it", "is"] : ["they", "are"];
-      const why = watch === null ? `Only hive watch can say whether ${it} ${is} closed, and ask you once ${it} ${is}.` : `hive watch hasn't looked at ${waits.length === 1 ? "it" : "them"} yet.`;
+      const why = watch === null ? `Only hive watch can say whether ${it} ${is} closed, and see to the card once ${it} ${is}.` : `hive watch hasn't looked at ${waits.length === 1 ? "it" : "them"} yet.`;
       return { status: "On PR", text: `waits for ${issuesShown(waits)}, before its failed check is seen to. ${why}` };
     }
     const why = watch === null ? "Only hive watch can say how its pull request stands." : "hive watch hasn't looked at its pull request yet.";

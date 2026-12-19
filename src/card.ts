@@ -13,7 +13,7 @@ import type { Gate } from "./factory.ts";
 import type { ReportCard } from "./routine.ts";
 import type { Run } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import type { Issue, IssueName, Mover, PutThere, Tracker } from "./trackers/tracker.ts";
+import type { ClosedAs, Issue, IssueName, Mover, PutThere, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";
 
 export interface Card {
@@ -224,19 +224,23 @@ export async function blockOnIssues(card: string, blockers: IssueName[]): Promis
   return failed.length === 0 ? {} : { why: failed.join("\n") };
 }
 
-/** Those of `issues` that are closed, each read from its own tracker. Throws a HiveError that says why when one can't be read. */
-export async function closedOf(issues: IssueName[]): Promise<IssueName[]> {
-  const closed = await Promise.all(
-    issues.map(async (issue) => {
-      const link = URL.canParse(issue.link) ? new URL(issue.link) : null;
-      for (const tracker of link === null ? [] : TRACKERS) {
-        const reading = tracker.read(link!);
-        if (reading !== null) return (await reading).closed;
+/** How each of `issues` stands, in their order, each read from its own tracker: open, or as ClosedAs has it. Throws a HiveError that says why when one can't be read. */
+export async function endsOf(issues: IssueName[]): Promise<("open" | ClosedAs)[]> {
+  return Promise.all(
+    issues.map(async ({ name, link }) => {
+      const at = URL.canParse(link) ? new URL(link) : null;
+      for (const tracker of at === null ? [] : TRACKERS) {
+        const reading = tracker.read(at!);
+        if (reading === null) continue;
+        if (!(await reading).closed) return "open";
+        const closedAs = tracker.closedAs?.(at!) ?? null;
+        if (closedAs !== null) return closedAs;
+        const type = (await tracker.statusTypes?.([link]))?.get(link);
+        return type === "completed" ? "done" : "dropped"; // One in the trash can have any other type.
       }
-      throw new HiveError(`hive can't tell whether ${issue.name} is closed, since it knows no tracker that has ${issue.link}`);
+      throw new HiveError(`hive can't tell whether ${name} is closed, since it knows no tracker that has ${link}`);
     }),
   );
-  return issues.filter((_, i) => closed[i]);
 }
 
 /**

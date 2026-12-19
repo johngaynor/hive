@@ -41,7 +41,7 @@ import { runTests } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { WEB_PORT, serveWeb, webOf } from "./web.ts";
-import { keepAwake, work } from "./worker.ts";
+import { keepAwake, sandboxNote, work } from "./worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -485,7 +485,7 @@ async function dispatcher(): Promise<void> {
       port,
       {
         listening: (own, address) => {
-          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.`);
+          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.${sandboxNote()}`);
           if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
         },
         says: complain,
@@ -782,7 +782,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     say(
       waits === null
         ? `The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`
-        : `The run ended after ${run.handoffs.at(-1)!.step}. It waits for ${issuesShown(waits)}, and hive watch goes on with it from here, and asks you once ${waits.length === 1 ? "that is" : "those are"} closed.`,
+        : `The run ended after ${run.handoffs.at(-1)!.step}. It waits for ${issuesShown(waits)}, and hive watch goes on with it once ${waits.length === 1 ? "that is" : "those are"} closed as done, and asks you if ${waits.length === 1 ? "it" : "one"} is closed with nothing merged.`,
     );
   }
   else if (stop === "sliced") await makeSubIssues(run);
