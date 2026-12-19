@@ -236,7 +236,7 @@ async function putCard(run: Run, card: CaseCard, label: string, where: { place: 
   const before = putBefore(run, card.case);
   if (before !== null) return { issue: before, how: "before" };
   try {
-    const put = await putInIssue(place, { title: card.title, text: card.text, label, from: fromOfCase(repo, card.case) }, null);
+    const put = await putInIssue(place, { title: card.title, text: card.text, label, from: fromOfCase(repo, card.case) }, null); // No label of a space: hive starts this card itself.
     return put.isNew ? { issue: put.issue, how: "made", labelled: put.labelled, readsLabels: put.readsLabels } : { issue: put.issue, how: "added" };
   } catch (error) {
     return { why: wrongWith(error) };
