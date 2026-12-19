@@ -11,7 +11,8 @@ import { END, readFactory } from "../src/factory.ts";
 import { runRoutine } from "../src/routine.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { API_KEY, KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap } from "./fake-claude.ts";
+import { API_KEY, KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fickleOrigin, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap } from "./fake-claude.ts";
+import type { OriginDoes } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -513,6 +514,39 @@ test("no session starts when GitHub can't be asked what the repo allows", async 
     assert.match(error.message, /^GitHub couldn't be asked for the repo's default branch: ./);
     return true;
   });
+  assert.equal(claude.calls().length, 0);
+});
+
+/** Each row is a call to origin that a step makes, and what origin does at each call, the first being for the default branch and the second the fetch of its newest commit. */
+const HANGS_ONCE: [call: string, does: OriginDoes[]][] = [
+  ["for the default branch", ["hang"]],
+  ["for its newest commit", ["answer", "hang"]],
+];
+for (const [call, does] of HANGS_ONCE) {
+  test(`the step goes on when origin gives no answer once ${call}, and then does`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const newest = commitToOrigin(); // So that the step has to fetch it.
+    const calls = fickleOrigin(t, checkout, does);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", checkout));
+    assert.equal(claude.calls().length, 1);
+    assert.equal(calls(), 3, "the default branch, its newest commit, and once more for the one that hung");
+    assert.equal(git(checkout, "cat-file", "-t", newest), "commit");
+  });
+}
+
+test("no session starts when origin gives no answer at every try, and the error says how many there were", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const calls = fickleOrigin(t, checkout, ["hang", "hang", "hang"]);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  const started = Date.now();
+  await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), (error) => {
+    assert.ok(error instanceof HiveError);
+    assert.equal(error.message, "GitHub couldn't be asked for the repo's default branch: it gave no answer in 1 second, the last of 3 tries");
+    return true;
+  });
+  assert.ok(Date.now() - started < 3_000 + 2_000, "it waits no longer than its tries' limits, and a little for git");
+  assert.equal(calls(), 3);
   assert.equal(claude.calls().length, 0);
 });
 

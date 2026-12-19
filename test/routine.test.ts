@@ -455,7 +455,7 @@ for (const [what, place, has, says, { made: printedOf, makes, state, moved, move
     assert.ok(!existsSync(own), "the routine's checkout is gone");
     assert.ok(said.startsWith("Running judge, with judge."), said);
     const { after, kept } = afterReport(said);
-    const starts = `${printedOf}${says}The card runs in ${folder}, on the branch card/${path.basename(folder)}.\n${moved}Running research, with foreman.`;
+    const starts = `${printedOf}${says}The card runs in ${folder}, on the branch card/${path.basename(folder)}, through hive's factory default.\n${moved}Running research, with foreman.`;
     assert.ok(after.startsWith(starts), after);
     assert.ok(after.includes(` is kept in ${outputOf(folder)}\n`), after);
     const made = asked().find(({ query }) => query.includes(makes))!;

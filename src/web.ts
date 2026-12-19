@@ -10,6 +10,11 @@
 // tests.ts, reading.ts and macs.ts, as a process of its own for each. So one that
 // fails or hangs spoils no other. No answer waits for macs.ts, since a worker can
 // be slow. shows.ts makes of them what the page shows.
+//
+// It reads the machines about every 5 seconds from its start, also while no page
+// is open, and keeps the last readings of each, as the panel does in cells.js, so
+// that a page has a full chart of each as it opens. Only a reading that ends adds
+// to them, and never a page that asks.
 
 import { execFile } from "node:child_process";
 import { once } from "node:events";
@@ -38,11 +43,17 @@ const SCRIPTS = path.join(import.meta.dirname, "../herdr/mods/hive");
 /** How long a reading is kept for whoever asks next, in milliseconds. */
 const KEEP = 3000;
 
+/** How long the readings of the machines are kept, in milliseconds, which is as often as the panel reads the workers. A chart has a bar for each. */
+const MACHINES_KEEP = 5000;
+
+/** How often hive web sees whether the machines are due to be read, in milliseconds. A reading takes a second or more, and the next is due only `MACHINES_KEEP` after it ended. */
+const TICK = 1000;
+
+/** How many readings are kept of each machine, as in the panel's cells.js. */
+export const KEPT = 80;
+
 /** How long a reading can take, in milliseconds. The page waits longer than that, so that one that hangs leaves it the others. */
 const LIMIT = 10_000;
-
-/** How long the workers' readings are kept, in milliseconds, which is as often as the panel takes them. */
-const WORKERS_KEEP = 5000;
 
 /** How old the workers' readings can be and still be given, in milliseconds. They are that old when no page was open for a while. */
 const WORKERS_MOST = 60_000;
@@ -76,14 +87,17 @@ type Here = { name: string } & ({ reading: Load } | Problem);
 type Worker = Awaited<ReturnType<typeof workerReadings>>[number];
 
 /** The machines of the dispatcher's workers, and when they were read. With no dispatcher there are none. */
-type Workers = { at: number; machines: Worker[] } | Problem;
+export type Workers = { at: number; machines: Worker[] } | Problem;
+
+/** The readings kept of a machine, the oldest first. */
+type History = { history: Load[] };
 
 /** One thing that the page shows, which stands by itself. Each time is in milliseconds since 1970. */
 export type Reading =
   /** Since when this computer's dispatcher runs, or null when none does. */
   | ({ kind: "dispatcher" } & ({ running: number | null } | Problem))
-  /** How busy each machine is. `workers` is null while they are still being read. */
-  | { kind: "machines"; here: Here; workers: Workers | null }
+  /** How busy each machine is, with the readings kept of it. `workers` is null while they are still being read. */
+  | { kind: "machines"; here: Here & History; workers: ({ at: number; machines: (Worker & History)[] } | Problem) | null }
   /** How many runs of the tests wait, and each machine that runs them. With no dispatcher, that is this computer alone. */
   | ({ kind: "tests" } & ((Omit<Line, "rows"> & { rows: Omit<Row, "id">[] }) | Problem))
   /** A repo by its main folder, since when its watch runs, or null when none does, how many of its cards run, and its cards, those that need the human first. */
@@ -100,12 +114,28 @@ interface Printed {
 /** Serves the page of these repos, each given by its main folder, until `stop`. `listening` is told the port, which is another one when `port` is 0. */
 export async function serveWeb(port: number, repos: string[], listening: (port: number) => void, stop: AbortSignal): Promise<void> {
   const dispatcher = keeping(() => readDispatcher(stop), KEEP);
-  const here = keeping(() => readHere(stop), KEEP);
-  const workers = latest(() => readWorkers(stop), WORKERS_KEEP, WORKERS_MOST);
+  // What is kept of each machine grows as a reading ends, and not as a page asks.
+  let ownHistory: Load[] = [];
+  let workersHistory = new Map<string, Load[]>();
+  const here = keeping(async () => {
+    const own = await readHere(stop);
+    ownHistory = withReading(ownHistory, "reading" in own ? own.reading : null);
+    return own;
+  }, MACHINES_KEEP);
+  const workers = latest(async () => {
+    const read = await readWorkers(stop);
+    workersHistory = keptReadings(workersHistory, read);
+    return read;
+  }, MACHINES_KEEP, WORKERS_MOST);
   const machines = async (): Promise<Reading> => {
     const [own, dispatching] = await Promise.all([here(), dispatcher()]);
     const alone = "running" in dispatching && dispatching.running === null;
-    return { kind: "machines", here: own, workers: alone ? { at: Date.now(), machines: [] } : workers() };
+    const others = alone ? { at: Date.now(), machines: [] } : workers();
+    return {
+      kind: "machines",
+      here: { ...own, history: [...ownHistory] },
+      workers: others === null || "problem" in others ? others : { ...others, machines: others.machines.map((machine) => ({ ...machine, history: [...(workersHistory.get(machine.name) ?? [])] })) },
+    };
   };
   const readings = [dispatcher, machines, keeping(() => readTests(stop), KEEP), ...repos.map((repo) => keeping(() => readRepo(repo, stop), KEEP))];
   const file = (name: string) => readFileSync(path.join(import.meta.dirname, name));
@@ -136,12 +166,22 @@ export async function serveWeb(port: number, repos: string[], listening: (port: 
   }
   const own = (server.address() as AddressInfo).port;
   let free: (() => void) | null = null;
+  let ticks: NodeJS.Timeout | undefined;
   try {
     hiveFolder();
     free = lock(lockOf(own), SERVING); // It only says whose the port is, since no two can listen on it.
     listening(own);
+    // The machines are read whether or not a page is open. Each reading says itself when the next is due.
+    const tick = () => {
+      if (stop.aborted) return;
+      here().catch(() => {});
+      workers();
+    };
+    tick();
+    ticks = setInterval(tick, TICK);
     if (!stop.aborted) await once(stop, "abort");
   } finally {
+    clearInterval(ticks);
     free?.(); // While the port is still its own, or this could be the lock of the next one.
     server.close();
     server.closeAllConnections();
@@ -212,6 +252,22 @@ export function latest<T>(take: () => Promise<T>, keep: number, most: number): (
     }
     return last === null || age >= most ? null : last.taken;
   };
+}
+
+/** The readings kept of a machine once it gave this one, the oldest first. A machine that gave none keeps what it had. */
+export function withReading(history: Load[], reading: Load | null): Load[] {
+  return reading === null ? history : [...history, reading].slice(-KEPT);
+}
+
+/**
+ * What is kept of the readings of each worker's machine, by its name, once the
+ * workers were read, as `keepReadings` in the panel's cells.js has it. A machine
+ * that is no longer there is gone, with its readings. When the workers couldn't
+ * be read at all, each keeps what it had, for the next time.
+ */
+export function keptReadings(before: Map<string, Load[]>, workers: Workers): Map<string, Load[]> {
+  if ("problem" in workers) return before;
+  return new Map(workers.machines.map(({ name, reading }) => [name, withReading(before.get(name) ?? [], reading)]));
 }
 
 /** How busy this computer is. */

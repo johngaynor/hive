@@ -26,7 +26,7 @@ for (const [what, differs, both = false] of PARENT_FREES) {
     await pass(watch);
     const own = folderOf(checkout, "lab-13-next-card");
     assert.deepEqual([calls().map(({ cwd }) => cwd), readRun(own)!.factory], [[own], factory]);
-    assert.deepEqual([...said].sort(), ["LAB-13 is now In Progress.", `LAB-13 has started, since LAB-10 is closed and nothing blocks it any more. It runs in ${own}, on the branch card/lab-13-next-card.`].sort());
+    assert.deepEqual([...said].sort(), ["LAB-13 is now In Progress.", `LAB-13 has started, since LAB-10 is closed and nothing blocks it any more. It runs in ${own}, on the branch card/lab-13-next-card, through the factory in ${factory}.`].sort());
     assert.ok(didOf(checkout).includes("LAB-13: Started, since LAB-10 is closed"), didOf(checkout).join("\n"));
     assert.equal(lines.length, differs?.parent?.closed ? 0 : 1, "one that was closed already isn't said to be closed");
   });

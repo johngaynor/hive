@@ -22,7 +22,7 @@ import { shownAs, stopOf } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { Issues, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody } from "./issues.js";
+import { Issues, MONO, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody, numberWidth } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { SHOWS_MS, pressKey, startOf, startWith } from "./starting.js";
 import { small } from "./switch.js";
@@ -182,11 +182,13 @@ function section(t, box, at, search, steps, clear, view) {
   if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.starts));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
+  // Of all the cards, and not only those the search finds, so that the column holds still as you type.
+  const idWidth = numberWidth(cards.map(({ id }) => id));
   return v_flex().size_full().bg(t.background)
     .child(top)
     .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .child(v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
-      .children(shown.map((card) => row(t, card, cards.some(({ id }) => id !== null), steps, view))));
+      .children(shown.map((card) => row(t, card, idWidth, steps, view))));
 }
 
 /** What is in place of the cards, or above them when they are from an earlier look. */
@@ -254,8 +256,8 @@ function besideLights() {
   return covered ? 76 / settings().zoom : 12;
 }
 
-/** `withIds` says whether any card has an ID, so that the titles line up, and `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
-function row(t, card, withIds, withSteps, { presses, stop }) {
+/** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
+function row(t, card, idWidth, withSteps, { presses, stop }) {
   const { id, title, folder, status, since, steps, at, cost, asks } = card;
   const text = lineOf(card);
   const tab = tabFor(card);
@@ -264,7 +266,7 @@ function row(t, card, withIds, withSteps, { presses, stop }) {
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click(() => (asks || status === "Stuck" ? openDashboard(folder) : goTo(card)))
-    .when(withIds, (el) => el.child(div().flex_none().w(54).truncate().text_color(t.dim).child(id ?? "")))
+    .when(idWidth > 0, (el) => el.child(div().id(`id-${folder}`).flex_none().w(idWidth).font_family(MONO).text_color(t.dim).child(id ?? "")))
     .child(v_flex().flex_1().min_w(0)
       .child(div().id(`title-${folder}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title))
       .child(div().id(`text-${folder}`).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text))
