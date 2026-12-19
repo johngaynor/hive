@@ -40,7 +40,7 @@ for (const [what, tracker, blocked] of BREAKS) {
     }
     const moves = blocked || tracker.begins === undefined ? [] : [tracker.begins(14)];
     assert.deepEqual(changes().filter((change) => isDeepStrictEqual(Object.keys(change), ["issue", "state"]) && !JSON.stringify(change).match(/id-1[23]"/)), moves);
-    const lines = blocked ? [] : [`${name(14)} has started, since ${name(13)} was broken down and nothing blocks it. It runs in ${own}, on the branch card/${card}.`];
+    const lines = blocked ? [] : [`${name(14)} has started, since ${name(13)} was broken down and nothing blocks it. It runs in ${own}, on the branch card/${card}, through the factory in ${factory}.`];
     assert.deepEqual(said.filter((line) => !line.startsWith(`${name(13)} `)), [...lines, ...moves.map(() => `${name(14)} is now In Progress.`)]);
 
     assert.deepEqual(didFor(checkout, name(13)).slice(-2), [`${name(13)}: plan is done, and breaks the card down`, `${name(13)}: Broken down into 2 sub-issues. Its worktree and branch are gone.`]);

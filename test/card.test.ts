@@ -622,7 +622,7 @@ for (const place of ["LAB", "github"] as const) {
   for (const [what, repo, testCase, same] of CASES) {
     test(`a step's card for ${what} becomes ${same ? "a comment on the open issue for the failed case" : "a new issue"} in ${tracker}`, async (t) => {
       const told = tell(t, [[{ number: 3, text: `It failed.\n\n${fromOfCase("api", CASE)}` }]], []);
-      const put = await putInIssue(place, { title: "Fix the timer", text: "It failed again.", label: "Flow/research", from: fromOfCase(repo, testCase) });
+      const put = await putInIssue(place, { title: "Fix the timer", text: "It failed again.", label: "Flow/research", from: fromOfCase(repo, testCase) }, null);
       assert.deepEqual([put.isNew, put.issue.id], [!same, same ? "id-3" : "id-12"]);
       assert.deepEqual(changesOf(told()), [same ? adds : makes]);
     });

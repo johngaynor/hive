@@ -32,7 +32,7 @@ import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
-import { factoryOf, repoOfSpace, spaceLabel, spaceOf } from "./space.ts";
+import { factoryOf, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -201,11 +201,11 @@ async function start(folder: string, text: string): Promise<void> {
   await begin(from, folder, await readCard(text), (run) => goOn(factory, run));
 }
 
-/** Starts the card in the repo that `from` is of, says where it runs with `tell`, moves its issue, and does `work` on its run while that is kept to this hive. */
+/** Starts the card in the repo that `from` is of, says where it runs and through whose factory with `tell`, moves its issue, and does `work` on its run while that is kept to this hive. */
 async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>, tell: (line: string) => void = say): Promise<void> {
   const { run, branch, free } = startCard(from, factory, card);
   try {
-    tell(`The card runs in ${run.folder}, on the branch ${branch}.`);
+    tell(`The card runs in ${run.folder}, on the branch ${branch}, through ${whoseFactory(run.factory)}.`);
     if (card.begin !== undefined) tell(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
     await work(run);
   } finally {
@@ -400,7 +400,7 @@ async function startIssueCard(from: string, { issue }: Pick<NewIssue, "issue">, 
 async function startStepsCard(folder: string, made: Pick<NewIssue, "issue">, label: string): Promise<CardStart> {
   try {
     const started = await startIssueCard(worktreesOf(folder).repo, made, label);
-    if (started.became === "started") return { started: started.step };
+    if (started.became === "started") return { started: started.step, runs: started.said[0] }; // The first that begin says is where the card runs.
     if (started.became === "elsewhere") return { elsewhere: true };
     return { why: started.why, ...(started.folder === undefined ? {} : { folder: started.folder }) };
   } catch (error) {
@@ -419,21 +419,22 @@ function listRoutines(): string {
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
-/** Says whether a watch runs for the repo of the checkout this is in, and whether it starts the issues in Todo of a team, as the watch decides that. It reads hive.yaml, and then the repo's space, only when one runs. */
+/** Says whether a watch runs for the repo of the checkout this is in, and whether it starts the issues in Todo of a team and through whose factory, as the watch decides that. It reads hive.yaml, and then the repo's space, only when one runs. */
 function watching(): string {
   const { repo } = worktreesOf(checkout());
   if (watchOf(repo) === null) return `No hive watch runs for ${repo}, so nothing starts an issue in Todo. Start a card with hive run.`;
   const { issues } = readRepo(repo);
   const tracker = issues === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(issues));
   if (issues === null || tracker === undefined) return `A hive watch runs for ${repo}, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.`;
+  let factory: string;
   let label: string;
   try {
-    factoryOf(repo);
+    factory = factoryOf(repo);
     label = spaceLabel(repo);
   } catch (error) {
     return `A hive watch runs for ${repo}, but starts none of the issues in Todo of the Linear team ${issues}:\n${wrongWith(error)}`; // hive run would be refused for the same reason, so this doesn't send anyone there.
   }
-  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks.`;
+  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks, through ${whoseFactory(factory)}.`;
 }
 
 async function watch(): Promise<void> {

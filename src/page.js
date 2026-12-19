@@ -36,10 +36,18 @@ function sectionPiece({ heading, folder, cells = [], rows }) {
   return piece("section", "", piece("h2", "", heading), ...(folder === undefined ? [] : [piece("p", "quiet folder", folder)]), ...grid, ...rowPieces(rows));
 }
 
-/** A machine: its name and how busy its processors are, and under that a meter for its memory, or the words in its place. */
-function cellPiece({ name, processors, memory }) {
+/** A machine: its name and how busy its processors are, under that a chart of how busy they were, and then a meter for its memory, or the words in its place, and a note, if any. */
+function cellPiece({ name, processors, bars = [], memory, note }) {
   return piece("li", "", piece("p", "head", partPiece("span", name), labelled(processors.label, partPiece("span", processors))),
-    memory.share === undefined ? partPiece("p", memory) : labelled(memory.label, piece("p", "meter", trackPiece(memory), partPiece("span", memory))));
+    chartPiece(bars),
+    memory.share === undefined ? partPiece("p", memory) : labelled(memory.label, piece("p", "meter", trackPiece(memory), partPiece("span", memory))),
+    ...(note === undefined ? [] : [partPiece("p", note)]));
+}
+
+/** A bar for each reading, the newest at the right. Those that don't fit are cut off at the left. A screen reader skips it, since the figure above says how busy the processors are now. */
+function chartPiece(bars) {
+  const chart = piece("div", "chart", ...bars.map(({ share, stands }) => ({ ...piece("span", STANDS.includes(stands) ? `bar ${stands}` : "bar"), attributes: { style: `height: ${Number(share)}%` } })));
+  return { ...chart, attributes: { "aria-hidden": "true" } };
 }
 
 /** The bar of a meter, full to `share` percent, in the colour of its figure. */

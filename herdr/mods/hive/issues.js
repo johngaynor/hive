@@ -47,6 +47,16 @@ export const activeSpace = () => spaces().find((space) => space.active);
 export const READ_MS = 90_000;
 /** How much further in a sub-issue starts than its parent, and a blocked issue than its blocker. */
 const INDENT = 20;
+/** The font of the numbers, whose every letter is 0.6 of its size wide, so that their column can be just as wide as the longest needs. */
+export const MONO = "JetBrains Mono";
+/** How wide a letter of a number is, in the 12 pixels of a row's text. */
+const LETTER = 0.6 * 12;
+
+/** How wide the column of numbers is that shows each of `identifiers` whole, or 0 when none of them is a number. A null is a card with no number. Every row of a list gets the same, so that the numbers line up. The 2 pixels are slack for rounding. */
+export function numberWidth(identifiers) {
+  const longest = Math.max(0, ...identifiers.map((identifier) => identifier?.length ?? 0));
+  return longest === 0 ? 0 : Math.ceil(longest * LETTER) + 2;
+}
 
 /** The key of the team of the space with the id `id`, or null. */
 export function teamFor(id) {
@@ -173,19 +183,22 @@ function found(t, { team, list, all, label = null, problem }, search, id, groupe
   const shown = foundIssues(list ?? [], search);
   const note = issuesNote({ team, count, problem });
   const none = noMatch({ count, found: shown.length });
+  const groups = grouped(shown, all ?? [], label);
+  // One width for the numbers of every row in the list, also those of another space's blockers, so that they line up.
+  const width = numberWidth(groups.flatMap(({ rows }) => rows.map(({ issue }) => issue.identifier)));
   return v_flex().flex_1().min_h(0).w_full()
     .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
     .when(none !== null, (el) => el.child(line(none, t.muted)))
-    .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(grouped(shown, all ?? [], label).flatMap((one) => group(t, one, starts))));
+    .child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(groups.flatMap((one) => group(t, one, width, starts))));
 }
 
-/** A group's name as a heading, and its rows. Only a section of Block Chains can be `dulled`. The heading of Ready to start, whose rows are all `ready`, has Start all at its end. */
-function group(t, { name, dulled = false, rows }, starts) {
+/** A group's name as a heading, and its rows, whose numbers are in a column `width` wide. Only a section of Block Chains can be `dulled`. The heading of Ready to start, whose rows are all `ready`, has Start all at its end. */
+function group(t, { name, dulled = false, rows }, width, starts) {
   return [
     h_flex().flex_none().w_full().px(10).pt(8).pb(2).gap(10).items_center().text_size(11)
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.muted).child(name))
       .when(rows[0].ready === true, (el) => el.child(startAll(t, rows.map(({ issue }) => issue.identifier), starts))),
-    ...rows.map((one) => row(t, one, dulled, starts)),
+    ...rows.map((one) => row(t, one, width, dulled, starts)),
   ];
 }
 
@@ -200,15 +213,15 @@ function line(text, color) {
   return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
 }
 
-/** An issue's row. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has a Start of its own. The elements of both have ids of their own, since the issue has a row in Unblocked too. One with a `space` is of that other space, and in Blocked only as a blocker: a tag says which. */
-function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false, space = null }, dulled, starts) {
+/** An issue's row, with its number whole in a column `width` wide, which the title gives up room to. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has a Start of its own. The elements of both have ids of their own, since the issue has a row in Unblocked too. One with a `space` is of that other space, and in Blocked only as a blocker: a tag says which. */
+function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false, space = null }, width, dulled, starts) {
   const { starting, why } = ready ? starts.of(identifier) : { starting: false, why: null };
   const names = blockers.map((blocker) => blocker.identifier);
   const key = ready ? `ready-${id}` : head ? `head-${id}` : id;
   return h_flex().id(`issue-${key}`).flex_none().w_full().min_h(36).pl(10 + depth * INDENT).pr(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .hover((s) => s.bg(t.hover))
     .on_click((_event, cx) => cx.open_url(url))
-    .child(div().flex_none().w(64).truncate().text_color(dulled ? t.muted : t.dim).child(identifier))
+    .child(div().id(`issue-id-${key}`).flex_none().w(width).font_family(MONO).text_color(dulled ? t.muted : t.dim).child(identifier))
     .child(v_flex().flex_1().min_w(0)
       .child(div().id(`issue-title-${key}`).truncate().text_size(13).when(head, (el) => el.font_semibold()).text_color(dulled ? t.muted : t.foreground).tooltip(title).child(title))
       .when(starting, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.working).child("Starting…")))

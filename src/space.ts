@@ -70,6 +70,16 @@ export function factoryOf(checkout: string): string {
   return folder;
 }
 
+/** What to call the factory in `folder`, with whose it is, as in "the space acme's factory small" or "hive's factory default". One that is neither a space's nor hive's is called by its folder. It goes by the folder alone and reads nothing, so it also works for a run whose factory or space is gone. */
+export function whoseFactory(folder: string): string {
+  const full = path.resolve(folder);
+  const [parent, name] = [path.dirname(full), path.basename(full)];
+  if (parent === path.resolve(FACTORIES)) return `hive's factory ${name}`;
+  const space = path.dirname(parent);
+  if (path.basename(parent) === "factories" && path.dirname(space) === path.join(homedir(), ".hive/spaces")) return `the space ${path.basename(space)}'s factory ${name}`;
+  return `the factory in ${full}`;
+}
+
 /** The names of the factories that hive ships. */
 function factories(): string[] {
   return readdirSync(FACTORIES).filter((name) => existsSync(path.join(FACTORIES, name, "factory.yaml"))).sort();
