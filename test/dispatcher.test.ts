@@ -116,8 +116,8 @@ test("what the dispatcher did is kept for the panel, when it has started again t
   const did = ["this Mac: The dispatcher started", "this Mac: Takes runs", "LAB-7: Started on this Mac", "LAB-7: Passed on this Mac", "repo: Started on this Mac", "repo: Failed on this Mac", "this Mac: The dispatcher stopped"];
   assert.deepEqual(didIn(home), [...before.slice(did.length).map(({ name, text }) => `${name}: ${text}`), ...did]);
 
-  const again = await dispatcherIn(home);
-  await until("its worker has looked", () => again.said().includes("this Mac: takes runs.\n"));
+  await dispatcherIn(home);
+  await until("its worker has looked, as the file says", () => didIn(home).at(-1) === "this Mac: Takes runs"); // It says so before it writes it.
   assert.deepEqual(didIn(home).slice(-did.length - 2), [...did, ...did.slice(0, 2)]);
 });
 
