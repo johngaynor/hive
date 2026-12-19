@@ -338,17 +338,19 @@ export function startHint({ labelled, readsLabels }: Pick<NewIssue, "labelled" |
  * That is a comment on the open issue with the line `from`, which says where a
  * card came from. With no such issue, it is a new one, with that line as its
  * last. `labelled` is false when the label isn't there, since hive makes none.
+ * A new issue also gets `space`, the label of the repo's space, where the
+ * tracker has it and reads it, and none when it is null. A comment gets neither.
  * Throws a HiveError that says why when it can't, and never makes an issue then,
  * since that could be a second one.
  */
-export async function putInIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">): Promise<Put> {
+export async function putInIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">, space: string | null): Promise<Put> {
   const tracker = TRACKERS.find((tracker) => tracker.isPlace(place))!; // hive.yaml is refused when there is none.
   const open = await tracker.findOpen(place, from);
   if (open !== null) {
     await tracker.addComment(open, text);
     return { issue: open, isNew: false };
   }
-  return { ...(await tracker.addIssue(place, title, `${text}\n\n${from}`, label)), isNew: true, readsLabels: tracker.readsLabels };
+  return { ...(await tracker.addIssue(place, title, `${text}\n\n${from}`, label, space)), isNew: true, readsLabels: tracker.readsLabels };
 }
 
 /**

@@ -30,6 +30,7 @@ export const github: Tracker = {
   isPlace(name) {
     return name === "github";
   },
+  /** It gets no space's label, since hive reads none on GitHub. */
   async addIssue(_, title, text, label) {
     const home = repoIn<{ id: string; label: { id: string; name: string } | null }>(gh(`look for the label ${label}`, CAN_SEE_REPO, ...graphql(HOME, { label }), ...HERE));
     // GitHub may find a label whatever its capitals are.
