@@ -72,16 +72,17 @@ const NOW = new Date(2026, 0, 5, 18, 0).getTime();
 const OFF = "off, so hive test runs the tests at once on this Mac";
 const RUNS = "running since 14:02";
 
-/** The Dispatcher tab as it shows at 18:00 on January 5, with `seen` as what the panel last read, and what a person does to it. */
+/** The Dispatcher row of the Services tab as it shows at 18:00 on January 5, with `seen` as what the panel last read, and what a person does to it. `draw` gives the row. */
 async function page(t: TestContext, seen: object, more: object = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
-  newWorld({ layout: { id: "right-body", active: "dispatchers", children: [] }, ...more, kept: { "hive-seen": seen } });
+  newWorld({ layout: { id: "right-body", active: "services-tab", children: [] }, ...more, kept: { "hive-seen": seen } });
   fakeHerdr();
-  const view = new (await import("../herdr/mods/hive/dispatchers.js")).DispatcherView(context());
-  const draw = () => read((view as any).draw(THEME));
+  const view = new (await import("../herdr/mods/hive/services-tab.js")).ServicesView(context());
+  const whole = () => read((view as any).draw(THEME));
+  const draw = () => read(whole().ids.get("dispatchers-status"));
   return {
     draw,
-    /** All that the tab says after its title, and whether its button can be pressed, or null when it has none. */
+    /** All that the row says after its title, and whether its button can be pressed, or null when it has none. */
     shows: () => {
       const { texts, ids } = draw();
       const button = ids.get("dispatchers-button");
@@ -104,8 +105,8 @@ const STARTS: [where: string, spaces: object[], opensIn: string | undefined][] =
   ["with no space open", [], undefined],
 ];
 for (const [where, spaces, opensIn] of STARTS) {
-  test(`Start in the Dispatcher tab runs the dispatcher in one new tab ${where}, and can be pressed again if none came to run`, async (t) => {
-    const { draw, shows, click } = await page(t, { repo: null, dispatcher: dispatcher(null) }, { spaces });
+  test(`Start in the Dispatcher row of the Services tab runs the dispatcher, and not the watch, in one new tab ${where}, and can be pressed again if none came to run`, async (t) => {
+    const { draw, shows, click } = await page(t, both(null, null), { spaces });
     assert.deepEqual(shows(), [[OFF, "Start"], true]);
     const before = draw();
     const { timers } = click(before);
@@ -122,7 +123,7 @@ for (const [where, spaces, opensIn] of STARTS) {
 }
 
 const UNREAD = { repo: null, cards: [], watch: null, problem: "this space is on another computer" };
-/** Each row is what the panel read, the spaces there are, and then all that the Dispatcher tab says, and whether its button can be pressed, or null when it has none. */
+/** Each row is what the panel read, the spaces there are, and then all that the Dispatcher row of the Services tab says, and whether its button can be pressed, or null when it has none. */
 const PAGES: [what: string, seen: object, spaces: object[], words: string[], can: boolean | null][] = [
   ["in a repo", { repo: "/code/api", dispatcher: dispatcher(RUNNING) }, [HERE], [RUNS, "Stop"], true],
   ["in a space with no repo", { repo: null, dispatcher: dispatcher(RUNNING) }, [HERE], [RUNS, "Stop"], true],
@@ -132,20 +133,20 @@ const PAGES: [what: string, seen: object, spaces: object[], words: string[], can
   ["before the first look", {}, [HERE], ["Looking…"], null],
 ];
 for (const [what, seen, spaces, words, can] of PAGES) {
-  test(`the Dispatcher tab says "${words.join(" ")}" ${what}`, async (t) => {
+  test(`the Dispatcher row of the Services tab says "${words.join(" ")}" ${what}`, async (t) => {
     const { draw, shows } = await page(t, seen, { spaces });
     assert.equal(draw().texts[0]!.text, "Dispatcher");
     assert.deepEqual(shows(), [words, can]);
   });
 }
 
-test("the Dispatcher tab says where the tests run while none runs, by the name that this computer has", async (t) => {
+test("the Dispatcher row of the Services tab says where the tests run while none runs, by the name that this computer has", async (t) => {
   const { shows } = await page(t, { dispatcher: dispatcher(null) });
   world.kept["hive-name"] = "john-ms-m5m";
   assert.deepEqual(shows(), [["off, so hive test runs the tests at once on john-ms-m5m", "Start"], true]);
 });
 
-test("a Start and a Stop in the sidebar's Services row show in the Dispatcher tab too", async (t) => {
+test("a Start and a Stop in the sidebar's Services row show in the Dispatcher row of the Services tab too", async (t) => {
   const { shows } = await page(t, { dispatcher: dispatcher(null) });
   const { ServicesSection } = await import("../herdr/mods/hive/services.js");
   const sidebar = new ServicesSection();
@@ -260,8 +261,8 @@ test("when the sidebar's Stop ends the watch and can't interrupt the dispatcher,
 });
 
 for (const [where, more] of [["in a tab", IN_TAB], ["outside Herdr", ELSEWHERE]] as const) {
-  test(`Stop in the Dispatcher tab interrupts a dispatcher that runs ${where} once, however often it is clicked, and says why when it couldn't`, async (t) => {
-    const { draw, shows, click } = await page(t, { dispatcher: dispatcher(RUNNING) }, more);
+  test(`Stop in the Dispatcher row of the Services tab interrupts a dispatcher that runs ${where}, and not the watch, once, however often it is clicked, and says why when it couldn't`, async (t) => {
+    const { draw, shows, click } = await page(t, both(WATCHING, RUNNING), more);
     const before = draw();
     const { spawned } = click(before);
     click(before); // A second Ctrl-C would end it without waiting for its tests.

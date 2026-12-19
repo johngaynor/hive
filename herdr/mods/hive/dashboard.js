@@ -14,7 +14,7 @@
 // isn't a card: the repo's main folder, when its default branch can't be brought
 // up to date, and each machine that can't run the tests.
 //
-// All else of the watch is in the Watch tab, which watches.js draws.
+// All else of the watch is in the Services tab, which services-tab.js draws.
 //
 // Last, Routines has a row for each routine that runs on the repo, while it does,
 // with a Stop that interrupts it as Ctrl-C does. routines.js has its words, and
@@ -410,7 +410,7 @@ function stopRoutine(key, cx) {
   cx.timer.after(STOPS_MS, (cx) => cx.notify());
 }
 
-/** A box on the page, also for the Watch tab. */
+/** A box on the page, also for the Services tab. */
 export const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);
 
 /** An answer that hive didn't get, with what it said, so that you can use it elsewhere. */

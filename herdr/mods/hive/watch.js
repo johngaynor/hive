@@ -1,6 +1,6 @@
 // Starts and stops `hive watch` for the repo you are in, for the sidebar's
-// Services section, which services.js draws, and for the Watch tab, which
-// watches.js draws and which goes by what was pressed in either.
+// Services section, which services.js draws, and for the Services tab, which
+// services-tab.js draws and which goes by what was pressed in either.
 import { run } from "herdr";
 import { noteStart, stopNoted } from "./switch.js";
 

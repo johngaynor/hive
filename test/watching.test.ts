@@ -128,18 +128,18 @@ for (const [what, at, tip] of TIPS) {
   test(`hovering the icon says "${tip}" while the watch ${what}`, () => assert.equal(tipOf(at), tip));
 }
 
-/** The Watch tab, or the Dispatcher tab as `part`, as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `press` clicks its button as it was `drawn`, and `timer` is the one that draws it again. */
-async function tab(t: TestContext, seen: object, part: "watches" | "dispatchers" = "watches") {
+/** The Services tab as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `words` all that the row of `part` says, `press` clicks the button of that row as it was `drawn`, and `timer` is the one that draws it again. */
+async function tab(t: TestContext, seen: object) {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   fakeHerdr();
-  newWorld({ layout: { id: "right-body", active: part, children: [] }, tabs: [{ id: "t1", active: true }], kept: { "hive-seen": seen } });
+  newWorld({ layout: { id: "right-body", active: "services-tab", children: [] }, tabs: [{ id: "t1", active: true }], kept: { "hive-seen": seen } });
   const start = context();
-  const view = part === "watches" ? new (await import("../herdr/mods/hive/watches.js")).WatchView(start) : new (await import("../herdr/mods/hive/dispatchers.js")).DispatcherView(start);
+  const view = new (await import("../herdr/mods/hive/services-tab.js")).ServicesView(start);
   const draw = () => read((view as any).draw(THEME));
   return {
     draw,
-    words: () => draw().texts.map(({ text }) => text),
-    press: (drawn = draw()) => {
+    words: (part: "watches" | "dispatchers" = "watches") => read(draw().ids.get(`${part}-status`)).texts.map(({ text }) => text),
+    press: (drawn = draw(), part: "watches" | "dispatchers" = "watches") => {
       const cx = context();
       drawn.ids.get(`${part}-button`).click({}, cx);
       cx.open = false;
@@ -149,28 +149,60 @@ async function tab(t: TestContext, seen: object, part: "watches" | "dispatchers"
   };
 }
 
+/** What the watch did and what the dispatcher did, which go in turns by time. */
 const DID = [
   { time: new Date(2026, 0, 5, 14, 31).toISOString(), name: "LAB-2", text: "Merged, #29. Its worktree and branch are gone.", pull: "#29" },
   { time: new Date(2026, 0, 5, 14, 2).toISOString(), name: "api", text: "The watch started" },
 ];
-const LISTED = ["14:31", "LAB-2", "Merged, ", "#29", ". Its worktree and branch are gone.", "14:02", "api", "The watch started"];
-
-/** Each row is a watch or a dispatcher, the tab that it is in, what the panel read with `did` as what it did, and then what the tab says above its list, and how clear that is. */
-const DREW: [what: string, part: "watches" | "dispatchers", seen: (did: object[]) => object, words: string[], opacity: number | undefined][] = [
-  ["a watch runs", "watches", (did) => ({ ...runs(ago(20)), watch: { ...runs(ago(20)).watch, did } }), ["Watch", RUNNING, "Stop"], undefined],
-  ["the watch is off", "watches", (did) => ({ ...off(null), watch: { ...off(null).watch, did } }), ["Watch", OFF, "Start"], 0.45],
-  ["the dispatcher runs", "dispatchers", (did) => ({ dispatcher: { ...DISPATCHES, did } }), ["Dispatcher", "running since 14:02", "Stop"], undefined],
-  ["the dispatcher is off", "dispatchers", (did) => ({ dispatcher: { ...IDLE, did } }), ["Dispatcher", AT_ONCE, "Start"], 0.45],
+const DISPATCHED = [
+  { time: new Date(2026, 0, 5, 14, 20).toISOString(), name: "LAB-2", text: "Started on mini-1" },
+  { time: new Date(2026, 0, 5, 13, 50).toISOString(), name: "mini-3", text: "Vanished: the connection to its worker broke" },
 ];
-for (const [what, part, seen, words, opacity] of DREW) {
-  test(`the tab lists what was done below the status, the newest first, ${opacity === undefined ? "and not dimmed" : "dimmed"} while ${what}, and has no list with nothing done`, async (t) => {
-    const { draw, words: says } = await tab(t, seen(DID), part);
-    assert.deepEqual(says(), [...words, ...LISTED]);
-    const list = draw().ids.get(`${part}-did`);
-    assert.equal("alpha" in list ? list.alpha : undefined, opacity);
+/** Each line of the list, the newest first across both, with the icon of the service that did it. */
+const LISTED: [words: string[], icon: string][] = [
+  [["14:31", "LAB-2", "Merged, ", "#29", ". Its worktree and branch are gone."], "mods/hive/eye.svg"],
+  [["14:20", "LAB-2", "Started on mini-1"], "mods/hive/queue.svg"],
+  [["14:02", "api", "The watch started"], "mods/hive/eye.svg"],
+  [["13:50", "mini-3", "Vanished: the connection to its worker broke"], "mods/hive/queue.svg"],
+];
 
-    world.kept["hive-seen"] = seen([]);
-    assert.deepEqual([says(), draw().ids.has(`${part}-did`)], [words, false]);
+/** The file of the first icon in `node`. */
+function fileOf(node: any): string | undefined {
+  if (node === null || typeof node !== "object") return undefined;
+  if ("file" in node) return node.file;
+  for (const kid of node.kids) {
+    const file = fileOf(kid);
+    if (file !== undefined) return file;
+  }
+  return undefined;
+}
+
+/** Each row is whether the watch runs and whether the dispatcher does, and then what their rows say. */
+const DREW: [watch: boolean, dispatcher: boolean, words: string[], dispatcherWords: string[]][] = [
+  [true, true, ["Watch", RUNNING, "Stop"], ["Dispatcher", "running since 14:02", "Stop"]],
+  [true, false, ["Watch", RUNNING, "Stop"], ["Dispatcher", AT_ONCE, "Start"]],
+  [false, true, ["Watch", OFF, "Start"], ["Dispatcher", "running since 14:02", "Stop"]],
+  [false, false, ["Watch", OFF, "Start"], ["Dispatcher", AT_ONCE, "Start"]],
+];
+for (const [watching, dispatching, words, dispatcherWords] of DREW) {
+  test(`the tab lists what both did below their rows, the newest first, with the watch ${watching ? "running" : "off"} and the dispatcher ${dispatching ? "running" : "off"}, each line with its service's icon and dimmed while that is off, and has no list with nothing done`, async (t) => {
+    const seen = (did: object[], dispatched: object[]) => {
+      const at = watching ? runs(ago(20)) : off(null);
+      return { ...at, watch: { ...at.watch, did }, dispatcher: { ...(dispatching ? DISPATCHES : IDLE), did: dispatched } };
+    };
+    const { draw, words: says } = await tab(t, seen(DID, DISPATCHED));
+    assert.deepEqual([says("watches"), says("dispatchers")], [words, dispatcherWords]);
+    const { ids } = draw();
+    assert.ok(ids.has("services-did"));
+    const lines = LISTED.map((_, i) => ids.get(`services-did-line-${i}`));
+    assert.deepEqual(lines.map((line) => read(line).texts.map(({ text }) => text)), LISTED.map(([words]) => words));
+    assert.deepEqual(lines.map(fileOf), LISTED.map(([, icon]) => icon));
+    const runsOf = { "mods/hive/eye.svg": watching, "mods/hive/queue.svg": dispatching } as Record<string, boolean>;
+    assert.deepEqual(lines.map((line) => ("alpha" in line ? line.alpha : undefined)), LISTED.map(([, icon]) => (runsOf[icon] ? undefined : 0.45)));
+    assert.equal("alpha" in ids.get("services-did"), false, "the list itself isn't dimmed");
+
+    world.kept["hive-seen"] = seen([], []);
+    assert.deepEqual([says("watches"), says("dispatchers"), draw().ids.has("services-did")], [words, dispatcherWords, false]);
   });
 }
 
@@ -181,20 +213,24 @@ const NOTHING: [what: string, at: object, words: string[]][] = [
   ["the panel has yet to look", {}, ["Looking…"]],
 ];
 for (const [what, at, words] of NOTHING) {
-  test(`the Watch tab says so and has no button when ${what}`, async (t) => {
+  test(`the Watch row of the Services tab says so and has no button when ${what}`, async (t) => {
     const { draw, words: says } = await tab(t, at);
     assert.deepEqual(says(), ["Watch", ...words]);
     assert.equal(draw().ids.has("watches-button"), false);
   });
 }
 
-test("Start in the Watch tab runs the watch in one new tab, however often it is clicked, and can be pressed again if none came to run", async (t) => {
-  const { draw, words, press } = await tab(t, { repo: API, watch: { running: null, looked: null, start: ["node", "cli.ts", "watch"] } });
+/** A dispatcher that is off, and could be started. */
+const DISPATCHER_OFF = { running: null, start: ["node", "cli.ts", "dispatcher"], folder: "/home" };
+
+test("Start in the Watch row of the Services tab runs the watch, and not the dispatcher, in one new tab, however often it is clicked, and can be pressed again if none came to run", async (t) => {
+  const { draw, words, press } = await tab(t, { repo: API, watch: { running: null, looked: null, start: ["node", "cli.ts", "watch"] }, dispatcher: DISPATCHER_OFF });
   const before = draw();
   const { timers } = press(before);
   press(before); // It can come before the button is drawn as dimmed.
   assert.deepEqual(world.runs, [["tab.new", { name: "hive watch", folder: API, argv: ["node", "cli.ts", "watch"], focus: false }]]);
   assert.deepEqual(words(), ["Watch", "starting…", "Start"]);
+  assert.deepEqual(words("dispatchers"), ["Dispatcher", AT_ONCE, "Start"]);
   assert.equal("click" in draw().ids.get("watches-button"), false);
 
   t.mock.timers.setTime(NOW + timers[0].ms);
@@ -204,13 +240,14 @@ test("Start in the Watch tab runs the watch in one new tab, however often it is 
   assert.equal("click" in draw().ids.get("watches-button"), true);
 });
 
-test("Stop in the Watch tab interrupts the watch once, however often it is clicked, and says why when it couldn't", async (t) => {
-  const { draw, words, press } = await tab(t, runs(ago(20)));
+test("Stop in the Watch row of the Services tab interrupts the watch, and not the dispatcher, once, however often it is clicked, and says why when it couldn't", async (t) => {
+  const { draw, words, press } = await tab(t, { ...runs(ago(20)), dispatcher: { running: { pid: 9, since: SINCE } } });
   const before = draw();
   const { spawned } = press(before);
   press(before); // A second Ctrl-C would end the watch without waiting for its sessions.
   assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/stop.ts", "7"]]]);
   assert.deepEqual(words(), ["Watch", "stopping…", "Stop"]);
+  assert.deepEqual(words("dispatchers"), ["Dispatcher", "running since 14:02", "Stop"]);
   assert.equal("click" in draw().ids.get("watches-button"), false);
 
   world.reads.shift()({ code: 1, stdout: "", stderr: "Couldn't stop it: no" });
@@ -219,28 +256,26 @@ test("Stop in the Watch tab interrupts the watch once, however often it is click
   assert.equal("click" in draw().ids.get("watches-button"), true);
 });
 
-for (const [name, part, seen] of [["Watch", "watches", runs(ago(20))], ["Dispatcher", "dispatchers", { dispatcher: DISPATCHES }]] as const) {
-  test(`the ${name} tab is drawn again every 10 seconds only while it shows, and gives way to the terminals when you go to another of Herdr's tabs`, async (t) => {
-    const { draw, timer } = await tab(t, seen, part);
-    const ticks = () => {
-      const cx = context();
-      timer.tick(cx);
-      return cx.notified;
-    };
-    assert.equal(timer.ms, 10_000);
-    assert.equal(ticks(), 1);
-    world.visible = false;
-    assert.equal(ticks(), 0);
-    world.visible = true;
-    draw();
-    assert.deepEqual(world.runs, []);
-    world.tabs = [{ id: "t2", active: true }];
-    draw();
-    assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "work" }]]);
-    world.layout.active = "work";
-    assert.equal(ticks(), 0);
-  });
-}
+test("the Services tab is drawn again every 10 seconds only while it shows, and gives way to the terminals when you go to another of Herdr's tabs", async (t) => {
+  const { draw, timer } = await tab(t, { ...runs(ago(20)), dispatcher: DISPATCHES });
+  const ticks = () => {
+    const cx = context();
+    timer.tick(cx);
+    return cx.notified;
+  };
+  assert.equal(timer.ms, 10_000);
+  assert.equal(ticks(), 1);
+  world.visible = false;
+  assert.equal(ticks(), 0);
+  world.visible = true;
+  draw();
+  assert.deepEqual(world.runs, []);
+  world.tabs = [{ id: "t2", active: true }];
+  draw();
+  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "work" }]]);
+  world.layout.active = "work";
+  assert.equal(ticks(), 0);
+});
 
 test("the Dashboard has what the watch says needs you, and counts it, and nothing else of the watch", async (t) => {
   const needs = [{ kind: "repo", name: "api", text: "main is on mine" }, { kind: "machine", name: "mini-3", text: "timed out" }];

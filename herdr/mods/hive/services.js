@@ -8,7 +8,7 @@
 // this is.
 //
 // main.js reads all three along with the cards. The section goes only by its own
-// button. The Watch and Dispatcher tabs go by what was pressed here too, since
+// button. The Services tab goes by what was pressed here too, since
 // watch.js and dispatcher.js start and stop for all three.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
