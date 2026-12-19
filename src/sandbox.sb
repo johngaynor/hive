@@ -1,9 +1,10 @@
 (version 1)
-; The macOS sandbox that a worker runs a repo's tests in, with sandbox-exec. All is
+; The macOS sandbox that a repo's tests run in, with sandbox-exec, on a worker and
+; with no dispatcher in the checkout. sandbox.sh sets it up. All is
 ; allowed but what this denies, which is what would give the tests the user's
 ; keys and sign-ins, or have something of theirs run later outside the sandbox.
 ;
-; It takes two parameters, each a list of real paths, one to a line, with no
+; It takes three parameters, each a list of real paths, one to a line, with no
 ; links in them, since the sandbox goes by real paths:
 ; - UNREADABLE: what can't be read or written, nor anything in it.
 ; - UNWRITABLE: what can't be written, nor anything in it.
@@ -11,6 +12,13 @@
 ; is in them out of these paths. Nor can one that isn't there be made, such as
 ; ~/.config as a link to a folder that can be written, which would put another
 ; folder at the path. Making what is in a folder that is there goes on as ever.
+; - GIT: what of git's folders can't be written, for a run in the checkout. Each
+;   line is a word, a space and a path. A later line goes before an earlier one:
+;   - deny: as in UNWRITABLE.
+;   - allow: all in it can be written again.
+;   - deny-regex: no path that the regular expression matches can be written.
+;   - allow-file: the one file can be written again.
+;   A worker gives none.
 
 (allow default)
 
@@ -50,6 +58,26 @@
     (deny file-write* (subpath path))
     (deny-changing-above path))
   (lines (param "UNWRITABLE")))
+
+(define (word-end text at)
+  (cond
+    ((= at (string-length text)) at)
+    ((char=? (string-ref text at) #\space) at)
+    (else (word-end text (+ at 1)))))
+
+(for-each
+  (lambda (rule)
+    (let* ((at (word-end rule 0))
+           (word (substring rule 0 at))
+           (path (substring rule (if (< at (string-length rule)) (+ at 1) at) (string-length rule))))
+      (cond
+        ((string=? word "deny")
+          (deny file-write* (subpath path))
+          (deny-changing-above path))
+        ((string=? word "allow") (allow file-write* (subpath path)))
+        ((string=? word "deny-regex") (deny file-write* (regex path)))
+        ((string=? word "allow-file") (allow file-write* (literal path))))))
+  (lines (param "GIT")))
 
 ; ps and top are set to run as root, which nothing in a sandbox may start. Tests,
 ; and worker.sh in a run of hive's own tests, need them to tell what runs and how

@@ -1,0 +1,121 @@
+# The macOS sandbox of sandbox.sb, which the tests run in, on a worker and with
+# no dispatcher in the checkout too. These are only functions, in bash. worker.ts
+# puts this file before worker.sh, and tests.ts before what runs just test.
+#
+# They go by these:
+# - $sandbox: sandbox-exec.
+# - $sandbox_profile: the text of sandbox.sb.
+# - $hive_checkout: the checkout of hive that runs the tests, which they can't write.
+# - $sealed: a file that the sandbox hides, which HIVE_SANDBOX names inside it.
+# - ${git_rules-}: what of git's folders the tests can't write, as tests.ts has
+#   it, one rule to a line: a word, a space and a full path. With deny, nothing in
+#   the path can be written, and with allow, all can again. deny-start is all whose
+#   path starts so, and allow-file one file. A later rule goes before an earlier
+#   one. A worker has none, since its tests have a repo of their own.
+
+# The real path of $1, which is a full one, with no links in it, as the sandbox goes by those. One that isn't there is
+# where it would be. Only the shell's own commands and readlink, as the PATH may have no others.
+real_path() {
+  local path=${1%/} rest= link
+  for _ in {1..40}; do
+    until [ -z "$path" ] || [ -e "$path" ] || [ -L "$path" ]; do
+      rest=/${path##*/}$rest
+      path=${path%/*}
+    done
+    [ -L "$path" ] || break
+    link=$(/usr/bin/readlink "$path") || return
+    case $link in
+      /*) path=${link%/} ;;
+      *) path=${path%/*}/${link%/} ;;
+    esac
+  done
+  if [ -z "$path" ]; then
+    : # The root.
+  elif [ -d "$path" ]; then
+    path=$(CDPATH= cd -P -- "$path" && pwd -P) || return
+  else
+    link=$(CDPATH= cd -P -- "${path%/*}/" && pwd -P) || return
+    path=${link%/}/${path##*/}
+  fi
+  path=${path%/}$rest
+  echo "${path:-/}"
+}
+
+# Each of these, one to a line, with the real path of the link itself where it is one, and of where it leads.
+places() {
+  local place folder
+  for place; do
+    folder=$(real_path "${place%/*}")
+    echo "${folder%/}/${place##*/}"
+    real_path "$place"
+  done
+}
+
+# $1 as a regular expression that matches only itself.
+plain_regex() {
+  local text=$1 out= char
+  while [ -n "$text" ]; do
+    char=${text:0:1}
+    text=${text:1}
+    case $char in
+      '.' | '\' | '^' | '$' | '|' | '?' | '*' | '+' | '(' | ')' | '[' | ']' | '{' | '}') out=$out\\$char ;;
+      *) out=$out$char ;;
+    esac
+  done
+  echo "$out"
+}
+
+# The rules of $git_rules, as sandbox.sb takes them in GIT, each for the real paths of its own. A rule by
+# how a path starts becomes deny-regex, with what it starts with as a regular expression.
+git_lines() {
+  local rule word place
+  while IFS= read -r rule; do
+    [ -n "$rule" ] || continue
+    word=${rule%% *}
+    places "${rule#* }" | while IFS= read -r place; do
+      case $word in
+        deny-start) echo "deny-regex ^$(plain_regex "$place")" ;;
+        *) echo "$word $place" ;;
+      esac
+    done
+  done <<< "${git_rules-}"
+}
+
+# Puts in args what sandbox-exec is to be given before the command, for the sandbox of sandbox.sb.
+sandbox_args() {
+  local profile
+  args=(-p "$sandbox_profile")
+  args+=(-D "UNREADABLE=$(places "$HOME/.hive" "$HOME/.ssh" "$HOME/.config/gh" "$HOME/Library/Keychains" "$sealed")")
+  set --
+  for profile in .profile .bashrc .bash_profile .bash_login .zshenv .zprofile .zshrc .zlogin .zlogout .config/fish; do
+    set -- "$@" "$HOME/$profile"
+  done
+  args+=(-D "UNWRITABLE=$(places "$hive_checkout" "$HOME/Library/LaunchAgents" "$@")")
+  args+=(-D "GIT=$(git_lines)")
+}
+
+# Whether this is in hive's sandbox already: HIVE_SANDBOX names a file that can't be read, as the sandbox has it. A file that is only not there, or that the user may not read, isn't that.
+is_sealed() {
+  local said
+  [ -n "${HIVE_SANDBOX-}" ] || return 1
+  said=$(/bin/cat "$HIVE_SANDBOX" 2>&1 > /dev/null) && return 1
+  case $said in
+    *"Operation not permitted"*) return 0 ;;
+  esac
+  return 1
+}
+
+# Where there is sandbox-exec, sets sandboxing to own, when the tests can start in a sandbox of their own, or to
+# sealed, when they are in hive's already, where no other can start. Otherwise it fails, with the first line of
+# what sandbox-exec said in $said.
+sandbox_kind() {
+  sandbox_args
+  if said=$("$sandbox" "${args[@]}" /usr/bin/true 2>&1); then
+    sandboxing=own
+  elif is_sealed; then
+    sandboxing=sealed
+  else
+    said=${said%%$'\n'*}
+    return 1
+  fi
+}
