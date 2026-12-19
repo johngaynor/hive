@@ -7,6 +7,9 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { TestContext } from "node:test";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
+import type { Card as DashboardCard } from "../herdr/mods/hive/cards.ts";
+import { messageOf, wayOf } from "../src/notify/cards.ts";
+import type { Sent } from "../src/notify/cards.ts";
 import { noteEvent } from "../src/events.ts";
 import type { EventFields, EventName } from "../src/events.ts";
 import { holdOf, readRun, saveRun } from "../src/store.ts";
@@ -14,7 +17,7 @@ import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, LIMIT, test } from "./dispatching.ts";
 import { answered, clonedRepo, copyOfDefault, fakeClaude, newRun, swap, until } from "./fake-claude.ts";
-import { FACTORY, asks, workingClaude } from "./fake-cli.ts";
+import { FACTORY, asks, leftSliced, workingClaude } from "./fake-cli.ts";
 import { fakeTelegram } from "./fake-telegram.ts";
 import type { Asked, FakeTelegram } from "./fake-telegram.ts";
 import { remember } from "./leftovers.ts";
@@ -126,6 +129,25 @@ test("a notifier that has never read the events sends none from before it starte
   assert.deepEqual(sentOf(telegram).map((sent) => textOf(sent).split("\n")[1]), ["After"]);
   assert.equal(await notifier.stop(), 130);
 });
+
+/** Each row is when the line that the notifier last saw to was written, now that trimming has taken it away, and the lines that are then sent. The file has lines written at 10:00, 10:01 and 10:02. */
+const TRIMMED: [what: string, time: string, sent: string[]][] = [
+  ["between two lines", "2026-12-19T10:00:30.000Z", ["At 10:01", "At 10:02"]],
+  ["at the same time as the next line, written by another hive", "2026-12-19T10:01:00.000Z", ["At 10:01", "At 10:02"]],
+];
+for (const [what, time, sent] of TRIMMED) {
+  test(`once the line it last saw to was trimmed away, written ${what}, the notifier goes on from that line's time`, async (t) => {
+    const { telegram } = fresh(t);
+    const lines = ["10:00", "10:01", "10:02"].map((at, i) => ({ id: `kept-${i}`, time: `2026-12-19T${at}:00.000Z`, event: "started", ...CARD, summary: `At ${at}` }));
+    writeFileSync(path.join(homedir(), ".hive/events.jsonl"), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+    writeFileSync(path.join(homedir(), ".hive/notifier/events"), `${JSON.stringify({ id: "trimmed", time })}\n`);
+    const notifier = await startNotifier(t, telegram);
+    await until("they are sent", () => sentOf(telegram).length >= sent.length);
+    await wait(1200);
+    assert.deepEqual(sentOf(telegram).map((message) => textOf(message).split("\n")[1]), sent);
+    assert.equal(await notifier.stop(), 130);
+  });
+}
 
 /** A card in a worktree of a new repo, with these hand-offs, through `factory`. */
 function cardWith(t: TestContext, handoffs: Run["handoffs"], factory = FACTORY): string {
@@ -246,7 +268,7 @@ const WAYS: Way[] = [
     done: ({ folder }) => holdOf(folder).isOn() && cardsOf([folder]).cards[0]!.status === "Stuck",
     says: "Sent: hive stop",
     moveOn: (folder) => hiveIn(folder, "stop"),
-    stale: /^Not sent: the card is no longer working\. It is now Stuck: stopped before plan was done\.$/,
+    stale: /^Not sent: the card is no longer working where it was\. It is now Stuck: stopped before plan was done\.$/,
   },
 ];
 
@@ -297,6 +319,41 @@ for (const way of WAYS) {
     assert.equal(await notifier.stop(), 130);
   });
 }
+
+test("a Stop sent as a card worked doesn't stop it once a step has handed off and it works again", async (t) => {
+  fakeClaude(t, [asks]);
+  const folder = cardWith(t, []);
+  const working = { folder, status: "Working", text: "plan", asks: null, answer: null, resume: null, stop: { key: folder, command: ["node", CLI, "stop"] } } as unknown as DashboardCard;
+  const event = { id: "1", time: new Date().toISOString(), event: "started", repo: "/repo", card: "a-card", title: "A card", worktree: folder, summary: "Started, at plan" } as const;
+  const { keys } = messageOf(event, working, 1);
+  const sent: Sent = { n: 1, chat: String(PAIRED), message: 1, at: Date.now(), text: "", links: [], worktree: folder, keys };
+  assert.deepEqual(wayOf(sent, { letter: "s" }, working), { command: ["node", CLI, "stop"], shown: "hive stop" });
+  const run = readRun(folder)!;
+  saveRun({ ...run, handoffs: [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }] });
+  assert.deepEqual(wayOf(sent, { letter: "s" }, { ...working, text: "build" }), { not: "Not sent: the card is no longer working where it was. It is now Working: build." });
+});
+
+test("a press whose card still stands as it did, but whose command refuses, runs nothing, and the message says what the command said", async (t) => {
+  // A card whose breakdown isn't finished: the Dashboard offers Resume, and hive resume fails, since GitHub refuses to read its issue.
+  const resume = WAYS.find(({ name }) => name.startsWith("Resume"))!;
+  const broken: Way = {
+    ...resume,
+    setUp: async (inner) => {
+      const { gh, folder } = leftSliced(inner);
+      gh.answers = [new Error("No access.")];
+      return { folder, state: () => readRun(folder)!.handoffs[0]!.slices }; // hive resume notes that it was asked, as it does from a terminal, and makes no sub-issue.
+    },
+  };
+  const { telegram, notifier, card, act } = await sentFor(t, broken);
+  assert.equal(cardsOf([card.folder]).cards[0]!.text, "its breakdown into sub-issues isn't finished");
+  const before = JSON.stringify(card.state());
+  act(PAIRED);
+  const outcome = (await editedTo(telegram)).split("\n\n").slice(1).join("\n\n");
+  assert.ok(outcome.startsWith("Not sent: hive resume failed: "), outcome);
+  assert.ok(outcome.includes("The breakdown isn't finished."), outcome);
+  assert.equal(JSON.stringify(card.state()), before);
+  assert.equal(await notifier.stop(), 130);
+});
 
 test("a press and a reply from a chat that isn't paired do nothing, and only that chat's id is noted", async (t) => {
   const way = WAYS[0]!;

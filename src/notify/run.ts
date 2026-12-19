@@ -113,11 +113,11 @@ function startCursor(): void {
   save(notifierFile("events"), `${JSON.stringify(cursor)}\n`);
 }
 
-/** The events written after the cursor: those after its line, or, once that has been trimmed away, those written after it. */
+/** The events written after the cursor: those after its line, or, once that has been trimmed away, those written from its time on, since another hive may have written one in the same millisecond. */
 function eventsAfter(cursor: Cursor): Event[] {
   const lines = readLines<Event>(eventsFile()).filter((line) => typeof line?.id === "string" && typeof line.time === "string" && typeof line.event === "string");
   const at = lines.findIndex(({ id }) => id === cursor.id);
-  return at >= 0 ? lines.slice(at + 1) : lines.filter(({ time }) => Date.parse(time) > Date.parse(cursor.time));
+  return at >= 0 ? lines.slice(at + 1) : lines.filter(({ time }) => Date.parse(time) >= Date.parse(cursor.time));
 }
 
 const eventsFile = () => path.join(hiveFolder(), EVENTS);

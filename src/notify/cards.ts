@@ -7,6 +7,7 @@
 import { execFile } from "node:child_process";
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import type { Event, EventName } from "../events.ts";
+import { readRun } from "../store.ts";
 import { NOTIFIERS } from "./index.ts";
 import type { Button, Sending } from "./notifier.ts";
 
@@ -77,8 +78,9 @@ export function messageOf(event: Event, card: Card | null, n: number): { text: s
       keys.resume = card.resume.key;
       actions.push("r");
     }
-    if (card.stop !== null) {
-      keys.stop = card.stop.key;
+    const stop = stopKeyOf(card);
+    if (stop !== null) {
+      keys.stop = stop;
       actions.push("s");
     }
   }
@@ -119,7 +121,24 @@ export function wayOf(sent: Sent, asked: Asked, card: Card | null): { command: s
     case "r":
       return sent.keys.resume !== undefined && card.resume?.key === sent.keys.resume ? way(card.resume.command, "hive resume") : stale("the card is no longer stuck where it was");
     case "s":
-      return sent.keys.stop !== undefined && card.stop?.key === sent.keys.stop ? way(card.stop.command, "hive stop") : stale("the card is no longer working");
+      return sent.keys.stop !== undefined && card.stop !== null && stopKeyOf(card) === sent.keys.stop ? way(card.stop.command, "hive stop") : stale("the card is no longer working where it was");
+  }
+}
+
+/**
+ * What tells this working of the card from a later one, or null when it isn't
+ * working. The Dashboard's key of a working card is its worktree alone, since
+ * its button is always of the card as it stands now. A message stays, so its
+ * key has the run's start and how many hand-offs it has too: a Stop sent as the
+ * card started doesn't stop it once a step has handed off, or it runs again.
+ */
+function stopKeyOf(card: Card): string | null {
+  if (card.stop === null) return null;
+  try {
+    const run = readRun(card.folder);
+    return run === null ? null : [card.stop.key, run.started, run.handoffs.length].join(" ");
+  } catch {
+    return null; // A run that can't be read has no key to match.
   }
 }
 
