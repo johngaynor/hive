@@ -1,7 +1,7 @@
 // What the parts of the panel share that start, stop or show something of
 // hive's: the notes of what was pressed, the interrupt that Stop sends, the icon
 // of the watch and of the dispatcher, which services.js has in the sidebar, and
-// the small button.
+// the small button, and the choice in its form that the Services tab's toggle has.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, exec } from "herdr";
@@ -60,7 +60,19 @@ export function statusIcon(t, words, at) {
 
 /** With nothing to do on a click, it is dimmed. `tip` can say why. */
 export function small(t, id, label, tip, click) {
-  const button = h_flex().id(id).h(18).px(8).items_center().rounded(5).border_1().border_color(t.input).bg(t.raised).child(label).when(tip !== undefined, (el) => el.tooltip(tip));
+  const button = pill(t, id, label).bg(t.raised).when(tip !== undefined, (el) => el.tooltip(tip));
   if (click === undefined) return button.text_color(t.muted).opacity(0.6);
   return button.text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(click);
+}
+
+/** One of a few choices, in the form of the small button, drawn lit when it is the chosen one. */
+export function choice(t, id, label, lit, click) {
+  const button = pill(t, id, label).cursor_pointer().on_click(click);
+  if (lit) return button.bg(t.selected).text_color(t.foreground);
+  return button.bg(t.raised).text_color(t.muted).hover((s) => s.text_color(t.foreground).bg(t.hover));
+}
+
+/** What the small button and a choice share. */
+function pill(t, id, label) {
+  return h_flex().id(id).h(18).px(8).items_center().rounded(5).border_1().border_color(t.input).child(label);
 }

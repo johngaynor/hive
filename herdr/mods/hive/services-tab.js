@@ -11,6 +11,11 @@
 // dimmed while that service is off. That section, which services.js draws, has
 // one button for the watch and the dispatcher.
 //
+// Over the list, a toggle shows Both, or only the Watch's lines, or only the
+// Dispatcher's. It is Both each time Herdr starts, and stays as chosen while you
+// go to other tabs and spaces. With nothing from either, there is no list and no
+// toggle.
+//
 // statusRow and didList know of no watch, so that another page can have them.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -18,7 +23,7 @@ import { checking, spaces, window } from "herdr";
 import { panel } from "./dashboard.js";
 import { ELSEWHERE, opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
 import { presses, seen } from "./seen.js";
-import { small } from "./switch.js";
+import { choice, small } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { hereName } from "./tests.js";
 import { asked, show, shown } from "./views.js";
@@ -93,15 +98,22 @@ const SAMPLES = [
   [watched({ did: [...DID, ...OLD] }, { ...IDLE, did: DISPATCHED }), NONE],
   [watched({ running: null, did: DID.slice(0, 1) }, { running: RUNS, did: DISPATCHED.slice(0, 1) }), NONE],
   [watched({ running: null }), { starts: { "/code/api": NOW - 1000, dispatcher: NOW - 1000 }, stops: {} }],
+  [watched({ did: DID }, { ...IDLE, did: DISPATCHED }), NONE, undefined, "watch"],
+  [watched({ did: DID.slice(0, 3) }, { running: RUNS, did: [] }), NONE, undefined, "dispatcher"],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, pressed, here], i) => div().id(`services-sample-${i}`).h(400).flex_none().child(page(t, at, linesOf(at, pressed, NOW, here), NOW)));
+  return SAMPLES.map(([at, pressed, here, show], i) => div().id(`services-sample-${i}`).h(400).flex_none().child(page(t, at, linesOf(at, pressed, NOW, here), NOW, {}, show)));
 }
+
+/** The choices of the toggle over the list, by what it shows, with the icon of the lines each keeps. */
+const SHOWS = { both: { label: "Both" }, watch: { label: "Watch", icon: "eye" }, dispatcher: { label: "Dispatcher", icon: "queue" } };
 
 export class ServicesView {
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
+  /** Which lines the list shows, as SHOWS has them. */
+  show = "both";
 
   constructor(cx) {
     if (checking()) return;
@@ -117,7 +129,11 @@ export class ServicesView {
     this.over = now;
     if (shown() === PART && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     const at = seen();
-    return page(t, at, linesOf(at, presses(), Date.now(), here()), Date.now(), { watch: pressWatch, dispatcher: pressDispatcher });
+    const choose = (show, cx) => {
+      this.show = show;
+      cx.notify();
+    };
+    return page(t, at, linesOf(at, presses(), Date.now(), here()), Date.now(), { watch: pressWatch, dispatcher: pressDispatcher, show: choose }, this.show);
   }
 }
 
@@ -167,12 +183,24 @@ function didOf({ watch, dispatcher }) {
   return [...of(watch, "eye"), ...of(dispatcher, "queue")].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
 }
 
-function page(t, at, lines, now, clicks = {}) {
+/** The tab, with the lines of the list that `chosen` keeps, as SHOWS has it. */
+function page(t, at, lines, now, clicks = {}, chosen = "both") {
   const did = didOf(at);
+  const { icon } = SHOWS[chosen];
+  const kept = icon === undefined ? did : did.filter((line) => line.icon === icon);
   return v_flex().id("services").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
     .child(statusRow(t, "watches", WATCH, lines.watch, clicks.watch))
     .child(statusRow(t, "dispatchers", DISPATCHER, lines.dispatcher, clicks.dispatcher))
-    .when(did.length > 0, (el) => el.child(didList(t, "services-did", did, now)));
+    .when(did.length > 0, (el) => el.child(toggle(t, chosen, clicks.show))
+      .child(kept.length > 0 ? didList(t, "services-did", kept, now)
+        : div().id("services-did-none").px(16).text_size(12).text_color(t.dim).child(`Nothing from the ${chosen} yet.`)));
+}
+
+/** The choices of which lines the list shows, with the `chosen` one lit. A click on one gives `choose` its name. */
+function toggle(t, chosen, choose) {
+  return h_flex().id("services-show").flex_none().gap(6).text_size(12)
+    .children(Object.entries(SHOWS).map(([name, { label }]) =>
+      choice(t, `services-show-${name}`, label, name === chosen, (_event, cx) => choose?.(name, cx))));
 }
 
 /** Whether something of hive's runs, as `line` says it in the form that watchLine gives, with the button that starts or stops it. `words` has its `title`, and the `tips` of the buttons by their labels. */
