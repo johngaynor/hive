@@ -26,7 +26,8 @@ import { stopCard } from "./hold.ts";
 import { FROM_LAUNCHD, installKind, installWatches, setAtLogin, uninstallKind, uninstallWatches } from "./launchd.ts";
 import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
-import { HOST, addressFile, addressIn, dispatcherOf, isName, tokenHere } from "./reach.ts";
+import { notify, pair, sendTest, unpair } from "./notify/run.ts";
+import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./reach.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./run.ts";
@@ -82,6 +83,14 @@ const USAGE = `Usage:
   hive install dispatcher     On a Mac, have the dispatcher start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall dispatcher   Stop the dispatcher that was installed, and have it start no more
+  hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
+                              The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
+  hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
+  hive notifier unpair        Forget the chat that is paired
+  hive notifier test          Send the chat that is paired a test message, whether or not the notifier runs
+  hive install notifier       On a Mac, have the notifier start now, at each login and again when it crashes or ends with an error.
+                              One that runs already goes on, and once you stop it, it stays off until the next login
+  hive uninstall notifier     Stop the notifier that was installed, and have it start no more
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
                               It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
                               or add to the open one it made before.
@@ -136,7 +145,12 @@ try {
   else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await addWorker(args[1]!, args[2]);
   else if (command === "install" && args[0] === "dispatcher" && args.length === 1) await addDispatcher();
   else if (command === "install" && args[0] === "web") await addWeb(args.slice(1));
-  else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "web") && args.length === 1) await removeKind(args[0]);
+  else if (command === "install" && args[0] === "notifier" && args.length === 1) await addNotifier();
+  else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "web" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
+  else if (command === "notifier" && args.length === 0) await runNotifier();
+  else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
+  else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));
+  else if (command === "notifier" && args.length === 1 && args[0] === "test") say(`The test message was sent to the chat ${await sendTest()}.`);
   else if (command === "install" && args[0] === "watch" && args.length > 1) addWatches(args.slice(1));
   else if (command === "uninstall" && args[0] === "watch") removeWatches(args.slice(1));
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
@@ -629,6 +643,47 @@ async function web(folders: string[]): Promise<void> {
   }
 }
 
+/** Reads what is sent to hive's bot until it is stopped. With new code of its own it starts again. One that launchd started ends as the dispatcher does. */
+async function runNotifier(): Promise<void> {
+  const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
+  try {
+    await untilStopped((stop) => untilChanged("the notifier", stop, (ending) => notify(
+      {
+        listening: (bot) => say(`Reading what is sent to the bot ${bot}. Pair a chat with it with ${HIVE} notifier pair. Stop it with Ctrl-C.`),
+        says: say,
+      },
+      ending,
+    )), isFromLaunchd ? 0 : 130);
+  } catch (error) {
+    if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
+    fail(error.message, 0);
+  }
+}
+
+/** What hive notifier pair says of the code it made. */
+function paired(code: string): string {
+  const runs = notifierOf() !== null ? "" : `\nNo notifier runs on this computer, so the bot reads it only once one does. Start one with:\n  ${HIVE} notifier`;
+  return `Send this code to the bot in Telegram, from the chat that is to be paired:\n  ${code}\nThe first chat that sends it is paired, and it works only once. A new ${HIVE} notifier pair replaces it.${runs}`;
+}
+
+/** What hive notifier unpair says of the chat it forgot, or of none. */
+function unpaired(chat: string | null): string {
+  return chat === null ? "No chat is paired, so none was forgotten." : `The chat ${chat} is no longer paired. To pair one again:\n  ${HIVE} notifier pair`;
+}
+
+/** Has the notifier start by itself from now on. */
+async function addNotifier(): Promise<void> {
+  const before = notifierOf();
+  const { starts, log } = await installKind("notifier", [], "after an error");
+  const goesOn = before !== null && notifierOf()?.pid === before.pid; // As with the dispatcher.
+  const again = "again each time that it crashes or ends with an error";
+  const how =
+    goesOn ? `A notifier runs already on this computer, so that one goes on. From the next login, the notifier starts by itself, and ${again}.`
+    : starts === "now" ? `The notifier has started, and starts again at each login and each time that it crashes or ends with an error.`
+    : `Nobody is signed in on this computer's screen, so the notifier starts at the next login, and ${again}.`;
+  say(`${how} It reads the bot's token from the keychain item hive-telegram. ${afterInstall("notifier", log)}`);
+}
+
 function asLines(repos: string[]): string {
   return repos.map((repo) => `  ${repo}`).join("\n");
 }
@@ -714,8 +769,8 @@ function afterInstall(kind: Kind, log: string): string {
 async function removeKind(kind: Kind): Promise<void> {
   await uninstallKind(kind);
   if (kind === "web") return say("The hive web that launchd started has stopped, and doesn't start by itself any more. One that you started yourself goes on.");
-  const goesOn = kind === "dispatcher" && dispatcherOf() !== null;
-  say(goesOn ? "The dispatcher doesn't start by itself any more. One that launchd didn't start still runs, and goes on." : `The ${kind} has stopped, and doesn't start by itself any more.`);
+  const goesOn = (kind === "dispatcher" && dispatcherOf() !== null) || (kind === "notifier" && notifierOf() !== null);
+  say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
 }
 
 /** Has a watch start at login for the repo of each folder, or for none when one of them can't have it. */

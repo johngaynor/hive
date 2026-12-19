@@ -76,6 +76,19 @@ export function dispatcherOf(): { pid: number; since: Date } | null {
   return heldSince(dispatcherFile("lock"), DISPATCHING);
 }
 
+/** What is so while the notifier's lock is held. */
+export const NOTIFYING = "a notifier is running on this computer";
+
+/** One of the notifier's files, in a folder of their own: its lock, the chat that is paired, the code that pairs one, and where the updates go on from. */
+export function notifierFile(name: "lock" | "chat" | "code" | "offset"): string {
+  return path.join(homedir(), ".hive", "notifier", name);
+}
+
+/** The process of the notifier that runs on this computer, and since when, or null when none does. */
+export function notifierOf(): { pid: number; since: Date } | null {
+  return heldSince(notifierFile("lock"), NOTIFYING);
+}
+
 /** What it takes to reach a dispatcher. With no token here, that is empty. */
 export interface Dispatcher {
   host: string;

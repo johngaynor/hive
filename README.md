@@ -904,6 +904,32 @@ hive uninstall web
 
 When nobody is signed in on the Mac's screen, as when you install it over SSH, it starts at the next login there, and hive says so.
 
+### Telegram notifications
+
+hive can tell you things in a Telegram chat on your phone, through a bot of your own. For now it pairs one chat and sends it a test message. Telegram lets only one program read a bot's updates at a time, so one process on the computer, `hive notifier`, owns the bot.
+
+First make a bot with [@BotFather](https://t.me/BotFather) in Telegram, and save the token that it gives you in the macOS keychain. This asks for it, so that it isn't in your shell's history:
+
+```sh
+security add-generic-password -U -s hive-telegram -a "$USER" -w
+```
+
+hive reads `HIVE_TELEGRAM_TOKEN` first when that is set, and the keychain item `hive-telegram` otherwise. No agent, test, worker or chat gets either, and hive never prints the token or logs it. Without one, each command below says so, with the line above.
+
+Then run the notifier, which reads what is sent to the bot until you stop it:
+
+```sh
+hive notifier
+```
+
+- **One runs on a computer at most.** A second one refuses and says that one runs already.
+- **Pair your chat** with `hive notifier pair` in another terminal. It prints a code of 8 characters. Send it to the bot, bare or as `/start <code>`, and the bot answers "Paired with hive". The first chat that sends it is the only one paired, and the code is spent then. It has no time limit, and a new `hive notifier pair` replaces it. While a chat is paired, `pair` refuses until you run `hive notifier unpair`, which forgets that chat.
+- **Every other chat is ignored.** It gets no answer, and the notifier notes only its chat id, never what it sent.
+- **Check it all works** with `hive notifier test`, which sends the paired chat a test message, whether or not the notifier runs.
+- **What it keeps is in `~/.hive/notifier`,** which only you can read: the paired chat, the code that waits, and how far it has read the updates.
+
+On a Mac, `hive install notifier` has launchd start it at once, at each login, and again after it crashes or ends with an error, as [the dispatcher](#a-dispatcher-that-starts-by-itself) does. Its output goes to `~/.hive/notifier.log`. `hive uninstall notifier` stops it and has it start no more. One that launchd starts while another runs ends with 0, so launchd leaves it off.
+
 ### The tests
 
 Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, unless [the repo's `hive.yaml`](#more-commands-for-the-agents) names it, which it shouldn't. So hive always knows when tests are running:
