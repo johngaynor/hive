@@ -783,7 +783,7 @@ async function goOn(factory: Factory, run: Run): Promise<void> {
     say(
       waits === null
         ? `The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`
-        : `The run ended after ${run.handoffs.at(-1)!.step}. It waits for ${issuesShown(waits)}, and hive watch goes on with it from here, and asks you once ${waits.length === 1 ? "that is" : "those are"} closed.`,
+        : `The run ended after ${run.handoffs.at(-1)!.step}. It waits for ${issuesShown(waits)}, and hive watch goes on with it once ${waits.length === 1 ? "that is" : "those are"} closed as done, and asks you if ${waits.length === 1 ? "it" : "one"} is closed with nothing merged.`,
     );
   }
   else if (stop === "sliced") await makeSubIssues(run);

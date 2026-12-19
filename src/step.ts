@@ -46,8 +46,8 @@ export interface Handoff {
   question?: Question;
   /** That hive has tried to mark the card's issue as blocked by the issues that its cards are in, as it waits for them, with why that failed, if it did. Not there until it was tried, and it is tried only once. */
   blocking?: { why?: string };
-  /** That the watch has seen each issue that its cards are in closed, which ends the wait for them, so that the card asks the human. */
-  waited?: { closed: IssueName[] };
+  /** That the watch has ended the wait for the issues that its cards are in, with those that were closed by then. With `fixed`, each was closed as done, so the card goes on by itself. Without it, the card asks the human. */
+  waited?: { closed: IssueName[]; fixed?: true };
 }
 
 /** A card that a step's agent wrote for a case that failed, which hive puts in an issue where the repo says to, or else leaves for the human to make. */
