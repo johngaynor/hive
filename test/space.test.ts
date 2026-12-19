@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryOf } from "../src/space.ts";
-import { git } from "../src/store.ts";
+import { git, readRun } from "../src/store.ts";
 import { clonedRepo, fakeClaude, inSpace, setEnv } from "./fake-claude.ts";
 import { FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
@@ -18,12 +18,17 @@ const noSpace = (checkout: string) => [
   `\n  mkdir -p "${SPACES}/<name>/repos"\n`,
   `\n  echo "factory: <factory>" > "${SPACES}/<name>/hive.yaml"\n`,
   `\n  ln -s "${checkout}" "${SPACES}/<name>/repos/"\n`,
-  "\nThe factories there are: default\n",
+  "\nThe factories that hive ships: default\n",
   "\nThe space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.",
 ];
 
-/** What hive says of the hive.yaml of the space acme, with what is wrong with it. */
-const unusable = (why: string) => () => [`${SPACES}/acme/hive.yaml`, why, "\nThe factories there are: default\n"];
+/** What hive says of the hive.yaml of the space acme, with what is wrong with it, and the space's own factories, `own`. */
+const unusable =
+  (why: string, own = "none") =>
+  () => [`${SPACES}/acme/hive.yaml`, why, `\nThe space's own factories, in ${SPACES}/acme/factories: ${own}\nThe factories that hive ships: default`];
+
+/** Makes the space acme, whose hive.yaml says `file`, with a factory of its own by each name in `factories`. */
+const acme = (file: string, factories: string[]) => (t: TestContext, checkout: string) => void inSpace(t, checkout, { file, factories });
 
 /** Each row is a way that a repo has no space that can be used, how it comes to that, what hive then says, and whether no card starts with a factory that is given either. */
 const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void, says: (checkout: string) => string[], givenToo?: true][] = [
@@ -40,8 +45,26 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
   ["its hive.yaml is empty", (t, checkout) => void inSpace(t, checkout, { file: "" }), unusable("names no factory")],
   ["its hive.yaml has no factory", (t, checkout) => void inSpace(t, checkout, { file: "issues: LAB\n" }), unusable("names no factory")],
   ["its factory is a list", (t, checkout) => void inSpace(t, checkout, { file: "factory: [default]\n" }), unusable("names no factory")],
-  ["hive has no factory of that name", (t, checkout) => void inSpace(t, checkout, { file: "factory: defualt\n" }), unusable("names the factory defualt, which hive doesn't have")],
-  ["its factory is a path", (t, checkout) => void inSpace(t, checkout, { file: "factory: ../factories/default\n" }), unusable("names the factory ../factories/default, which hive doesn't have")],
+  ["hive has no factory of that name", (t, checkout) => void inSpace(t, checkout, { file: "factory: defualt\n" }), unusable("names the factory defualt, which neither the space nor hive has")],
+  [
+    "neither the space nor hive has a factory of that name",
+    acme("factory: nosuch\n", ["small", ".hidden"]),
+    unusable("names the factory nosuch, which neither the space nor hive has", "small"),
+  ],
+  ["its factory is a path", (t, checkout) => void inSpace(t, checkout, { file: "factory: ../factories/default\n" }), unusable("names the factory ../factories/default, which neither the space nor hive has")],
+  [
+    "its factory is a path into the space's own factories",
+    acme("factory: factories/default\n", ["default"]),
+    unusable("names the factory factories/default, which neither the space nor hive has", "default"),
+  ],
+  [
+    "the space's own factory of that name can't be used, though hive has one",
+    (t, checkout) => writeFileSync(path.join(inSpace(t, checkout, { factories: ["default"] }), "factories/default/factory.yaml"), "name: [default"),
+    () => [
+      "The factory default that the space names is the space's own, and hive uses none of its own in its place.\n",
+      `\n${SPACES}/acme/factories/default can't be used:\n- factory.yaml: `,
+    ],
+  ],
 ];
 
 for (const [what, make, says, givenToo] of UNUSABLE) {
@@ -58,6 +81,34 @@ for (const [what, make, says, givenToo] of UNUSABLE) {
       assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
       assert.ok(!existsSync(`${checkout}-worktrees`));
       assert.deepEqual(claude.calls(), []);
+    }
+  });
+}
+
+/** A factory that a space names: its name, and whether hive takes the space's own of that name or the one that hive ships. */
+type Named = [name: string, own: boolean];
+
+/** Each row is the factories that a space has of its own, the one that its hive.yaml names, and then another that it names after the first card has started, if any. */
+const LOOKUP: [what: string, factories: string[], named: Named, then?: Named][] = [
+  ["only the space has it, and then names one that only hive has", ["small"], ["small", true], ["default", false]],
+  ["both have it, and the space's is used", ["default"], ["default", true]],
+  ["only hive has it, and then names one that only the space has", ["small"], ["default", false], ["small", true]],
+];
+
+for (const [what, factories, ...named] of LOOKUP) {
+  test(`a card goes through the factory that its space names, when ${what}, and a card that has started keeps its own`, (t) => {
+    fakeClaude(t, [asks, asks]);
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { factories });
+    const started: [folder: string, factory: string][] = [];
+    for (const [i, [name, own]] of named.filter((one) => one !== undefined).entries()) {
+      writeFileSync(path.join(space, "hive.yaml"), `factory: ${name}\n`);
+      const factory = own ? path.join(space, "factories", name) : path.join(path.dirname(FACTORY), name);
+      assert.equal(factoryOf(checkout), factory);
+      const { status, stderr } = hive(checkout, "run", `Card ${i}`);
+      assert.equal(status, 0, stderr);
+      started.push([path.join(`${checkout}-worktrees`, `card-${i}`), factory]);
+      for (const [folder, factory] of started) assert.equal(readRun(folder)!.factory, factory);
     }
   });
 }
