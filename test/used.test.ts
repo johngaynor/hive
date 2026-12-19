@@ -70,15 +70,15 @@ const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
 const asksFor = (view: string) => ["layout.select", { stack: "right-body", child: view }];
 
-test("the row has the tabs Dashboard, Routines, Services, Web, Tests and Machines with their counts, Routines with none while routines run and have ended, then the icons of the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
+test("the row has the tabs Dashboard, Routines, Services, Web, Tests, Machines and Factories with their counts, Routines with none while routines run and have ended, then the icons of the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
   fakeHerdr();
   const routines = { running: [{ name: "flaky-tests", pid: 7, since: 1, ended: 4, waiting: 2 }], ended: [{ id: "flaky-tests-1", name: "flaky-tests", how: "stopped", runs: 4 }] };
   newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }], routines }, "hive-all-machines": { count: 3, level: "critical" } } });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Web", "Tests", "Machines", "3"]);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-routines", "view-services-tab", "view-web", "view-runs", "view-machines", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Web", "Tests", "Machines", "3", "Factories"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-routines", "view-services-tab", "view-web", "view-runs", "view-machines", "view-factories", "view-work", "view-pixel", "view-settings"]);
   assert.deepEqual(["view-work", "view-pixel", "view-settings"].map((id) => ids.get(id).tip), ["Terminals", "Hive", "Settings"]);
 
   const { find }: any = await import("../herdr/mods/hive/chat.js");
@@ -86,8 +86,8 @@ test("the row has the tabs Dashboard, Routines, Services, Web, Tests and Machine
   const { active, children } = find(layout, "right-body");
   const parts = children.map(({ id }: { id: string }) => id);
   assert.equal(active, "dashboard", "Herdr opens on it");
-  assert.deepEqual(parts, ["work", "dashboard", "routines", "services-tab", "pixel", "runs", "machines", "web"]);
-  for (const part of ["routines", "services-tab", "runs", "web"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
+  assert.deepEqual(parts, ["work", "dashboard", "routines", "services-tab", "pixel", "runs", "machines", "factories", "web"]);
+  for (const part of ["routines", "services-tab", "runs", "factories", "web"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
   for (const part of parts.filter((part: string) => part !== active)) {
     world.runs = [];
     ids.get(`view-${part}`).click();
@@ -105,7 +105,7 @@ test("the row has the tabs Dashboard, Routines, Services, Web, Tests and Machine
       return isLit;
     });
   };
-  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], ["view-pixel"], [], [], []]);
+  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], ["view-pixel"], [], [], [], []]);
 });
 
 test("Herdr's first draws, before it knows its spaces and tabs, leave the Dashboard, and going to another tab then shows the terminals", async () => {
@@ -300,6 +300,7 @@ const VIEWS: [what: string, part: string, file: string, name: string][] = [
   ["the Routines tab", "routines", "routineview.js", "RoutinesView"],
   ["the Tests tab", "runs", "runs.js", "RunsView"],
   ["the Machines tab", "machines", "machines.js", "MachinesView"],
+  ["the Factories tab", "factories", "factories.js", "FactoriesView"],
   ["the Web tab", "web", "web.js", "WebView"],
   ["the pixel hive", "pixel", "pixel.js", "PixelHive"],
 ];
@@ -314,5 +315,84 @@ for (const [what, part, file, name] of VIEWS) {
     world.tabs = [{ id: "t2", active: true }];
     draw();
     assert.deepEqual(world.runs, [asksFor("work")]);
+  });
+}
+
+/** What factories.ts says of a factory, as `hive factories --json` has it, with `more` on top. */
+const factory = (name: string, whose: "space" | "hive", more: object = {}) => ({ name, whose, folder: `/f/${whose}/${name}`, called: `${whose}'s ${name}`, used: false, graph: {}, ...more });
+const space = (name: string, more: object = {}) => ({
+  name,
+  folder: `/spaces/${name}`,
+  uses: { written: "default", name: "default", whose: "hive", folder: "/f/hive/default", called: "hive's factory default" },
+  factories: [factory("default", "hive", { used: true })],
+  ...more,
+});
+/** What a space's group says when it uses hive's default and has none of its own. */
+const plain = (name: string) => [name, `/spaces/${name}`, "Uses hive's factory default", "●", "default", "hive's", "in use"];
+const UNREADABLE = "Couldn't read the factories: hive can't read your spaces: EACCES: permission denied";
+const NOT_JSON = `Couldn't read the factories: ${(() => {
+  try {
+    return JSON.parse("not json");
+  } catch (error) {
+    return (error as Error).message;
+  }
+})()}`;
+
+/** Each row is the label of the space of the repo you are in, how factories.ts ended, what the tab says, and which of that is in red. */
+const FACTORIES: [what: string, label: string | null, said: object, texts: string[], red: string[]][] = [
+  ["spaces are in hive's order, with the current one first", "Space/hive", says({ spaces: [space("api"), space("hive"), space("web")] }), [...plain("hive"), ...plain("api"), ...plain("web")], []],
+  ["no space is the current one", "Space/gone", says({ spaces: [space("api"), space("hive")] }), [...plain("api"), ...plain("hive")], []],
+  [
+    "a space uses its own factory, which hides hive's of the same name",
+    null,
+    says({
+      spaces: [
+        space("acme", {
+          uses: { written: "default", name: "default", whose: "space", folder: "/f/space/default", called: "the space acme's factory default" },
+          factories: [factory("default", "space", { used: true, hides: true }), factory("small", "space"), factory("default", "hive")],
+        }),
+      ],
+    }),
+    ["acme", "/spaces/acme", "Uses the space acme's factory default", "●", "default", "the space's", "in use", "small", "the space's", "default", "hive's", "the space's own default hides it"],
+    [],
+  ],
+  [
+    "a space can't be used",
+    null,
+    says({ spaces: [space("acme", { uses: undefined, problem: "/spaces/acme/hive.yaml isn't there", factories: [factory("default", "hive")] }), space("good")] }),
+    ["acme", "/spaces/acme", "/spaces/acme/hive.yaml isn't there", "default", "hive's", ...plain("good")],
+    ["/spaces/acme/hive.yaml isn't there"],
+  ],
+  [
+    "a factory can't be used, and the others still draw",
+    null,
+    says({
+      spaces: [
+        space("acme", { factories: [factory("broken", "space", { graph: undefined, problems: ["factory.yaml: isn't YAML", "steps: has none"] }), factory("default", "hive", { used: true })] }),
+        space("good"),
+      ],
+    }),
+    ["acme", "/spaces/acme", "Uses hive's factory default", "broken", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", ...plain("good")],
+    ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"],
+  ],
+  ["there are no spaces", null, says({ spaces: [] }), ["There are no spaces in ~/.hive/spaces."], []],
+  ["the spaces can't be read", null, { code: 1, stdout: "", stderr: "node:fs:1\n\nHiveError: hive can't read your spaces: EACCES: permission denied\n    at listSpaces" }, [UNREADABLE], [UNREADABLE]],
+  ["factories.ts prints no JSON", null, { code: 0, stdout: "not json", stderr: "" }, [NOT_JSON], [NOT_JSON]],
+];
+for (const [what, label, said, texts, red] of FACTORIES) {
+  test(`the Factories tab draws what factories.ts says when ${what}`, async () => {
+    fakeHerdr();
+    newWorld({ layout: stack("factories"), tabs: [{ id: "t1", active: true }], kept: { "hive-seen": { label } } });
+    const { FactoriesView }: any = await import("../herdr/mods/hive/factories.js"); // TypeScript takes it for factories.ts, which is beside it.
+    const view = new FactoriesView(context());
+    const draw = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx)).texts;
+    const cx = context();
+    assert.deepEqual(draw(cx).map(({ text }) => text), ["Looking…"]);
+    assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/factories.ts"]]]);
+    world.reads.shift()(said);
+    await Promise.all(cx.spawned);
+    const shown = draw();
+    assert.deepEqual(shown.map(({ text }) => text), texts);
+    assert.deepEqual(shown.filter(({ color }) => color === "ansi1").map(({ text }) => text), red);
   });
 }
