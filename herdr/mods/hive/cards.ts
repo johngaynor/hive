@@ -29,8 +29,13 @@ import { standsHere } from "../../../src/stands.ts";
 import { HiveError } from "../../../src/error.ts";
 import { repoOfSpace, spaceLabel } from "../../../src/space.ts";
 import { runningWeb } from "../../../src/web.ts";
-import { checkoutOf, isLocked, isTesting, readLook, readRun, readSeen, readTests, routineRunning, runnerOf, savedAt, testersIn, watchOf } from "../../../src/store.ts";
-import type { Need, Run } from "../../../src/store.ts";
+import { checkoutOf } from "../../../src/git.ts";
+import { routineRunning } from "../../../src/routine-note.ts";
+import { isLocked, readRun, runnerOf, savedAt } from "../../../src/run-file.ts";
+import type { Run } from "../../../src/run-types.ts";
+import { isTesting, readTests, testersIn } from "../../../src/tests-report.ts";
+import { readLook, readSeen, watchOf } from "../../../src/watch-file.ts";
+import type { Need } from "../../../src/watch-file.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
 import type { OffBranch, Worktree } from "../../../src/worktree.ts";
 

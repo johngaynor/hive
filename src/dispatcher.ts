@@ -42,7 +42,9 @@ import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
 import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
-import { hiveFolder, lock, readRun, save } from "./store.ts";
+import { hiveFolder, save } from "./files.ts";
+import { lock } from "./lock.ts";
+import { readRun } from "./run-file.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 

@@ -12,7 +12,8 @@
 
 import { cpSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { ignoreFolder, save, sharedFile } from "./store.ts";
+import { save } from "./files.ts";
+import { ignoreFolder, sharedFile } from "./git.ts";
 
 /** Where the design's files are saved in a card's worktree, with the paths that they have in the artifact. */
 export const DESIGN_FOLDER = ".hive-design";

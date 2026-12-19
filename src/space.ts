@@ -16,7 +16,7 @@ import { parse } from "yaml";
 import { HiveError } from "./error.ts";
 import { FactoryError, graphOf, readFactory } from "./factory.ts";
 import type { FactoryGraph } from "./factory.ts";
-import { checkoutOf } from "./store.ts";
+import { checkoutOf } from "./git.ts";
 import { worktreesOf } from "./worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../factories");

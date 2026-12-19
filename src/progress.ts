@@ -3,7 +3,7 @@
 
 import { testsBefore } from "./log.ts";
 import type { Tally } from "./reach.ts";
-import { countTests, readTests } from "./store.ts";
+import { countTests, readTests } from "./tests-report.ts";
 
 /** How long no test has to have ended for it to be worth saying, in milliseconds. It may be a slow test, or one that hangs. */
 const QUIET = 60_000;

@@ -33,7 +33,8 @@ import { AlreadyRuns } from "./dispatcher.ts";
 import { HiveError } from "./error.ts";
 import { HOST, ownNameOrOwn } from "./reach.ts";
 import { showsOf } from "./shows.ts";
-import { heldSince, hiveFolder, lock } from "./store.ts";
+import { hiveFolder } from "./files.ts";
+import { heldSince, lock } from "./lock.ts";
 
 /** The port when HIVE_WEB_PORT names none, which is the one after the dispatcher's. */
 export const WEB_PORT = 4484;

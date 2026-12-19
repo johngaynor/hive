@@ -11,8 +11,8 @@ import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, designLinks,
 import { END } from "./factory.ts";
 import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
-import { git, ignoreFolder, works } from "./store.ts";
-import type { Run, Told } from "./store.ts";
+import { git, ignoreFolder, works } from "./git.ts";
+import type { Run, Told } from "./run-types.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 
 /** How a step ended. */

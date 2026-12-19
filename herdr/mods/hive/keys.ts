@@ -34,7 +34,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { ANTHROPIC_ITEM, DEFAULT_KEY, isKey, isKeyName, keyItem } from "../../../src/billing.ts";
 import { HiveError } from "../../../src/error.ts";
-import { hiveFolder } from "../../../src/store.ts";
+import { hiveFolder } from "../../../src/files.ts";
 import { LINEAR_ITEM, checkKey, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
 import { reasonOf } from "./issues.ts";
 import { ADMIN_ITEM } from "./spend.ts";

@@ -14,7 +14,7 @@ import { BlockList, isIP, isIPv6 } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "./error.ts";
-import { heldSince, isHeld } from "./store.ts";
+import { heldSince, isHeld } from "./lock.ts";
 
 /** Where what runs on the dispatcher's own computer reaches it. */
 export const HOST = "127.0.0.1";

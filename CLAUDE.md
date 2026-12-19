@@ -14,6 +14,11 @@ A test file that you add or change is an area of its own. For any other file, fi
 |---|---|
 | In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `dispatcher-refuses` `worker-updates` `worker`, for `stands.ts` also `herdr`, and for `dispatcher.ts`, `reach.ts` and `stands.ts` also `web` |
 | In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `install` `dispatcher-refuses` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `dispatcher-refuses` `worker`, for `runs.ts` also `herdr`, and for `tests.ts` also `web` |
+| `src/run-file.ts` | `store` `events` `herdr` `in-use` `log` `worktree` `watch-waits`, and the areas of `claude.ts`, `dispatcher.ts`, `src/tests.ts`, `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts`, `watch.ts` and `breakdown.ts`, and of `cards.ts` and `tests.ts` in `herdr/mods/hive/`, which use it |
+| `src/tests-report.ts` | `store` `stands` `herdr` `log`, and the areas of `src/tests.ts`, `runs.ts`, `progress.ts`, `failed.ts`, `routine.ts` and `watch.ts`, and of `cards.ts` in `herdr/mods/hive/`, which use it |
+| `src/routine-note.ts` | `dispatcher` `stands` `herdr` `worker`, and the areas of `src/tests.ts` and `routine.ts`, and of `cards.ts` and `tests.ts` in `herdr/mods/hive/`, which use it |
+| `src/watch-file.ts` | `store` `space` `stands` `herdr` `worker`, and the areas of `watch.ts`, `cli.ts`, `stop.ts` and `events.ts`, and of `cards.ts` in `herdr/mods/hive/`, which use it |
+| `src/run-types.ts` | None, since it holds only types, and every run of `hive test` checks the types first |
 | `src/launchd.ts` | `install` |
 | `src/events.ts` | `events`, and the areas of `start.ts`, `run.ts`, `routine.ts` and `watch.ts`, which write the events |
 | In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests` |
@@ -52,5 +57,6 @@ These need all the tests, so run `hive test` with no areas:
 
 - `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper in `test/` whose name doesn't end in `.test.ts`.
 - `package.json`, `package-lock.json` and `justfile`.
-- `src/store.ts`, `src/error.ts`, `src/log.ts` and `src/worktree.ts`, which nearly all of hive uses.
+- `src/files.ts`, `src/git.ts`, `src/lock.ts`, `src/error.ts`, `src/log.ts` and `src/worktree.ts`, which nearly all of hive uses.
+- `src/store.ts`, through which the tests still import what it once held.
 - Any file whose areas you can't tell, such as one that isn't here.

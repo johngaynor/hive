@@ -13,8 +13,8 @@ import { logStep } from "./log.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Note } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { holdOf, saveRun } from "./store.ts";
-import type { Run } from "./store.ts";
+import { holdOf, saveRun } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "./worktree.ts";
 
