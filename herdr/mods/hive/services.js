@@ -35,11 +35,11 @@ const WEB = { title: "Web", icon: "globe", tip: webTip };
  * neither, since the button is not for it.
  */
 function services() {
-  const { repo, watch, problem, away, dispatcher, web } = seen();
+  const { repo, noRepo, watch, problem, away, dispatcher, web } = seen();
   return [
     {
       words: WATCH,
-      at: repo === undefined ? null : { repo, problem, away, running: watch?.running },
+      at: repo === undefined ? null : { repo, noRepo, problem, away, running: watch?.running },
       of: repo,
       start: () => startWatch(repo, watch),
       stop: (running) => stopWatch(repo, running),
