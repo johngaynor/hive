@@ -1,6 +1,9 @@
 // The Dashboard, over the side that your terminals are on: all that the cards of
-// the repo you are in ask you, each in full, with a button for the answer that
-// its step recommends and a box for any other.
+// the repo you are in ask you. Each question starts closed, on its title and the
+// first line of what it asks. A click opens it to all of that, with a button for
+// the answer that its step recommends and a box for any other, and a click on its
+// title closes it again. How far each is open stays while the Dashboard redraws
+// and while another repo's questions show.
 //
 // Below them, Also needs you has the cards that wait for you with no question:
 // See PR, No PR and Stuck. A card whose line names a pull request has Open PR,
@@ -135,9 +138,10 @@ const RUNNING = [{ ...FLAKY, waiting: null, name: "a-routine-with-a-long-name-".
 const SAMPLES = [
   [{ ...API, cards: [], routines: { running: RUNNING, ended: ENDED } }, { reports: REPORTS, presses: { starts: {}, stops: STOPS } }],
   [{ ...ALSO, watch: { needs: NEEDS } }, {}],
-  [API, {}],
+  [API, {}], // Its questions are closed.
+  [{ ...API, cards: CARDS.slice(0, 2) }, { opened: new Map([["q1", "open"], ["q2", "open"]]) }],
   [{ ...API, cards: CARDS.slice(0, 2) }, { sent: { q1: "approve", q2: "Name the columns" }, first: "/code/export" }],
-  [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), first: "/code/sort" }],
+  [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), opened: new Map([["q2", "open"]]), first: "/code/sort" }],
   [{ ...API, cards: [], problem: "node ended with 1" }, {}],
   [{ repo: null, cards: [] }, {}],
   [{}, {}],
@@ -148,7 +152,7 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), reports: new Map(), presses: { starts: {}, stops: {} }, now: NOW, ...state })));
+  return SAMPLES.map(([at, state], i) => div().id(`dashboard-sample-${i}`).h(400).flex_none().child(page(t, at, { boxes: new Map(), sent: {}, failures: new Map(), reports: new Map(), opened: new Map(), presses: { starts: {}, stops: {} }, now: NOW, ...state })));
 }
 
 export class Dashboard {
@@ -158,6 +162,8 @@ export class Dashboard {
   failures = new Map();
   /** The reports that show, by the id of their routine: each its text, or a note in place of that. */
   reports = new Map();
+  /** How far each question is open, by its key: "open" when it shows all that it asks. One that isn't here is closed, so a card's next question starts closed. They stay while another repo's questions show. */
+  opened = new Map();
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
 
@@ -277,6 +283,13 @@ export class Dashboard {
     });
   }
 
+  /** Opens the question with this key to all that it asks, or closes it. */
+  open(key, open, cx) {
+    if (open) this.opened.set(key, "open");
+    else this.opened.delete(key);
+    cx.notify();
+  }
+
   dismiss(key, cx) {
     this.failures.delete(key);
     cx.notify();
@@ -290,7 +303,7 @@ export class Dashboard {
     // Herdr opens on this, and can know the space before the tab. The first tab after none isn't you going to another.
     const wentOn = over.tab !== undefined && over.tab !== now.tab && !closedHere(over.tab);
     if (shown() === "dashboard" && over.asked === asked && over.space === now.space && wentOn) show("work");
-    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, reports: this.reports, first, presses: presses(), now: Date.now(), toggle: this.toggle.bind(this), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
+    return page(t, seen(), { boxes: this.boxes, sent: sent(), failures: this.failures, reports: this.reports, opened: this.opened, first, presses: presses(), now: Date.now(), open: this.open.bind(this), toggle: this.toggle.bind(this), send: this.send.bind(this), carryOn: this.carryOn.bind(this), dismiss: this.dismiss.bind(this) });
   }
 }
 
@@ -454,21 +467,30 @@ function typed(t, key, on, send) {
   ];
 }
 
-/** A card, all that it asks, and what you can answer. */
+/** The first line of what a card asks that has anything on it. */
+const firstLine = (text) => text.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "";
+
+/** A card, what it asks, and what you can answer. It starts closed, on its title and the first line of what it asks, and a click opens it to all of that. A click on its title closes it again. */
 function question(t, card, on) {
   const { id, title, status, steps, at, since, asks } = card;
   const { key } = asks;
   const answer = on.sent[key];
   const failure = on.failures.get(key);
+  const open = on.opened.get(key) === "open";
+  const line = firstLine(asks.text);
   return panel(t, `question-${key}`)
+    .when(!open, (el) => el.cursor_pointer().tooltip("Open it").on_click((_event, cx) => on.open(key, true, cx)))
     .child(h_flex().gap(8).items_center().text_size(12)
+      .when(open, (el) => el.id(`question-head-${key}`).cursor_pointer().tooltip("Close it").on_click((_event, cx) => on.open(key, false, cx)))
       .when(id !== null, (el) => el.child(div().flex_none().text_color(t.dim).child(id)))
       .child(div().id(`question-title-${key}`).flex_1().min_w(0).truncate().text_size(14).font_semibold().tooltip(title).child(title))
       .child(div().flex_none().text_color(t.dim).child(`${steps[at] ?? ""} · ${age(since)}`))
       .child(div().flex_none().font_semibold().text_color(t[COLORS[status]]).child(status)))
-    .child(div().w_full().child(TextView.markdown(`question-text-${key}`, asks.text).raw_html(false).selectable(true)))
+    .when(!open, (el) => el.child(div().id(`question-line-${key}`).w_full().truncate().text_color(t.muted).tooltip(line).child(line)))
+    .when(open, (el) => el.child(div().w_full().child(TextView.markdown(`question-text-${key}`, asks.text).raw_html(false).selectable(true))))
     .when(failure !== undefined, (el) => el.child(div().text_size(12).text_color(t.ansi1).child(failure.why)))
-    .child(answer === undefined ? reply(t, card, on) : div().text_color(t.working).child(`Your answer is on its way: ${answer}`));
+    .when(answer !== undefined, (el) => el.child(div().text_color(t.working).child(`Your answer is on its way: ${answer}`)))
+    .when(open && answer === undefined, (el) => el.child(reply(t, card, on)));
 }
 
 function reply(t, card, on) {
