@@ -1,9 +1,10 @@
 // Finds the space of a repo, without which none of its cards starts, and the
 // factory that the space has its cards go through. A space is a folder in
 // ~/.hive/spaces for repos that belong together. Its repos/ has a link to the
-// main folder of each, and its hive.yaml names the factory. That name is looked
+// main folder of each, and its hive.yaml names the factory. A bare name is looked
 // up first among the space's own factories, the folders in its factories/, and
-// only then among those that hive ships, so the space's wins. It is outside
+// only then among those that hive ships, so the space's wins. hive:<name> is
+// looked up only among hive's, and space:<name> only among the space's. It is outside
 // every worktree, so no card's agent has it in its checkout, and it is read
 // again each time. A space's folder is also the place to run hive from: when the
 // space has one repo, hive there acts on that repo.
@@ -56,7 +57,7 @@ export function spaceLabel(checkout: string): string {
   return `Space/${path.basename(spaceOf(checkout))}`;
 }
 
-/** The folder of the factory that the space of the repo that `checkout` is of names, the space's own when it has one of the name, or else one that hive ships. It throws a HiveError that says what to do when spaceOf does, when the space names no factory that either has, or when the space's own can't be used, in whose place hive uses none of its own. */
+/** The folder of the factory that the space of the repo that `checkout` is of names: for a bare name, the space's own when it has one of the name, or else one that hive ships, and for hive:<name> or space:<name>, only that source's. It throws a HiveError that says what to do when spaceOf does, when the space names no factory that either has, or when the space's own can't be used, in whose place hive uses none of its own. */
 export function factoryOf(checkout: string): string {
   const space = spaceOf(checkout);
   const { name, folder, own } = factoryIn(space);
@@ -114,7 +115,7 @@ function ifThere<T>(read: () => T): T | null {
   }
 }
 
-/** The factory that the hive.yaml of the space in `space` names: its name, its folder, and whether it is the space's own. Its other keys are no concern of hive's yet. */
+/** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its other keys are no concern of hive's yet. */
 function factoryIn(space: string): { name: string; folder: string; own: boolean } {
   const file = path.join(space, "hive.yaml");
   const unusable = (why: string) => new HiveError(`${file} ${why}. It has to name the factory that the cards of the space's repos go through, in a line such as:\n  factory: <factory>\n${listed(space)}`);
@@ -129,9 +130,27 @@ function factoryIn(space: string): { name: string; folder: string; own: boolean 
   const { factory } = Object(data) as Record<string, unknown>;
   if (typeof factory !== "string" || factory.trim() === "") throw unusable("names no factory");
   // Only a name in one of the lists will do, so that no path is one.
-  if (ownFactories(space).includes(factory)) return { name: factory, folder: path.join(space, "factories", factory), own: true };
-  if (factories().includes(factory)) return { name: factory, folder: path.join(FACTORIES, factory), own: false };
-  throw unusable(`names the factory ${factory}, which neither the space nor hive has`);
+  const own = (name: string) => ({ name, folder: path.join(space, "factories", name), own: true });
+  const shipped = (name: string) => ({ name, folder: path.join(FACTORIES, name), own: false });
+  const colon = factory.indexOf(":");
+  if (colon === -1) {
+    if (ownFactories(space).includes(factory)) return own(factory);
+    if (factories().includes(factory)) return shipped(factory);
+    throw unusable(`names the factory ${factory}, which neither the space nor hive has`);
+  }
+  const [prefix, name] = [factory.slice(0, colon), factory.slice(colon + 1)];
+  if (name.trim() === "") throw unusable("names no factory");
+  if (prefix === "space") {
+    if (ownFactories(space).includes(name)) return own(name);
+    const other = factories().includes(name) ? ` hive ships one of that name, which hive:${name} names.` : "";
+    throw unusable(`names the factory ${factory}, but the space has no factory ${name}.${other}`.replace(/\.$/, ""));
+  }
+  if (prefix === "hive") {
+    if (factories().includes(name)) return shipped(name);
+    const other = ownFactories(space).includes(name) ? ` The space has one of that name, which space:${name} names.` : "";
+    throw unusable(`names the factory ${factory}, but hive ships no factory ${name}.${other}`.replace(/\.$/, ""));
+  }
+  throw unusable(`names the factory ${factory}, but ${prefix}: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own`);
 }
 
 function noSpace(repo: string, all: string): string {
