@@ -694,6 +694,8 @@ It never opens by itself. The terminal icon closes it, and so does a second clic
 
 The small number under the word is the version of the hive that the panel is linked from, as its `package.json` has it.
 
+The line to its left is where the test runs stand, also in the Work layout, which has no Tests section. A small bee with its wings up stands on it for each machine that runs tests, and then a bee with its wings flat for each run that waits in the dispatcher's queue. With none running or waiting, or while that isn't known, the line is bare. With more runs than it has room for, it shows as many as fit, the running ones first. With no version known, the line is as wide as the word.
+
 The **Tests** tab says when each machine ran tests and how much processor time they used, in all your repos. The sidebar's Tests says what runs now. It reads the runs as you open it, and every 5 seconds while it shows:
 
 - **The chart of the last 24 hours** has a bar for each half hour, up to now, with the minutes that each machine ran tests stacked in its colour, and this Mac at the bottom. The key above it has the colours. Point at a bar to see its times, such as `10:07 to 10:37 · 28m · This Mac 19m · mini-1 9m`.

@@ -37,6 +37,13 @@ test("the Tests section has the dispatcher's machines though SSH reads none, and
   assert.deepEqual(words(), ["Tests", "1 of 2 busy, 1 in queue", "this Mac", "a-card · build", "", "2 of 9", "mini", "unreachable", "", ""]);
   assert.deepEqual(panel.machines().map(({ name, state }: any) => [name, state]), [["this Mac", "busy"], ["you@mini", "unreachable"]]);
   assert.deepEqual(panel.otherNames(), ["you@mini"], "the Machines tab reads it");
+  assert.equal(panel.waiting(), 1, "the line under the word reads how many wait");
+
+  // The same again shares nothing again, since that would draw all of Herdr again.
+  tick("tests.ts");
+  const before = world.sets.length;
+  await answer("tests.ts", says(line));
+  assert.deepEqual(world.sets.slice(before), []);
 
   tick("macs.ts");
   await answer("macs.ts", says([{ name: "you@mini", reading: { cpu: 5, memory: 40, pressure: null } }]));
@@ -45,6 +52,7 @@ test("the Tests section has the dispatcher's machines though SSH reads none, and
   tick("tests.ts");
   await answer("tests.ts", says({ problem: "The dispatcher gave no answer in 5 seconds." }));
   assert.deepEqual(words(), ["Tests", "", "The dispatcher gave no answer in 5 seconds."]);
+  assert.equal(panel.waiting(), 0, "none waits while the dispatcher can't say");
 
   const HOW = "Run hive dispatcher here and hive worker on other machines, and they show here.";
   for (const [state, text, heading] of [["idle", "idle", "0 of 1 busy, 0 in queue"], ["busy", "a-card · build", "1 of 1 busy, 0 in queue"]] as const) {
