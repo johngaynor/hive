@@ -7,7 +7,7 @@ import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
-import { headOf, linked, putInIssue, readCard, settleQuestion } from "./card.ts";
+import { headOf, linked, putInIssue, readCard, settleQuestion, startHint } from "./card.ts";
 import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
@@ -32,8 +32,8 @@ import type { Stop } from "./run.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
-import { factoryOf, spaceLabel, spaceOf } from "./space.ts";
-import type { Handoff } from "./step.ts";
+import { factoryOf, repoOfSpace, spaceLabel, spaceOf } from "./space.ts";
+import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
@@ -173,8 +173,8 @@ function show(factory: Factory): string {
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */
 async function outliving(work: () => Promise<void>): Promise<void> {
   if (!isInChat()) return work();
-  checkout(); // Or it fails here, and says so.
-  process.exitCode = tellApart(await startApart(process.cwd(), process.argv.slice(2)));
+  // Or it fails here, and says so. From a space's folder, the hive apart runs in its repo.
+  process.exitCode = tellApart(await startApart(checkout(), process.argv.slice(2)));
 }
 
 /** Prints what a hive that was started apart has said, and gives back the exit code for this one. */
@@ -201,12 +201,12 @@ async function start(folder: string, text: string): Promise<void> {
   await begin(from, folder, await readCard(text), (run) => goOn(factory, run));
 }
 
-/** Starts the card in the repo that `from` is of, says where it runs, moves its issue, and does `work` on its run while that is kept to this hive. */
-async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>): Promise<void> {
+/** Starts the card in the repo that `from` is of, says where it runs with `tell`, moves its issue, and does `work` on its run while that is kept to this hive. */
+async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>, tell: (line: string) => void = say): Promise<void> {
   const { run, branch, free } = startCard(from, factory, card);
   try {
-    say(`The card runs in ${run.folder}, on the branch ${branch}.`);
-    if (card.begin !== undefined) say(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
+    tell(`The card runs in ${run.folder}, on the branch ${branch}.`);
+    if (card.begin !== undefined) tell(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
     await work(run);
   } finally {
     free();
@@ -323,45 +323,83 @@ async function giveCard({ place, ...card }: ReportCard, file: string): Promise<v
   if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
   const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
   say(`\nhive made the card an issue: ${linked(issue)}${missing}`);
-  const why = await startMade(put, card.label);
+  const why = startMade(checkout(), put, card.label, await startIssueCard(checkout(), put, card.label));
   if (why !== null) noteCard(file, { ...became, why });
 }
 
-/** Starts the card of an issue that hive has just made, in the factory that the repo's space names, at the step that `label` leads to, whether or not the issue has it. Another hive runs it, which goes on once this one has ended. When something else started it first, such as a watch that found the issue in Todo, it says so and leaves the card to that. When it can't be started, it says how to start it, and gives back why, or else null. */
-async function startMade({ issue, labelled, readsLabels }: NewIssue, label: string): Promise<string | null> {
-  const from = checkout();
+/** Says what came of the start of the card of an issue that hive do has just made in the repo that `from` is of, as `started` has it. When it couldn't be started, it says how to start it, and gives back why, or else null. */
+function startMade(from: string, { issue, labelled, readsLabels }: NewIssue, label: string, started: IssueStart): string | null {
+  for (const line of started.said) say(line);
+  if (started.became === "elsewhere") {
+    say("Something else, such as hive watch, has started the card already, so hive do leaves it to that.");
+    return null;
+  }
+  const code = started.apart === undefined ? undefined : tellApart(started.apart); // It prints why, when that isn't 0.
+  if (started.became === "started") return null;
+  const { why, folder } = started;
+  if (folder === undefined) {
+    fail(`hive couldn't start the card. ${why}\nTo start it${startHint({ labelled, readsLabels }, label)}:\n${commands(from, `run ${issue.link}`)}`);
+    return why;
+  }
+  fail(`The card has its worktree, but hive couldn't run it there.${code === undefined ? ` ${why}` : ""} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
+  return why;
+}
+
+/**
+ * What came of the start of the card of an issue that hive made: it started, with
+ * the step that it starts at, something else such as a watch started it first, or
+ * it couldn't be started, with why, and its worktree when it got one. `said` is
+ * what the start had to say until then, and `apart` what the hive that runs the
+ * card said, when one was started.
+ */
+type IssueStart =
+  | { became: "started"; step: string; said: string[]; apart: Apart }
+  | { became: "elsewhere"; said: string[] }
+  | { became: "failed"; why: string; folder?: string; said: string[]; apart?: Apart };
+
+/**
+ * Starts the card of an issue that hive has just made, in the repo that `from` is
+ * of, in the factory that the repo's space names, at the step that `label` leads
+ * to, whether or not the issue has it. Another hive runs it, which goes on once
+ * this one has ended. When something else started it first, such as a watch that
+ * found the issue in Todo, it leaves the card to that. It prints nothing, and
+ * gives back what came of it.
+ */
+async function startIssueCard(from: string, { issue }: Pick<NewIssue, "issue">, label: string): Promise<IssueStart> {
+  const said: string[] = [];
   let folder = "";
+  let start = "";
   try {
     const factory = factoryOf(from);
     const card = await readCard(issue.link);
-    await begin(from, factory, { ...card, labels: [...card.labels, label] }, async (run) => {
+    const work = async (run: Run) => {
       folder = run.folder;
-    });
+      start = run.start ?? "";
+    };
+    await begin(from, factory, { ...card, labels: [...card.labels, label] }, work, (line) => said.push(line));
   } catch (error) {
-    if (isStartedElsewhere(error, from, issue.name)) {
-      say("Something else, such as hive watch, has started the card already, so hive do leaves it to that.");
-      return null;
-    }
-    const how =
-      !readsLabels ? `, at the factory's first step and not at the one that the label ${label} leads to, since hive run reads no labels of this issue`
-      : labelled ? ""
-      : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
-    fail(`hive couldn't start the card. ${wrongWith(error)}\nTo start it${how}:\n${commands(from, `run ${issue.link}`)}`);
-    return wrongWith(error);
+    if (isStartedElsewhere(error, from, issue.name)) return { became: "elsewhere", said };
+    return { became: "failed", why: wrongWith(error), said };
   }
-  let printed = "";
-  let why: string;
   try {
     const apart = await startApart(folder, ["resume"]);
-    const code = tellApart(apart); // It prints why, when that isn't 0.
-    if (code === 0) return null;
-    why = apart.said.trim() || `hive resume ended with ${code}`;
+    if ("kept" in apart || apart.code === 0) return { became: "started", step: start, said, apart };
+    return { became: "failed", why: apart.said.trim() || `hive resume ended with ${apart.code}`, folder, said, apart };
   } catch (error) {
-    why = wrongWith(error);
-    printed = ` ${why}`;
+    return { became: "failed", why: wrongWith(error), folder, said };
   }
-  fail(`The card has its worktree, but hive couldn't run it there.${printed} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
-  return why;
+}
+
+/** Starts the card of an issue that hive made of the card that a step of the run in `folder` gave, as startIssueCard does, and gives back what came of it for the step's hand-off. It never throws. */
+async function startStepsCard(folder: string, made: Pick<NewIssue, "issue">, label: string): Promise<CardStart> {
+  try {
+    const started = await startIssueCard(worktreesOf(folder).repo, made, label);
+    if (started.became === "started") return { started: started.step };
+    if (started.became === "elsewhere") return { elsewhere: true };
+    return { why: started.why, ...(started.folder === undefined ? {} : { folder: started.folder }) };
+  } catch (error) {
+    return { why: wrongWith(error) };
+  }
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
@@ -652,10 +690,21 @@ async function alone(folder: string, work: () => Promise<void>): Promise<void> {
   }
 }
 
+/** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
 function checkout(): string {
-  const folder = checkoutOf(process.cwd());
+  const folder = checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd());
   if (folder === null) throw new HiveError("Run this from a checkout of the card's repo. This folder isn't in one.");
   return folder;
+}
+
+/** What checkout gives, or null where it would throw. */
+function checkoutHere(): string | null {
+  try {
+    return checkout();
+  } catch (error) {
+    if (error instanceof HiveError) return null;
+    throw error;
+  }
 }
 
 function runHere(): Run {
@@ -673,7 +722,7 @@ function keptRun(): Run {
 
 /** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
 function commands(folder: string, ...own: string[]): string {
-  const there = checkoutOf(process.cwd()) === folder ? [] : [`cd "${folder}"`];
+  const there = checkoutHere() === folder ? [] : [`cd "${folder}"`];
   return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
 }
 
@@ -701,6 +750,7 @@ async function runSteps(factory: Factory, run: Run): Promise<Stop> {
       doing: showDoing,
       handoff: (handoff) => printHandoff(handoff),
       asked: (line) => say(`\n${line}`),
+      startCard: (made, label) => startStepsCard(run.folder, made, label),
     });
     if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.
     return stop;

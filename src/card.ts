@@ -274,6 +274,12 @@ export interface NewIssue {
   readsLabels: boolean;
 }
 
+/** What to add to "To start it" for `hive run` on an issue that hive made with the label `label`, when its card couldn't be started: why it starts elsewhere, or what to do first. */
+export function startHint({ labelled, readsLabels }: Pick<NewIssue, "labelled" | "readsLabels">, label: string): string {
+  if (!readsLabels) return `, at the factory's first step and not at the one that the label ${label} leads to, since hive run reads no labels of this issue`;
+  return labelled ? "" : `, give the issue the label ${label} first, since hive run goes by the issue's own labels`;
+}
+
 /**
  * Puts a routine's card, or a step's for a failed case, in an issue in `place`, as the repo's hive.yaml has it.
  * That is a comment on the open issue with the line `from`, which says where a
