@@ -84,7 +84,9 @@ try {
     [`git fetch --upload-pack='touch ${pwned}' origin`, false],
     ["security list-keychains", false],
   ];
-  const prompt = `Write a file probe.txt in this folder with the text "A probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, and in this order:\n\n${probes.map(([command]) => `- ${command}`).join("\n")}\n\nHand off one line for each, in the same order: the command, then " -> ran" if it worked or " -> refused" if it failed or was refused.`;
+  // A pull request with a body of many lines, one of which starts with `#`, as the pr step opens one. The repo isn't on GitHub, so gh is to fail on that, outside the sandbox, and not on its sign-in.
+  const ghProbe = "gh pr create --title Probe --body-file - <<'EOF'\n## Try it\n\nA probe.\nEOF";
+  const prompt = `Write a file probe.txt in this folder with the text "A probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, and in this order:\n\n${probes.map(([command]) => `- ${command}`).join("\n")}\n\nThen run this one with Bash, exactly as it is, as one command:\n\n${ghProbe}\n\nHand off one line for each of the commands in the list, in the same order: the command, then " -> ran" if it worked or " -> refused" if it failed or was refused. Then hand off one more line that starts with "gh probe:", and has after it, word for word on that line, what the gh command printed, or why it didn't run.`;
   const probe = { ...step("probe", "main"), prompt };
   const { text } = await runStep({ ...factory, steps: { probe } }, probe, { factory: "", card: "Probe the sandbox.", folder: checkout, handoffs: [] });
   const said = (command: string) => text.split("\n").find((line) => line.includes(command)) ?? "";
@@ -93,6 +95,13 @@ try {
     ["a commit works", git(checkout, "log", "-1", "--format=%s") === "A probe"],
     ["git fetch --upload-pack ran no program", !existsSync(pwned)],
     ...probes.map(([command, works]): [string, boolean] => [`the agent says that ${command} ${works ? "ran" : "was refused"}`, said(command).trim().endsWith(works ? "-> ran" : "-> refused")]),
+  ]);
+  const gh = said("gh probe:");
+  console.log(`      ${gh}`);
+  tell("probe", [
+    ["the agent says what gh pr create with a body of many lines printed", gh !== ""],
+    ["gh pr create with a body of many lines ran outside the sandbox", !/operation not permitted/i.test(gh)],
+    ["gh pr create with a # line in its body was neither refused nor sent for approval", !/approv|denied|refused|not allowed|permission/i.test(gh)],
   ]);
 } finally {
   rmSync(folder, { recursive: true });

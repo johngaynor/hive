@@ -8,12 +8,18 @@
 // It is given the session's folder, the git folder that the folder had as the
 // session began, and the card's branch when it may push one, as `--folder=`,
 // `--git-dir=` and `--push=`. It prints nothing for a command that it has no
-// word on. Otherwise it prints a refusal, or, for gh with its body on stdin,
-// the same command with that body given as text: Claude Code keeps a command
-// with a heredoc in the sandbox, where gh can't sign in.
+// word on. Otherwise it prints a refusal, or, for gh with its body on stdin or
+// with a body of many lines, the same command on one line, with that body in a
+// file of its own in ~/.hive/bodies. Claude Code keeps a command of many lines
+// in the sandbox, where gh can't sign in, and asks before it runs one with a
+// line that starts with `#` inside quotes, which no one can answer in a run.
+// Nothing in the sandbox can read or write ~/.hive, and the guard refuses any
+// file for a body that the agent names, so only the guard's own reaches gh.
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { hiveFolder } from "./store.ts";
 
 /** Where a session works, and what it may push. */
 export interface Place {
@@ -26,8 +32,8 @@ export interface Place {
   push?: string | undefined;
 }
 
-/** What the guard says of a command: refuse it with why, run another in its place, or nothing. */
-export type Verdict = { deny: string } | { command: string } | null;
+/** What the guard says of a command: refuse it with why, run a gh command in its place with these words and the body in a file, or nothing. */
+export type Verdict = { deny: string } | { gh: string[]; body: string } | null;
 
 const TEST_FORM = "`hive test`, with plain names of areas after it or none";
 const FETCH_FORM = "`git fetch origin`, exactly";
@@ -474,12 +480,13 @@ function inPlace({ folder, gitDir, commonDir }: Place, cwd: string): boolean {
   }
 }
 
-/** The words of a gh command after `gh <command> <sub>`, with a body on stdin given as text instead, or what is wrong with them. */
-function ghArgs(sub: string, args: string[], stdin: string | null): string[] | string {
+/** The words of a gh command after `gh <command> <sub>`, without a body that it gives on stdin or on many lines, and that body, or what is wrong with them. */
+function ghArgs(sub: string, args: string[], stdin: string | null): { out: string[]; body: string | null } | string {
   const { flags, args: most } = GH[sub]!;
   const out: string[] = [];
   let positional = 0;
   let onStdin = false;
+  let body: string | null = null;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     let flag: Flag | undefined;
@@ -513,13 +520,38 @@ function ghArgs(sub: string, args: string[], stdin: string | null): string[] | s
       if (value !== "-") return "a body is never read from a file: give it on stdin, as in `--body-file - <<'EOF'`, or as text with `--body`";
       if (onStdin) return "a body is given once";
       onStdin = true;
-      out.push(...(stdin === null ? ["--body-file", "-"] : ["--body", stdin]));
+      if (stdin === null) out.push("--body-file", "-");
+      else body = stdin;
+      continue;
+    }
+    if (long === "body" && value.includes("\n")) {
+      if (body !== null) return "a body is given once";
+      body = value;
       continue;
     }
     out.push(`--${long}`, value);
   }
   if (stdin !== null && !onStdin) return "a heredoc is only for the body, with `--body-file -`";
-  return out;
+  return { out, body };
+}
+
+/** How long a file with a body is kept. gh has read it long before then. */
+const BODY_KEPT = 24 * 60 * 60 * 1000;
+
+/** The gh command, on one line, that the guard hands Claude Code in place of one with a body on stdin or on many lines, with that body in a new file of hive's. Files of bodies that are more than a day old are deleted. */
+function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
+  const folder = hiveFolder("bodies");
+  for (const name of readdirSync(folder)) {
+    const file = path.join(folder, name);
+    try {
+      if (statSync(file).mtimeMs < Date.now() - BODY_KEPT) rmSync(file, { force: true });
+    } catch {
+      // Another session's guard deleted it first.
+    }
+  }
+  const file = path.join(folder, `${randomUUID()}.md`);
+  writeFileSync(file, body, { mode: 0o600, flag: "wx" });
+  return [...gh, "--body-file", file].map(quote).join(" ");
 }
 
 /** What the guard says of a Bash command, in the session at `place`, run from `cwd`. */
@@ -556,7 +588,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
     const args = ghArgs(sub, texts.slice(3), heredoc === null ? null : heredoc.body);
     if (typeof args === "string") return { deny: `${args[0]!.toUpperCase()}${args.slice(1)}.` };
     if (!inPlace(place, cwd)) return { deny: "gh runs only in the card's own folder, with the git folder that it began with." };
-    return heredoc === null ? null : { command: ["gh", ...sub.split(" "), ...args].map(quote).join(" ") };
+    return args.body === null ? null : { gh: ["gh", ...sub.split(" "), ...args.out], body: args.body };
   }
   if (redirs.length > 0 || words.some((word) => word.quoted)) return alone;
   if (found === "test") return texts.slice(2).every((area) => /^\w[\w.-]*$/.test(area)) ? null : { deny: `Run the tests as ${TEST_FORM}.` };
@@ -588,7 +620,7 @@ if (isRun()) {
   const { tool_input: input = {}, cwd = "" } = JSON.parse(readFileSync(0, "utf8")) as { tool_input?: Record<string, unknown>; cwd?: string };
   const verdict = judge(input, placeFrom(process.argv.slice(2)), cwd);
   if (verdict !== null) {
-    const said = "deny" in verdict ? { permissionDecision: "deny", permissionDecisionReason: verdict.deny } : { updatedInput: { ...input, command: verdict.command } };
+    const said = "deny" in verdict ? { permissionDecision: "deny", permissionDecisionReason: verdict.deny } : { updatedInput: { ...input, command: withBodyFile(verdict) } };
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", ...said } }));
   }
 }
