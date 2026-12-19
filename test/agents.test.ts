@@ -76,6 +76,19 @@ test("with no repo, the panel says why the space can't be used, when cards.ts sa
   assert.equal(unreadNote({ repo: null }), "Open a terminal in a repo to see its cards.");
 });
 
+test("a long number shows whole, in a column as wide as it needs, and a short one lines up with it", async () => {
+  const { draw } = await panel(working({ id: "LAB-12345" }), other("short", "On PR", { id: "LAB-9" }));
+  // tsc reads issues.ts, the script beside the panel's issues.js, for the types of this path.
+  const { numberWidth } = (await import("../herdr/mods/hive/issues.js")) as unknown as { numberWidth: (identifiers: string[]) => number };
+  const { ids } = draw();
+  const [long, short] = [ids.get(`id-${FOLDER}`), ids.get("id-/code/short")];
+  assert.deepEqual(read(long).texts.map(({ text }) => text), ["LAB-12345"]);
+  assert.deepEqual(read(short).texts.map(({ text }) => text), ["LAB-9"]);
+  assert.equal(long.wide, numberWidth(["LAB-12345"]));
+  assert.ok(long.wide > 54, "wider than the column that cut it off");
+  assert.equal(short.wide, long.wide, "the numbers line up");
+});
+
 test("Stop can't be pressed again until the card runs anew", async () => {
   const { see, draw, can, click, end } = await panel(working());
   const before = draw();
