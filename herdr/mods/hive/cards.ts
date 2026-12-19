@@ -334,7 +334,7 @@ function ended(run: Run, watch: Watch["running"]): Stand {
     const waits = waitsFor(run);
     if (waits !== null) {
       const [it, is] = waits.length === 1 ? ["it", "is"] : ["they", "are"];
-      const why = watch === null ? `Only hive watch can say whether ${it} ${is} closed, and ask you once ${it} ${is}.` : `hive watch hasn't looked at ${waits.length === 1 ? "it" : "them"} yet.`;
+      const why = watch === null ? `Only hive watch can say whether ${it} ${is} closed, and see to the card once ${it} ${is}.` : `hive watch hasn't looked at ${waits.length === 1 ? "it" : "them"} yet.`;
       return { status: "On PR", text: `waits for ${issuesShown(waits)}, before its failed check is seen to. ${why}` };
     }
     const why = watch === null ? "Only hive watch can say how its pull request stands." : "hive watch hasn't looked at its pull request yet.";
