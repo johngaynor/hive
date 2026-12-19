@@ -8,9 +8,13 @@
 // factories.ts reads them with hive's own code, every few seconds while the tab
 // shows. This works out nothing about spaces or factories. It only puts the
 // current space first and draws what that says.
-import { div } from "gpui-kit";
+//
+// Below the groups, it draws the factory that the current space uses as a
+// flowchart, from its graph alone, where flow.js says each part goes.
+import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
+import { layoutOf } from "./flow.js";
 import { seen } from "./seen.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
@@ -22,14 +26,53 @@ const NO_SPACES = "There are no spaces in ~/.hive/spaces.";
 /** The sides of the tab and of the groups in it, and the gap between the groups. */
 const PAD = 16;
 const BETWEEN = 12;
+const CLICK = "Click a factory to draw it";
+/** A step with gates has one. */
+const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const HOME = "/Users/you/.hive";
 const SHIPPED = `${HOME}/hive/factories`;
+const step = (name, more = {}) => ({ name, agent: "foreman", main: true, model: "opus", web: false, push: true, card: "", gates: [], ...more });
+/** As graphOf gives hive's default. */
+const DEFAULT = {
+  name: "Default",
+  steps: [step("research", { web: true, push: false }), step("plan"), step("build"), step("review", { agent: "reviewer", main: false }), step("pr", { model: "sonnet", card: "Flow/research" })],
+  starts: [{ step: "research", label: "Flow/research" }, { step: "plan" }],
+  edges: [
+    { from: "research", to: "plan", when: "The human approved something." },
+    { from: "research", to: "end", when: "The human approved nothing." },
+    { from: "plan", to: "build" },
+    { from: "build", to: "review" },
+    { from: "review", to: "pr", when: "Nothing must be fixed." },
+    { from: "review", to: "build", when: "Something must be fixed." },
+    { from: "pr", to: "end", when: "The pull request is open and has all of the work." },
+    { from: "pr", to: "review", when: "You settled a conflict or fixed a failed check and have not pushed it." },
+  ],
+};
+/** A step with a gate and every badge. */
+const GATED = {
+  name: "Gated",
+  steps: [
+    step("build", { model: "", web: true, push: false, card: "Flow/research", gates: [{ name: "lint", prompt: "Run the linter.", outputs: "What it said." }, { name: "types", prompt: "Check the types.", outputs: "What it said." }] }),
+    step("check", { agent: "checker", main: false, model: "sonnet" }),
+  ],
+  starts: [{ step: "build" }],
+  edges: [{ from: "build", to: "check" }, { from: "check", to: "end", when: "It passed." }, { from: "check", to: "build", when: "It failed." }],
+};
+/** One whose back edges are chips, since a step has one to itself. */
+const LOOPS = {
+  name: "Loops",
+  steps: [step("draft"), step("edit", { agent: "editor", main: false })],
+  starts: [{ step: "draft" }],
+  edges: [{ from: "draft", to: "draft", when: "It isn't done." }, { from: "draft", to: "edit" }, { from: "edit", to: "end", when: "It reads well." }, { from: "edit", to: "draft", when: "It needs more." }],
+};
 const factory = (space, name, whose, more = {}) => ({
   name, whose, folder: whose === "hive" ? `${SHIPPED}/${name}` : `${HOME}/spaces/${space}/factories/${name}`,
-  called: whose === "hive" ? `hive's factory ${name}` : `the space ${space}'s factory ${name}`, used: false, graph: {}, ...more,
+  called: whose === "hive" ? `hive's factory ${name}` : `the space ${space}'s factory ${name}`, used: false, graph: DEFAULT, ...more,
 });
+/** The space `name` alone, which uses `used`. */
+const using = (name, used) => ({ spaces: [{ name, folder: `${HOME}/spaces/${name}`, uses: uses(name, used.name, "space"), factories: [factory(name, used.name, "space", { used: true, ...used })] }] });
 const uses = (space, name, whose) => {
   const { folder, called } = factory(space, name, whose);
   return { written: name, name, whose, folder, called };
@@ -58,6 +101,9 @@ const SAMPLES = [
   [SPACES_READ, "hive"],
   [{ spaces: [] }, null],
   [{ problem: "hive can't read your spaces, so it can't tell which factory this repo's cards go through: EACCES: permission denied, scandir '/Users/you/.hive/spaces'" }, null],
+  [using("gates", { name: "gated", graph: GATED }), "gates"],
+  [using("loops", { name: "loops", graph: LOOPS }), "loops"],
+  [using("broken", { name: "broken", graph: undefined, problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }), "broken"],
 ];
 
 /** What factories.ts says, or `{ problem }` when the factories couldn't be read. An old list would pass for the one now. */
@@ -126,8 +172,79 @@ function page(t, id, data, here) {
     .children(data === null ? [div().child("Looking…")]
       : data.problem !== undefined ? [div().text_color(t.ansi1).child(`Couldn't read the factories: ${data.problem}`)]
       : data.spaces.length === 0 ? [div().child(NO_SPACES)]
-      : ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space)));
+      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space)), chart(t, `${id}-chart`, inUse(data.spaces, here))]);
 }
+
+/** The factory that the space of the repo you are in uses, or null when that can't be told. */
+function inUse(all, here) {
+  return all.find(({ name }) => name === here)?.factories.find(({ used }) => used === true) ?? null;
+}
+
+/** The factory as a flowchart, what is wrong with it when it can't be used, or that none is drawn. */
+function chart(t, id, factory) {
+  const box = v_flex().id(id).flex_none().w_full().px(PAD).py(14).gap(10).rounded(4).border_1().border_color(t.border).bg(t.chrome);
+  if (factory === null) return box.child(div().id(`${id}-none`).text_color(t.dim).child(CLICK));
+  const title = div().text_size(13).font_semibold().text_color(t.foreground).child(factory.called);
+  if (factory.problems !== undefined) {
+    return box.child(title)
+      .child(v_flex().id(`${id}-problems`).gap(2).text_color(t.ansi1)
+        .child(div().child("can't be used"))
+        .children(factory.problems.map((problem) => div().child(`- ${problem}`))));
+  }
+  const layout = layoutOf({ steps: [], starts: [], edges: [], ...factory.graph });
+  const { width, height } = layout;
+  const x = (at) => `${(100 * at) / width}%`;
+  const y = (at) => `${(100 * at) / height}%`;
+  const over = (path, color) => div().absolute().left(0).top(0).size_full().child(paint(path, color));
+  const color = (kind) => (kind === "back" ? t.dim : t.muted);
+  const line = ({ points }) => points.slice(1).reduce((path, [px, py]) => path.line_to(x(px), y(py)), PathBuilder.stroke(1.5).move_to(x(points[0][0]), y(points[0][1]))).build();
+  const head = ({ head: [a, b, c] }) => PathBuilder.fill().move_to(x(a[0]), y(a[1])).line_to(x(b[0]), y(b[1])).line_to(x(c[0]), y(c[1])).close().build();
+  return box.child(title)
+    .child(div().id(`${id}-scroll`).w_full().overflow_x_scroll()
+      .child(div().relative().flex_none().w(width).h(height).text_size(10)
+        .children(layout.edges.flatMap((edge) => [over(line(edge), color(edge.kind)), over(head(edge), color(edge.kind))]))
+        .child(mark(t, `${id}-start`, layout.start, "start", true))
+        .child(mark(t, `${id}-end`, layout.end, "end", false))
+        .children(layout.boxes.map((place, i) => stepBox(t, `${id}-step-${i}`, place, factory.graph.steps[i], layout.chips?.[place.name] ?? [])))
+        .children(layout.edges.flatMap((edge, i) => words(t, `${id}-edge-${i}`, edge)))));
+}
+
+/** The start, a dot, or the end, a ring, with its name below it. */
+function mark(t, id, { x, y, w, h }, name, filled) {
+  const dot = div().id(id).absolute().left(x).top(y).w(w).h(h).rounded_full();
+  return div().absolute().left(0).top(0).size_full()
+    .child(filled ? dot.bg(t.accent) : dot.border_2().border_color(t.accent))
+    .child(h_flex().absolute().left(x - 10).top(y + h + 2).w(w + 20).justify_center().text_color(t.dim).child(name));
+}
+
+/** A step: its name, a diamond when it has gates, its agent and whose session, its model, its badges, and its edges back when they are chips. */
+function stepBox(t, id, { x, y, w, h }, { name, agent, main, model, web, push, card, gates }, chips) {
+  const badges = [web ? "web" : null, push ? null : "push: false", card === "" ? null : `card ${card}`].filter((badge) => badge !== null);
+  return v_flex().id(id).absolute().left(x).top(y).w(w).h(h).px(8).py(6).gap(2).overflow_hidden().rounded(4).border_1().border_color(t.border).bg(t.background).text_size(11)
+    .child(h_flex().gap(6).items_center()
+      .child(div().min_w(0).truncate().font_family(MONO).font_semibold().text_color(t.foreground).child(name))
+      .when(gates.length > 0, (el) => el.child(div().id(`${id}-gates`).flex_none().size(10).tooltip(`gates: ${gates.map((gate) => gate.name).join(", ")}`).child(paint(DIAMOND, t.accent)))))
+    .child(h_flex().gap(6)
+      .child(div().min_w(0).truncate().text_color(t.muted).child(agent))
+      .child(div().flex_none().text_color(t.dim).child(main ? "main session" : "fresh session")))
+    .child(div().truncate().text_color(t.muted).child(model === "" ? "default model" : model))
+    .child(h_flex().gap(4).flex_wrap().children(badges.map((badge) => div().flex_none().px(4).rounded(3).border_1().border_color(t.border).text_size(10).text_color(t.dim).child(badge))))
+    .children(chips.map(({ to, when }, i) => {
+      const text = `back to ${to}${when === undefined ? "" : `: ${when}`}`;
+      return div().id(`${id}-chip-${i}`).truncate().px(4).rounded(3).bg(t.surface).text_size(10).text_color(t.dim).tooltip(text).child(text);
+    }));
+}
+
+/** What an edge says, its label and its when, where flow.js puts them, or nothing. */
+function words(t, id, { kind, label, when, labelAt: { x, y, w, h } }) {
+  const text = [label, when].filter((part) => part !== undefined).join(" · ");
+  if (text === "") return [];
+  const place = div().id(id).absolute().left(x).top(y).w(w).h(h).overflow_hidden().tooltip(text).text_color(kind === "back" ? t.dim : label !== undefined ? t.accent : t.muted);
+  return [kind === "straight" ? place.flex().flex_col().justify_end().items_center().child(div().text_center().child(text)) : place.truncate().text_center().child(text)];
+}
+
+/** Herdr's own window takes the name here, so the kit's goes by this one. */
+const paint = (path, color) => globalThis.window.paint_path(path, color).size_full();
 
 /** The spaces in hive's order, but that of the repo you are in first. */
 function ordered(all, here) {
