@@ -7,7 +7,7 @@ import { linked, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readRepo } from "./commands.ts";
-import { DESIGN_FOLDER, designLinks, designPrompt } from "./design.ts";
+import { DESIGN_FOLDER, copyDesigns, designLinks, designPrompt, repoDesignPrompt } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
@@ -115,7 +115,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const starts = [factory.first, ...factory.labelled.map((start) => start.step)];
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
-  const { commands, settings } = readRepo(folder, latest);
+  const { commands, settings, design } = readRepo(folder, latest);
   // The main agent may push the card's branch at a step that pushes, and never the default one.
   const branch = isMain && step.push && latest !== undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
@@ -126,13 +126,15 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const designs = designLinks(card);
   if (designs.length > 0) ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
+  copyDesigns(folder, design); // A design saved since the worktree was made, as after a step asked for it.
+  const repoDesigns = repoDesignPrompt(folder, design);
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}`,
+    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: !isMain ? "read" : step.push ? "change" : "edit",
