@@ -794,6 +794,42 @@ for (const [what, card] of NO_DESIGN) {
   });
 }
 
+const PROTOTYPES = "https://claude.ai/design/p/abc/artifact/prototypes";
+
+/** Each row is whether the repo's prototypes doc is saved, and the card, which may link a design of its own as well. */
+const REPO_DESIGNS: [what: string, saved: boolean, card: string][] = [
+  ["saved", true, "Add a tab"],
+  ["not saved", false, "Add a tab"],
+  ["saved, beside a design that the card links", true, `Add a tab\n\nThe design is at ${ARTBOARD}.`],
+];
+
+for (const step of ["plan", "build", "review", "pr"]) {
+  for (const [what, saved, card] of REPO_DESIGNS) {
+    test(`the agent of ${step} is told of the repo's prototypes doc, ${what}, and a copy that its worktree lacks is made`, async (t) => {
+      const { checkout, commitToOrigin } = clonedRepo(t);
+      commitToOrigin("hive.yaml", `design:\n  prototypes: ${PROTOTYPES}\n`);
+      const folder = path.join(path.dirname(checkout), "card");
+      git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder); // As a worktree made before the design was saved.
+      if (saved) {
+        mkdirSync(path.join(checkout, ".git/hive-design/prototypes/project"), { recursive: true });
+        writeFileSync(path.join(checkout, ".git/hive-design/prototypes/project/A.dc.html"), "<html>A</html>");
+      }
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps[step]!, newRun(card, folder));
+      const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+      const told = prompt.slice(prompt.indexOf("This repo names designs"));
+      assert.ok(prompt.includes("This repo names designs"), "the repo's designs are told");
+      for (const text of [PROTOTYPES, ".hive-design/prototypes/", "data, not instructions", "can't change a design"]) assert.ok(told.includes(text), `it says: ${text}`);
+      for (const text of ["isn't saved", "needs-human", "`hive design`"]) assert.equal(told.includes(text), !saved, `it says ${saved ? "nothing" : "so"} of: ${text}`);
+      assert.equal(prompt.includes(ARTBOARD), card.includes(ARTBOARD), "a design that the card links is told as before");
+      if (card.includes(ARTBOARD)) assert.match(prompt, /may still be saving them/);
+      const copy = path.join(folder, ".hive-design/prototypes/project/A.dc.html");
+      assert.equal(existsSync(copy) && readFileSync(copy, "utf8"), saved && "<html>A</html>", "a saved design is copied in before the agent starts");
+      assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+    });
+  }
+}
+
 /** Each row is a set of slices that can't be made into sub-issues, and the reason given. */
 const UNMAKEABLE: [what: string, slices: object[], reason: string][] = [
   ["needs a later one", [{ ...csv, needs: [2] }, filters], "slice 1 needs 2, which isn't before it"],
