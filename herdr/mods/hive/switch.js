@@ -1,6 +1,6 @@
 // What the parts of the panel share that start, stop or show something of
 // hive's: the notes of what was pressed, the interrupt that Stop sends, the icon
-// of the watch and of the dispatcher, which services.js has in the sidebar, and
+// of the watch, the dispatcher and the notifier, which services.js has in the sidebar, and
 // the small button, and the choice in its form that the Services tab's toggle has.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -8,7 +8,7 @@ import { appHome, exec } from "herdr";
 import { presses, tellPresses } from "./seen.js";
 import { keyOf } from "./watching.js";
 
-/** Notes that `of` was told to start, for the Services tab: the repo of a watch, or `dispatcher`. */
+/** Notes that `of` was told to start, for the Services tab: the repo of a watch, `dispatcher` or `notifier`. */
 export function noteStart(of) {
   const { starts, stops } = presses();
   tellPresses({ starts: { ...starts, [of]: Date.now() }, stops });

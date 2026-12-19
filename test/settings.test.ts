@@ -10,6 +10,8 @@ import { pathToFileURL } from "node:url";
 import { whoPays } from "../src/billing.ts";
 import { API_KEY, KEY, fakeKeychain, setAccount, setApiKey, setBilling, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
+import { TOKEN } from "./fake-telegram.ts";
+import type { Asked, Fails } from "./fake-telegram.ts";
 
 const ACCOUNT_SCRIPT = "/home/herdr/mods/hive/account.ts";
 /** What keys.ts answers. With nothing said, there is no key anywhere. */
@@ -502,6 +504,7 @@ const SAVED = {
   default: { name: "default", item: "hive-anthropic", box: "anthropic", given: ["anthropic", "default"], pasted: "sk-ant-pasted", file: "/home/.hive/keys/anthropic", button: "settings-anthropic-key-save", saving: "Saving the key…" },
   work: { name: "work", item: "hive-anthropic/work", box: "anthropic", given: ["anthropic", "work"], pasted: "sk-ant-pasted", file: "/home/.hive/keys/anthropic", button: "settings-anthropic-key-save", saving: "Saving the key…" },
   admin: { name: "Admin", item: "hive-anthropic-admin", box: "admin", given: ["admin"], pasted: "sk-ant-admin-pasted", file: "/home/.hive/keys/admin", button: "settings-admin-key-save", saving: "Saving the key…" },
+  telegram: { name: "Telegram", item: "hive-telegram", box: "telegram", given: ["telegram"], pasted: TOKEN, file: "/home/.hive/keys/telegram", button: "settings-telegram-token-save", saving: "Checking the token with Telegram…" },
 } as const;
 type Key = keyof typeof SAVED;
 const ALL: Key[] = ["linear", "default", "work", "admin"];
@@ -539,7 +542,7 @@ async function openWithKey(key: Key) {
     const at = (heading: string) => texts.findIndex(({ text }) => text === heading);
     // Each key's part ends where the next begins. The Admin key's ends at the monthly credit, when that is there, and else at Layout, the section after Claude's.
     const apiKeys = [texts.findIndex(({ text }) => ABOUT_API_KEY.test(text)), at("Usage")] as const;
-    const section = texts.slice(...({ linear: [0, at("Claude")], default: apiKeys, work: apiKeys, admin: [at("Admin key"), at("Monthly credit") === -1 ? at("Layout") : at("Monthly credit")] } as const)[of]);
+    const section = texts.slice(...({ linear: [0, at("Claude")], default: apiKeys, work: apiKeys, admin: [at("Admin key"), at("Monthly credit") === -1 ? at("Layout") : at("Monthly credit")], telegram: [at("Telegram"), texts.length] } as const)[of]);
     const said = section.slice(section.findIndex(({ text }) => text === "Save") + 1);
     return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get(SAVED[of].button).alpha === 0.5 };
   };
@@ -776,6 +779,149 @@ for (const [key, item, removing, left] of REMOVES) {
     assert.deepEqual(after.spend, key === "admin" ? [] : [LINE], "the spend goes with the Admin key");
     assert.equal(world.asked.length, 1, "nothing more is run");
     assert.equal(later.notified, 1);
+  });
+}
+
+/** The hive that keys.ts names in the dialog's tests, and what keys.ts answers with the bot's token as `telegram` and the chat `paired`. */
+const BOT = ["node", "/hive/src/cli.ts"];
+const BOT_KEYS = (telegram: object, paired: string | null) => KEYS({ telegram, paired, hive: BOT });
+const PAIR_BUTTONS = [["Pair", "foreground"], ["Unpair", "foreground"], ["Test message", "foreground"]];
+const TOKEN_SET = ["The bot's token is set, in the keychain item hive-telegram.", "muted"];
+const NO_TOKEN = ["No bot's token is set yet.", "muted"];
+const NO_CHAT = ["No chat is paired with the bot.", "muted"];
+const CHAT_PAIRED = (chat: string) => [`The chat ${chat} is paired with the bot.`, "muted"];
+const REMOVE_TOKEN = ["Remove token", "foreground"];
+
+/** The Telegram section, which comes last: what is said in it after its Save, each with its colour, and how opaque Pair is. */
+function telegramPart(settings: any) {
+  const { texts, ids } = read(settings.draw(THEME));
+  const part = texts.slice(texts.findIndex(({ text }) => text === "Telegram"));
+  return { said: part.slice(part.findIndex(({ text }) => text === "Save") + 1).map(({ text, color }) => [text, color]), pair: ids.get("settings-notifier-pair").alpha };
+}
+
+/** Each row is what keys.ts answers, or null while it hasn't, all that the Telegram section then says after its Save, and whether its buttons can be pressed. */
+const BOT_LINES: [what: string, answer: object | null, said: unknown[], can: boolean][] = [
+  ["the keychain hasn't been looked at", null, [["Looking for the bot's token in the keychain…", "muted"], ...PAIR_BUTTONS], false],
+  ["there is no token and no chat", BOT_KEYS({ set: false }, null), [NO_TOKEN, NO_CHAT, ...PAIR_BUTTONS], true],
+  ["there is a token and a chat", BOT_KEYS({ set: true }, "123456789"), [TOKEN_SET, REMOVE_TOKEN, CHAT_PAIRED("123456789"), ...PAIR_BUTTONS], true],
+  ["the keychain can't be read", BOT_KEYS({ problem: "It is locked." }, null), [["hive can't tell whether the keychain has the bot's token: It is locked.", "ansi1"], NO_CHAT, ...PAIR_BUTTONS], true],
+  ["keys.ts fails", FAILED("no"), [["hive can't tell whether the keychain has the bot's token: no", "ansi1"], ...PAIR_BUTTONS], false],
+];
+for (const [what, answer, said, can] of BOT_LINES) {
+  test(`the Telegram section says how the bot's token and its chat stand when ${what}, and its buttons can${can ? "" : "'t"} be pressed`, async () => {
+    const { settings, answerKeys } = await open({}, null);
+    if (answer !== null) answerKeys(answer);
+    await setImmediate();
+    assert.deepEqual(telegramPart(settings), { said, pair: can ? 1 : 0.5 });
+    assert.equal(settings.keyBoxes.telegram.masked, true, "the box hides what is typed");
+  });
+}
+
+const PAIR_CODE = "Send this code to the bot in Telegram, from the chat that is to be paired:\n  K7QX3M9P\nThe first chat that sends it is paired, and it works only once.";
+const NO_BOT_TOKEN = "HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, in an item called hive-telegram.";
+const SAID = (stdout: string) => ({ code: 0, stdout: `${stdout}\n`, stderr: "" });
+const notifierRun = (command: string) => ["node", [...BOT.slice(1), "notifier", command], { timeout: 70_000 }];
+/** Each row is a press of a button of the Telegram section: the token and the chat before it, the button, what it runs, what is said meanwhile, how that ends, the chat that keys.ts then says is paired, or undefined when it isn't asked, and what the section then says after its Save. */
+const BOT_PRESSES: [what: string, token: boolean, chat: string | null, button: string, runs: unknown[], meanwhile: string, end: object, after: string | null | undefined, said: unknown[]][] = [
+  ["Pair shows the code", true, null, "settings-notifier-pair", notifierRun("pair"), "Making a code…", SAID(PAIR_CODE), null, [TOKEN_SET, REMOVE_TOKEN, NO_CHAT, ...PAIR_BUTTONS, [PAIR_CODE, "muted"]]],
+  ["Pair with no token says so in red", false, null, "settings-notifier-pair", notifierRun("pair"), "Making a code…", FAILED(NO_BOT_TOKEN), null, [NO_TOKEN, NO_CHAT, ...PAIR_BUTTONS, [NO_BOT_TOKEN, "ansi1"]]],
+  ["Pair while a chat is paired says so in red", true, "5", "settings-notifier-pair", notifierRun("pair"), "Making a code…", FAILED("The chat 5 is paired already, and only one can be."), "5", [TOKEN_SET, REMOVE_TOKEN, CHAT_PAIRED("5"), ...PAIR_BUTTONS, ["The chat 5 is paired already, and only one can be.", "ansi1"]]],
+  ["Unpair forgets the chat", true, "5", "settings-notifier-unpair", notifierRun("unpair"), "Unpairing the chat…", SAID("The chat 5 is no longer paired."), null, [TOKEN_SET, REMOVE_TOKEN, NO_CHAT, ...PAIR_BUTTONS, ["The chat 5 is no longer paired.", "muted"]]],
+  ["Unpair with no chat paired says so", true, null, "settings-notifier-unpair", notifierRun("unpair"), "Unpairing the chat…", SAID("No chat is paired, so none was forgotten."), null, [TOKEN_SET, REMOVE_TOKEN, NO_CHAT, ...PAIR_BUTTONS, ["No chat is paired, so none was forgotten.", "muted"]]],
+  ["Test message sends it", true, "5", "settings-notifier-test", notifierRun("test"), "Sending the test message…", SAID("The test message was sent to the chat 5."), "5", [TOKEN_SET, REMOVE_TOKEN, CHAT_PAIRED("5"), ...PAIR_BUTTONS, ["The test message was sent to the chat 5.", "muted"]]],
+  ["Test message with no chat paired says so in red", true, null, "settings-notifier-test", notifierRun("test"), "Sending the test message…", FAILED("No chat is paired, so there is none to send a test message to."), null, [TOKEN_SET, REMOVE_TOKEN, NO_CHAT, ...PAIR_BUTTONS, ["No chat is paired, so there is none to send a test message to.", "ansi1"]]],
+  ["Test message that can't start says why in red", true, "5", "settings-notifier-test", notifierRun("test"), "Sending the test message…", Promise.reject(new Error("No such program: node")), "5", [TOKEN_SET, REMOVE_TOKEN, CHAT_PAIRED("5"), ...PAIR_BUTTONS, ["hive notifier test couldn't run: No such program: node", "ansi1"]]],
+  ["Remove token takes it out of the keychain", true, "5", "settings-remove-telegram", ["node", [KEYS_SCRIPT, "remove", "hive-telegram"], { timeout: 40_000 }], "Removing the Telegram bot's token…", DONE, undefined, [NO_TOKEN, CHAT_PAIRED("5"), ...PAIR_BUTTONS]],
+];
+for (const [what, token, chat, button, runs, meanwhile, end, after, said] of BOT_PRESSES) {
+  if (end instanceof Promise) end.catch(() => {}); // It is only awaited once its test runs.
+  test(`in the Telegram section, ${what}, once however often it is clicked, and runs nothing with the token`, async () => {
+    const { settings, opened } = await open({}, BOT_KEYS({ set: token }, chat));
+    world.reads.shift()(BILLED("subscription"));
+    await Promise.all(opened.spawned);
+    world.asked = [];
+    const { ids } = read(settings.draw(THEME));
+    const cx = context();
+    ids.get(button).click({}, cx);
+    cx.open = false;
+    ids.get(button).click({}, context()); // It can come before the button is drawn as dimmed.
+    assert.deepEqual(world.asked, [runs]);
+    assert.ok(telegramPart(settings).said.some(([text, color]) => text === meanwhile && color === "muted"), meanwhile);
+
+    world.reads.shift()(end);
+    await setImmediate();
+    if (after !== undefined) {
+      assert.deepEqual(world.asked[1], ["node", [KEYS_SCRIPT, "--paired"], { timeout: 40_000 }], "which chat is paired is read again");
+      world.reads.shift()(SAID(JSON.stringify({ paired: after })));
+    }
+    await Promise.all(cx.spawned);
+    assert.deepEqual(telegramPart(settings), { said, pair: 1 });
+    assert.equal(world.asked.length, after === undefined ? 1 : 2, "nothing more is run");
+  });
+}
+
+test("after Pair, the dialog looks every 3 seconds whether a chat has paired, asking the keychain nothing, and once one has, shows it in place of the code, and looks no more", async () => {
+  const { settings, opened } = await open({}, BOT_KEYS({ set: true }, null));
+  world.reads.shift()(BILLED("subscription"));
+  await Promise.all(opened.spawned);
+  world.asked = [];
+  const [timer] = opened.timers;
+  assert.equal(timer.ms, 3000);
+  /** Has the timer go off, and keys.ts answer that `paired` is paired, when it is asked. Gives back what was asked. */
+  const tick = async (paired: string | null) => {
+    const cx = context();
+    timer.tick(cx);
+    const asked = world.asked.splice(0);
+    if (asked.length > 0) world.reads.shift()(SAID(JSON.stringify({ paired })));
+    await Promise.all(cx.spawned);
+    return asked;
+  };
+  assert.deepEqual(await tick(null), [], "nothing waits before Pair");
+
+  const cx = context();
+  read(settings.draw(THEME)).ids.get("settings-notifier-pair").click({}, cx);
+  cx.open = false;
+  world.reads.shift()(SAID(PAIR_CODE));
+  await setImmediate();
+  world.reads.shift()(SAID(JSON.stringify({ paired: null })));
+  await Promise.all(cx.spawned);
+  world.asked = [];
+
+  const looks = [["node", [KEYS_SCRIPT, "--paired"], { timeout: 40_000 }]];
+  assert.deepEqual(await tick(null), looks);
+  assert.deepEqual(telegramPart(settings).said, [TOKEN_SET, REMOVE_TOKEN, NO_CHAT, ...PAIR_BUTTONS, [PAIR_CODE, "muted"]]);
+  assert.deepEqual(await tick("-1001234"), looks);
+  assert.deepEqual(telegramPart(settings).said, [TOKEN_SET, REMOVE_TOKEN, CHAT_PAIRED("-1001234"), ...PAIR_BUTTONS]);
+  assert.deepEqual(await tick(null), [], "it looks no more");
+});
+
+/** Each row is how keys.ts ends the save of the bot's token, what its calls end with after that, before the keychain is looked at again, and what is said of it, if anything. */
+const TOKEN_SAVES: [what: string, end: object, more: object[], said: string | null][] = [
+  ["Telegram takes it", DONE, [], null],
+  ["Telegram refuses it", FAILED("Error: Telegram refused the bot's token: Unauthorized. Make a new one with @BotFather, and save it in place of the old one."), [{}], "Telegram refused the bot's token: Unauthorized. Make a new one with @BotFather, and save it in place of the old one."],
+];
+for (const [what, end, more, said] of TOKEN_SAVES) {
+  test(`Save in the Telegram section has keys.ts keep the pasted token through a file, and when ${what}, says ${said === null ? "that a token is set, and empties the box" : "why in red, and keeps the box as it was"}, with none of the token shown`, async () => {
+    const { settings, shows } = await openWithKey("telegram");
+    const cx = context();
+    read(settings.draw(THEME)).ids.get("settings-telegram-token-save").click({}, cx);
+    cx.open = false;
+    assert.deepEqual(world.asked, [["node", [KEYS_SCRIPT, "--ready", "telegram"]]]);
+    assert.deepEqual(shows().said[0], ["Checking the token with Telegram…", "muted"]);
+    world.reads.shift()(READY("telegram"));
+    await setImmediate();
+    assert.deepEqual(world.written, [[SAVED.telegram.file, TOKEN, null]]);
+    assert.deepEqual(world.asked[1].slice(0, 2), ["node", [KEYS_SCRIPT, "--save", "telegram"]]);
+    for (const answer of [end, ...more]) {
+      world.reads.shift()(answer);
+      await setImmediate();
+    }
+    world.reads.shift()(BOT_KEYS({ set: said === null }, null));
+    await Promise.all(cx.spawned);
+    const stands = said === null ? [TOKEN_SET, REMOVE_TOKEN] : [[said, "ansi1"], NO_TOKEN];
+    assert.deepEqual(shows(), { said: [...stands, NO_CHAT, ...PAIR_BUTTONS], dimmed: false });
+    assert.equal(settings.keyBoxes.telegram.value(), said === null ? "" : TOKEN);
+    assert.ok(!JSON.stringify([world.asked, read(settings.draw(THEME)).texts]).includes(TOKEN));
   });
 }
 
@@ -1064,29 +1210,62 @@ const MISSING = "echo 'security: The specified item could not be found in the ke
 const LOCKED = `echo '${API_KEY}'; echo 'security: User interaction is not allowed.' >&2; exit 36`;
 const NO_SECURITY = { problem: "there is no security command, which only macOS has" };
 
-/** Each row is what `security` does for Linear's item and for the Admin key's, or null when there is none, what LINEAR_API_KEY is, and what keys.ts prints. The keychain lists no item. */
-const KEYCHAINS: [what: string, security: [linear: string, admin: string] | null, set: string | undefined, prints: object][] = [
-  ["only Linear's key is there", [THERE, MISSING], undefined, { linear: { set: true }, admin: { set: false }, environment: false, apiKeys: [] }],
-  ["only the Admin key is there, and LINEAR_API_KEY is blank", [MISSING, THERE], " ", { linear: { set: false }, admin: { set: true }, environment: false, apiKeys: [] }],
-  ["no key is there, and LINEAR_API_KEY is set", [MISSING, MISSING], KEY, { linear: { set: false }, admin: { set: false }, environment: true, apiKeys: [] }],
-  ["only Linear's item can't be read", [LOCKED, THERE], undefined, { linear: { problem: "security: User interaction is not allowed." }, admin: { set: true }, environment: false, apiKeys: [] }],
-  ["security fails and says nothing", ["exit 1", MISSING], undefined, { linear: { problem: "security ended with 1" }, admin: { set: false }, environment: false, apiKeys: [] }],
-  ["there is no security, and LINEAR_API_KEY is set", null, KEY, { linear: NO_SECURITY, admin: NO_SECURITY, environment: true, apiKeys: NO_SECURITY }],
+/** The hive that keys.ts names, which the dialog runs `hive notifier` with. */
+const CLI = ["node", path.join(import.meta.dirname, "../src/cli.ts")];
+/** Where hive notifier keeps the chat that is paired. */
+const CHAT = path.join(HIVE, "notifier", "chat");
+/** What keys.ts prints of the bot's token and the chat when the token isn't there and no chat is paired, beside the other keys. */
+const NO_BOT = { telegram: { set: false }, paired: null, hive: CLI };
+
+/** Each row is what `security` does for Linear's item, the Admin key's and the Telegram bot's, or null when there is none, what LINEAR_API_KEY is, what ~/.hive/notifier/chat has, or null when it isn't there, and what keys.ts prints. The keychain lists no item. */
+const KEYCHAINS: [what: string, security: [linear: string, admin: string, telegram: string] | null, set: string | undefined, chat: string | null, prints: object][] = [
+  ["only Linear's key is there", [THERE, MISSING, MISSING], undefined, null, { linear: { set: true }, admin: { set: false }, environment: false, apiKeys: [], ...NO_BOT }],
+  ["only the Admin key is there, and LINEAR_API_KEY is blank", [MISSING, THERE, MISSING], " ", null, { linear: { set: false }, admin: { set: true }, environment: false, apiKeys: [], ...NO_BOT }],
+  ["no key is there, and LINEAR_API_KEY is set", [MISSING, MISSING, MISSING], KEY, null, { linear: { set: false }, admin: { set: false }, environment: true, apiKeys: [], ...NO_BOT }],
+  ["only Linear's item can't be read", [LOCKED, THERE, MISSING], undefined, null, { linear: { problem: "security: User interaction is not allowed." }, admin: { set: true }, environment: false, apiKeys: [], ...NO_BOT }],
+  ["security fails and says nothing", ["exit 1", MISSING, MISSING], undefined, null, { linear: { problem: "security ended with 1" }, admin: { set: false }, environment: false, apiKeys: [], ...NO_BOT }],
+  ["there is no security, and LINEAR_API_KEY is set", null, KEY, null, { linear: NO_SECURITY, admin: NO_SECURITY, environment: true, apiKeys: NO_SECURITY, telegram: NO_SECURITY, paired: null, hive: CLI }],
+  ["the bot's token is there, and a chat is paired", [MISSING, MISSING, THERE], undefined, "123456789\n", { linear: { set: false }, admin: { set: false }, environment: false, apiKeys: [], telegram: { set: true }, paired: "123456789", hive: CLI }],
+  ["the bot's item can't be read, and the chat's file is empty", [MISSING, MISSING, LOCKED], undefined, "\n", { linear: { set: false }, admin: { set: false }, environment: false, apiKeys: [], telegram: { problem: "security: User interaction is not allowed." }, paired: null, hive: CLI }],
 ];
-for (const [what, security, set, prints] of KEYCHAINS) {
+for (const [what, security, set, chat, prints] of KEYCHAINS) {
   test(`keys.ts says which keys there are, and none of any key, when ${what}`, (t) => {
     const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(folder, { recursive: true }));
     setEnv(t, "PATH", folder); // Nothing else is on it, so that the real one can't be asked.
     setEnv(t, "LINEAR_API_KEY", set);
     if (security !== null) {
-      const items = ["hive-linear", "hive-anthropic-admin"].map((item, i) => `"find-generic-password -s ${item}") ${security[i]};;`);
+      const items = ["hive-linear", "hive-anthropic-admin", "hive-telegram"].map((item, i) => `"find-generic-password -s ${item}") ${security[i]};;`);
       writeFileSync(path.join(folder, "security"), `#!/bin/sh\ncase "$*" in\n${items.join("\n")}\n"dump-keychain") ;;\n*) echo "It was asked $*" >&2; exit 2;;\nesac\n`, { mode: 0o755 });
+    }
+    if (chat !== null) {
+      mkdirSync(path.dirname(CHAT), { recursive: true });
+      writeFileSync(CHAT, chat);
+      t.after(() => rmSync(path.dirname(CHAT), { recursive: true }));
     }
     const { code, stdout, stderr } = runScript("keys.ts");
     assert.deepEqual([code, stderr], [0, ""]);
     assert.deepEqual(JSON.parse(stdout), prints);
     for (const key of [API_KEY, KEY]) assert.ok(!stdout.includes(key));
+  });
+}
+
+/** Each row is what ~/.hive/notifier/chat has, or null when it isn't there, and the chat that keys.ts --paired then says is paired. */
+const PAIRS: [chat: string | null, paired: string | null][] = [
+  [null, null],
+  ["", null],
+  ["-1001234\n", "-1001234"],
+];
+for (const [chat, paired] of PAIRS) {
+  test(`keys.ts --paired says that ${paired ?? "no chat"} is paired when the chat's file ${chat === null ? "isn't there" : `has ${JSON.stringify(chat)}`}, and asks the keychain nothing`, (t) => {
+    const keychain = keychainOf(t, ["hive-telegram a"]);
+    if (chat !== null) {
+      mkdirSync(path.dirname(CHAT), { recursive: true });
+      writeFileSync(CHAT, chat);
+      t.after(() => rmSync(path.dirname(CHAT), { recursive: true }));
+    }
+    assert.deepEqual(runScript("keys.ts", "--paired"), { code: 0, stdout: `${JSON.stringify({ paired })}\n`, stderr: "" });
+    assert.equal(keychain.asked(), "");
   });
 }
 
@@ -1191,6 +1370,30 @@ globalThis.fetch = async (_, { headers }) => {
 
 const OWNER = { data: { viewer: { id: "u1" } } };
 
+/** Stands in for Telegram in the scripts that the test runs, after any stand-in for Linear, which still answers what isn't asked of Telegram. Telegram takes any token, refuses it with a description that quotes the URL, or can't be reached, as `fails` says. Gives back what it was asked. */
+function telegramSays(t: TestContext, fails: Fails): () => Asked[] {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const [module, log] = [path.join(folder, "telegram.mjs"), path.join(folder, "asked")];
+  writeFileSync(log, "");
+  writeFileSync(
+    module,
+    `import { appendFileSync } from "node:fs";
+const before = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  const asked = /^https:\\/\\/api\\.telegram\\.org\\/bot([^/]+)\\/(\\w+)$/.exec(String(url));
+  if (asked === null) return before(url, init);
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify({ token: asked[1], method: asked[2], body: JSON.parse(init.body) }) + "\\n");
+  if (${JSON.stringify(fails)} === "throws") throw new TypeError("fetch failed for " + url);
+  if (${JSON.stringify(fails)} === "refuses") return new Response(JSON.stringify({ ok: false, error_code: 401, description: "Unauthorized: " + url }), { status: 401 });
+  return Response.json({ ok: true, result: { id: 1, is_bot: true, username: "hive_test_bot" } });
+};
+`,
+  );
+  setEnv(t, "NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(module)}`.trim());
+  return () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Asked);
+}
+
 /** Saves `text` as the dialog does, as `key`, or with no file written when that is null, and checks that the key is left nowhere. */
 function saveKey(key: Key, text: string | null, asked: () => { args: string[] }[]) {
   const { file, given, pasted } = SAVED[key];
@@ -1216,6 +1419,8 @@ const BEFORE: [what: string, key: Key, accounts: string[]][] = [
   ["keys under two other account names and this one", "work", ["someone", "another", ME]],
   ["no key", "admin", []],
   ["keys under two other account names and this one", "admin", ["someone", "another", ME]],
+  ["no token", "telegram", []],
+  ["tokens under two other account names and this one", "telegram", ["someone", "another", ME]],
 ];
 for (const [what, key, accounts] of BEFORE) {
   const { name, item, pasted } = SAVED[key];
@@ -1223,9 +1428,11 @@ for (const [what, key, accounts] of BEFORE) {
     const others = ALL.filter((one) => one !== key).map((one): Item => [SAVED[one].item, "someone", `the-${one}-key`]);
     const keychain = holding(t, [...others, ...accounts.map((account): Item => [item, account, `old-of-${account}`])]);
     const got = linearSays(t, 200, OWNER);
+    const bot = telegramSays(t, null);
     assert.deepEqual(saveKey(key, `${pasted}\n`, keychain.asked), { code: 0, stdout: "", stderr: "" });
     assert.deepEqual(keychain.items(), [...others, [item, ME, pasted]]);
     assert.deepEqual(got(), key === "linear" ? [pasted] : [], "only Linear's key is checked with Linear");
+    assert.deepEqual(bot(), key === "telegram" ? [{ token: pasted, method: "getMe", body: {} }] : []);
     setBilling(t, "api");
     assert.equal((await whoPays()).key, key === "default" ? pasted : "the-default-key", "what the next step is billed to, which is never the Admin key");
   });
@@ -1235,8 +1442,14 @@ for (const [what, key, accounts] of BEFORE) {
 const QUOTES = `if (args[0] === "-i") { console.log(stdin, Buffer.from(stdin.trim().split(" ").at(-1), "hex").toString()); console.error(stdin); process.exit(1); }`;
 const REFUSES = { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] };
 const [PASTED, FOR_ANTHROPIC, FOR_ADMIN] = [SAVED.linear.pasted, SAVED.work.pasted, SAVED.admin.pasted];
-/** Each row is why a key isn't kept, which key, the text in the file, or null for no file, how Linear answers, what is said, and what is wrong with the keychain, which is else not even asked. */
-const NOT_KEPT: [what: string, key: Key, text: string | null, status: number, body: object, says: RegExp, spoil?: string][] = [
+const FOR_TELEGRAM = SAVED.telegram.pasted;
+/** Each row is why a key isn't kept, which key, the text in the file, or null for no file, how Linear answers, what is said, what is wrong with the keychain, which is else not even asked, and how Telegram fails, if it does. */
+const NOT_KEPT: [what: string, key: Key, text: string | null, status: number, body: object, says: RegExp, spoil?: string, fails?: Fails][] = [
+  ["Telegram refuses it, and quotes it", "telegram", FOR_TELEGRAM, 200, OWNER, /^Error: Telegram refused the bot's token: Unauthorized: https:\/\/api\.telegram\.org\/bot<the token>\/getMe\. Make a new one with @BotFather/, undefined, "refuses"],
+  ["Telegram can't be reached", "telegram", FOR_TELEGRAM, 200, OWNER, /^Error: Telegram couldn't be reached for getMe\. Check that this computer is online\.$/, undefined, "throws"],
+  ["it is empty", "telegram", " \n", 200, OWNER, /^Error: There is no token in the box\. Make a bot with @BotFather in Telegram/],
+  ["it isn't a bot's token", "telegram", `${FOR_TELEGRAM}/x`, 200, OWNER, /^Error: What is in the box isn't a bot's token/],
+  ["the keychain doesn't take it", "telegram", FOR_TELEGRAM, 200, OWNER, /^Error: The token is good, but the macOS keychain didn't take it, so it isn't kept\./, QUOTES],
   ["Linear refuses it", "linear", PASTED, 400, REFUSES, /^Error: Linear refused the key in the box\. Create a new one in Linear's settings, under Security & access, and put it in the box\.$/],
   ["Linear can't be reached", "linear", PASTED, 0, {}, /^Error: Couldn't reach Linear\./],
   ["Linear is down and quotes it", "linear", PASTED, 503, { errors: [{ message: `No ${PASTED}` }] }, /^Error: Linear couldn't say whose key this is: No <the key> /],
@@ -1254,12 +1467,13 @@ const NOT_KEPT: [what: string, key: Key, text: string | null, status: number, bo
   ["it has a space", "admin", `${FOR_ADMIN} ${FOR_ADMIN}`, 200, OWNER, /^Error: What is in the box isn't a key.* in the Claude Console, under Admin keys/],
   ["the keychain doesn't take it", "admin", FOR_ADMIN, 200, OWNER, /^Error: The key isn't kept, since the macOS keychain didn't take it\./, QUOTES],
 ];
-for (const [what, key, text, status, body, says, spoil] of NOT_KEPT) {
+for (const [what, key, text, status, body, says, spoil, fails = null] of NOT_KEPT) {
   const { name, item } = SAVED[key];
   test(`when ${what}, keys.ts says so of the ${name} key in a line, and the keys from before stay`, (t) => {
     const items: Item[] = [[item, "someone", "old"], [item, ME, "older"]];
     const keychain = holding(t, items, spoil);
     linearSays(t, status, body);
+    telegramSays(t, fails);
     const { code, stdout, stderr } = saveKey(key, text, keychain.asked);
     assert.deepEqual([code, stdout], [1, ""]);
     assert.match(stderr.trim(), says);
@@ -1277,6 +1491,7 @@ const UNNAMEABLE: [what: string, given: string[]][] = [
   ["one whose name is a path", ["anthropic", `../${API_KEY}`]],
   ["one whose name is too long", ["anthropic", API_KEY.repeat(6)]],
   ["a name for Linear's key", ["linear", API_KEY]],
+  ["a name for the bot's token", ["telegram", API_KEY]],
   ["something else", [API_KEY]],
 ];
 for (const [what, given] of UNNAMEABLE) for (const step of ["--ready", "--save"]) {
@@ -1287,7 +1502,7 @@ for (const [what, given] of UNNAMEABLE) for (const step of ["--ready", "--save"]
     writeFileSync(path.join(HANDOVER, "anthropic"), FOR_ANTHROPIC);
     const { code, stdout, stderr } = runScript("keys.ts", step, ...given);
     assert.deepEqual([code, stdout, keychain.asked()], [1, "", []]);
-    assert.match(stderr, /^Error: After --(ready|save), it is given linear, admin, or anthropic and the name of the key[^\n]*\n$/);
+    assert.match(stderr, /^Error: After --(ready|save), it is given linear, admin, telegram, or anthropic and the name of the key[^\n]*\n$/);
     assert.ok(!stderr.includes(API_KEY));
     assert.ok(!existsSync(HANDOVER));
   });
@@ -1355,13 +1570,15 @@ const REMOVALS: [what: string, item: string, entries: string[], left: string[], 
   ["a key that has gone meanwhile", "hive-linear", ["hive-anthropic a"], ["hive-anthropic a"], "", false, false, ["default"]],
   ["a key whose second entry can't be deleted", "hive-linear", ["hive-linear a", "hive-linear locked"], ["hive-linear locked"], "security: User interaction is not allowed.\n", true, false, []],
   ["a named API key whose second entry can't be deleted", "hive-anthropic/work", ["hive-anthropic/work a", "hive-anthropic/work locked"], ["hive-anthropic/work locked"], "security: User interaction is not allowed.\n", false, false, ["work"]],
+  ["the Telegram bot's token, under two accounts", "hive-telegram", ["hive-telegram a", "hive-telegram b", "hive-linear a"], ["hive-linear a"], "", true, false, []],
 ];
 for (const [what, item, entries, left, stderr, linear, admin, apiKeys] of REMOVALS) {
   test(`keys.ts removes ${what}, or says why not, and passes on nothing of what was deleted`, (t) => {
     const keychain = keychainOf(t, entries);
     assert.deepEqual(runScript("keys.ts", "remove", item), { code: stderr === "" ? 0 : 1, stdout: "", stderr });
     assert.deepEqual(keychain.left(), left);
-    assert.deepEqual(JSON.parse(runScript("keys.ts").stdout), { linear: { set: linear }, admin: { set: admin }, environment: false, apiKeys });
+    const telegram = { set: left.some((entry) => entry.startsWith("hive-telegram ")) };
+    assert.deepEqual(JSON.parse(runScript("keys.ts").stdout), { linear: { set: linear }, admin: { set: admin }, environment: false, apiKeys, telegram, paired: null, hive: CLI });
   });
 }
 
@@ -1370,7 +1587,7 @@ for (const args of [["remove", API_KEY], ["remove"], [API_KEY], ["remove", "hive
     const keychain = keychainOf(t, ["hive-linear a"]);
     const { code, stdout, stderr } = runScript("keys.ts", ...args);
     assert.deepEqual([code, stdout, keychain.asked()], [1, "", ""]);
-    assert.match(stderr, /^keys\.ts can only .*hive-linear, hive-anthropic-admin, hive-anthropic or hive-anthropic\/<name>\.\n$/);
+    assert.match(stderr, /^keys\.ts can only .*hive-linear, hive-anthropic-admin, hive-telegram, hive-anthropic or hive-anthropic\/<name>\.\n$/);
     assert.ok(!stderr.includes(API_KEY));
   });
 }

@@ -6,8 +6,8 @@
 // the repo you are in, for the other sections. The repo is that of the terminal
 // you are in, or else of another one in the space. A space's own folder comes last, since it may be no checkout at
 // all. cards.ts works out how each card stands, with hive's own code, and reads
-// the version, and whether this computer's dispatcher runs. Those
-// two are of no repo, so they are read also where the cards can't be.
+// the version, and whether this computer's dispatcher and notifier run. Those
+// three are of no repo, so they are read also where the cards can't be.
 //
 // The layout has this mod eighteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
@@ -91,13 +91,13 @@ async function readCards(space) {
   return readIn(space ? folders(space) : []);
 }
 
-/** What is of no repo: the version and the dispatcher, or why those couldn't be read. */
+/** What is of no repo: the version, the dispatcher and the notifier, or why those couldn't be read. */
 async function readRest() {
   try {
-    const { version, dispatcher } = await readIn([]);
-    return { version, dispatcher };
+    const { version, dispatcher, notifier } = await readIn([]);
+    return { version, dispatcher, notifier };
   } catch (error) {
-    return { dispatcher: { problem: error.message } };
+    return { dispatcher: { problem: error.message }, notifier: { problem: error.message } };
   }
 }
 
@@ -128,7 +128,7 @@ export default class Hive extends View {
     this.look(cx);
   }
 
-  /** Reads the repo's cards and watch, and this computer's dispatcher, and tells the other sections. */
+  /** Reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other sections. */
   look(cx) {
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
     if (this.busy || hidden) return;
