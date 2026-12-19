@@ -21,12 +21,12 @@ const CARDS: [what: string, more: object, text: string, fault?: boolean, link?: 
   ["whose agent gave no report", { card: null, problem: "The agent gave no report: Not logged in" }, "The agent gave no report: Not logged in", true],
 ];
 for (const [what, more, text, fault = false, link = null] of CARDS) {
-  test(`the Dashboard says of a routine ${what}: ${text}`, () => {
+  test(`the Routines tab says of a routine ${what}: ${text}`, () => {
     assert.deepEqual(endedLine({ ...ROUTINE, ...more }, NOW), { when: "14:02", counts: "7 passed, 3 failed", text, fault, link });
   });
 }
 
-test("the Dashboard says of a routine that ran no tests that it made no runs, and gives the day of one that ended on another", () => {
+test("the Routines tab says of a routine that ran no tests that it made no runs, and gives the day of one that ended on another", () => {
   const { when, counts } = endedLine({ ...ROUTINE, passed: 0, failed: 0, time: new Date(2025, 11, 14, 9, 5).toISOString() }, NOW);
   assert.deepEqual([when, counts], ["Dec 14 09:05", "no test runs"]);
 });
@@ -43,18 +43,19 @@ const CUT_SHORT: [what: string, more: object, when: string, counts: string, text
   ["that failed", { how: "failed", runs: 0, why: "The tests couldn't be run: just isn't installed" }, "14:02", "0 runs ended", "Failed, with no report: The tests couldn't be run: just isn't installed", true],
 ];
 for (const [what, more, when, counts, text, fault] of CUT_SHORT) {
-  test(`the Dashboard says of a routine ${what}: ${text}`, () => {
+  test(`the Routines tab says of a routine ${what}: ${text}`, () => {
     assert.deepEqual(endedLine({ ...CUT, ...more }, NOW), { when, counts, text, fault, link: null });
   });
 }
 
-/** The Dashboard of a repo with these routines, and what a person does to it. */
-async function dashboard(routines: object | undefined) {
-  newWorld({ kept: { "hive-seen": { repo: "/code/api", cards: [], watch: null, routines } } });
+/** The Routines tab, or with `of` the Dashboard, of what the panel read as `at`, and what a person does to it. */
+async function drawn(at: object, of: "routines" | "dashboard" = "routines") {
+  newWorld({ kept: { "hive-seen": at } });
   fakeHerdr();
   await import("../herdr/mods/hive/agents.js"); // First, as main.js has it, since the two import each other.
   const { Dashboard } = await import("../herdr/mods/hive/dashboard.js");
-  const made: any = new Dashboard(context());
+  const { RoutinesView } = await import("../herdr/mods/hive/routineview.js");
+  const made: any = of === "routines" ? new RoutinesView() : new Dashboard(context());
   const draw = () => read(made.draw(THEME));
   return {
     draw,
@@ -70,9 +71,12 @@ async function dashboard(routines: object | undefined) {
   };
 }
 
+/** The Routines tab of a repo with these routines. */
+const routinesTab = (routines: object | undefined) => drawn({ repo: "/code/api", cards: [], watch: null, routines });
+
 const ROW = `ended-${ROUTINE.id}`;
 const TEXT = "10 runs: 7 passed, 3 failed.\n\n# One flaky test\n\nIt waits for a timer.\n";
-/** Each row is how the read of a report ended, and what the Dashboard then shows of it. */
+/** Each row is how the read of a report ended, and what the Routines tab then shows of it. */
 const READS: [what: string, ended: object, shows: string][] = [
   ["whole", { code: 0, stdout: TEXT, stderr: "" }, TEXT],
   ["as gone when it was deleted", { code: 1, stdout: "", stderr: `cat: ${ROUTINE.file}: No such file or directory\n` }, "The report is gone, since it was deleted."],
@@ -80,7 +84,7 @@ const READS: [what: string, ended: object, shows: string][] = [
 ];
 for (const [what, ended, shows] of READS) {
   test(`a click on a routine shows its report ${what}, and another puts it away`, async () => {
-    const { says, click } = await dashboard({ ended: [ROUTINE, { ...ROUTINE, id: "other", file: "/other" }] });
+    const { says, click } = await routinesTab({ ended: [ROUTINE, { ...ROUTINE, id: "other", file: "/other" }] });
     assert.ok(!says().includes(shows));
     click(ROW);
     assert.deepEqual(world.asked, [["cat", [ROUTINE.file]]]);
@@ -94,7 +98,7 @@ for (const [what, ended, shows] of READS) {
 }
 
 test("a routine with no report has a row that can't be clicked", async () => {
-  const { draw } = await dashboard({ ended: [ROUTINE, CUT] });
+  const { draw } = await routinesTab({ ended: [ROUTINE, CUT] });
   const { ids } = draw();
   const has = (id: string) => ["click", "tip"].map((part) => part in ids.get(id)); // Any other name reads as a method of the kit's.
   assert.deepEqual(has(ROW), [true, true], "one with a report can");
@@ -102,7 +106,7 @@ test("a routine with no report has a row that can't be clicked", async () => {
 });
 
 test("a report that is put away before it was read stays away", async () => {
-  const { says, click } = await dashboard({ ended: [ROUTINE] });
+  const { says, click } = await routinesTab({ ended: [ROUTINE] });
   click(ROW);
   click(ROW);
   world.reads[0]({ code: 0, stdout: TEXT, stderr: "" });
@@ -111,16 +115,33 @@ test("a report that is put away before it was read stays away", async () => {
 });
 
 test("Open issue opens the issue of a routine's card in the browser, and not its report", async () => {
-  const { draw, click } = await dashboard({ ended: [{ ...ROUTINE, card: { what: "made", issue } }, { ...ROUTINE, id: "other" }] });
+  const { draw, click } = await routinesTab({ ended: [{ ...ROUTINE, card: { what: "made", issue } }, { ...ROUTINE, id: "other" }] });
   assert.ok(!draw().ids.has("ended-issue-other"), "there is no issue to open");
   assert.deepEqual(click(`ended-issue-${ROUTINE.id}`).opened, [LINK]);
   assert.ok(click(`ended-issue-box-${ROUTINE.id}`).cx.stopped, "the row doesn't get the click");
   assert.deepEqual(world.asked, []);
 });
 
-for (const [what, routines] of [["an older cards.ts", undefined], ["a folder in no repo", null], ["a repo where none ended", { ended: [] }]] as const) {
-  test(`the Dashboard has no Routines for ${what}`, async () => {
-    const { says } = await dashboard(routines as object | undefined);
-    assert.ok(!says().includes("Routines"));
+test("the Dashboard has no Routines, also while routines run and have ended", async () => {
+  const running = { name: "flaky-tests", pid: 7, since: NOW, ended: 4, waiting: 2 };
+  const { draw } = await drawn({ repo: "/code/api", cards: [], watch: null, routines: { running: [running], ended: [ROUTINE, CUT] } }, "dashboard");
+  const { texts, ids } = draw();
+  assert.deepEqual(texts.map(({ text }) => text).filter((text) => /Routines|flaky-tests/.test(text)), []);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string" && /^(routine|ended)-/.test(id)), []);
+});
+
+const NONE = "No routine runs or has ended on this repo. Start one with hive do.";
+/** Each row is what the panel read, and what the Routines tab says with no row to show. */
+const EMPTY: [what: string, at: object, says: string][] = [
+  ["an older cards.ts read the repo", { repo: "/code/api", cards: [] }, NONE],
+  ["none runs or ended", { repo: "/code/api", cards: [], routines: { running: [], ended: [] } }, NONE],
+  ["the cards couldn't be read", { repo: "/code/api", cards: [], problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
+  ["the folder is in no repo", { repo: null, cards: [], routines: null }, "Open a terminal in a repo to see its cards."],
+  ["nothing is read yet", {}, "Looking for cards."],
+];
+for (const [what, at, says] of EMPTY) {
+  test(`the Routines tab says "${says}" when ${what}`, async () => {
+    const { draw } = await drawn(at);
+    assert.deepEqual(draw().texts.map(({ text }) => text), [says]);
   });
 }

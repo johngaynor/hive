@@ -12,7 +12,7 @@ export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one
 
 /** How long Start reads as starting at most, in that section and those tabs. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the tabs give a watch, a dispatcher or a hive web to end, and the Dashboard a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
+/** How long the tabs give a watch, a dispatcher or a hive web to end, and the Routines tab a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */
