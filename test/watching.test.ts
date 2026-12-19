@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { dispatcherLine, dispatcherTip, heightOf, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
+import { dispatcherLine, dispatcherTip, heightOf, notifierLine, notifierTip, tipOf, watchLine, whenOf } from "../herdr/mods/hive/watching.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 
 const API = "/code/api";
@@ -28,6 +28,21 @@ const DISPATCHER: [what: string, at: object | null, tip: string, name?: string][
 ];
 for (const [what, at, tip, name] of DISPATCHER) {
   test(`hovering the icon says "${tip}" while the dispatcher ${what}`, () => assert.equal(dispatcherTip(at, name), tip));
+}
+
+/** How a notifier can stand, and what hovering its icon says in each. */
+const UNREAD = "The bot's chats are read by nothing until it runs.";
+const NOTIFIER: [what: string, at: object | null, tip: string][] = [
+  ["is not known yet", null, ""],
+  ["is unknown", { problem: "EISDIR: illegal operation on a directory, read" }, "EISDIR: illegal operation on a directory, read"],
+  ["is off", { running: null }, UNREAD],
+  ["is starting", { running: null, starting: true }, UNREAD],
+  ["can't be started from here", { running: null, cant: "Open a space." }, `${UNREAD} Open a space.`],
+  ["runs in a tab", { running, tab: "t1" }, "Since 14:02"],
+  ["runs outside Herdr", { running, tab: null }, "Since 14:02, outside Herdr"],
+];
+for (const [what, at, tip] of NOTIFIER) {
+  test(`hovering the icon says "${tip}" while the notifier ${what}`, () => assert.equal(notifierTip(at), tip));
 }
 
 /** What cards.ts says of the folder of a space that can't be used. */
@@ -98,6 +113,30 @@ const DISPATCHER_LINES: [what: string, at: object | undefined, presses: object, 
 for (const [what, at, presses, words, button = null, can = false, below = null, fault = false, here] of DISPATCHER_LINES) {
   test(`the Dispatcher tab says "${words}" of a dispatcher that ${what}`, () => {
     const line: any = dispatcherLine(at, { starts: {}, stops: {}, ...presses }, NOW, here);
+    assert.deepEqual([line.words, line.button, line.can, line.below, line.fault], [words, button, can, below, fault]);
+  });
+}
+
+const UNHEARD = "off, so nothing reads what is sent to the bot";
+
+/** Each row is the notifier as the panel read it, what was pressed, and then the words of the Notifier row's status, its button, whether that can be pressed, what is below, whether that is a fault, and what is so of this computer. */
+const NOTIFIER_LINES: [what: string, at: object | undefined, presses: object, words: string, button?: string | null, can?: boolean, below?: string | null, fault?: boolean, here?: object][] = [
+  ["is not known yet", undefined, {}, "Looking…"],
+  ["couldn't be read", { problem: "EISDIR" }, {}, "unknown", null, false, "Couldn't read the notifier: EISDIR", true],
+  ["is off", IDLE, {}, UNHEARD, "Start", true],
+  ["can't be started from here", IDLE, {}, UNHEARD, "Start", false, ELSEWHERE, false, { cant: ELSEWHERE }],
+  ["was told to start", IDLE, { starts: { notifier: ago(9) } }, "starting…", "Start", false],
+  ["was told to start a while ago", IDLE, { starts: { notifier: ago(10) } }, UNHEARD, "Start", true],
+  ["is off, just after the dispatcher was told to start", IDLE, { starts: { dispatcher: ago(1) } }, UNHEARD, "Start", true],
+  ["runs since today", DISPATCHES, {}, "running since 14:02", "Stop", true],
+  ["runs since an earlier day", { running: { pid: 7, since: new Date(2026, 0, 4, 18, 0).getTime() } }, {}, "running since Jan 4 18:00", "Stop", true],
+  ["was told to stop", DISPATCHES, { stops: { [KEY]: { at: ago(19) } } }, "stopping…", "Stop", false],
+  ["was told to stop a while ago", DISPATCHES, { stops: { [KEY]: { at: ago(20) } } }, "running since 14:02", "Stop", true, "It hasn't stopped yet. Stop again ends it at once, without waiting for its read of the bot to end."],
+  ["couldn't be stopped", DISPATCHES, { stops: { [KEY]: { at: ago(1), why: "Couldn't stop it: no" } } }, "running since 14:02", "Stop", true, "Couldn't stop it: no", true],
+];
+for (const [what, at, presses, words, button = null, can = false, below = null, fault = false, here] of NOTIFIER_LINES) {
+  test(`the Notifier row says "${words}" of a notifier that ${what}`, () => {
+    const line: any = notifierLine(at, { starts: {}, stops: {}, ...presses }, NOW, here);
     assert.deepEqual([line.words, line.button, line.can, line.below, line.fault], [words, button, can, below, fault]);
   });
 }

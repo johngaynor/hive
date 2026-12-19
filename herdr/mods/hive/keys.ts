@@ -1,9 +1,13 @@
 // What the settings dialog runs for the keys in the macOS keychain.
 //
 // With nothing given, it prints, as JSON, whether the keychain has the key for
-// Linear and the Anthropic Admin key, each as `{ set }`, or as `{ problem }` when
-// it can't tell, and as `environment` whether LINEAR_API_KEY is set. For that it
-// reads no key: it asks only for the item that would hold one.
+// Linear, the Anthropic Admin key and the token of hive's Telegram bot, each as
+// `{ set }`, or as `{ problem }` when it can't tell, and as `environment` whether
+// LINEAR_API_KEY is set. For that it reads no key: it asks only for the item that
+// would hold one. It also prints as `paired` the chat that hive notifier has
+// paired, or null, and as `hive` the command of the hive that the panel is linked
+// from, which the dialog runs `notifier pair`, `unpair` and `test` with. Given
+// `--paired`, it prints only `paired`, and asks the keychain nothing.
 // As `apiKeys`, it prints the name of each Anthropic API key in the keychain,
 // default for the item hive-anthropic and <name> for hive-anthropic/<name>, or
 // `{ problem }`. It finds them in what `security dump-keychain` prints without
@@ -13,7 +17,8 @@
 // keychain instead, under every account name, and prints nothing. When it can't,
 // it says why in a line.
 //
-// `--save linear` keeps a new key, once Linear has taken it. `--save admin`, and
+// `--save linear` keeps a new key, once Linear has taken it, and `--save telegram`
+// a bot's token, once Telegram has said whose it is. `--save admin`, and
 // `--save anthropic <name>` for the API key of that name, keep one that has only
 // characters that a key can have, which is all that is checked of it. Herdr can
 // give a program nothing but arguments, which every process list shows, so the key
@@ -35,6 +40,8 @@ import { promisify } from "node:util";
 import { ANTHROPIC_ITEM, DEFAULT_KEY, isKey, isKeyName, keyItem } from "../../../src/billing.ts";
 import { HiveError } from "../../../src/error.ts";
 import { hiveFolder } from "../../../src/files.ts";
+import { telegram } from "../../../src/notify/telegram.ts";
+import { notifierFile } from "../../../src/reach.ts";
 import { LINEAR_ITEM, checkKey, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
 import { reasonOf } from "./issues.ts";
 import { ADMIN_ITEM } from "./spend.ts";
@@ -46,6 +53,10 @@ const SAVE_PATIENCE = 60_000;
 const NO_ITEM = 44;
 /** The folder that a key goes through, which is there only while one does. */
 const HANDOVER = path.join(homedir(), ".hive", "keys");
+/** The hive that the panel is linked from, as cards.ts has it, for the dialog to run `hive notifier` with. */
+const HIVE = ["node", path.join(import.meta.dirname, "../../../src/cli.ts")];
+/** What a bot's token is like, as BotFather gives one: the bot's number, a colon, and letters, digits, _ and -. */
+const TOKEN = /^\d+:[A-Za-z0-9_-]+$/;
 
 /** A key that can be saved: its item, what throws a HiveError when the key is no good, and what is said when the keychain then doesn't take it, which is `why`. */
 interface Saved {
@@ -63,7 +74,15 @@ function savedAs(kind: string | undefined, name: string | undefined): Saved | nu
   if (name !== undefined) return null;
   if (kind === "linear") return { item: LINEAR_ITEM, check: (key) => checkKey(key, "the box"), untaken: (why) => `The key is good, but the macOS keychain ${why}, so it isn't kept.` };
   if (kind === "admin") return { item: ADMIN_ITEM, check: (key) => checkAnthropic(key, "the Claude Console, under Admin keys"), untaken };
+  if (kind === "telegram") return { item: telegram.item, check: checkToken, untaken: (why) => `The token is good, but the macOS keychain ${why}, so it isn't kept.` };
   return null;
+}
+
+/** Throws a HiveError that says why when `token` is no bot's token, or Telegram doesn't take it. getMe only says whose it is. */
+async function checkToken(token: string): Promise<void> {
+  if (token === "") throw new HiveError("There is no token in the box. Make a bot with @BotFather in Telegram, and put the token that it gives in the box.");
+  if (!TOKEN.test(token)) throw new HiveError("What is in the box isn't a bot's token, which is a number, a colon, and then letters, digits, _ and -. Copy the token that @BotFather gave, and put it in the box.");
+  await telegram.check(token); // What it throws has the token taken out.
 }
 
 /** The name of the API key whose item is `item`, or null when it isn't that of one. */
@@ -138,8 +157,17 @@ async function standings(): Promise<object> {
   } catch {
     // How the keys stand can be told all the same. The next save says what is wrong with the folder.
   }
-  const [linear, admin, names] = await Promise.all([standingOf(LINEAR_ITEM), standingOf(ADMIN_ITEM), apiKeys()]);
-  return { linear, admin, environment: hasKeyInEnvironment(), apiKeys: names };
+  const [linear, admin, names, token] = await Promise.all([standingOf(LINEAR_ITEM), standingOf(ADMIN_ITEM), apiKeys(), standingOf(telegram.item)]);
+  return { linear, admin, environment: hasKeyInEnvironment(), apiKeys: names, telegram: token, paired: paired(), hive: HIVE };
+}
+
+/** The chat that hive notifier has paired, or null when none is, or that can't be read. */
+function paired(): string | null {
+  try {
+    return readFileSync(notifierFile("chat"), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 function clear(): void {
@@ -189,13 +217,15 @@ async function keep({ item, untaken }: Saved, key: string): Promise<void> {
 const [what, which, name] = process.argv.slice(2);
 if (what === undefined) {
   console.log(JSON.stringify(await standings()));
+} else if (what === "--paired" && which === undefined) {
+  console.log(JSON.stringify({ paired: paired() }));
 } else if (what === "--ready" || what === "--save") {
   try {
     const saved = savedAs(which, name);
     if (saved === null) {
       clear();
       // What it was given isn't passed on, since it may be a key.
-      throw new HiveError(`After ${what}, it is given linear, admin, or anthropic and the name of the key, which has only letters, digits, ., _ and -, up to 64 of them.`);
+      throw new HiveError(`After ${what}, it is given linear, admin, telegram, or anthropic and the name of the key, which has only letters, digits, ., _ and -, up to 64 of them.`);
     }
     const file = path.join(HANDOVER, which!); // Not the name, which could be `..`.
     if (what === "--ready") {
@@ -213,9 +243,9 @@ if (what === undefined) {
   }
 } else {
   // What it was given isn't passed on, since it may be a key.
-  const problem = what === "remove" && which !== undefined && (which === LINEAR_ITEM || which === ADMIN_ITEM || nameOf(which) !== null)
+  const problem = what === "remove" && which !== undefined && (which === LINEAR_ITEM || which === ADMIN_ITEM || which === telegram.item || nameOf(which) !== null)
     ? await remove(which)
-    : `keys.ts can only be given remove and then ${LINEAR_ITEM}, ${ADMIN_ITEM}, ${ANTHROPIC_ITEM} or ${ANTHROPIC_ITEM}/<name>.`;
+    : `keys.ts can only be given remove and then ${LINEAR_ITEM}, ${ADMIN_ITEM}, ${telegram.item}, ${ANTHROPIC_ITEM} or ${ANTHROPIC_ITEM}/<name>.`;
   if (problem !== null) {
     console.error(problem);
     process.exitCode = 1;

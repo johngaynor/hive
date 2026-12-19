@@ -1,26 +1,33 @@
 // The Services section of the sidebar: one row with an icon for the watch of the
-// repo you are in and one for this computer's dispatcher, and one button for
-// both. Start runs each of those that is off in a tab of its own, and Stop
-// interrupts each that runs, as Ctrl-C does. Folded, it is only the two icons,
-// one above the other. switch.js draws the icons and the button, and
-// watching.js has what the icons say and how high this is.
+// repo you are in, one for this computer's dispatcher and one for its notifier,
+// and one button for all three. Start runs each of those that is off in a tab of
+// its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier that is
+// off doesn't keep it from Stop, since only those who use Telegram need one: the
+// Services tab starts it on its own then. Folded, it is only
+// the three icons, one above the other. switch.js draws the icons and the button,
+// and watching.js has what the icons say and how high this is.
 //
-// main.js reads both along with the cards. The section goes only by its own
+// main.js reads them along with the cards. The section goes only by its own
 // button. The Services tab goes by what was pressed here too, since
-// watch.js and dispatcher.js start and stop for both.
+// watch.js, dispatcher.js and notifier.js start and stop for both.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run } from "herdr";
 import { ELSEWHERE, opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
+import { startNotifier, stopNotifier } from "./notifier.js";
 import { seen, tabOf } from "./seen.js";
 import { small, statusIcon } from "./switch.js";
 import { hereName } from "./tests.js";
 import { startWatch, stopWatch } from "./watch.js";
-import { STARTS_MS, dispatcherTip, heightOf, keyOf, tipOf } from "./watching.js";
+import { STARTS_MS, dispatcherTip, heightOf, keyOf, notifierTip, tipOf } from "./watching.js";
 
-/** Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it, when the button does. */
+/**
+ * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it, when the button does.
+ * One that is `optional` is for some only, as the notifier is for those who use Telegram, so that one that is off doesn't keep the button from Stop.
+ */
 const WATCH = { title: "Watch", icon: "eye", tip: tipOf, command: "hive watch" };
 const DISPATCHER = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcherTip(at, hereName()), command: "hive dispatcher" };
+const NOTIFIER = { title: "Notifier", icon: "bell", tip: notifierTip, command: "hive notifier", optional: true };
 
 /**
  * The services, the watch first. `at` is what was last read of it: null before
@@ -31,7 +38,8 @@ const DISPATCHER = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcher
  * `stop` do it, and `stop` gives back why it couldn't, or null.
  */
 function services() {
-  const { repo, noRepo, watch, problem, away, dispatcher } = seen();
+  const { repo, noRepo, watch, problem, away, dispatcher, notifier } = seen();
+  const cant = opensIn().cant;
   return [
     {
       words: WATCH,
@@ -42,10 +50,17 @@ function services() {
     },
     {
       words: DISPATCHER,
-      at: dispatcher === undefined ? null : { running: dispatcher.running, problem: dispatcher.problem, cant: opensIn().cant },
+      at: dispatcher === undefined ? null : { running: dispatcher.running, problem: dispatcher.problem, cant },
       of: "dispatcher",
       start: () => startDispatcher(dispatcher),
       stop: stopDispatcher,
+    },
+    {
+      words: NOTIFIER,
+      at: notifier === undefined ? null : { running: notifier.running, problem: notifier.problem, cant },
+      of: "notifier",
+      start: () => startNotifier(notifier),
+      stop: stopNotifier,
     },
   ];
 }
@@ -105,17 +120,18 @@ export class ServicesSection {
   }
 }
 
-/** What the button says and which services a click is for, of those that it starts and stops. It is Stop only when one of them runs and all that can be started does. It can be pressed when there is something to do, and nothing is on its way up or out. */
+/** What the button says and which services a click is for, of those that it starts and stops. It is Stop only when one of them runs and all that can be started does, but for those that are optional. It can be pressed when there is something to do, and nothing is on its way up or out. */
 function buttonOf(all) {
   const both = all.filter(({ words }) => words.command !== undefined);
   const on = both.filter(({ at }) => at?.running);
   const off = both.filter(({ at }) => at && !at.problem && at.repo !== null && !at.running && !at.cant);
-  const [label, these] = on.length > 0 && off.length === 0 ? ["Stop", on] : ["Start", off];
+  const [label, these] = on.length > 0 && off.every(({ words }) => words.optional) ? ["Stop", on] : ["Start", off];
   return { label, these, can: these.length > 0 && !both.some(({ at }) => at?.starting || at?.stopping) };
 }
 
 function tipFor(label, these) {
-  const commands = these.map(({ words }) => words.command).join(" and ");
+  const named = these.map(({ words }) => words.command);
+  const commands = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named.join("");
   if (label === "Stop") return `Interrupt ${commands}, as Ctrl-C does`;
   return `Run ${commands}${these.length > 1 ? ", each" : ""} in a tab of its own`;
 }
@@ -134,18 +150,18 @@ function section(t, narrow, both, clicks = {}) {
       .child(small(t, `services-${label.toLowerCase()}`, label, ...(can ? [tipFor(label, these), (_event, cx) => clicks[label](these, cx)] : []))));
 }
 
-/** What `herdr-app check` draws, the watch and then the dispatcher, so that a mistake in any of the states fails it. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, the watch, the dispatcher and then the notifier, so that a mistake in any of the states fails it. They are few, since the check stops a drawing that takes too long. */
 const [API, SINCE] = ["/code/api", new Date(2026, 0, 5, 14, 2).getTime()];
 const SAMPLES = [
-  [null, null],
-  [{ repo: API }, {}],
-  [{ repo: API, starting: true }, { cant: ELSEWHERE }],
-  [{ repo: API, running: { since: SINCE }, tab: "t1" }, { running: { since: SINCE }, tab: null }],
-  [{ repo: null }, { problem: "node ended with 1" }],
+  [null, null, null],
+  [{ repo: API }, {}, { starting: true }],
+  [{ repo: API, starting: true }, { cant: ELSEWHERE }, { cant: ELSEWHERE }],
+  [{ repo: API, running: { since: SINCE }, tab: "t1" }, { running: { since: SINCE }, tab: null }, { running: { since: SINCE }, tab: "t2" }],
+  [{ repo: null }, { problem: "node ended with 1" }, { problem: "EISDIR: illegal operation on a directory, read" }],
 ];
 
 export function samples(t) {
-  const sample = ([watch, dispatcher], narrow, name) => div().id(`services-sample-${name}`).h(heightOf(narrow)).flex_none()
-    .child(section(t, narrow, [{ words: WATCH, at: watch }, { words: DISPATCHER, at: dispatcher }]));
+  const sample = ([watch, dispatcher, notifier], narrow, name) => div().id(`services-sample-${name}`).h(heightOf(narrow)).flex_none()
+    .child(section(t, narrow, [{ words: WATCH, at: watch }, { words: DISPATCHER, at: dispatcher }, { words: NOTIFIER, at: notifier }]));
   return [...SAMPLES.map((at, i) => sample(at, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
 }

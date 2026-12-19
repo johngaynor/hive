@@ -2,9 +2,9 @@
 // command that starts a card in it, which routines run on it and which ended,
 // which can be started there, whether each gives a card, where its hive.yaml
 // says such a card goes, and the command that does it, this computer's
-// dispatcher and what it did, and the version of this hive, as
+// dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
-// first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last two. Of the
+// first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -21,7 +21,7 @@ import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/log.
 import type { Did, Entry } from "../../../src/log.ts";
 import { readAt } from "../../../src/origin.ts";
 import { progressOf } from "../../../src/progress.ts";
-import { dispatcherOf } from "../../../src/reach.ts";
+import { dispatcherOf, notifierOf } from "../../../src/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/run.ts";
 import { routines } from "../../../src/routine.ts";
 import { readRuns } from "../../../src/runs.ts";
@@ -291,6 +291,23 @@ function readWatch(repo: string): Watch {
   };
 }
 
+export interface Notifier {
+  /** The process of the one that runs on this computer, and since when, in milliseconds since 1970, or null when none does. */
+  running: Watch["running"];
+  /** The command that starts one, and the folder to run it in. It is of the hive that the panel is linked from. */
+  start: string[];
+  folder: string;
+}
+
+/** This computer's notifier, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
+function readNotifier(): Notifier | { problem: string } {
+  try {
+    return { running: inMilliseconds(notifierOf()), start: [...HIVE, "notifier"], folder: homedir() };
+  } catch (error) {
+    return { problem: firstLine((error as Error).message) };
+  }
+}
+
 /** This computer's dispatcher, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
 function readDispatcher(): Dispatcher | { problem: string } {
   try {
@@ -449,5 +466,5 @@ function showNewest(panel: string): void {
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
   const read = cardsOf(process.argv.slice(2));
-  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), version: hiveVersion() }));
+  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), notifier: readNotifier(), version: hiveVersion() }));
 }
