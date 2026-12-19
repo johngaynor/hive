@@ -7,7 +7,7 @@ import { linked, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "./claude.ts";
 import { COMMANDS_FILE, readRepo } from "./commands.ts";
-import { DESIGN_FOLDER, artboardPrompt, copyDesigns, designLinks, designPrompt, repoDesignPrompt, splitDesignLinks } from "./design.ts";
+import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, designLinks, designPrompt, designReviewPrompt, repoDesignPrompt, splitDesignLinks } from "./design.ts";
 import { END } from "./factory.ts";
 import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
@@ -133,13 +133,15 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const { prototypes, others: designs } = splitDesignLinks(links, design);
   const artboards = artboardPrompt(folder, prototypes);
   const repoDesigns = repoDesignPrompt(folder, design);
+  // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
+  const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}`,
+    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: !isMain ? "read" : step.push ? "change" : "edit",
