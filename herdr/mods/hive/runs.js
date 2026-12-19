@@ -1,10 +1,11 @@
-// The Tests tab, over the side that your terminals are on: charts of when each
+// The Tests view, which the report icon in the row of tabs opens over the side
+// that your terminals are on: charts of when each
 // machine ran tests in the last 24 hours and in the last 5 days, and the
 // vCPU-hours that the tests used since the first run that was counted, what they
 // would cost to rent, and a row for each machine. Below that are the last runs.
 // The sidebar's Tests section is another thing, which tests.js draws.
 //
-// runs.ts reads the runs, every few seconds while the tab shows. chart.js works
+// runs.ts reads the runs, every few seconds while the view shows. chart.js works
 // out the charts, and used.js says what the runs come to. This only draws it.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";

@@ -14,7 +14,7 @@ export function newWorld(more: object = {}): void {
   Object.assign(world, { reads: [], asked: [], hcs: [], written: [], unwritable: null, runs: [], sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, visible: true }, more);
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, width, height, id, opacity, tooltip and what a click does. */
+/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, border colour as `edge`, width, height, id, opacity, tooltip, what a click does and what the pointer coming onto it or leaving it does, as `hover`. */
 function element(): any {
   const node: any = { texts: [], kids: [] };
   const proxy: any = new Proxy(node, {
@@ -32,6 +32,8 @@ function element(): any {
       if (name === "h") return (height: number | string) => ((target.high = height), proxy);
       if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
       if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
+      if (name === "on_hover") return (hover: (hovered: boolean, cx: object) => void) => ((target.hover = hover), proxy);
+      if (name === "border_color") return (color: string) => ((target.edge = color), proxy);
       return () => proxy;
     },
   });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { usedOf } from "../herdr/mods/hive/used.js";
@@ -73,16 +73,19 @@ const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
 const asksFor = (view: string) => ["layout.select", { stack: "right-body", child: view }];
 
-test("the row has the tabs Dashboard, Routines, Services, Tests, Machines and Factories with their counts, Routines with none while routines run and have ended, then the icons of the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
+test("the row has the tabs Dashboard, Routines, Services, Machines and Factories with their counts, Routines with none while routines run and have ended, then the icons of the tests, the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
   fakeHerdr();
   const routines = { running: [{ name: "flaky-tests", pid: 7, since: 1, ended: 4, waiting: 2 }], ended: [{ id: "flaky-tests-1", name: "flaky-tests", how: "stopped", runs: 4 }] };
   newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }], routines }, "hive-all-machines": { count: 3, level: "critical" } } });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Tests", "Machines", "3", "Factories"]);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-routines", "view-services-tab", "view-runs", "view-machines", "view-factories", "view-work", "view-pixel", "view-settings"]);
-  assert.deepEqual(["view-work", "view-pixel", "view-settings"].map((id) => ids.get(id).tip), ["Terminals", "Hive", "Settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(["view-runs", "view-work", "view-pixel", "view-settings"].map((id) => ids.get(id).tip), ["Tests", "Terminals", "Hive", "Settings"]);
+  const [report] = ids.get("view-runs").kids;
+  assert.equal(report.file, "mods/hive/report.svg");
+  assert.ok(existsSync(path.join(import.meta.dirname, "../herdr", report.file)));
 
   const { find }: any = await import("../herdr/mods/hive/chat.js");
   const layout = JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8"));
@@ -101,14 +104,14 @@ test("the row has the tabs Dashboard, Routines, Services, Tests, Machines and Fa
   const lit = (view: string) => {
     world.layout = stack(view);
     const { ids } = draw();
-    return ["view-work", "view-pixel", "view-settings"].filter((id) => {
+    return ["view-runs", "view-work", "view-pixel", "view-settings"].filter((id) => {
       const icon = ids.get(id);
       const isLit = "fill" in icon;
       assert.deepEqual([icon.color, isLit && icon.fill], isLit ? ["foreground", "selected"] : ["muted", false]);
       return isLit;
     });
   };
-  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], ["view-pixel"], [], [], []]);
+  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], ["view-pixel"], ["view-runs"], [], []]);
 });
 
 test("Herdr's first draws, before it knows its spaces and tabs, leave the Dashboard, and going to another tab then shows the terminals", async () => {
@@ -159,7 +162,7 @@ async function tab(width = 800) {
 
 const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 
-test("the Tests tab draws both charts above the vCPU-hours, each with its own scale, with one key and each machine's colour, this Mac at the bottom", async (t) => {
+test("the Tests view draws both charts above the vCPU-hours, each with its own scale, with one key and each machine's colour, this Mac at the bottom", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
   const { see, answer } = await tab();
   world.layout = stack("runs");
@@ -186,7 +189,7 @@ test("the Tests tab draws both charts above the vCPU-hours, each with its own sc
   }
 });
 
-test("with a name for this computer, the Tests tab has it in place of This Mac in the key, the bars, the machines and the last runs, first and at the bottom", async (t) => {
+test("with a name for this computer, the Tests view has it in place of This Mac in the key, the bars, the machines and the last runs, first and at the bottom", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 15, 10, 37) });
   const { see, answer } = await tab();
   world.layout = stack("runs");
@@ -239,7 +242,7 @@ test("the chart goes on to now once a minute has passed, also with no new run, a
   assert.deepEqual(await after(5), [1, "10:38"]);
 });
 
-test("the Tests tab reads the runs as it is opened and then by its timer, but not while another shows or the window is hidden", async () => {
+test("the Tests view reads the runs as it is opened and then by its timer, but not while another shows or the window is hidden", async () => {
   const { draw, tick } = await tab();
   draw();
   tick();
@@ -261,7 +264,7 @@ test("the Tests tab reads the runs as it is opened and then by its timer, but no
   assert.equal(world.reads.length, 2);
 });
 
-test("the Tests tab lists the last runs below the machines, in the order that runs.ts has them", async () => {
+test("the Tests view lists the last runs below the machines, in the order that runs.ts has them", async () => {
   const { see, answer } = await tab();
   world.layout = stack("runs");
   const last = [
@@ -290,7 +293,7 @@ const SAYS: [what: string, said: object, text: string, chart: boolean][] = [
   ["the runs can't be read", { code: 1, stdout: "", stderr: "node:fs:1\n\nError: EACCES: permission denied, open 'compute.jsonl'\n    at open" }, "Couldn't read the runs: EACCES: permission denied, open 'compute.jsonl'", false],
 ];
 for (const [what, said, text, chart] of SAYS) {
-  test(`the Tests tab says so when ${what}`, async () => {
+  test(`the Tests view says so when ${what}`, async () => {
     const { see, answer } = await tab();
     world.layout = stack("runs");
     assert.deepEqual((await answer(said)).slice(-1), [text]);
@@ -301,7 +304,7 @@ for (const [what, said, text, chart] of SAYS) {
 /** Each row is a view, its part of the stack, and the file and the class that draw it. The Dashboard has a case of its own above. */
 const VIEWS: [what: string, part: string, file: string, name: string][] = [
   ["the Routines tab", "routines", "routineview.js", "RoutinesView"],
-  ["the Tests tab", "runs", "runs.js", "RunsView"],
+  ["the Tests view", "runs", "runs.js", "RunsView"],
   ["the Machines tab", "machines", "machines.js", "MachinesView"],
   ["the Factories tab", "factories", "factories.js", "FactoriesView"],
   ["the pixel hive", "pixel", "pixel.js", "PixelHive"],

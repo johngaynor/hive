@@ -194,24 +194,30 @@ export function chainsBody(t, state, search, cards, starts) {
 /**
  * The Dependencies tab: the space's own issues, and another space's that blocks one of them, as small cards in columns
  * by how many steps they wait, as graphOf in graph.js places them, with those that have no relations in rows under
- * the graph. `width` is the panel's, which those rows wrap to.
+ * the graph. `width` is the panel's, which those rows wrap to. `lit` has the id of the issue that the pointer is on, or
+ * null, as `id`, and what the pointer coming onto a card and leaving it do with the card's id, as `enter` and `leave`.
+ * That card, its lines and the cards at their other ends are in the accent colour.
  */
-export function dependenciesBody(t, state, search, _cards, _starts, width) {
+export function dependenciesBody(t, state, search, _cards, _starts, width, lit = { id: null, enter() {}, leave() {} }) {
   const { shown, el } = noted(t, state, search);
   const graph = graphOf(shown, state.all ?? [], state.label ?? null, width - 12);
+  const litLinks = new Set(graph.links.filter(({ from, to }) => lit.id !== null && (from === lit.id || to === lit.id)));
+  const litCards = new Set([...litLinks].flatMap(({ from, to }) => [from, to]));
+  if (graph.cards.some(({ issue }) => issue.id === lit.id) || graph.free.some(({ issue }) => issue.id === lit.id)) litCards.add(lit.id);
+  const card = (one) => depCard(t, one, litCards.has(one.issue.id), lit);
   const heading = (text, { left, width: wide }, top) => div().absolute().left(left).top(top).w(wide).text_size(11).font_semibold().text_color(t.muted).truncate().child(text);
   return el.child(div().id("deps").flex_1().min_h(0).w_full().p(6).overflow_scroll()
     .child(div().relative().flex_none().w(graph.width).h(graph.height)
-      .children(graph.links.map((link) => connector(t, link, graph)))
+      .children(graph.links.map((link) => connector(t, link, graph, litLinks.has(link))))
       .children(graph.columns.map((column) => heading(column.heading, column, column.top)))
-      .children(graph.cards.map((card) => depCard(t, card)))
+      .children(graph.cards.map(card))
       .when(graph.free.length > 0, (el) => el.child(heading("No relations", graph.free[0], graph.freeTop)))
-      .children(graph.free.map((card) => depCard(t, card)))));
+      .children(graph.free.map(card))));
 }
 
-/** The line from a blocker to what it blocks, in the Dependencies tab, as graphOf works it out: its boxes, and the square at its end, in the dim colour. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
-function connector(t, { from, to, segments, end }, graph) {
-  const box = ({ left, top, width, height }) => div().absolute().left(left).top(top).w(width).h(height).bg(t.dim);
+/** The line from a blocker to what it blocks, in the Dependencies tab, as graphOf works it out: its boxes, and the square at its end, in the dim colour, or the accent colour when it is `lit`. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
+function connector(t, { from, to, segments, end }, graph, lit) {
+  const box = ({ left, top, width, height }) => div().absolute().left(left).top(top).w(width).h(height).bg(lit ? t.accent : t.dim);
   return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(graph.width).h(graph.height)
     .children([...segments.map(box), box({ ...end, width: END, height: END })]);
 }
@@ -219,13 +225,22 @@ function connector(t, { from, to, segments, end }, graph) {
 /** How big the square is at the blocked end of a line, as graphOf has it. */
 const END = 6;
 
-/** A card of the Dependencies tab, at its place: the issue's identifier, and its status under it. Pointing at it shows its title, and names the space of another space's issue. A click opens it in Linear. */
-function depCard(t, { issue: { id, identifier, title, url, state }, space, left, top, width, height }) {
+/**
+ * A card of the Dependencies tab, at its place: the issue's identifier, and its status under it, with its border and
+ * identifier in the accent colour when it is `lit`. Pointing at it shows its title, names the space of another space's
+ * issue, and makes it the issue that `pointed`, as dependenciesBody has it, lights. A click opens it in Linear.
+ */
+function depCard(t, { issue: { id, identifier, title, url, state }, space, left, top, width, height }, lit, pointed) {
   const tip = space === null ? title : `${title}\nOf the space ${space}, not this one`;
-  return v_flex().id(`dep-${id}`).absolute().left(left).top(top).w(width).h(height).px(10).justify_center().rounded(6).border_1().border_color(t.border).bg(t.surface).cursor_pointer().text_size(12)
+  return v_flex().id(`dep-${id}`).absolute().left(left).top(top).w(width).h(height).px(10).justify_center().rounded(6).border_1().border_color(lit ? t.accent : t.border).bg(t.surface).cursor_pointer().text_size(12)
     .tooltip(tip)
     .on_click((_event, cx) => cx.open_url(url))
-    .child(div().truncate().font_family(MONO).text_color(t.foreground).child(identifier))
+    .on_hover((hovered, cx) => {
+      if (hovered) pointed.enter(id);
+      else pointed.leave(id);
+      cx.notify();
+    })
+    .child(div().truncate().font_family(MONO).text_color(lit ? t.accent : t.foreground).child(identifier))
     .child(div().truncate().text_size(11).text_color(t.muted).child(state.name));
 }
 
