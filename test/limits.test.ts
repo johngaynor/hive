@@ -274,7 +274,7 @@ for (const [billing, account, says, color, tip, apiKey = DEFAULT] of BILLINGS) {
     for (const accounts of reads) {
       const later = context();
       start.timers[0]!.tick(later);
-      world.reads.shift()(printed(billing, accounts, account));
+      world.reads.shift()(printed(billing, accounts, account, apiKey));
       await Promise.all(later.spawned);
     }
     assert.deepEqual(world.runs, [["layout.resize", { id: "hive-limits", px: 64 }]]);
@@ -297,8 +297,8 @@ test("the line stays Agents: subscription until the accounts are read, whatever 
   assert.deepEqual(billed(section), [{ text: "Agents: subscription", color: "muted" }]);
 });
 
-/** What spend.ts prints when the organization has spent `cents` this month, by figures from `refreshedAt`. */
-const SPENT = (cents: number, refreshedAt: string | null) => ({ code: 0, stdout: `${JSON.stringify({ spend: { cents, refreshedAt } })}\n`, stderr: "" });
+/** What spend.ts prints when the API key called `key` has spent `cents` this month, by figures from `refreshedAt`, or the organization when that is null. */
+const SPENT = (cents: number, refreshedAt: string | null, key: string | null = "default") => ({ code: 0, stdout: `${JSON.stringify({ spend: { cents, refreshedAt }, ...(key === null ? {} : { key }) })}\n`, stderr: "" });
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000 - 60_000).toISOString();
 
 /** What the section shows of the API spend: beside what in the wide one, with which tooltip, and what the narrow one's tooltip says of it. */
@@ -317,9 +317,11 @@ function spending(section: any) {
 
 /** Each row is how hive's agents are billed, what spend.ts answers, and the figure that the section shows beside the billing with its tooltip, or null for none. */
 const SPENDS: [what: string, billing: string | null, answer: object, figure: [short: string, line: string] | null][] = [
-  ["a total from 2 hours ago", "api", SPENT(1234, hoursAgo(2)), ["$12.34", "API spend this month: about $12.34, as of 2h ago"]],
-  ["a total with no age", "api", SPENT(123456, null), ["$1,234.56", "API spend this month: about $1,234.56"]],
-  ["a total, with Billing Subscription", "subscription", SPENT(1234, hoursAgo(2)), null],
+  ["the total of the key that pays, from 2 hours ago", "api", SPENT(1234, hoursAgo(2)), ["$12.34", "API spend of default this month: about $12.34, as of 2h ago"]],
+  ["the total of the key that pays, with no age", "api", SPENT(123456, null), ["$1,234.56", "API spend of default this month: about $1,234.56"]],
+  ["the organization's total, read before the billing was API", "api", SPENT(1234, hoursAgo(2), null), null],
+  ["the total of another key, read before the key that pays was picked", "api", SPENT(1234, hoursAgo(2), "work"), null],
+  ["the organization's total, with Billing Subscription", "subscription", SPENT(1234, hoursAgo(2), null), null],
   ["a total, with the billing not known", null, SPENT(1234, hoursAgo(2)), null],
   ["no Admin key", "api", NO_ADMIN_KEY, null],
   ["a problem", "api", { code: 0, stdout: `${JSON.stringify({ problem: "Anthropic refused the Admin key." })}\n`, stderr: "" }, null],
@@ -364,12 +366,42 @@ test("the section reads the API spend every 15 minutes, and shows at once what t
   assert.equal(world.asked.length, asked, "nothing is read while the window can't be seen");
   world.visible = true;
   const { tellSpend } = await import("../herdr/mods/hive/usage.js");
-  tellSpend({ spend: { cents: 99, refreshedAt: null } }); // As the settings do once spend.ts has read the spend of a new Admin key.
+  tellSpend({ spend: { cents: 99, refreshedAt: null }, key: "default" }); // As the settings do once spend.ts has read the spend of a new Admin key.
   assert.deepEqual(spending(section).beside, ["Agents: API default", "$0.99"]);
   tellSpend(null); // As they do once the Admin key is removed.
   assert.equal(spending(section).beside, null);
   assert.equal(world.asked.length, asked, "the section hasn't read again");
 });
+
+/** Each row is what the section reads the billing and the key as, after the first read, and whether it then reads the spend again. */
+const PAYERS: [what: string, billing: string | null, apiKey: Reading["apiKey"], again: boolean][] = [
+  ["another key is picked in ~/.hive/api-key", "api", PAYS("work"), true],
+  ["~/.hive/billing is set to subscription", "subscription", DEFAULT, true],
+  ["nothing changes", "api", DEFAULT, false],
+  ["the billing can't be read", null, DEFAULT, false],
+];
+for (const [what, billing, apiKey, again] of PAYERS) {
+  test(`when ${what}, the section's next read ${again ? "has the spend read again, with no figure until then" : "doesn't have the spend read again"}`, async () => {
+    const { section, start } = await open({}, SPENT(1234, null));
+    world.reads.shift()(printed("api", { "me@acme.test": 20 }));
+    await Promise.all(start.spawned);
+    assert.deepEqual(spending(section).beside, ["Agents: API default", "$12.34"]);
+
+    const asked = world.asked.length;
+    const later = context();
+    start.timers[0]!.tick(later);
+    world.reads.shift()(printed(billing, { "me@acme.test": 20 }, OWN, apiKey));
+    await Promise.all(later.spawned);
+    if (again || billing === null) assert.equal(spending(section).beside, null, "the figure of the one before isn't shown as this one's");
+    else assert.deepEqual(spending(section).beside, ["Agents: API default", "$12.34"]);
+    const scripts = world.asked.slice(asked).map((one: [string, string[]]) => one[1][0]!.split("/").pop());
+    assert.deepEqual(scripts, again ? ["limits.ts", "spend.ts"] : ["limits.ts"]);
+    if (!again || billing !== "api") return;
+    world.reads.shift()(SPENT(500, null, apiKey!.name));
+    await Promise.all(later.spawned);
+    assert.deepEqual(spending(section).beside, [`Agents: API ${apiKey!.name}`, "$5.00"]);
+  });
+}
 
 test("a click in the settings changes what the section says at once, and so does its next read, also one that fails", async () => {
   const { section, start } = await open();
@@ -394,6 +426,8 @@ test("a click in the settings changes what the section says at once, and so does
     world.reads.shift()(answer);
     await Promise.all(later.spawned);
     assert.deepEqual(billed(section).map(({ text }) => text), [says]);
+    for (const spent of world.reads.splice(0)) spent(NO_ADMIN_KEY); // The spend is read again after a change of billing.
+    await Promise.all(later.spawned);
   }
 });
 

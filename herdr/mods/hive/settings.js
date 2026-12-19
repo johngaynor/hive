@@ -38,7 +38,9 @@
 // read the organization's API spend this month. Once keys.ts says that it is set,
 // as the dialog opens and after it is saved, the dialog runs spend.ts, which reads
 // it, and shows the total, and how old Anthropic's figures are, or why it has none.
-// It shares what spend.ts said through usage.js. With no Admin key, nothing runs.
+// With Billing API, that is the spend of the API key that hive's agents are billed
+// to, which the line names. It shares what spend.ts said through usage.js. With no
+// Admin key, nothing runs.
 //
 // With an Admin key, the part below it also has the plan's monthly API credit, in
 // dollars, and the day of the month it arrives, each in a box set with Enter or
@@ -46,7 +48,8 @@
 // and it saves that, or refuses it with why, and then reads the spend again. Each
 // box shows what is kept once spend.ts has said it, unless something else is typed
 // there. With both set, the line says how much of the credit is used, from the
-// last credit day, and never more than the credit.
+// last credit day, and never more than the credit. A key's spend is counted from
+// that day too, but says nothing of the credit, which is the organization's.
 //
 // Layout's is a choice of Vibe or Work for the sidebar, one for this computer,
 // whatever space you are in. layout.js keeps it, and applies it at once.
@@ -59,7 +62,7 @@ import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, s
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { LAYOUTS, layoutChoice, setLayout } from "./layout.js";
 import { keyOf } from "./teams.js";
-import { noteOf, pick, picked, row, shown, tellSpend, usage } from "./usage.js";
+import { noteOf, pick, picked, row, shown, spend, tellSpend, usage } from "./usage.js";
 
 const SIZE = { width: 520, height: 720 };
 /** How long keys.ts gets, in milliseconds. It gives the keychain 30 seconds, and then has to say so. */
@@ -186,6 +189,7 @@ const STATES = [
   { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, account: { on: null, busy: false, say: { text: "/Users/you/.hive/account has something other than the name of a folder in it, so hive can't tell which account its agents run on.", bad: true } }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
   { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
   { space: "api", say: null, credits: { busy: true }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z", used: 1234 }, credit: { dollars: 200, day: 15 } } },
+  { space: "api", say: null, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z" }, key: "work", credit: { dollars: 200, day: 15 } } },
   { space: "api", say: null, credits: { busy: false, credit: { text: "The monthly credit has to be a positive number of dollars, such as 200.", bad: true }, day: { text: "The credit day has to be a whole number from 1 to 31.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, spend: { spend: { cents: 41280, refreshedAt: null, used: 19950 }, credit: { dollars: 199.5, day: 31 } } },
   { space: "api", say: { text: "Linear has no team with the key XYZ.", bad: true }, keys: { linear: { set: false }, admin: { set: false }, environment: false, apiKeys: { problem: "it gave no answer in 30 seconds" } }, apiKey: { on: null, busy: false, say: { text: "Which API key hive's agents are billed to can't be saved in /Users/you/.hive/api-key: EACCES: permission denied, open '/Users/you/.hive/api-key.new'", bad: true } }, billing: { mode: "subscription", busy: false, say: { text: "Who pays for hive's agents can't be saved in /Users/you/.hive/billing: EACCES: permission denied, open '/Users/you/.hive/billing.new'", bad: true } } },
   {
@@ -202,6 +206,8 @@ export class Settings {
   billing = UNREAD;
   account = UNREAD_ACCOUNT;
   apiKey = UNREAD_API_KEY;
+  /** The names of the API keys that were saved or removed since api-key.ts last answered. The name of the picked one is the same then, but the spend is another key's. */
+  changedKeys = new Set();
   /** What keys.ts said, or null before that. */
   keys = null;
   /** The same as `say`, for the box of each key, by the key's name in KEYS. */
@@ -214,6 +220,8 @@ export class Settings {
   pickIsOld = false;
   /** The organization's API spend this month: null while there is no line for it, `{ reading: true }` while spend.ts runs, and else what spend.ts said, as `{ spend }` or `{ problem }`, with `credit` when it said one. */
   spend = null;
+  /** How many reads of the spend have started. What an earlier one says is left out once a later one has, since it may be of who paid before. */
+  spendReads = 0;
   /** The same as `say`, for the box of the credit and of its day, by its name in CREDITS. */
   creditSays = {};
   /** Whether the credit or its day is being set. Only one is at a time, since each run of spend.ts saves the file whole. */
@@ -276,13 +284,14 @@ export class Settings {
     const sent = box.value();
     this.creditBusy = true;
     this.creditSays[name] = null;
+    const read = this.spendReads;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/spend.ts`, CREDITS[name].flag, sent.trim()], { timeout: SPEND_MS });
         if (code !== 0) throw new Error(reason(code, stderr));
         if (box.value() === sent) this.creditFilled[name] = sent; // So that it shows the value as it is kept, but not over what was typed meanwhile.
-        this.took(readable(stdout));
+        if (read === this.spendReads) this.took(readable(stdout)); // A later read says what is kept too.
       } catch (error) {
         this.creditSays[name] = { of: sent, text: error.message, bad: true };
       } finally {
@@ -327,8 +336,9 @@ export class Settings {
     this.askBilling(cx, mode);
   }
 
-  /** Has billing.ts set `mode`, when there is one, and marks what it then says is on. */
+  /** Has billing.ts set `mode`, when there is one, and marks what it then says is on. Once it is set to another mode, the spend is read again, since it is a key's in API mode and the organization's else, and the one from before would pass for the other. */
   askBilling(cx, mode) {
+    const was = this.billing.mode;
     cx.spawn(async (cx) => {
       let on = null;
       let say = null;
@@ -341,6 +351,7 @@ export class Settings {
       }
       this.billing = { mode: on, busy: false, say };
       tellBilling(on);
+      if (mode !== undefined && on !== was) this.askSpend(cx);
       cx.notify();
     });
   }
@@ -381,8 +392,10 @@ export class Settings {
     this.askApiKey(cx, name);
   }
 
-  /** Has api-key.ts pick the key called `name`, when there is one, and marks what it then says is on. */
+  /** Has api-key.ts pick the key called `name`, when there is one, and marks what it then says is on. The spend is read again in any mode but Subscription once another key is on than was known before, or it is missing or no longer is, or it was saved or removed, since the one from before is another key's. The dialog's first read finds no other key than askKeys has the spend read of. */
   askApiKey(cx, name) {
+    const first = this.apiKey === UNREAD_API_KEY;
+    const was = this.apiKey.on;
     cx.spawn(async (cx) => {
       let on = null;
       let say = null;
@@ -402,12 +415,18 @@ export class Settings {
       }
       this.apiKey = { on, busy: false, say };
       tellApiKey(on);
+      const another = !first && (on?.name !== was?.name || on?.missing !== was?.missing);
+      const changed = on === null ? this.changedKeys.size > 0 : this.changedKeys.has(on.name);
+      this.changedKeys.clear();
+      if (this.billing.mode !== "subscription" && (another || changed)) this.askSpend(cx);
       cx.notify();
     });
   }
 
-  /** Reads again whether the API key that is picked is missing, once any read or save of the pick that goes on has ended. */
-  askAgain(cx) {
+  /** Once the API key called `name` was saved or removed, reads again whether the one that is picked is missing, once any read or save of the pick that goes on has ended. The sidebar's figure goes at once when it is that key's, as it may be of the one before, and the dialog can close before the spend is read again. */
+  askAgain(name, cx) {
+    this.changedKeys.add(name);
+    if (spend()?.key === name) tellSpend(null);
     if (this.apiKey.busy) {
       this.pickIsOld = true;
       return;
@@ -433,6 +452,7 @@ export class Settings {
       return;
     }
     this.spend = { reading: true };
+    const read = ++this.spendReads;
     cx.spawn(async (cx) => {
       let answer;
       try {
@@ -440,6 +460,7 @@ export class Settings {
       } catch (error) {
         answer = { problem: error.message };
       }
+      if (read !== this.spendReads) return;
       this.took(answer);
       cx.notify();
     });
@@ -487,7 +508,7 @@ export class Settings {
       await this.readKeys();
       this.keyBusy = false; // Only now, since keys.ts deletes the folder that the next key would go through.
       if (key === "admin") this.askSpend(cx); // The spend of the organization of the new key.
-      if (key === "anthropic") this.askAgain(cx); // The picked key may no longer be missing.
+      if (key === "anthropic") this.askAgain(name, cx); // The picked key may no longer be missing, or be another one.
       cx.notify();
     });
   }
@@ -539,7 +560,7 @@ export class Settings {
         const { on } = this.apiKey;
         if (on?.name === name) this.apiKey = { ...this.apiKey, on: { ...on, missing: true } }; // Else it would be listed as the one that is on.
       }
-      this.askAgain(cx);
+      this.askAgain(name, cx);
       cx.notify();
     });
   }
@@ -658,13 +679,15 @@ export function readable(text) {
   } catch {
     // As below.
   }
-  const { spend, problem, credit } = answer ?? {};
+  const { spend, problem, credit, key } = answer ?? {};
   const unreadable = { problem: "spend.ts gave an answer that can't be read." };
   const either = (value) => value === null || typeof value === "number";
   if (credit !== undefined && !(either(credit?.dollars) && either(credit?.day))) return unreadable;
   const told = credit === undefined ? {} : { credit: { dollars: credit.dollars, day: credit.day } };
   if (typeof problem === "string") return { problem, ...told };
-  if (spend === null || (typeof spend?.cents === "number" && (spend.refreshedAt === null || typeof spend.refreshedAt === "string") && (spend.used === undefined || typeof spend.used === "number"))) return { spend, ...told };
+  if (key !== undefined && typeof key !== "string") return unreadable;
+  const whose = key === undefined ? {} : { key };
+  if (spend === null || (typeof spend?.cents === "number" && (spend.refreshedAt === null || typeof spend.refreshedAt === "string") && (spend.used === undefined || typeof spend.used === "number"))) return { spend, ...whose, ...told };
   return unreadable;
 }
 
@@ -712,7 +735,7 @@ function unknown(problem) {
   return { linear: { problem }, admin: { problem }, apiKeys: { problem } };
 }
 
-/** What is said of the organization's API spend this month, as `spend` is in Settings, or null for no line. `now` is when it is drawn. */
+/** What is said of the API spend this month, as `spend` is in Settings, or null for no line. That is the spend of the API key that hive's agents are billed to when spend.ts names one, and else the organization's. `now` is when it is drawn. */
 export function spendLine(spend, now = Date.now()) {
   if (spend === null) return null;
   if (spend.reading) return { text: "Reading the API spend this month…", bad: false };
@@ -721,6 +744,11 @@ export function spendLine(spend, now = Date.now()) {
   const at = refreshedAt === null ? NaN : Date.parse(refreshedAt);
   const hours = Math.floor((now - at) / 3_600_000);
   const age = Number.isNaN(at) ? "" : `, as of ${hours < 1 ? "under 1h" : `${hours}h`} ago`;
+  if (spend.key !== undefined) {
+    // The credit is the organization's, so it only says where the period starts.
+    const since = spend.credit?.dollars != null && spend.credit?.day != null ? "since the credit day" : "this month";
+    return { text: `API spend of ${spend.key} ${since}: about ${money(cents)}${age}`, bad: false };
+  }
   const credit = spend.credit?.dollars ?? null;
   if (used === undefined || credit === null) return { text: `API spend this month: about ${money(cents)}${age}`, bad: false };
   const whole = money(Math.round(credit * 100), true);
