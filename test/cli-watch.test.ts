@@ -6,9 +6,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { END } from "../src/factory.ts";
 import { readDid } from "../src/log.ts";
-import { git, isLocked, lockRun, lockWatch, readLook, readRun, saveRun } from "../src/store.ts";
+import { git, isLocked, lockRun, lockWatch, readLook, readRun, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, inSpace, newRun, setEnv, until } from "./fake-claude.ts";
+import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, inSpace, newRun, ownSpaceFolder, setEnv, until } from "./fake-claude.ts";
 import { CLI, FACTORY, STOPS, asks, hive } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
@@ -72,6 +72,21 @@ for (const [yaml, runs, space, says] of WATCHING) {
     assert.equal(status, 0);
   });
 }
+
+test("hive watch from the folder of a space with one repo watches that repo, as from its main folder", async (t) => {
+  fakeGh(t);
+  setEnv(t, "LINEAR_API_KEY", undefined);
+  const { checkout } = clonedRepo(t);
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: ownSpaceFolder(checkout), stdio: ["ignore", "pipe", "ignore"] });
+  const exited = once(watching, "exit");
+  let printed = "";
+  watching.stdout.on("data", (text) => (printed += text));
+  await until("the watch has started", () => printed.includes("\n"));
+  assert.ok(printed.startsWith(`Watching every card of ${checkout}, once a minute.`), printed);
+  assert.notEqual(watchOf(checkout), null, "the watch is the repo's");
+  watching.kill("SIGINT");
+  await exited;
+});
 
 for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits for its sessions to end, so that the next one never runs a second beside them`, async (t) => {
   const { PATH } = process.env;

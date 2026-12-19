@@ -11,18 +11,19 @@ import { startWith } from "../herdr/mods/hive/starting.js";
 import { git, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, modeOf, newRun, setEnv, until } from "./fake-claude.ts";
+import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, modeOf, newRun, ownSpaceFolder, setEnv, until } from "./fake-claude.ts";
 import { FACTORY, asks, hive, twoSlices, workingClaude } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";
 
-/** Each row is a command that goes on with a card, and the hand-offs that the card has by then. With null, the command starts the card. */
-const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null][] = [
-  [["run", FACTORY, "A card"], null],
-  [["answer", "A number."], [{ step: "plan", text: "Which?", next: null, needsHuman: true, session: "main", answers: [] }]],
-  [["resume"], [{ step: "plan", text: "No.", next: null, session: "main", answers: [] }]],
+/** Each row is a command that goes on with a card, the hand-offs that the card has by then, and where the command is run, given the repo's main folder and the card's worktree. With null, the command starts the card. */
+const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null, where: [name: string, (checkout: string, folder: string) => string]][] = [
+  [["run", FACTORY, "A card"], null, ["the repo's main folder", (checkout) => checkout]],
+  [["run", "A card"], null, ["its space's folder", ownSpaceFolder]],
+  [["answer", "A number."], [{ step: "plan", text: "Which?", next: null, needsHuman: true, session: "main", answers: [] }], ["the card's worktree", (_, folder) => folder]],
+  [["resume"], [{ step: "plan", text: "No.", next: null, session: "main", answers: [] }], ["the card's worktree", (_, folder) => folder]],
 ];
-for (const [args, handoffs] of FROM_CHAT) {
-  test(`a card that a chat runs with hive ${args[0]} runs on to its hand-off when the chat is killed`, async (t) => {
+for (const [args, handoffs, [where, from]] of FROM_CHAT) {
+  test(`a card that a chat runs with hive ${args[0]}${args[0] === "run" ? ` from ${where}` : ""} runs on to its hand-off when the chat is killed`, async (t) => {
     const { started, finish } = workingClaude(t);
     const { checkout } = clonedRepo(t);
     const folder = path.join(`${checkout}-worktrees`, "a-card");
@@ -31,7 +32,7 @@ for (const [args, handoffs] of FROM_CHAT) {
       saveRun({ ...newRun("A card", folder), handoffs });
     }
 
-    const { chat, printed } = await fromChat(handoffs === null ? checkout : folder, ...args);
+    const { chat, printed } = await fromChat(from(checkout, folder), ...args);
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
     const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/a-card.\n` : ""}Running plan, with foreman.`;
     assert.ok(printed.startsWith(says), printed);

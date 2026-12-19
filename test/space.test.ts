@@ -5,8 +5,8 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryOf } from "../src/space.ts";
-import { git, readRun } from "../src/store.ts";
-import { clonedRepo, fakeClaude, inSpace, setEnv } from "./fake-claude.ts";
+import { git, lockWatch, readRun } from "../src/store.ts";
+import { clonedRepo, fakeClaude, inSpace, ownSpaceFolder, setEnv } from "./fake-claude.ts";
 import { FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
@@ -110,6 +110,84 @@ for (const [what, factories, ...named] of LOOKUP) {
       started.push([path.join(`${checkout}-worktrees`, `card-${i}`), factory]);
       for (const [folder, factory] of started) assert.equal(readRun(folder)!.factory, factory);
     }
+  });
+}
+
+test("hive run from the folder of a space with one repo starts the card in that repo, as from its main folder", (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  const { status, stdout, stderr } = hive(ownSpaceFolder(checkout), "run", "A card");
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/a-card.\nRunning plan`), stdout);
+  assert.ok(stdout.includes(`\n  cd "${folder}"\n`), stdout);
+  assert.equal(git(folder, "branch", "--show-current"), "card/a-card");
+  assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
+  assert.equal(readRun(folder)!.factory, FACTORY);
+});
+
+for (const runs of [false, true]) {
+  test(`hive watching says the same from the folder of a space with one repo as from its main folder, when ${runs ? "a" : "no"} watch runs`, (t) => {
+    const { checkout } = clonedRepo(t);
+    if (runs) t.after(lockWatch(checkout)!);
+    const said = (cwd: string) => {
+      const { status, stdout, stderr } = hive(cwd, "watching");
+      return { status, stdout, stderr };
+    };
+    const there = said(checkout);
+    assert.equal(there.status, 0, there.stderr);
+    assert.ok(there.stdout.includes(checkout), there.stdout);
+    assert.deepEqual(said(ownSpaceFolder(checkout)), there);
+  });
+}
+
+/** Each row is a space that hive can't act on from its folder, how it comes to that, and what hive then says, given the space's folder and its repo's main folder. */
+const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[]][] = [
+  [
+    "two repos",
+    (t, space) => symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(space, "repos/api")),
+    (space, checkout) => [
+      `The space ${space} has more than one repo`,
+      `\n  api → `,
+      `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`,
+      "Run this from the main folder of the repo that you mean.",
+    ],
+  ],
+  [
+    "no links",
+    (_, space) => rmSync(path.join(space, "repos"), { recursive: true }),
+    (space) => [`The space ${space} has no repo`, `\n  ln -s "<repo's main folder>" "${space}/repos/"\n`.trimEnd()],
+  ],
+  [
+    "an only link that leads nowhere",
+    (_, space, checkout) => {
+      const link = path.join(space, "repos", path.basename(path.dirname(checkout)));
+      rmSync(link);
+      symlinkSync(path.join(checkout, "gone"), link);
+    },
+    (space, checkout) => [
+      `The space ${space} has no repo`,
+      `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`,
+      `\n  ln -s "<repo's main folder>" "${space}/repos/"`,
+    ],
+  ],
+];
+
+for (const [what, make, says] of NO_ONE_REPO) {
+  test(`from the folder of a space with ${what}, hive run, watching, watch and do say what to do and make nothing`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { checkout } = clonedRepo(t);
+    const space = ownSpaceFolder(checkout);
+    make(t, space, checkout);
+    for (const args of [["run", "A card"], ["watching"], ["watch"], ["do", "flaky-tests"]]) {
+      const { status, stdout, stderr } = hive(space, ...args);
+      assert.equal(status, 1, `${args.join(" ")}: ${stderr}`);
+      assert.equal(stdout, "");
+      for (const part of says(space, checkout)) assert.ok(stderr.includes(part), `${part} is in ${stderr}`);
+    }
+    assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+    assert.ok(!existsSync(`${checkout}-worktrees`));
+    assert.deepEqual(claude.calls(), []);
   });
 }
 

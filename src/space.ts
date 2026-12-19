@@ -5,7 +5,8 @@
 // up first among the space's own factories, the folders in its factories/, and
 // only then among those that hive ships, so the space's wins. It is outside
 // every worktree, so no card's agent has it in its checkout, and it is read
-// again each time.
+// again each time. A space's folder is also the place to run hive from: when the
+// space has one repo, hive there acts on that repo.
 
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -13,6 +14,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { HiveError } from "./error.ts";
 import { FactoryError, readFactory } from "./factory.ts";
+import { checkoutOf } from "./store.ts";
 import { worktreesOf } from "./worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../factories");
@@ -28,6 +30,25 @@ export function spaceOf(checkout: string): string {
     throw new HiveError(`${repo} is in more than one space, so hive can't tell which factory its cards go through:\n${list}\nRemove the link to it from the folder repos of all but one.`);
   }
   return space;
+}
+
+/** The main folder of the one repo of the space whose folder is `folder`, or null when `folder` is no space's folder. It throws a HiveError that says what to do when the space has more than one repo, or none, as when its links all lead to no git checkout. */
+export function repoOfSpace(folder: string): string | null {
+  const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
+  if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
+  const space = path.join(all, path.basename(path.resolve(folder)));
+  const repos = path.join(space, "repos");
+  const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort(); // Such as a stray .DS_Store.
+  const found = links.map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(repos, link))) }));
+  const checkouts = found.filter(({ main }) => main !== null && checkoutOf(main) !== null);
+  if (checkouts.length === 1) return checkouts[0]!.main!;
+  if (checkouts.length > 1) {
+    const list = checkouts.map(({ link, main }) => `  ${link} → ${main}`).join("\n");
+    throw new HiveError(`The space ${space} has more than one repo, so hive can't tell which one this is for:\n${list}\nhive works from a space's folder only when the space has one repo. Run this from the main folder of the repo that you mean.`);
+  }
+  const broken = found.map(({ link }) => `  ${path.join(repos, link)}`);
+  const leads = broken.length === 0 ? "" : `\nThese links in it lead to no git checkout:\n${broken.join("\n")}`;
+  throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "${space}/repos/"`);
 }
 
 /** The label in Linear that an issue in Todo needs for the watch to start it in the repo that `checkout` is of, as `Space/<name>` after the folder of the repo's space. It throws as spaceOf does. */
