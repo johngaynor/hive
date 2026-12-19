@@ -600,13 +600,13 @@ The panel closes the tabs called `hive: <card>` that it opened, once nothing run
 
 The list of cards starts none itself. **Start** in Block Chains does, as it says below. The list doesn't ask GitHub about pull requests either. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.
 
-**Issues**, the last of the three tabs, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
+**Issues**, the third of the four tabs, lists the open issues of a Linear team: those in triage, the backlog, to do and started. Each row has the issue's identifier, its title and the name of its status, and a click opens the issue in Linear. The tab's count says how many there are, whatever the search finds.
 
-- **Only the space's own issues are listed,** in Block Chains too: those with the label of the repo's space, `Space/<name>`, as the watch goes by, and those with no `Space` label at all, which every space lists. One with another space's label is left out, and so isn't in the count, so that spaces that share a team each see their own. One with no `Space` label has a tag, `no space`, in both tabs, since the watch won't start it from Todo until it has the space's label, which pointing at the tag names. hive puts the label on no issue. When the label can't be told, as with no repo or one in no space or in several, every open issue is listed, and none has the tag.
+- **Only the space's own issues are listed,** in Block Chains and Dependencies too: those with the label of the repo's space, `Space/<name>`, as the watch goes by, and those with no `Space` label at all, which every space lists. One with another space's label is left out, and so isn't in the count, so that spaces that share a team each see their own. One with no `Space` label has a tag, `no space`, in both tabs, since the watch won't start it from Todo until it has the space's label, which pointing at the tag names. hive puts the label on no issue. When the label can't be told, as with no repo or one in no space or in several, every open issue is listed, and none has the tag.
 - **They are grouped by status:** the started ones first, then to do, the backlog and triage. Several statuses of one kind, such as In Progress and In Review, are in the team's own order. In a group, the newest issue is first.
 - **A sub-issue is indented under its parent,** in the parent's group, whatever its own status. One whose parent isn't listed, such as a closed one, shows as any other issue.
 - **`card` marks an issue that has a card in the repo already,** so that you don't start it twice.
-- **The search box is for the list that shows,** Agents, Block Chains or Issues, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
+- **The search box is for the list that shows,** of the four tabs Agents, Block Chains, Issues and Dependencies, and keeps its words when you go to another. It finds an issue that has every word in its identifier, its title or its status.
 
 **Block Chains**, the tab between Agents and Issues, lists the same issues by what blocks them, so that you can see what can start now and what has to wait. Its rows are those of Issues, in four sections, one over the other, each with the newest first. A section with no issues isn't there.
 
@@ -633,6 +633,15 @@ The list of cards starts none itself. **Start** in Block Chains does, as it says
 - **They start one after the other,** in the order shown, and each row says from the click on that it is starting. If you close Herdr meanwhile, those that still wait for their turn aren't started.
 - **One that can't start doesn't stop the rest.** Its own row says why. Start all then tries it again, as its own Start does.
 - **It is dimmed** while every issue in the section is starting, and when Start is dimmed on the rows, for the reason that it gives when you point at it.
+
+**Dependencies**, the last tab, after Issues, places the same issues as small cards in columns by how many steps they wait for, so that you can see at a glance how far each one is from starting, also one with several blockers. A card has only the issue's identifier and, under it, its status. Pointing at it shows the issue's title, and a click opens it in Linear. The tab has no count, and reads the issues as the other two do. When the cards don't fit, the graph scrolls both ways. When the issues can't be read or there are none, it says so as Issues does.
+
+- **The first column, Nothing blocks it, has the issues that nothing listed blocks** but that block another one. Each other issue is in the column one past its deepest blocker, under **Waits for 1 step**, **Waits for 2 steps** and so on. Within a column, the newest is at the top. A blocker that is closed or in another team doesn't count.
+- **No relations,** in rows below the graph, has the issues that block nothing and that nothing listed blocks, so that they don't swamp it. Its rows wrap to the panel's width.
+- **Issues that block each other in a loop** are all drawn. Going through the issues from the newest, the blocker that closes the loop doesn't count toward the columns.
+- **Another space's blocker is a card too,** when it blocks one of the space's own issues. Pointing at it names its space, such as `Of the space web, not this one`.
+- **An issue with sub-issues is a card as any other.** Sub-issues don't count as relations.
+- **A search moves no card to another column.** It keeps the issues that it finds, and another space's blocker only when it finds an issue that it blocks. A column with none of them isn't there, and the others keep their headings.
 
 The gear at the end of the row of tabs opens the settings, which have three sections. **Linear** has the space's team, and whether your Linear key is set. **Claude** has how hive's agents are billed, which Claude account they work on, your Anthropic API keys and which of them pays in API mode, the usage of every account, and your Anthropic Admin key with the API spend that it reads. **Layout** has how the sidebar looks.
 
