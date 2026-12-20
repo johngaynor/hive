@@ -222,7 +222,7 @@ test("the main agent is allowed each git and gh command that its steps tell it t
   assert.deepEqual(own.filter((command) => !allows(rules, command)), []);
   /** The command, as the agent would run it, with something in place of each `<…>`. */
   const filled = (command: string) => {
-    const words: Record<string, string> = { branch: CARD, "default branch": "main", title: "'A title'", url: "https://github.com/acme/api/pull/1", run: "123" };
+    const words: Record<string, string> = { branch: CARD, "default branch": "main", title: "'A title'", run: "123" };
     const done = command.replace(/<([^<>]+)>/g, (_, name: string) => words[name] ?? "x");
     return done.endsWith("<<'EOF'") ? `${done}\nA body\nEOF` : done;
   };
@@ -434,7 +434,11 @@ const GUARDED: [command: string, says: string][] = [
   ["hive test", "nothing"],
   ["hive test step tests", "nothing"],
   ["hive test --changed", "nothing"],
-  ["gh pr view https://github.com/acme/api/pull/1", "nothing"],
+  ["gh pr view", "nothing"],
+  ["gh pr view 12", "nothing"],
+  ["gh pr view '#12'", "nothing"],
+  [`gh pr view ${CARD}`, "nothing"],
+  ["gh issue view 7", "nothing"],
   ["gh run view 123 --log-failed", "nothing"],
   ["gh pr create --base main --title 'A title' --body 'Some text'", "nothing"],
   [`gh pr list --head ${CARD} --json url --jq '.[0].url'`, "nothing"],
@@ -504,6 +508,15 @@ const GUARDED: [command: string, says: string][] = [
   ["gh pr create --body-file - < ~/.hive/name", "refused"],
   ["gh pr create --body-file - <<EOF\n$(cat ~/.hive/name)\nEOF", "refused"],
   ["gh pr view 1 --repo other/repo", "refused"],
+  ["gh pr view https://github.com/acme/api/pull/1", "refused"],
+  ["gh pr edit http://github.com/acme/api/pull/1 --title x", "refused"],
+  ["gh pr edit https://github.com/acme/api/pull/1 --body-file - <<'EOF'\nA body\nEOF", "refused"],
+  ["gh pr diff https://github.com/acme/api/pull/1", "refused"],
+  ["gh pr checks https://github.com/acme/api/pull/1", "refused"],
+  ["gh pr view other:branch", "refused"],
+  ["gh issue view https://github.com/acme/api/issues/1", "refused"],
+  [`gh issue view ${CARD}`, "refused"],
+  ["gh run view https://github.com/acme/api/actions/runs/1", "refused"],
   ["gh api user", "refused"],
   ["gh auth token", "refused"],
   ["GH_TOKEN=x gh pr list", "refused"],
@@ -544,7 +557,7 @@ const BODIES: [command: string, before: string, body: string][] = [
   [`gh pr create --base main --title "It's done" --body-file - <<'EOF'\nIt's $(done), with \`this\` and "that".\n\nEOF`, "gh pr create --base main --title 'It'\\''s done' --body-file ", `It's $(done), with \`this\` and "that".\n`],
   ["gh pr edit --body-file - <<'EOF'\nA body\nEOF", "gh pr edit --body-file ", "A body"],
   ["gh pr edit 12 -F - <<\"EOF\"\nA body\n# of lines\nEOF", "gh pr edit 12 --body-file ", "A body\n# of lines"],
-  ["gh pr edit https://github.com/acme/api/pull/1 --title 'A title' --body-file - <<'EOF'\n# A heading\n\nA line.\nEOF", "gh pr edit https://github.com/acme/api/pull/1 --title 'A title' --body-file ", "# A heading\n\nA line."],
+  ["gh pr edit 12 --title 'A title' --body-file - <<'EOF'\n# A heading\n\nA line.\nEOF", "gh pr edit 12 --title 'A title' --body-file ", "# A heading\n\nA line."],
   ["gh pr create --title 'A title' --body '## Try it\n\nRun it.'", "gh pr create --title 'A title' --body-file ", "## Try it\n\nRun it."],
   ["gh pr edit 12 -b \"# A\nB\"", "gh pr edit 12 --body-file ", "# A\nB"],
 ];

@@ -44,7 +44,7 @@ const ON_ITS_OWN = "on its own, by its plain name, with no variable set before i
 /** A gh flag: its long name, its short one or "", and whether it takes a value. */
 type Flag = [long: string, short: string, value: boolean];
 
-/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo. */
+/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo. Nor does the word that isn't a flag, which `ghArgs` takes only as a number, or for a `pr` command a branch, and never as a URL. */
 const GH: Record<string, { flags: Flag[]; args: number }> = {
   "pr create": {
     args: 0,
@@ -502,6 +502,9 @@ function ghArgs(sub: string, args: string[], stdin: string | null): { out: strin
       return `\`${arg}\` isn't taken: give each flag on its own, as \`-x value\` or \`--name value\``;
     } else {
       if (++positional > most) return `\`gh ${sub}\` takes ${most === 0 ? "no word" : "one word"} that isn't a flag`;
+      // gh takes a URL, or `owner:branch`, here too, which picks another repo as `--repo` does. A branch can't hold a `:`, and every URL does.
+      const pr = sub.startsWith("pr ");
+      if (!/^#?\d+$/.test(arg) && !(pr && !arg.includes(":") && !arg.startsWith("-"))) return `\`${arg}\` could pick another repo: give \`gh ${sub}\` ${pr ? "the number of a pull request, as `12` or `#12`, or its branch" : "a number, as `12`"}`;
       out.push(arg);
       continue;
     }
