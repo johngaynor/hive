@@ -12,12 +12,12 @@ import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./commands.ts";
-import { compute } from "./compute.ts";
+import { compute } from "./tests/compute.ts";
 import { DESIGN_KINDS, isSaved, recordSaved, repoDesignFolder, savedDesign, whenSaved } from "./design.ts";
 import type { DesignKind } from "./design.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./detach.ts";
 import type { Apart, Kept } from "./detach.ts";
-import { AlreadyRuns, dispatch, portIn } from "./dispatcher.ts";
+import { AlreadyRuns, dispatch, portIn } from "./tests/dispatcher.ts";
 import { noteCard } from "./ended.ts";
 import { HiveError } from "./error.ts";
 import { graphOf, mermaid, readFactory, readRoutine } from "./factory.ts";
@@ -27,7 +27,7 @@ import { FROM_LAUNCHD, installKind, installWatches, uninstallKind, uninstallWatc
 import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
 import { notify, pair, sendTest, unpair } from "./notify/run.ts";
-import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./reach.ts";
+import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./tests/reach.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./run.ts";
@@ -47,10 +47,10 @@ import { hearInterrupt } from "./stop.ts";
 import { keepWatch, newWatch } from "./watch/watch.ts";
 import type { Status } from "./watch/watch.ts";
 import { leftOpen } from "./watch/watch-close.ts";
-import { runTests } from "./tests.ts";
+import { runTests } from "./tests/tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName } from "./trackers/tracker.ts";
-import { keepAwake, sandboxNote, work } from "./worker.ts";
+import { keepAwake, sandboxNote, work } from "./tests/worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */

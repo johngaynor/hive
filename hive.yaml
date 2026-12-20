@@ -55,11 +55,11 @@ automerge-except:
   - src/watch/watch-stands.ts
   - src/watch/watch-starts.ts
   - src/github.ts
-  - src/tests.ts
-  - src/worker.ts
-  - src/worker.sh
-  - src/dispatcher.ts
-  - src/reach.ts
+  - src/tests/tests.ts
+  - src/tests/worker.ts
+  - src/tests/worker.sh
+  - src/tests/dispatcher.ts
+  - src/tests/reach.ts
   - src/no-limit.ts
   - src/guard.ts
   # The notifier, which holds the token of the human's bot and will act for them.

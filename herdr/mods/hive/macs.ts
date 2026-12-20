@@ -6,8 +6,8 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { standsHere } from "../../../src/stands.ts";
-import { onMachine } from "../../../src/tests.ts";
+import { standsHere } from "../../../src/tests/stands.ts";
+import { onMachine } from "../../../src/tests/tests.ts";
 import { readingOf } from "./reading.ts";
 import type { Reading } from "./reading.ts";
 
