@@ -4,7 +4,7 @@
 
 import { rmSync, statSync } from "node:fs";
 import { read, save } from "../files.ts";
-import { fileOf } from "../git.ts";
+import { fileOf } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
 
 const SERVICES_WAIT = "hive-services-wait.txt";

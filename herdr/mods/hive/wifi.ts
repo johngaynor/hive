@@ -2,7 +2,7 @@
 // bottom bar's widget. When the default route goes over an interface with an
 // active wired link, that is Ethernet, with the rate of its link in Mbps.
 // Otherwise it is the Wi-Fi: the rate of its link with the router, in Mbps, and
-// the signal, in dBm. With either, it gives the byte counters in and out of the
+// the signal and the noise, in dBm. With either, it gives the byte counters in and out of the
 // interface that the default route goes over, as netstat prints them, from which
 // wifi-reads.js works out the traffic in use. It reads only what route,
 // ifconfig, netstat and system_profiler say of the interfaces, which sends
@@ -10,11 +10,12 @@
 // connection. Run as a script, it prints that as JSON.
 // An error ends it with one line that says why.
 //
-// Run with --latency, it pings 1.1.1.1 three times and prints the average
-// round-trip in ms and the share of packets lost, or that no ping came back.
-// That sends a few hundred bytes over the network each time, and is the one
-// read that sends anything: wifi-reads.js asks for it every 5 seconds while the
-// widget or the cell shows.
+// Run with --latency, it pings the router, the gateway that route names, and
+// 1.1.1.1 three times each, at once, and prints for each the average round-trip
+// in ms and the share of packets lost, or that no ping came back, with the
+// router null when there is no gateway. That sends a few hundred bytes over
+// the network each time, and is the one read that sends anything:
+// wifi-reads.js asks for it every 5 seconds while the widget or the cell shows.
 //
 // Run with --test, and only then, it runs one measured test of download and
 // upload with macOS's networkQuality, which does use data, and prints what it
@@ -27,8 +28,8 @@ const run = promisify(execFile);
 
 /** The bytes that have gone in and out of an interface since it came up. */
 export type Counters = { in: number; out: number };
-/** The Wi-Fi's link and signal, or the rate of the Ethernet in use, or Wi-Fi that is off, or no Wi-Fi interface, or why it can't be read. */
-export type Link = { rate: number; signal: number } | { ethernet: number } | { off: true } | { none: true } | { problem: string };
+/** The Wi-Fi's link and signal, with the noise when macOS gives it, or the rate of the Ethernet in use, or Wi-Fi that is off, or no Wi-Fi interface, or why it can't be read. */
+export type Link = { rate: number; signal: number; noise?: number } | { ethernet: number } | { off: true } | { none: true } | { problem: string };
 /** The link, with the counters of the interface that the default route goes over, when there is one and netstat read it. */
 export type Wifi = Link & { bytes?: Counters & { interface: string } };
 
@@ -44,6 +45,11 @@ export const COMMAND: [file: string, args: string[]] = ["/usr/sbin/system_profil
 /** The interface that `route -n get default` names, or null when it names none. */
 export function routeOf(stdout: string): string | null {
   return /^\s*interface:\s*(\S+)\s*$/m.exec(stdout)?.[1] ?? null;
+}
+
+/** The router, the `gateway:` that `route -n get default` names, or null when it names none. */
+export function gatewayOf(stdout: string): string | null {
+  return /^\s*gateway:\s*(\S+)\s*$/m.exec(stdout)?.[1] ?? null;
 }
 
 /** The rate in Mbps of the wired link that `ifconfig <interface>` describes, such as 2500 for `media: autoselect (2500Base-T <full-duplex>)`, or null when it isn't active or has no wired rate, as Wi-Fi's `media: autoselect` and a VPN's utun have none. */
@@ -92,9 +98,10 @@ export function wifiOf(json: string): Link {
   const network = wifi.spairport_current_network_information ?? {};
   const rate = Number(network.spairport_network_rate);
   if (network.spairport_network_rate === undefined || !Number.isFinite(rate)) throw new Error("macOS didn't say the Wi-Fi link's rate");
-  const signal = /(-?\d+)\s*dBm/.exec(String(network.spairport_signal_noise ?? ""))?.[1];
+  // Such as "-52 dBm / -94 dBm": the signal, and then the noise.
+  const [signal, noise] = [...String(network.spairport_signal_noise ?? "").matchAll(/(-?\d+)\s*dBm/g)].map(([, dbm]) => Number(dbm));
   if (signal === undefined) throw new Error("macOS didn't say the Wi-Fi signal");
-  return { rate, signal: Number(signal) };
+  return { rate, signal, ...(noise === undefined ? {} : { noise }) };
 }
 
 /** The interface that the default route goes over, or null when there is none, with the rate of its wired link, or null when it has no active one. */
@@ -119,11 +126,15 @@ async function readCounters(name: string): Promise<Counters | null> {
   }
 }
 
-/** The average round-trip to the internet in ms, with the share of packets lost in %, or that no ping came back, with all of them lost. */
+/** The average round-trip to a host in ms, with the share of packets lost in %, or that no ping came back, with all of them lost. */
 export type Latency = { ms: number; lost: number } | { ms: null; lost: 100 };
+/** The latency to the router, or null when the default route names no gateway, and to the internet. */
+export type Latencies = { router: Latency | null; internet: Latency };
 
-/** The command that the latency's read runs, which sends a few hundred bytes: 3 pings, and no more than 4 seconds. */
-export const PING_COMMAND: [file: string, args: string[]] = ["/sbin/ping", ["-c", "3", "-t", "4", "1.1.1.1"]];
+/** The command that pings `host`, which sends a few hundred bytes: 3 pings, and no more than 4 seconds. */
+export const routerPing = (host: string): [file: string, args: string[]] => ["/sbin/ping", ["-c", "3", "-t", "4", host]];
+/** The command that the latency's read runs for the internet. */
+export const PING_COMMAND: [file: string, args: string[]] = routerPing("1.1.1.1");
 /** How long the latency's read may take, beyond the 4 seconds that ping gives itself. */
 const PING_MS = 10_000;
 
@@ -135,9 +146,25 @@ export function pingOf(output: string): Latency {
   return { ms: Number(average), lost: lost === undefined ? 0 : Number(lost) };
 }
 
-/** Pings the internet, which sends a few hundred bytes. ping's own ends, with no reply or no route, are no answer. It throws an Error only when ping can't run or takes too long. */
-export async function readLatency(): Promise<Latency> {
-  const [file, args] = PING_COMMAND;
+/** The router that the default route goes through, or null when there is none or route can't say. */
+async function readGateway(): Promise<string | null> {
+  try {
+    const [route, routeArgs] = ROUTE_COMMAND;
+    return gatewayOf((await run(route, routeArgs)).stdout);
+  } catch {
+    return null;
+  }
+}
+
+/** Pings the router and the internet at once, which sends a few hundred bytes to each. With no gateway, the router is null. It throws an Error only when a ping can't run or takes too long. */
+export async function readLatency(): Promise<Latencies> {
+  const gateway = await readGateway();
+  const [router, internet] = await Promise.all([gateway === null ? null : ping(routerPing(gateway)), ping(PING_COMMAND)]);
+  return { router, internet };
+}
+
+/** Runs one ping command. ping's own ends, with no reply or no route, are no answer. It throws an Error only when ping can't run or takes too long. */
+async function ping([file, args]: [file: string, args: string[]]): Promise<Latency> {
   try {
     const { stdout, stderr } = await run(file, args, { timeout: PING_MS });
     return pingOf(`${stdout}\n${stderr}`);

@@ -4,7 +4,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { git, ignoreFile } from "../../src/git.ts";
+import { git, ignoreFile } from "../../src/git/git.ts";
 import { lockRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { SERVICES_YAML, didOf, fakeDocker, ghPull } from "../fake-claude.ts";

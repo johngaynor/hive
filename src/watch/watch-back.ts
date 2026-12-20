@@ -6,8 +6,8 @@
 // was put in issues waits for those first.
 
 import { askOnIssue, endsOf } from "../card/card.ts";
-import { isBehind, updateBranch } from "../git/github.ts";
-import type { Pull } from "../git/github.ts";
+import { isBehind, updateBranch } from "../git/pulls.ts";
+import type { Pull } from "../git/pulls.ts";
 import { noteDid } from "../log.ts";
 import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentFor } from "../card/run.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { keepDesign, keptDesignFolder } from "../../src/spec/design.ts";
 import { HiveError } from "../../src/error.ts";
-import { git, ignoreFolder } from "../../src/git.ts";
+import { git, ignoreFolder } from "../../src/git/git.ts";
 import { cardName, dropWorktree, makeWorktree, pullDefaultBranch } from "../../src/git/worktree.ts";
 import { REAL_COMMANDS, TAMPERED, clonedRepo, setEnv, tamperedRepo } from "../fake-claude.ts";
 

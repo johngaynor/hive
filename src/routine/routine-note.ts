@@ -2,7 +2,7 @@
 // files inside git's own folder, which go with the checkout.
 
 import { read, save } from "../files.ts";
-import { fileOf } from "../git.ts";
+import { fileOf } from "../git/git.ts";
 import { heldSince, lock } from "../lock.ts";
 
 /** The routine that a throwaway checkout is of. */

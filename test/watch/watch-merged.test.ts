@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { Closing } from "../../src/card/card.ts";
 import { readDid } from "../../src/log.ts";
-import { fileOf, git } from "../../src/git.ts";
+import { fileOf, git } from "../../src/git/git.ts";
 import { holdOf, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";

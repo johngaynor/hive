@@ -13,7 +13,7 @@ import { readLines } from "../../src/log.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { MOST_TIMES, runCard } from "../../src/card/run.ts";
 import { startCard } from "../../src/card/start.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { answered, clonedRepo, commands, fakeClaude, ghPull, newRun } from "../fake-claude.ts";
