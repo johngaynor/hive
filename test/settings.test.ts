@@ -24,21 +24,28 @@ const API_KEY_SCRIPT = "/home/herdr/mods/hive/api-key.ts";
 /** What api-key.ts answers when hive's agents are billed to the API key called `name`, and whether the keychain has no item for it. */
 const PAYS = (name: string, missing = false) => ({ code: 0, stdout: `${JSON.stringify({ name, missing })}\n`, stderr: "" });
 
-/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts, account.ts and api-key.ts are asked is kept out of `world`. They have answered `keys`, `account` and `apiKey`, or wait for `answerKeys`, `answerAccount` and `answerApiKey` when that is null. */
-async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default")) {
+const NOTIFY_SCRIPT = "/home/herdr/mods/hive/notify.ts";
+/** What notify.ts answers when the events `on` are switched on, and why the file can't be followed, if it can't. */
+const SWITCHED = (on: string[], problem: string | null = null) => ({ code: 0, stdout: `${JSON.stringify({ on, problem })}\n`, stderr: "" });
+/** The events that are on when ~/.hive/notify isn't there. */
+const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you"];
+
+/** Opens the dialog, which then waits for the billing to be read. `opened` is the `cx` it was made with. What keys.ts, account.ts, api-key.ts and notify.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey` and `switches`, or wait for `answerKeys`, `answerAccount`, `answerApiKey` and `answerSwitches` when that is null. */
+async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON)) {
   newWorld(more);
   fakeHerdr();
   const { Settings } = await import("../herdr/mods/hive/settings.js");
   const opened = context();
   const settings = new Settings(opened);
   opened.open = false;
-  const asked = world.asked.splice(1, 3);
-  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]], ["node", [API_KEY_SCRIPT]]]);
-  const [answerKeys, answerAccount, answerApiKey] = world.reads.splice(1, 3);
+  const asked = world.asked.splice(1, 4);
+  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]], ["node", [API_KEY_SCRIPT]], ["node", [NOTIFY_SCRIPT]]]);
+  const [answerKeys, answerAccount, answerApiKey, answerSwitches] = world.reads.splice(1, 4);
   if (keys !== null) answerKeys(keys);
   if (account !== null) answerAccount(account);
   if (apiKey !== null) answerApiKey(apiKey);
-  return { settings, opened, answerKeys, answerAccount, answerApiKey };
+  if (switches !== null) answerSwitches(switches);
+  return { settings, opened, answerKeys, answerAccount, answerApiKey, answerSwitches };
 }
 
 const OK = (key: string, name: string) => ({ code: 0, stdout: JSON.stringify({ team: { key, name } }), stderr: "" });
@@ -131,7 +138,7 @@ for (const [was, other, spaces] of CHOICES) {
 
     world.reads.shift()(BILLED(was));
     await Promise.all(opened.spawned);
-    assert.equal(opened.later.notified, 4, "the dialog is drawn again after each of its four reads");
+    assert.equal(opened.later.notified, 5, "the dialog is drawn again after each of its five reads");
     const before = billing(settings);
     assert.deepEqual([before.on, before.dimmed, before.red], [[was], [false, false], []]);
     assert.ok(before.texts.some((text) => /cards and routines on this computer, from their next step on, and not chats/.test(text)));
@@ -442,7 +449,7 @@ const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, a
 ];
 for (const [what, space, answer, linear, admin] of KEY_LINES) {
   test(`the Linear and the Claude section each say how their key stands when ${what}`, async () => {
-    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null, null);
+    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null, null, null);
     /** The headings, the controls, and what is said of the keys, from the top. */
     const shown = () =>
       read(settings.draw(THEME)).texts
@@ -542,7 +549,7 @@ async function openWithKey(key: Key) {
     const at = (heading: string) => texts.findIndex(({ text }) => text === heading);
     // Each key's part ends where the next begins. The Admin key's ends at the monthly credit, when that is there, and else at Layout, the section after Claude's.
     const apiKeys = [texts.findIndex(({ text }) => ABOUT_API_KEY.test(text)), at("Usage")] as const;
-    const section = texts.slice(...({ linear: [0, at("Claude")], default: apiKeys, work: apiKeys, admin: [at("Admin key"), at("Monthly credit") === -1 ? at("Layout") : at("Monthly credit")], telegram: [at("Telegram"), texts.length] } as const)[of]);
+    const section = texts.slice(...({ linear: [0, at("Claude")], default: apiKeys, work: apiKeys, admin: [at("Admin key"), at("Monthly credit") === -1 ? at("Layout") : at("Monthly credit")], telegram: [at("Notifications"), at("Notifier")] } as const)[of]);
     const said = section.slice(section.findIndex(({ text }) => text === "Save") + 1);
     return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get(SAVED[of].button).alpha === 0.5 };
   };
@@ -792,11 +799,90 @@ const NO_CHAT = ["No chat is paired with the bot.", "muted"];
 const CHAT_PAIRED = (chat: string) => [`The chat ${chat} is paired with the bot.`, "muted"];
 const REMOVE_TOKEN = ["Remove token", "foreground"];
 
-/** The Telegram section, which comes last: what is said in it after its Save, each with its colour, and how opaque Pair is. */
+/** The Telegram part of the Notifications section, which comes last, between the switches and the notifier's line: what is said in it after its Save, each with its colour, and how opaque Pair is. */
 function telegramPart(settings: any) {
   const { texts, ids } = read(settings.draw(THEME));
-  const part = texts.slice(texts.findIndex(({ text }) => text === "Telegram"));
+  const part = texts.slice(texts.findIndex(({ text }) => text === "Notifications"), texts.findIndex(({ text }) => text === "Notifier"));
   return { said: part.slice(part.findIndex(({ text }) => text === "Save") + 1).map(({ text, color }) => [text, color]), pair: ids.get("settings-notifier-pair").alpha };
+}
+
+/** The events, in the order of their switches in the Notifications section. */
+const EVENTS = ["needs-human", "failed", "waiting-on-you", "started", "pr-opened", "merged", "routine-ended"];
+
+/** The switches of the Notifications section: those that are lit, whether each is dimmed, and what is said in red there before the bot's part. */
+function switches(settings: any) {
+  const { texts, ids } = read(settings.draw(THEME));
+  const at = EVENTS.map((event) => ({ event, at: ids.get(`settings-notify-${event}`) }));
+  const from = texts.findIndex(({ text }) => text === "Notifications");
+  const part = texts.slice(from, texts.findIndex(({ text }, i) => i > from && text === "Save"));
+  return {
+    lit: at.filter(({ at }) => "fill" in at).map(({ event }) => event),
+    dimmed: at.map(({ at }) => at.alpha === 0.5),
+    red: part.filter(({ color }) => color === "ansi1").map(({ text }) => text),
+    /** Clicks on the switch of `event` as it is drawn now. */
+    click: (event: string) => {
+      const cx = context();
+      ids.get(`settings-notify-${event}`).click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+  };
+}
+
+const BROKEN = "/home/.hive/notify has a line that names no event: \"sarted\", so the notifier sends the defaults: needs-human, failed, waiting-on-you. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, merged, routine-ended.";
+const NOT_SWITCHED = "Which events the notifier sends can't be saved in /home/.hive/notify: EACCES: permission denied, open '/home/.hive/notify.new'";
+/** Each row is what notify.ts answers as the dialog opens, and what is then said in red, the switch that is clicked, what notify.ts is then given, what it answers, and the switches then lit, and what is then said in red. */
+const SWITCHES: [what: string, first: object, red: string[], click: string, given: string[], answer: object, lit: string[], after: string[]][] = [
+  ["the defaults are read, and Started is switched on", SWITCHED(DEFAULT_ON), [], "started", ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), [...DEFAULT_ON, "started"], []],
+  ["the save fails", SWITCHED(DEFAULT_ON), [], "failed", ["off", "failed"], FAILED(NOT_SWITCHED), DEFAULT_ON, [NOT_SWITCHED]],
+  ["the file is broken, and Started is switched on", SWITCHED(DEFAULT_ON, BROKEN), [BROKEN], "started", ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), [...DEFAULT_ON, "started"], []],
+];
+for (const [what, first, red, click, given, answer, lit, after] of SWITCHES) {
+  test(`when ${what}, the Notifications section lights what notify.ts says, and is dimmed while it runs`, async () => {
+    const { settings, opened, answerSwitches } = await open({}, KEYS(), ON(null), PAYS("default"), null);
+    world.reads.shift()(BILLED("subscription"));
+    await setImmediate();
+    const before = switches(settings);
+    assert.deepEqual([before.lit, before.dimmed], [[], EVENTS.map(() => true)], "nothing is lit before the read ends");
+    before.click("started");
+    assert.equal(world.asked.length, 1, "a click does nothing before the read ends");
+
+    answerSwitches(first);
+    await Promise.all(opened.spawned);
+    const read = switches(settings);
+    assert.deepEqual([read.lit, read.dimmed, read.red], [DEFAULT_ON, EVENTS.map(() => false), red]);
+
+    const { spawned, notified } = read.click(click);
+    read.click(click); // It can come before the switches are drawn as dimmed.
+    assert.deepEqual(world.asked.slice(1), [["node", [NOTIFY_SCRIPT, ...given]]]);
+    assert.equal(notified, 1);
+    const meanwhile = switches(settings);
+    assert.deepEqual([meanwhile.lit, meanwhile.dimmed], [DEFAULT_ON, EVENTS.map(() => true)], "what was read stays lit until notify.ts says what is on");
+    meanwhile.click("merged");
+    assert.equal(world.asked.length, 2, "a click does nothing while notify.ts runs");
+
+    world.reads.shift()(answer);
+    await Promise.all(spawned);
+    const now = switches(settings);
+    assert.deepEqual([now.lit, now.dimmed, now.red], [lit, EVENTS.map(() => false), after]);
+    assert.equal(world.asked.length, 2, "nothing is read again");
+  });
+}
+
+const SINCE = Date.now() - 1000;
+/** Each row is what the panel shares of the notifier, the colour of the dot of its line, and what the line says, each with its colour. */
+const NOTIFIERS: [what: string, seen: object, dot: string, said: string[][]][] = [
+  ["runs", { notifier: { running: { pid: 7, since: SINCE } } }, "ansi2", [[`running since ${new Date(SINCE).toTimeString().slice(0, 5)}`, "dim"]]],
+  ["is off", { notifier: { running: null } }, "dim", [["off, so nothing reads what is sent to the bot", "dim"], ["Start it from Services", "muted"]]],
+  ["hasn't been read yet", {}, "dim", [["Looking…", "dim"]]],
+];
+for (const [what, seen, dot, said] of NOTIFIERS) {
+  test(`when the notifier ${what}, the Notifications section ends with a line that says so, as the Services tab does`, async () => {
+    const { settings } = await open({ kept: { "hive-seen": seen } });
+    const { texts, ids } = read(settings.draw(THEME));
+    assert.deepEqual(texts.slice(texts.findIndex(({ text }) => text === "Notifier") + 1).map(({ text, color }) => [text, color]), said);
+    assert.equal(ids.get("settings-notifier-status").fill, dot);
+  });
 }
 
 /** Each row is what keys.ts answers, or null while it hasn't, all that the Telegram section then says after its Save, and whether its buttons can be pressed. */
@@ -1625,6 +1711,30 @@ for (const [what, put, args, says] of REFUSED) {
     assert.match(stderr, says);
     assert.equal(stderr.trim().split("\n").length, 1, "no stack trace");
     assert.ok(!stderr.includes(API_KEY));
+  });
+}
+
+const NOTIFY_FILE = path.join(HIVE, "notify");
+/** Each row is what ~/.hive/notify has before, or null when it isn't there, what the panel's script is given, what it answers, and what the file then has. */
+const NOTIFY_RUNS: [what: string, file: string | null, args: string[], answer: object, after: string | null][] = [
+  ["reads the defaults when there is no file", null, [], SWITCHED(DEFAULT_ON), null],
+  ["switches Started on from the defaults", null, ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\n"],
+  ["switches Failed off", "failed\nstarted\n", ["off", "failed"], SWITCHED(["started"]), "started\n"],
+  ["says why a broken file can't be followed", "sarted\n", [], SWITCHED(DEFAULT_ON, `${NOTIFY_FILE} has a line that names no event: "sarted", so the notifier sends the defaults: needs-human, failed, waiting-on-you. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, merged, routine-ended.`), "sarted\n"],
+  ["saves a broken file as the defaults with the switch", "sarted\n", ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\n"],
+  ["refuses what is no event, without repeating it", "failed\n", ["on", API_KEY], { code: 1, stdout: "", stderr: "Only an event can be switched: started, needs-human, failed, pr-opened, waiting-on-you, merged, routine-ended.\n" }, "failed\n"],
+  ["refuses what is neither on nor off", "failed\n", [API_KEY, "started"], { code: 1, stdout: "", stderr: "An event can only be switched on or off.\n" }, "failed\n"],
+];
+for (const [what, file, args, answer, after] of NOTIFY_RUNS) {
+  test(`the panel's script for the notifier's events ${what}`, (t) => {
+    rmSync(NOTIFY_FILE, { force: true });
+    t.after(() => rmSync(NOTIFY_FILE, { force: true }));
+    if (file !== null) {
+      mkdirSync(HIVE, { recursive: true });
+      writeFileSync(NOTIFY_FILE, file);
+    }
+    assert.deepEqual(runScript("notify.ts", ...args), answer);
+    assert.equal(existsSync(NOTIFY_FILE) ? readFileSync(NOTIFY_FILE, "utf8") : null, after);
   });
 }
 

@@ -301,3 +301,80 @@ test("the Work block has the grid's cell for this Mac at the bottom left, with t
   const block = find(JSON.parse(readFileSync(path.join(import.meta.dirname, "../herdr/layouts/hive.json"), "utf8")));
   assert.deepEqual([block.size.px, block.hidden, block.content], [workHeight(320, false), true, { mod: "hive", props: { part: "work" } }]);
 });
+
+// The spaces that have had their turn are kept while the panel's modules are, so
+// that is across the tests of this file too: each test has spaces of its own.
+
+/** What Herdr was asked to do for the Terminal tab: open it, and split its panes. */
+const terminalRuns = () => world.runs.filter(([what]: [string]) => what === "tab.new" || what === "pane.split");
+/** Herdr's answers: the first pane of a new tab is p1, the pane split to the right of it is p2, and those split below are p3. */
+const PANES = (what: string, { direction }: { direction?: string }) => (what === "tab.new" ? "p1" : direction === "right" ? "p2" : "p3");
+/** What opens the Terminal tab in `space`, in `folder`. */
+const FOUR = (space: string, folder: string) => [
+  ["tab.new", { name: "Terminal", space, folder }],
+  ["pane.split", { pane: "p1", direction: "right" }],
+  ["pane.split", { pane: "p1", direction: "down" }],
+  ["pane.split", { pane: "p2", direction: "down" }],
+];
+const settle = () => new Promise(setImmediate);
+
+/** Starts the panel in `layout`, with `spaces`, of which the first is the active one, and Herdr's answers. */
+async function panel(layout: string, spaces: object[]) {
+  await start(layout);
+  world.answer = PANES;
+  world.spaces = spaces.map((space, i) => ({ name: "api", tabs: [], active: i === 0, ...space }));
+  const Hive = (await import("../herdr/mods/hive/main.js")).default;
+  const hive: any = new Hive();
+  const cx = context();
+  hive.init({}, cx);
+  await settle();
+  return { hive, cx };
+}
+
+/** Each row is a space that Work shows, and the folder its Terminal tab opens in. */
+for (const [what, space, folder] of [
+  ["on this computer", { id: "here", folder: "/code/api" }, "/code/api"],
+  ["on another computer", { id: "away", folder: "/code/api", machine: "mini" }, "/code/api"],
+  ["with no folder", { id: "nowhere" }, "/home"],
+] as const) {
+  test(`Work opens a tab named Terminal in a space ${what}, in ${folder}, split two by two into four plain shells`, async () => {
+    await panel("work", [space]);
+    assert.deepEqual(terminalRuns(), FOUR(space.id, folder));
+  });
+}
+
+test("the Terminal tab is opened once for a space while Herdr runs: not again after going to another space and back, from Work to Vibe and back, or after its tab is closed", async () => {
+  const { hive, cx } = await panel("work", [{ id: "first", folder: "/code/api" }, { id: "second", folder: "/code/web" }]);
+  const { setLayout } = await import("../herdr/mods/hive/layout.js");
+  const goTo = async (id: string) => {
+    for (const space of world.spaces) space.active = space.id === id;
+    hive.look(cx);
+    await settle();
+  };
+  world.spaces[0].tabs = [{ id: "t1", name: "Terminal", active: true }];
+  await goTo("second");
+  await goTo("first");
+  setLayout("vibe");
+  setLayout("work");
+  await settle();
+  world.spaces[0].tabs = []; // You closed the tab.
+  await goTo("first");
+  tickAll(cx);
+  await settle();
+  assert.deepEqual(terminalRuns(), [...FOUR("first", "/code/api"), ...FOUR("second", "/code/web")]);
+});
+
+/** Each row is how Herdr starts, with nothing then opened. */
+for (const [what, layout, tabs] of [
+  ["in Vibe", "vibe", []],
+  ["in Work, in a space that has a tab named Terminal already", "work", [{ id: "t1", name: "Terminal", active: true }]],
+] as const) {
+  test(`${what}, no Terminal tab is opened`, async () => {
+    const { hive, cx } = await panel(layout, [{ id: `none-${layout}`, folder: "/code/api", tabs }]);
+    hive.look(cx);
+    tickAll(cx);
+    if (layout === "vibe") (await import("../herdr/mods/hive/layout.js")).setLayout("vibe");
+    await settle();
+    assert.deepEqual(terminalRuns(), []);
+  });
+}
