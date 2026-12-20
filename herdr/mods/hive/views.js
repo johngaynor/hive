@@ -3,7 +3,9 @@
 // Factories tab, which factories.js draws. The Machines tab
 // counts what needs doing on all the machines, as machines.js works it out. The Routines tab
 // has no count, since no routine needs anything from you. The row looks like the row of
-// chats, which chat.js draws. At its end are four icons: the report shows the Tests view,
+// chats, which chat.js draws. Near its end are the buttons Vibe and Work, which
+// switch the layout as the settings' Layout choice does, the one that is on lit.
+// At its end are four icons: the report shows the Tests view,
 // which runs.js draws, the next one shows your terminals, the bee shows the pixel hive,
 // and the gear opens the settings, which settings.js draws.
 //
@@ -16,14 +18,14 @@
 // stack doesn't have, such as the terminals or the pixel hive, is asked for
 // there by nothing. The Vibe or Work choice doesn't change that row.
 //
-// In the Work layout, the row has one tab, Terminal, and the gear, and the
+// In the Work layout, the row has one tab, Terminal, Vibe and Work, and the gear, and the
 // terminals are the only view: nothing shows another while Work is on.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
 import { needing } from "./answers.js";
 import { find, tabBox } from "./chat.js";
-import { isWork } from "./layout.js";
+import { LAYOUTS, isWork, layoutChoice, setLayout } from "./layout.js";
 import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
@@ -73,7 +75,7 @@ function workHead(t) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .child(tabBox(t, "view-terminal", true).on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => show("work")).child("Terminal"))
     .child(div().flex_1())
-    .child(icon(t, "view-settings", "cog", "Settings", false, openSettings));
+    .child(h_flex().flex_none().gap(4).child(layoutButtons(t)).child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
 }
 
 /** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, which the Machines tab says as its count. `bare` leaves out the icons of the Tests view, the terminals and the pixel hive. */
@@ -83,10 +85,25 @@ function head(t, view, waiting, machines, bare = false) {
     .child(div().flex_1())
     .child(h_flex().flex_none().gap(4)
       .when(!bare, (el) => el
+        .child(layoutButtons(t))
         .child(icon(t, "view-runs", "report", "Tests", view === "runs", () => show("runs")))
         .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
         .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel"))))
       .child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+}
+
+/** The buttons Vibe and Work, one for each layout, before the icons at the end of the row. The one that is on is lit, as an icon is while its view shows, and a click on the other switches to it at once, as the settings' Layout choice does. */
+function layoutButtons(t) {
+  const on = layoutChoice();
+  return h_flex().flex_none().gap(4).children(Object.entries(LAYOUTS).map(([name, label]) => {
+    const lit = name === on;
+    return h_flex().id(`view-layout-${name}`).flex_none().h(24).px(8).items_center().justify_center().rounded(6).text_color(lit ? t.foreground : t.muted).cursor_pointer()
+      .when(lit, (el) => el.bg(t.selected)).when(!lit, (el) => el.hover((s) => s.text_color(t.foreground).bg(t.hover))).tooltip(label)
+      .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => {
+        if (name !== layoutChoice()) setLayout(name);
+      })
+      .child(label);
+  }));
 }
 
 /** An icon at the end of the row, which is `file` with .svg after it. It is `lit` while what it shows does. A press on it is kept from the row, as on a tab. */
