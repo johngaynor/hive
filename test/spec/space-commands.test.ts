@@ -1,3 +1,4 @@
+// Starts hive: space, factories, watching
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -249,6 +250,138 @@ for (const [what, ask, says] of REFUSED_FACTORY) {
   });
 }
 
+const SYSTEM = "https://claude.ai/design/p/abc/artifact/system";
+const PROTOTYPES = "https://claude.ai/public/artifacts/prototypes";
+
+/** What hive space design says it leaves as it is, once it has set or taken out the design of `kind`. */
+const designLeft = (kind: string, set: boolean) => [
+  `Cards under way keep the copy of the ${kind} design that they have.`,
+  ...(set ? [`New worktrees get no copy of it until a chat saves the design and runs hive design saved ${kind}.`] : []),
+];
+
+test("hive space design sets the link in hive.yaml, keeps its comments and other keys, and hive design then lists it", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "# our space\nfactory: default\nissues: LAB # the team\n" });
+  const { status, stdout, stderr } = hive(checkout, "space", "design", "acme", "system", SYSTEM);
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.equal(stdout, `Set the system design of the space acme in ${space}:\n  hive.yaml:\n    + design:\n    +   system: ${SYSTEM}\nLeft as it is:\n${designLeft("system", true).map((line) => `  ${line}\n`).join("")}`);
+  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), `# our space\nfactory: default\nissues: LAB # the team\ndesign:\n  system: ${SYSTEM}\n`);
+  const listed = hive(checkout, "design");
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.ok(listed.stdout.includes(`  system: ${SYSTEM}\n    save its files in ${path.join(space, "design/system")}\n`), listed.stdout);
+});
+
+test("hive space design gives a space with no hive.yaml one, with the link", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: null });
+  const { status, stdout, stderr } = hive(checkout, "space", "design", "acme", "prototypes", PROTOTYPES);
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.ok(stdout.startsWith(`Set the prototypes design of the space acme in ${space}:\n  hive.yaml:\n    + design:\n    +   prototypes: ${PROTOTYPES}\n`), stdout);
+  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), `design:\n  prototypes: ${PROTOTYPES}\n`);
+});
+
+test("hive space design changes a link that is there already, and prints the line that went and the one that came", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const old = "https://claude.ai/design/p/abc/artifact/old";
+  const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n  system: ${old} # ours\n  prototypes: ${PROTOTYPES}\n` });
+  const { status, stdout, stderr } = hive(checkout, "space", "design", "acme", "system", SYSTEM);
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.ok(stdout.startsWith(`Set the system design of the space acme in ${space}:\n  hive.yaml:\n    -   system: ${old} # ours\n    +   system: ${SYSTEM} # ours\n`), stdout);
+  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), `factory: default\ndesign:\n  system: ${SYSTEM} # ours\n  prototypes: ${PROTOTYPES}\n`);
+});
+
+test("hive space design --remove takes the kind out, then design when it is left empty, and says so of a kind that isn't named, writing nothing", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: `# our space\nfactory: default # the factory\ndesign:\n  system: ${SYSTEM}\n  prototypes: ${PROTOTYPES}\n` });
+  const file = path.join(space, "hive.yaml");
+  // Each row is the kind taken out, what hive.yaml says after, and how the output starts.
+  const rows: [kind: string, after: string, starts: string][] = [
+    ["system", `# our space\nfactory: default # the factory\ndesign:\n  prototypes: ${PROTOTYPES}\n`, `Took the system design out of the space acme in ${space}:\n  hive.yaml:\n    -   system: ${SYSTEM}\nLeft as it is:\n  ${designLeft("system", false)[0]}\n`],
+    ["prototypes", "# our space\nfactory: default # the factory\n", `Took the prototypes design out of the space acme in ${space}:\n  hive.yaml:\n    - design:\n    -   prototypes: ${PROTOTYPES}\n`],
+    ["system", "# our space\nfactory: default # the factory\n", `Nothing to take out of the space acme in ${space}:\nLeft as it is:\n  The space acme names no system design, so nothing was written.\n`],
+  ];
+  for (const [kind, after, starts] of rows) {
+    const { status, stdout, stderr } = hive(checkout, "space", "design", "acme", kind, "--remove");
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.ok(stdout.startsWith(starts), stdout);
+    assert.equal(readFileSync(file, "utf8"), after);
+  }
+});
+
+test("hive space design --dry-run says what it would write, and writes nothing, and --json gives it for a program, also with --remove", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout);
+  const before = spaces();
+  const dry = hive(checkout, "space", "design", "acme", "system", SYSTEM, "--dry-run");
+  assert.equal(dry.stderr, "");
+  assert.equal(dry.status, 0);
+  assert.ok(dry.stdout.startsWith(`The system design of the space acme would be set in ${space}, but --dry-run writes nothing:\n  hive.yaml:\n    + design:\n    +   system: ${SYSTEM}\n`), dry.stdout);
+  assert.deepEqual(spaces(), before);
+  const expected = (written: boolean, set: boolean) => ({
+    space: "acme",
+    folder: space,
+    written,
+    hiveYaml: set ? { removed: [], added: ["design:", `  system: ${SYSTEM}`] } : { removed: ["design:", `  system: ${SYSTEM}`], added: [] },
+    links: { made: [], removed: [] },
+    untouched: designLeft("system", set),
+  });
+  const file = path.join(space, "hive.yaml");
+  for (const dryRun of [true, false]) {
+    const { status, stdout, stderr } = hive(checkout, "space", "design", "acme", "system", SYSTEM, "--json", ...(dryRun ? ["--dry-run"] : []));
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(stdout), expected(!dryRun, true));
+    assert.equal(readFileSync(file, "utf8"), dryRun ? "factory: default\n" : `factory: default\ndesign:\n  system: ${SYSTEM}\n`);
+  }
+  const dryRemove = hive(checkout, "space", "design", "acme", "system", "--remove", "--dry-run");
+  assert.equal(dryRemove.status, 0, dryRemove.stderr);
+  assert.ok(dryRemove.stdout.startsWith(`The system design of the space acme would be taken out in ${space}, but --dry-run writes nothing:\n  hive.yaml:\n    - design:\n`), dryRemove.stdout);
+  for (const dryRun of [true, false]) {
+    const { status, stdout, stderr } = hive(checkout, "space", "design", "acme", "system", "--remove", "--json", ...(dryRun ? ["--dry-run"] : []));
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(stdout), expected(!dryRun, false));
+    assert.equal(readFileSync(file, "utf8"), dryRun ? `factory: default\ndesign:\n  system: ${SYSTEM}\n` : "factory: default\n");
+  }
+});
+
+/** Each row is what is wrong, how it comes about for the space acme of the repo in `checkout`, as the arguments that hive space design is given after design, and what hive says of it. */
+const REFUSED_DESIGN: [what: string, ask: (t: TestContext, checkout: string) => string[], says: string[]][] = [
+  ["the kind is one that hive doesn't know", (t, checkout) => (inSpace(t, checkout), ["acme", "colours", SYSTEM]), ["hive doesn't know the design colours, only system and prototypes"]],
+  ["the kind to take out is one that hive doesn't know", (t, checkout) => (inSpace(t, checkout), ["acme", "colours", "--remove"]), ["hive doesn't know the design colours, only system and prototypes"]],
+  ["the link is on another host", (t, checkout) => (inSpace(t, checkout), ["acme", "system", "https://example.com/artifact/x"]), ["design system has to be one https://claude.ai/ link with artifact in its path"]],
+  ["the link has no artifact in its path", (t, checkout) => (inSpace(t, checkout), ["acme", "system", "https://claude.ai/chat/x"]), ["design system has to be one https://claude.ai/ link with artifact in its path"]],
+  ["the link has more than the link", (t, checkout) => (inSpace(t, checkout), ["acme", "prototypes", `see ${PROTOTYPES}`]),["design prototypes has to be one https://claude.ai/ link with artifact in its path"]],
+  ["the space isn't there", (t, checkout) => (inSpace(t, checkout), ["nosuch", "system", SYSTEM]), ["The space nosuch isn't there", "The spaces there are: acme"]],
+  ["the space's name has a /", (t, checkout) => (inSpace(t, checkout), ["acme/repos", "system", SYSTEM]), ["the name of one folder"]],
+  ["the space's name starts with a dot", (t, checkout) => (inSpace(t, checkout), [".acme", "system", SYSTEM]), ["whose names start with a dot"]],
+  ["hive.yaml isn't YAML", (t, checkout) => (inSpace(t, checkout, { file: "factory: [default\n" }), ["acme", "system", SYSTEM]), ["hive.yaml isn't YAML", "Put it right by hand"]],
+  ["hive.yaml is a list", (t, checkout) => (inSpace(t, checkout, { file: "- a list\n" }), ["acme", "system", "--remove"]), ["hive.yaml isn't a mapping of keys to values", "Put it right by hand"]],
+  ["design in hive.yaml isn't a mapping", (t, checkout) => (inSpace(t, checkout, { file: "factory: default\ndesign: x\n" }), ["acme", "system", SYSTEM]), ["design in ", "isn't a mapping of system and prototypes", "Put it right by hand"]],
+];
+
+for (const [what, ask, says] of REFUSED_DESIGN) {
+  test(`when ${what}, hive space design says why, with exit 1, and writes nothing, also with --json`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const asked = ask(t, checkout);
+    const before = spaces();
+    const plain = hive(checkout, "space", "design", ...asked);
+    assert.equal(plain.status, 1, plain.stderr);
+    assert.equal(plain.stdout, "");
+    for (const said of says) assert.ok(plain.stderr.includes(said), `${said} is in ${plain.stderr}`);
+    const json = hive(checkout, "space", "design", ...asked, "--json");
+    assert.equal(json.status, 1, json.stderr);
+    assert.equal(json.stderr, "");
+    const { refused } = JSON.parse(json.stdout) as { refused: string };
+    for (const said of says) assert.ok(refused.includes(said), `${said} is in ${refused}`);
+    assert.deepEqual(spaces(), before);
+  });
+}
+
 test("hive space with arguments that it can't take gives the usage, with exit 2", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
   const before = spaces();
@@ -268,6 +401,12 @@ test("hive space with arguments that it can't take gives the usage, with exit 2"
     ["space", "factory", "acme"],
     ["space", "factory", "acme", "default", "more"],
     ["space", "factory", "acme", "default", "--bogus"],
+    ["space", "design"],
+    ["space", "design", "acme"],
+    ["space", "design", "acme", "system"],
+    ["space", "design", "acme", "system", SYSTEM, "more"],
+    ["space", "design", "acme", "system", SYSTEM, "--remove"],
+    ["space", "design", "acme", "system", "--bogus"],
     ["space", "repo"],
     ["space", "repo", "acme"],
     ["space", "repo", "acme", checkout, "--remove"],
@@ -281,6 +420,7 @@ test("hive space with arguments that it can't take gives the usage, with exit 2"
     const { status, stderr } = hive(checkout, ...args);
     assert.equal(status, 2, args.join(" "));
     assert.match(stderr, /^Usage:\n/);
+    for (const form of [/\n  hive space design <space> <system\|prototypes> <link> \[--dry-run\] \[--json\]\n/, /\n  hive space design <space> <system\|prototypes> --remove \[--dry-run\] \[--json\]\n/]) assert.match(stderr, form);
   }
   assert.deepEqual(spaces(), before);
 });

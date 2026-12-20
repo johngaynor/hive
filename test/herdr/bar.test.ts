@@ -213,12 +213,14 @@ test("in the bar, Wi-Fi comes after Services, with a thin line before it, which 
 });
 
 const FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: macOS didn't say the Wi-Fi signal\n    at wifiOf\n" };
+/** What the widget's last column says at Regular while there is no traffic in use to show: none of these reads gives byte counters. */
+const NO_TRAFFIC = [["–", "muted"], ["in use", "muted"]];
 /** All that the widget says beside a link at Thin, and on the first line at Regular, with the latency's figure `ms` in colours of its own. */
 const wifiThinOf = (name: string, [ms, color]: string[]) => [[name, "muted"], ["·", "muted"], [ms!, color!]];
 const firstOf = (rate: string, [ms, color]: string[]) => [[rate, "foreground"], ["·", "muted"], [ms!, color!]];
 const UNREAD = ["–", "muted"];
 const UNREAD_REGULAR = ["–", "foreground"];
-/** Each row is what wifi.ts answers, read after read, and then all that the Wi-Fi widget says at Thin and at Regular, each with its colour, with the latency's read answered with `latencies`. */
+/** Each row is what wifi.ts answers, read after read, and then all that the Wi-Fi widget says at Thin and at Regular, each with its colour, with the latency's read answered with `latencies`, before the column of the traffic in use, which says NO_TRAFFIC at Regular. */
 const WIFI_STATES: [what: string, answers: object[], thin: string[][], regular: string[][], latencies?: object[]][] = [
   ["while the first read runs", [], [["Reading", "muted"]], [["Reading", "muted"], ["click to test", "muted"]]],
   ["connected, while the latency's first read runs", [WIFI], wifiThinOf("Wi-Fi", UNREAD), [...firstOf("866 Mbps", UNREAD_REGULAR), ["−52 dBm", "muted"], ["·", "muted"], ["click to test", "muted"]]],
@@ -237,7 +239,7 @@ for (const [what, answers, thin, regular, latencies = []] of WIFI_STATES) {
     const icon = answers.at(-1) === ETHERNET ? "ethernet" : "wifi";
     test(`at ${size}, the bar's Wi-Fi widget ${what} says so as Work's cell does, beside the ${icon === "ethernet" ? "Ethernet" : "Wi-Fi"} icon, with no old figure`, async () => {
       const { said: shown, draw } = await wifiBar(size, answers, {}, latencies);
-      assert.deepEqual(shown(), said);
+      assert.deepEqual(shown(), size === "regular" ? [...said, ...NO_TRAFFIC] : said);
       assert.equal(draw().ids.get("bar-wifi").kids[0]?.file, `mods/hive/${icon}.svg`, "the icon comes first");
     });
   }
@@ -323,29 +325,31 @@ test("once the bar is switched off, its Wi-Fi and latency reads stop, and once i
 /** Each row is how long after the test the widget is drawn, and how old it says the test is. */
 const AGES: [after: number, said: string][] = [[0, "just now"], [120_000, "2m ago"]];
 for (const [after, ago] of AGES) {
-  test(`at Regular, a click on the Wi-Fi widget runs one measured test, and the widget then shows the download and upload, and ${ago} ${after / 1000}s after it`, async (t) => {
+  test(`at Regular, a click on the Wi-Fi widget runs one measured test, and the widget then shows the download and upload, the idle and loaded latency, and ${ago} ${after / 1000}s after it, with the whole line in its tooltip`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
-    const { click, answer, said } = await wifiBar("regular");
+    const { click, answer, said, draw } = await wifiBar("regular");
     click();
     assert.equal(testsAsked().length, 1);
     assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit, as for Work's cell");
-    assert.deepEqual(said().at(-1), ["Testing…", "muted"]);
+    assert.deepEqual(said().at(-1 - NO_TRAFFIC.length), ["Testing…", "muted"], "the test's line comes before the column of the traffic in use");
     click();
     assert.equal(testsAsked().length, 1, "a second click while one runs starts no second");
-    await answer(says({ down: 212.4, up: 48.1 }));
+    await answer(says({ down: 975.66, up: 31.36, idle: 33.17, loaded: 103.5 }));
     t.mock.timers.setTime(1_000_000_000_000 + after);
-    assert.deepEqual(said(), [...firstOf("866 Mbps", UNREAD_REGULAR), ["−52 dBm", "muted"], ["·", "muted"], [`↓212 ↑48 Mbps · ${ago}`, "muted"]]);
+    const line = `↓976 ↑31 Mbps · 33 ms idle · 104 ms loaded · ${ago}`;
+    assert.deepEqual(said(), [...firstOf("866 Mbps", UNREAD_REGULAR), ["−52 dBm", "muted"], ["·", "muted"], [line, "muted"], ...NO_TRAFFIC]);
+    assert.equal(draw().ids.get("bar-wifi").tip, line, "the line is cut short in the bar, so its tooltip has all of it");
     click();
     assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
   });
 }
 
-test("at Regular on Ethernet, a click on the widget runs one measured test, and the widget then shows the download and upload under Ethernet's rate", async () => {
+test("at Regular on Ethernet, a click on the widget runs one measured test, and the widget then shows the download and upload under Ethernet's rate, with the loaded latency and no idle one, which the test didn't give", async () => {
   const { click, answer, said } = await wifiBar("regular", [ETHERNET]);
   click();
   assert.equal(testsAsked().length, 1);
-  await answer(says({ down: 212.4, up: 48.1 }));
-  assert.deepEqual(said(), [...firstOf("2500 Mbps", UNREAD_REGULAR), ["Ethernet", "muted"], ["·", "muted"], ["↓212 ↑48 Mbps · just now", "muted"]]);
+  await answer(says({ down: 212.4, up: 48.1, loaded: 103.5 }));
+  assert.deepEqual(said(), [...firstOf("2500 Mbps", UNREAD_REGULAR), ["Ethernet", "muted"], ["·", "muted"], ["↓212 ↑48 Mbps · 104 ms loaded · just now", "muted"], ...NO_TRAFFIC]);
 });
 
 /** Each row is how a test ends, and why the widget then says it measured nothing. */
@@ -359,9 +363,65 @@ for (const [what, failed, why] of FAILED_TESTS) {
     const { click, answer, said } = await wifiBar("regular");
     click();
     await answer(failed);
-    assert.deepEqual(said(), [...firstOf("866 Mbps", UNREAD_REGULAR), ["−52 dBm", "muted"], ["·", "muted"], [why, "ansi1"]]);
+    assert.deepEqual(said(), [...firstOf("866 Mbps", UNREAD_REGULAR), ["−52 dBm", "muted"], ["·", "muted"], [why, "ansi1"], ...NO_TRAFFIC]);
   });
 }
+
+/** A read on Ethernet with these byte counters of `name`, as wifi.ts says it. */
+const counted = (bytesIn: number, bytesOut: number, name = "en12") => says({ ethernet: 2500, bytes: { interface: name, in: bytesIn, out: bytesOut } });
+/** The counters of en12 that netstat printed, and 5 seconds later: 421,246 bytes in and 268,501 out. */
+const FIRST = counted(26453328415, 9803489460);
+const NEXT = counted(26453749661, 9803757961);
+const TEST_FAILED = { code: 1, stdout: "", stderr: "file:///wifi.ts:80\nError: networkQuality gave no answer in 90 seconds\n" };
+/** What the column says of FIRST and then NEXT, with the upload's colour. */
+const IN_USE = (up: string) => [["↓0.7", "foreground"], ["↑0.4", up], ["Mbps", "muted"], ["in use", "muted"]];
+/** Each row is the measured tests answered after the first read, the reads answered 5 seconds apart, and then what the column of the traffic in use says at Regular. */
+const TRAFFIC: [what: string, tests: object[], reads: object[], said: string[][]][] = [
+  ["from two reads 5 s apart", [], [FIRST, NEXT], IN_USE("foreground")],
+  ["before a second read", [], [FIRST], NO_TRAFFIC],
+  ["after a read with no counters", [], [FIRST, NEXT, ETHERNET], NO_TRAFFIC],
+  ["after a read with no counters, and one with them", [], [FIRST, ETHERNET, NEXT], NO_TRAFFIC],
+  ["after a read that failed", [], [FIRST, NEXT, FAILS], NO_TRAFFIC],
+  ["after counters lower than the last, as after a reset", [], [NEXT, FIRST], NO_TRAFFIC],
+  ["after counters of another interface, even higher ones", [], [FIRST, counted(36453749661, 19803757961, "en0")], NO_TRAFFIC],
+  ["at 86% of the last test's upload", [says({ down: 212.4, up: 0.5 })], [FIRST, NEXT], IN_USE("blocked")],
+  ["at 72% of the last test's upload", [says({ down: 212.4, up: 0.6 })], [FIRST, NEXT], IN_USE("foreground")],
+  ["after only a failed test", [TEST_FAILED], [FIRST, NEXT], IN_USE("foreground")],
+  ["near the last successful test's upload, after a test that failed", [says({ down: 212.4, up: 0.5 }), TEST_FAILED], [FIRST, NEXT], IN_USE("blocked")],
+];
+for (const [what, tests, reads, said] of TRAFFIC) {
+  test(`at Regular, the Wi-Fi widget's last column shows the traffic in use ${what}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
+    const { cx, draw, said: shown, click, answer } = await wifiBar("regular", []);
+    for (const [i, read] of reads.entries()) {
+      if (i > 0) {
+        t.mock.timers.setTime(1_000_000_000_000 + i * 5000);
+        tickAll(cx);
+      }
+      world.reads[readsAsked().at(-1)!](read);
+      await new Promise(setImmediate);
+      if (i === 0) {
+        for (const tested of tests) {
+          click();
+          await answer(tested);
+        }
+      }
+    }
+    assert.deepEqual(drawn(draw().ids.get("bar-wifi-traffic")).texts.map(({ text, color }) => [text, color]), said);
+    assert.deepEqual(shown().slice(-said.length), said, "the column comes last");
+  });
+}
+
+test("at Thin, the Wi-Fi widget shows no traffic in use, as before", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
+  const { cx, said, draw } = await wifiBar("thin", [FIRST]);
+  t.mock.timers.setTime(1_000_000_000_000 + 5000);
+  tickAll(cx);
+  world.reads[readsAsked().at(-1)!](NEXT);
+  await new Promise(setImmediate);
+  assert.deepEqual(said(), [["Ethernet", "muted"], ["·", "muted"], ["–", "muted"]], "Ethernet, and the latency, not yet read");
+  assert.ok(!draw().ids.has("bar-wifi-traffic"));
+});
 
 test("at Thin, the Wi-Fi widget has no click, and no tick or draw asks for a measured test", async () => {
   const { cx, draw } = await wifiBar("thin");

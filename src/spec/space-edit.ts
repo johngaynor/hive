@@ -1,8 +1,9 @@
 // Makes and changes spaces, as the hive space commands do: hive space new makes
-// one, hive space factory sets the factory that it names, and hive space remove
+// one, hive space factory sets the factory that it names, hive space design sets
+// or takes out the link of a design that it names, and hive space remove
 // deletes it. Each command checks all that it can before it writes anything, and
 // refuses with a HiveError that says why what it was asked would leave a space
-// that starts no card. Each gives back the change: new and factory, the lines of
+// that starts no card. Each gives back the change: new, factory and design, the lines of
 // the space's hive.yaml that went and came and the links made and removed; remove,
 // the links and own factories that went. Each says what it left alone that the
 // person may expect it to have changed. With dryRun, it checks the same and
@@ -14,6 +15,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { isMap, parseDocument } from "yaml";
 import { readRepo } from "./commands.ts";
+import { DESIGN_KINDS, parseDesigns } from "./design.ts";
 import { HiveError } from "../error.ts";
 import { FactoryError, readFactory } from "./factory.ts";
 import { checkoutOf } from "../git.ts";
@@ -394,24 +396,8 @@ export function changeRepo({ space: name, repo: given, dryRun = false }: { space
 
 /** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names to `factory`, as it is written: a bare name, hive:<name> or space:<name>. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a space that isn't there, a hive.yaml that hive can't edit, and a factory that neither the space nor hive has or that can't be used. Cards under way keep the factory that they started with, since each run keeps its factory's folder. */
 export function setFactory({ space, factory, dryRun = false }: { space: string; factory: string; dryRun?: boolean }): SpaceChange {
-  const all = path.join(homedir(), ".hive/spaces");
-  const folder = path.join(all, space);
   const refuse = (why: string) => new HiveError(`The factory of the space ${space === "" ? "with no name" : space} can't be set, since ${why}`);
-  if (space === "") throw refuse("no space is named.");
-  if (space.includes("/") || space.includes("\0")) throw refuse(`a space's name is the name of one folder in ${all}, with no /.`);
-  if (space.startsWith(".")) throw refuse(`hive skips the folders in ${all} whose names start with a dot, so no space's name does.`);
-  if (!isFolder(folder)) {
-    const names = existsSync(all) ? readdirSync(all).filter((name) => !name.startsWith(".") && isFolder(path.join(all, name))).sort() : [];
-    throw new HiveError(`The space ${space} isn't there: ${folder} is no folder.\n${names.length > 0 ? `The spaces there are: ${names.join(", ")}` : `There are no spaces in ${all}.`}`);
-  }
-
-  const file = path.join(folder, "hive.yaml");
-  const before = existsSync(file) ? readFileSync(file, "utf8") : "";
-  const doc = parseDocument(before);
-  const byHand = "Put it right by hand, and then run this again.";
-  if (doc.errors.length > 0) throw refuse(`${file} isn't YAML: ${doc.errors[0]!.message.split("\n")[0]!.replace(/[.:]$/, "")}. ${byHand}`);
-  if (doc.contents !== null && !isMap(doc.contents)) throw refuse(`${file} isn't a mapping of keys to values, such as factory: <factory>. ${byHand}`);
-
+  const { folder, file, before, doc } = spaceYaml(space, refuse);
   checkFactory(folder, factory, refuse, { given: null, list: listed(folder) });
 
   doc.set("factory", factory);
@@ -424,17 +410,70 @@ export function setFactory({ space, factory, dryRun = false }: { space: string; 
     links: { made: [], removed: [] },
     untouched: [`Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`],
   };
-  if (dryRun) return change;
+  if (!dryRun) writeSpaceYaml(folder, file, after);
+  return change;
+}
 
-  // Written beside it and then put in its place, so that no half-written hive.yaml is ever read.
+/** Sets the link of the design of `kind` that the hive.yaml of the space `space` in ~/.hive/spaces names under design to `link`, or with a null link takes that kind out, and design with it when it is left empty. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a kind that hive doesn't know, a link that isn't one artifact on claude.ai, by the same check as the design key, a space that isn't there, and a hive.yaml, or a design in it, that hive can't edit. Taking out a kind that the space doesn't name writes nothing, and says so. Cards under way keep the copy of the design that they have. */
+export function setDesign({ space, kind, link, dryRun = false }: { space: string; kind: string; link: string | null; dryRun?: boolean }): SpaceChange {
+  const verb = link === null ? "taken out" : "set";
+  const refuse = (why: string) => new HiveError(`The ${kind} design of the space ${space === "" ? "with no name" : space} can't be ${verb}, since ${why}`);
+  if (!(DESIGN_KINDS as readonly string[]).includes(kind)) throw refuse(`hive doesn't know the design ${kind}, only ${DESIGN_KINDS.join(" and ")}.`);
+  if (link !== null) {
+    const problems: string[] = [];
+    parseDesigns({ [kind]: link }, problems);
+    if (problems.length > 0) throw refuse(`${problems[0]}.`);
+  }
+  const { folder, file, before, doc } = spaceYaml(space, refuse);
+  const named = doc.get("design", true);
+  if (named !== undefined && !isMap(named)) throw refuse(`design in ${file} isn't a mapping of system and prototypes to their links. ${BY_HAND}`);
+
+  const kept = `Cards under way keep the copy of the ${kind} design that they have.`;
+  if (link === null) {
+    if (!isMap(named) || !named.has(kind)) {
+      return { space, folder, written: false, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [] }, untouched: [`The space ${space} names no ${kind} design, so nothing was written.`] };
+    }
+    named.delete(kind);
+    if (named.items.length === 0) doc.delete("design");
+  } else doc.setIn(["design", kind], link);
+  const after = String(doc);
+  const untouched = link === null ? [kept] : [kept, `New worktrees get no copy of it until a chat saves the design and runs hive design saved ${kind}.`];
+  const change: SpaceChange = { space, folder, written: !dryRun, hiveYaml: lineDiff(before, after), links: { made: [], removed: [] }, untouched };
+  if (!dryRun) writeSpaceYaml(folder, file, after);
+  return change;
+}
+
+const BY_HAND = "Put it right by hand, and then run this again.";
+
+/** The folder of the space `space` in ~/.hive/spaces, its hive.yaml, the text of it, empty when it isn't there, and the document to change. It throws what `refuse` makes of a name that is no space's, and of a hive.yaml that isn't YAML or isn't a mapping, and says which spaces there are when it isn't there. */
+function spaceYaml(space: string, refuse: (why: string) => HiveError): { folder: string; file: string; before: string; doc: ReturnType<typeof parseDocument> } {
+  const all = path.join(homedir(), ".hive/spaces");
+  const folder = path.join(all, space);
+  if (space === "") throw refuse("no space is named.");
+  if (space.includes("/") || space.includes("\0")) throw refuse(`a space's name is the name of one folder in ${all}, with no /.`);
+  if (space.startsWith(".")) throw refuse(`hive skips the folders in ${all} whose names start with a dot, so no space's name does.`);
+  if (!isFolder(folder)) {
+    const names = existsSync(all) ? readdirSync(all).filter((name) => !name.startsWith(".") && isFolder(path.join(all, name))).sort() : [];
+    throw new HiveError(`The space ${space} isn't there: ${folder} is no folder.\n${names.length > 0 ? `The spaces there are: ${names.join(", ")}` : `There are no spaces in ${all}.`}`);
+  }
+
+  const file = path.join(folder, "hive.yaml");
+  const before = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const doc = parseDocument(before);
+  if (doc.errors.length > 0) throw refuse(`${file} isn't YAML: ${doc.errors[0]!.message.split("\n")[0]!.replace(/[.:]$/, "")}. ${BY_HAND}`);
+  if (doc.contents !== null && !isMap(doc.contents)) throw refuse(`${file} isn't a mapping of keys to values, such as factory: <factory>. ${BY_HAND}`);
+  return { folder, file, before, doc };
+}
+
+/** Writes `text` as the hive.yaml `file` of the space in `folder`: beside it, and then put in its place, so that no half-written hive.yaml is ever read. */
+function writeSpaceYaml(folder: string, file: string, text: string): void {
   const writing = path.join(folder, `.hive.yaml.new-${process.pid}`);
   try {
-    writeFileSync(writing, after);
+    writeFileSync(writing, text);
     renameSync(writing, file);
   } finally {
     rmSync(writing, { force: true });
   }
-  return change;
 }
 
 /** Throws what `refuse` makes of why the hive.yaml of the space in `space`, which need not be there yet, can't name `factory`: that neither the space nor hive has it, listing what `list` says there is, or that it can't be used, with each of its problems as `hive factories` gives them. `given` is the flag that named it, when one did. */

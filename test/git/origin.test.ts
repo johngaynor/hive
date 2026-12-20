@@ -1,3 +1,4 @@
+// Starts hive: none
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HiveError } from "../../src/error.ts";

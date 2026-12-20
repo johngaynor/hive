@@ -14,8 +14,9 @@ import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
-import { DESIGN_KINDS, isSaved, recordSaved, repoDesignFolder, savedDesign, whenSaved } from "./spec/design.ts";
-import type { DesignKind } from "./spec/design.ts";
+import { DESIGN_KINDS, isSaved, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
+import { designsOf } from "./spec/designs-of.ts";
+import type { DesignKind, NamedDesign, NamedDesigns } from "./spec/design.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./card/detach.ts";
 import type { Apart, Kept } from "./card/detach.ts";
 import { AlreadyRuns, dispatch, portIn } from "./tests/dispatcher.ts";
@@ -39,9 +40,9 @@ import type { Run } from "./card/run-types.ts";
 import { RECIPES, composeFile, serviceLines, servicesDown } from "./spec/services.ts";
 import { lockWatch, watchOf } from "./watch/watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./card/start.ts";
-import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./spec/space.ts";
-import type { SpaceListing } from "./spec/space.ts";
-import { changeRepo, newSpace, removeSpace, renameSpace, setFactory } from "./spec/space-edit.ts";
+import { factoryOf, listSpaces, repoOfSpace, spaceDesigns, spaceLabel, spaceOf, spaceOfRepos, whoseFactory } from "./spec/space.ts";
+import type { SpaceListing, SpaceOfRepos } from "./spec/space.ts";
+import { changeRepo, newSpace, removeSpace, renameSpace, setDesign, setFactory } from "./spec/space-edit.ts";
 import type { SpaceChange, SpaceRemoval } from "./spec/space-edit.ts";
 import type { CardStart, Handoff } from "./card/step.ts";
 import { hearInterrupt } from "./card/stop.ts";
@@ -71,6 +72,11 @@ const USAGE = `Usage:
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
                               Each check is made first, and a refusal writes nothing. --dry-run and --json as above
+  hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
+  hive space design <space> <system|prototypes> --remove [--dry-run] [--json]
+                              Set the link of that design under design in the space's hive.yaml, one https://claude.ai/ link with
+                              artifact in its path, or with --remove take it out. The file's comments and other keys stay as they were,
+                              and cards under way keep their copy. Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space repo <space> <main folder> [--dry-run] [--json]
   hive space repo <space> --remove [--dry-run] [--json]
                               Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
@@ -126,10 +132,11 @@ const USAGE = `Usage:
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names
-  hive design                 List the designs on claude.ai that the repo's hive.yaml names, each with the folder that a chat
-                              saves its files into, and when they were saved there
+  hive design                 List the designs on claude.ai that the hive.yaml of the repo's space or the repo's own names, the space's
+                              winning, each with the folder that a chat saves its files into, and when they were saved there.
+                              In the folder of a space with several repos, list only those that the space's hive.yaml names
   hive design saved <system|prototypes>
-                              Record that a chat has just saved that design's files, from the link that the repo's hive.yaml names.
+                              Record that a chat has just saved that design's files, from the link that hive design lists.
                               Each card's worktree made from then on gets a copy of them
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
@@ -156,6 +163,7 @@ try {
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
   else if (command === "space" && args[0] === "factory") spaceFactory(args.slice(1));
+  else if (command === "space" && args[0] === "design") spaceSetDesign(args.slice(1));
   else if (command === "space" && args[0] === "repo") spaceRepo(args.slice(1));
   else if (command === "space" && args[0] === "rename") await spaceRename(args.slice(1));
   else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
@@ -301,6 +309,25 @@ function spaceFactory(rest: string[]): void {
   sayChange(values.json === true, () => setFactory({ space: positionals[0]!, factory: positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
     written ? `Set the factory of the space ${space} in ${folder}:` : `The factory of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`,
   );
+}
+
+/** hive space design, with what follows `design`: sets the link of a design that the space's hive.yaml names, or with --remove takes it out, and says what it wrote, as spaceFactory does. A set of arguments that it can't take is the usage, with exit 2. */
+function spaceSetDesign(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  const remove = values.remove === true;
+  if (positionals.length !== (remove ? 2 : 3)) return fail(USAGE, 2);
+  const [name, kind] = [positionals[0]!, positionals[1]!];
+  sayChange(values.json === true, () => setDesign({ space: name, kind, link: remove ? null : positionals[2]!, dryRun: values["dry-run"] === true }), ({ space, folder, written, hiveYaml }) => {
+    if (remove && hiveYaml.removed.length === 0) return `Nothing to take out of the space ${space} in ${folder}:`;
+    if (remove) return written ? `Took the ${kind} design out of the space ${space} in ${folder}:` : `The ${kind} design of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
+    return written ? `Set the ${kind} design of the space ${space} in ${folder}:` : `The ${kind} design of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`;
+  });
 }
 
 /** Says what `change` did, under the header that `header` gives it, or with `json` all of it for a program. A refusal with `json` is { refused } on stdout, with exit 1, and without it is thrown. */
@@ -660,36 +687,73 @@ function watching(): string {
   return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks, through ${whoseFactory(factory)}.`;
 }
 
-/** Lists the designs that the hive.yaml of the repo this is in names, each with its link, the folder that is shared by all of the repo's worktrees to save its files into, and when they were saved there from that link. */
+/** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
 function design(): string {
+  const several = severalHere();
+  if (several !== null) return spaceDesign(several);
   const { repo } = worktreesOf(checkout());
-  const { design: designs } = readRepo(repo);
+  const designs = designsOf(repo);
   const named = DESIGN_KINDS.filter((kind) => designs[kind] !== undefined);
-  if (named.length === 0) return `The hive.yaml of ${repo} names no design. Name one under design, as system or prototypes, with its link on claude.ai.`;
-  const lines = named.map((kind) => {
-    const [folder, saved] = [repoDesignFolder(repo, kind), savedDesign(repo, kind, designs[kind]!)];
+  if (named.length === 0) return `Neither the hive.yaml of ${repo} nor that of its space names a design, so the repo names no design. Name one under design, as system or prototypes, with its link on claude.ai, in either.`;
+  return [`The designs named for ${repo}:`, ...designLines(designs), designNote()].join("\n");
+}
+
+/** What hive design says of the designs of a space with more than one repo, from its folder: those that the space's hive.yaml names, and where to find those that each repo names for itself. */
+function spaceDesign({ space, repos }: SpaceOfRepos): string {
+  const file = path.join(space, "hive.yaml");
+  const designs = spaceNamed(space, spaceDesigns(space), {});
+  const each = repos.map(({ name, main }) => `  ${name}: ${main}`).join("\n");
+  if (DESIGN_KINDS.every((kind) => designs[kind] === undefined)) {
+    return `The hive.yaml of the space ${space}, ${file}, names no design. Name one under design there, as system or prototypes, with its link on claude.ai, for all of the space's repos. A repo can also name its own in its hive.yaml. To list those, run hive design in its repo:\n${each}`;
+  }
+  const others = `A design that a repo names for itself in its own hive.yaml isn't listed here. To list those, run hive design in its repo:\n${each}`;
+  return [`The designs named in the hive.yaml of the space ${space}, for all of its repos:`, ...designLines(designs), designNote(), others].join("\n");
+}
+
+/** What hive design says under the designs that it lists. A function, since the command runs before a const this far down would be set. */
+function designNote(): string {
+  return "Save each file under the path that it has in the design. Each card's worktree gets a copy in .hive-design/ as hive makes it, of each design that is saved.";
+}
+
+/** Each design that is named, with its link, the folder to save its files into, when they were saved there from that link, and which file names it. */
+function designLines(designs: NamedDesigns): string[] {
+  return DESIGN_KINDS.filter((kind) => designs[kind] !== undefined).map((kind) => {
+    const one = designs[kind]!;
+    const saved = savedDesign(kind, one);
     const state =
       saved !== null
         ? `Its files were saved there on ${whenSaved(saved.at)}.`
-        : isSaved(folder)
+        : isSaved(one.folder)
           ? `Its files there aren't recorded as saved for this link. Save them again, then run hive design saved ${kind}.` // As when the link has changed since.
           : `Nothing is saved there yet. Save its files there, then run hive design saved ${kind}.`;
-    return `  ${kind}: ${designs[kind]}\n    save its files in ${folder}\n    ${state}`;
+    const by = one.from === "space" ? `Named in the space's hive.yaml, ${one.file}.` : "Named in the repo's hive.yaml.";
+    const over = one.overrides === undefined ? "" : `\n    The repo's hive.yaml also names a ${kind} design, ${one.overrides}, which the space's overrides. It can be removed from the repo's hive.yaml.`;
+    return `  ${kind}: ${one.link}\n    save its files in ${one.folder}\n    ${state}\n    ${by}${over}`;
   });
-  const note = "Save each file under the path that it has in the design. Each card's worktree gets a copy in .hive-design/ as hive makes it, of each design that is saved.";
-  return [`The designs that the hive.yaml of ${repo} names:`, ...lines, note].join("\n");
 }
 
-/** Records that a chat has just saved the files of the repo's design of `kind`, from the link that the repo's hive.yaml names now. */
+/** The space whose folder hive is run in, when it has more than one repo, or null where hive is in a checkout or anywhere else. */
+function severalHere(): SpaceOfRepos | null {
+  return checkoutOf(process.cwd()) === null ? spaceOfRepos(process.cwd()) : null;
+}
+
+/** Records that a chat has just saved the files of the design of `kind`, from the link that the hive.yaml of the repo's space or the repo's own names now, beside the folder that `hive design` gives. In the folder of a space with more than one repo, only the space's designs can be recorded. */
 function designSaved(kind: string): string {
   if (!(DESIGN_KINDS as readonly string[]).includes(kind)) throw new HiveError(`hive design saved takes ${DESIGN_KINDS.join(" or ")}, not ${kind}.`);
-  const { repo } = worktreesOf(checkout());
-  const link = readRepo(repo).design[kind as DesignKind];
-  if (link === undefined) throw new HiveError(`The hive.yaml of ${repo} names no ${kind} design, so there is nothing to record. Name it under design, with its link on claude.ai.`);
-  const folder = repoDesignFolder(repo, kind as DesignKind);
-  if (!isSaved(folder)) throw new HiveError(`No file of the ${kind} design is saved in ${folder}. Save its files there first, then run this again.`);
-  const { at } = recordSaved(repo, kind as DesignKind, link);
-  return `Recorded that the ${kind} design, ${link}, was saved in ${folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
+  const several = severalHere();
+  let one: NamedDesign | undefined;
+  if (several === null) {
+    const { repo } = worktreesOf(checkout());
+    one = designsOf(repo)[kind as DesignKind];
+    if (one === undefined) throw new HiveError(`Neither the hive.yaml of ${repo} nor that of its space names a ${kind} design, so the repo names no ${kind} design, and there is nothing to record. Name it under design, with its link on claude.ai, in either.`);
+  } else {
+    const { space } = several;
+    one = spaceNamed(space, spaceDesigns(space), {})[kind as DesignKind];
+    if (one === undefined) throw new HiveError(`The hive.yaml of the space ${space}, ${path.join(space, "hive.yaml")}, names no ${kind} design, so there is nothing to record here. Run hive design saved ${kind} in the repo that names it, or name it under design in the space's hive.yaml, with its link on claude.ai.`);
+  }
+  if (!isSaved(one.folder)) throw new HiveError(`No file of the ${kind} design is saved in ${one.folder}. Save its files there first, then run this again.`);
+  const { at } = recordSaved(kind as DesignKind, one);
+  return `Recorded that the ${kind} design, ${one.link}, was saved in ${one.folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
 }
 
 /** Lists the services that the hive.yaml of the repo this is in names, as comments, then the Compose file that would run them in this checkout, so that all of it can be saved as that file. */

@@ -1,13 +1,15 @@
 // This Mac's Wi-Fi as wifi.ts reads it, and the measured test that only a click
 // runs, for each part that shows them: Work's Wi-Fi cell and the bottom bar's
 // Wi-Fi widget. Each holds a WifiReads of its own, and says when to read, so that
-// each reads only while it shows. A read runs wifi.ts, which asks route, ifconfig
-// and system_profiler, and sends nothing over the network. When the default
-// route goes over Ethernet, wifi.ts says so, and that link is shown in place of
-// the Wi-Fi. Beside each read, the latency's read has wifi.ts ping the internet
-// three times, which sends a few hundred bytes per read. It is
-// the only read that sends anything. A measured test runs wifi.ts with
-// networkQuality, which uses data, and only a click asks for one.
+// each reads only while it shows. A read runs wifi.ts, which asks route,
+// ifconfig, netstat and system_profiler, and sends nothing over the network.
+// When the default route goes over Ethernet, wifi.ts says so, and that link is
+// shown in place of the Wi-Fi. Two reads in a row with the byte counters of the
+// same interface give the traffic in use, in Mbps, and anything else gives none,
+// so that no old figure is shown. Beside each read, the latency's read has
+// wifi.ts ping the internet three times, which sends a few hundred bytes per
+// read. It is the only read that sends anything. A measured test runs wifi.ts
+// with networkQuality, which uses data, and only a click asks for one.
 import { appHome, checking, exec } from "herdr";
 import { age } from "./cells.js";
 
@@ -34,12 +36,31 @@ export class WifiReads {
   /** The last latencies in ms that got an answer, the one now among them, which say what is usual. */
   history = [];
   latencyBusy = false;
+  /** The download and upload of the last test that gave figures, in Mbps, which a failed one doesn't replace, or null before one. */
+  measured = null;
+  /** The byte counters of the last read, with its interface and when it ended, or null when it had none. */
+  counters = null;
+  /** The download and upload in use, in Mbps, from the last two reads, or null when they don't give it. */
+  traffic = null;
 
   /** Forgets the last reads while there are none, so that no old figure passes for the one now when reads start again. */
   clear() {
     this.wifi = null;
     this.latency = null;
     this.history = [];
+    this.counters = null;
+    this.traffic = null;
+  }
+
+  /** Takes the counters of a read that ended now, or null for one with none, and from them and the last read's, the traffic in use. */
+  count(bytes) {
+    const now = Date.now();
+    const last = this.counters;
+    const counted = bytes != null && Number.isFinite(bytes.in) && Number.isFinite(bytes.out);
+    this.counters = counted ? { interface: bytes.interface, in: bytes.in, out: bytes.out, at: now } : null;
+    const seconds = last === null ? 0 : (now - last.at) / 1000;
+    const goesOn = counted && last !== null && last.interface === bytes.interface && bytes.in >= last.in && bytes.out >= last.out && seconds > 0;
+    this.traffic = goesOn ? { down: ((bytes.in - last.in) * 8) / seconds / 1e6, up: ((bytes.out - last.out) * 8) / seconds / 1e6 } : null;
   }
 
   /** This Mac's Wi-Fi, with system_profiler alone, which costs no data. */
@@ -50,9 +71,12 @@ export class WifiReads {
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/wifi.ts`]);
         if (code !== 0) throw new Error(whyFailed(code, stderr));
-        this.wifi = JSON.parse(stdout);
+        const { bytes, ...wifi } = JSON.parse(stdout);
+        this.wifi = wifi;
+        this.count(bytes);
       } catch (error) {
         this.wifi = { problem: error.message }; // An old figure would pass for the one now.
+        this.count(null);
       }
       this.wifiBusy = false;
       cx.notify();
@@ -90,6 +114,7 @@ export class WifiReads {
         if (code !== 0) throw new Error(whyFailed(code, stderr));
         const said = JSON.parse(stdout);
         this.speed = "problem" in said ? said : { ...said, at: Date.now() };
+        if (!("problem" in said)) this.measured = { down: said.down, up: said.up };
       } catch (error) {
         this.speed = { problem: error.message }; // The earlier figures aren't what it gives now.
       }
@@ -99,13 +124,34 @@ export class WifiReads {
   }
 }
 
-/** The measured test's line: what it gave and how long ago, or that it runs, or why it gave nothing, or, before any, `idle`, which says that a click runs one. */
+/**
+ * The measured test's line: what it gave, with the idle latency and the latency under load where it gave them, and how long ago,
+ * or that it runs, or why it gave nothing, or, before any, `idle`, which says that a click runs one.
+ */
 export function speedText(speed, busy, now = Date.now(), idle = "Click to test speed") {
   if (busy) return { text: "Testing…", problem: false };
   if (speed === null) return { text: idle, problem: false };
   if ("problem" in speed) return { text: speed.problem, problem: true };
   const seconds = (now - speed.at) / 1000;
-  return { text: `↓${Math.round(speed.down)} ↑${Math.round(speed.up)} Mbps · ${seconds < 60 ? "just now" : `${age(speed.at, now)} ago`}`, problem: false };
+  const parts = [
+    `↓${Math.round(speed.down)} ↑${Math.round(speed.up)} Mbps`,
+    ...(speed.idle == null ? [] : [`${Math.round(speed.idle)} ms idle`]),
+    ...(speed.loaded == null ? [] : [`${Math.round(speed.loaded)} ms loaded`]),
+    seconds < 60 ? "just now" : `${age(speed.at, now)} ago`,
+  ];
+  return { text: parts.join(" · "), problem: false };
+}
+
+/** A rate in Mbps as the traffic in use is written: with one decimal under 10, and whole from 10 up. */
+const mbps = (rate) => (rate < 10 ? rate.toFixed(1) : String(Math.round(rate)));
+
+/** The share of the last measured upload at which the upload in use takes the warning colour. */
+export const NEAR_UPLOAD = 0.8;
+
+/** The traffic in use as it is drawn: the download and the upload, and whether the upload is near the last successful test's, or null when there is no traffic to show now. */
+export function trafficText(traffic, measured) {
+  if (traffic == null) return null;
+  return { down: `↓${mbps(traffic.down)}`, up: `↑${mbps(traffic.up)}`, high: measured != null && traffic.up >= NEAR_UPLOAD * measured.up };
 }
 
 /** The middle of these figures, or the mean of the middle two of an even count. */

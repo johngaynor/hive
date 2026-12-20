@@ -4,7 +4,9 @@
 // main folder of each, and its hive.yaml names the factory. A bare name is looked
 // up first among the space's own factories, the folders in its factories/, and
 // only then among those that hive ships, so the space's wins. hive:<name> is
-// looked up only among hive's, and space:<name> only among the space's. It is outside
+// looked up only among hive's, and space:<name> only among the space's. The
+// hive.yaml may also name designs on claude.ai for all of its repos' cards,
+// whose files a chat saves into the space's design/. The space is outside
 // every worktree, so no card's agent has it in its checkout, and it is read
 // again each time. A space's folder is also the place to run hive from: when the
 // space has one repo, hive there acts on that repo. A CLAUDE.md in the space's
@@ -16,6 +18,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { HiveError } from "../error.ts";
+import { parseDesigns } from "./design.ts";
+import type { Designs } from "./design.ts";
 import { FactoryError, graphOf, readFactory } from "./factory.ts";
 import type { FactoryGraph } from "./factory.ts";
 import { checkoutOf } from "../git.ts";
@@ -38,12 +42,11 @@ export function spaceOf(checkout: string): string {
 
 /** The main folder of the one repo of the space whose folder is `folder`, or null when `folder` is no space's folder. It throws a HiveError that says what to do when the space has more than one repo, or none, as when its links all lead to no git checkout. */
 export function repoOfSpace(folder: string): string | null {
-  const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
-  if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
-  const space = path.join(all, path.basename(path.resolve(folder)));
+  const space = spaceAt(folder);
+  if (space === null) return null;
   const repos = path.join(space, "repos");
   const found = linksOf(space);
-  const checkouts = found.filter(({ main }) => main !== null && checkoutOf(main) !== null);
+  const checkouts = checkoutsOf(found);
   if (checkouts.length === 1) return checkouts[0]!.main!;
   if (checkouts.length > 1) {
     const list = checkouts.map(({ link, main }) => `  ${link} → ${main}`).join("\n");
@@ -52,6 +55,32 @@ export function repoOfSpace(folder: string): string | null {
   const broken = found.map(({ link }) => `  ${path.join(repos, link)}`);
   const leads = broken.length === 0 ? "" : `\nThese links in it lead to no git checkout:\n${broken.join("\n")}`;
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, name the repo's main folder:\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`);
+}
+
+/** A space whose folder hive is run in, when it has more than one repo: its folder, and the main folder of each repo, by its link in `repos`. */
+export interface SpaceOfRepos {
+  space: string;
+  repos: { name: string; main: string }[];
+}
+
+/** The space whose folder is `folder`, with its repos, when it has more than one repo, or null when `folder` is no space's folder or the space has one repo or none. Links that lead to no git checkout don't count. */
+export function spaceOfRepos(folder: string): SpaceOfRepos | null {
+  const space = spaceAt(folder);
+  if (space === null) return null;
+  const repos = checkoutsOf(linksOf(space)).map(({ link, main }) => ({ name: link, main: main! }));
+  return repos.length > 1 ? { space, repos } : null;
+}
+
+/** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. */
+function spaceAt(folder: string): string | null {
+  const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
+  if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
+  return path.join(all, path.basename(path.resolve(folder)));
+}
+
+/** Those of `links` that lead to a git checkout. */
+function checkoutsOf(links: { link: string; main: string | null }[]): { link: string; main: string | null }[] {
+  return links.filter(({ main }) => main !== null && checkoutOf(main) !== null);
 }
 
 /** Another repo of a card's space, by the name of its link in the space's repos/, and its main folder. */
@@ -283,7 +312,25 @@ function ifThere<T>(read: () => T): T | null {
   }
 }
 
-/** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its other keys are no concern of hive's yet. */
+/** The designs on claude.ai that the hive.yaml of the space in `space` names under `design`, for all of the cards of its repos, by the same rules as a repo's. None when it isn't there, or names none. It throws a HiveError that names the file and says what is wrong when it isn't YAML or its `design` can't be taken. It is read each time, so a change to it counts for the next card or step. */
+export function spaceDesigns(space: string): Designs {
+  const file = path.join(space, "hive.yaml");
+  const text = ifThere(() => readFileSync(file, "utf8"));
+  if (text === null) return {};
+  const unusable = (problems: string[]) => new HiveError(`${file} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}\nPut it right there. hive reads it again each time.`);
+  let data: unknown;
+  try {
+    data = parse(text);
+  } catch (error) {
+    throw unusable([`it isn't YAML: ${(error as Error).message.split("\n")[0]}`]);
+  }
+  const problems: string[] = [];
+  const designs = parseDesigns((Object(data) as Record<string, unknown>).design, problems);
+  if (problems.length > 0) throw unusable(problems);
+  return designs;
+}
+
+/** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its designs are read by spaceDesigns, and its other keys are no concern of hive's yet. */
 function factoryIn(space: string): ResolvedFactory {
   const file = path.join(space, "hive.yaml");
   const unusable = (why: string) => new HiveError(`${file} ${why}. It has to name the factory that the cards of the space's repos go through, in a line such as:\n  factory: <factory>\n${listed(space)}`);
