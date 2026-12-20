@@ -436,7 +436,7 @@ export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { 
  * PATH, which says that the Mac has 16 GB and normal memory pressure, unless
  * `memory` says otherwise, with pressure as macOS has it: 1, 2 or 4.
  */
-export function fakeDocker(t: TestContext, fails?: { when: string; says: string }): { calls: () => string[]; compose: () => string; stacks: (worktrees: string[]) => void; up: () => string[]; memory: (set: { size?: number; pressure?: number }) => void } {
+export function fakeDocker(t: TestContext, fails?: { when: string; says: string }): { calls: () => string[]; compose: () => string; stacks: (worktrees: string[]) => void; up: () => string[]; lineAtDown: () => { checkout: string; state: string }[]; memory: (set: { size?: number; pressure?: number }) => void } {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const [log, compose, stacks, size, pressure] = ["log", "compose.yaml", "stacks", "size", "pressure"].map((name) => path.join(folder, name)) as [string, string, string, string, string];
@@ -447,7 +447,8 @@ export function fakeDocker(t: TestContext, fails?: { when: string; says: string 
   const ports = `case "$*" in *" port db "*) echo 0.0.0.0:55001 ;; *" port cache "*) echo 0.0.0.0:55002 ;; *) echo 0.0.0.0:55009 ;; esac`;
   const listed = `[ "$1" != ps ] || { ${failing.replaceAll("\n", "; ")}cat "${stacks}"; exit 0; }\n`;
   const upped = `case "$*" in *" up "*) sed -n 's/^ *hive\\.worktree: //p' "${compose}" | head -n 1 >> "${stacks}" ;; esac\n`;
-  const downed = `case "$*" in *" down "*) while read -r one; do [ "hive-$(basename "$one")" = "$3" ] || echo "$one"; done < "${stacks}" > "${stacks}.new"; mv "${stacks}.new" "${stacks}" ;; esac\n`;
+  // What the line of cards for a service slot holds as a stack goes down, which a hive that swaps its stack is to keep its place in.
+  const downed = `case "$*" in *" down "*) for one in "$HOME"/.hive/services-line/*; do [ ! -f "$one" ] || { cat "$one"; echo; } >> "${folder}/line-at-down"; done; while read -r one; do [ "hive-$(basename "$one")" = "$3" ] || echo "$one"; done < "${stacks}" > "${stacks}.new"; mv "${stacks}.new" "${stacks}" ;; esac\n`;
   commands(t, {
     docker: `${listed}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}case "$*" in *" port "*) ${ports} ;; esac`,
     sysctl: `for name in "$@"; do case "$name" in hw.memsize) echo "hw.memsize: $(cat "${size}")" ;; kern.memorystatus_vm_pressure_level) echo "kern.memorystatus_vm_pressure_level: $(cat "${pressure}")" ;; esac; done`,
@@ -457,6 +458,10 @@ export function fakeDocker(t: TestContext, fails?: { when: string; says: string 
     compose: () => readFileSync(compose, "utf8"),
     stacks: (worktrees) => writeFileSync(stacks, worktrees.map((one) => `${one}\n`).join("")),
     up: () => readFileSync(stacks, "utf8").split("\n").filter(Boolean),
+    lineAtDown: () => {
+      const file = path.join(folder, "line-at-down");
+      return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { checkout: string; state: string }) : [];
+    },
     memory: (set) => {
       if (set.size !== undefined) writeFileSync(size, String(set.size));
       if (set.pressure !== undefined) writeFileSync(pressure, String(set.pressure));

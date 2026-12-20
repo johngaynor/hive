@@ -98,28 +98,42 @@ for (const [why, set, doing, end] of WAITS) {
   });
 }
 
-/** Each row is how a card's stack is up already, by a test that has every slot taken by another card. */
+/** Each row is how a card's stack is up already, and takes the one slot that there is. */
 const ALREADY_UP: [how: string, before: (docker: ReturnType<typeof fakeDocker>, checkout: string, step: () => Promise<unknown>) => Promise<void>][] = [
-  ["a hive that was killed left it up", async (docker, checkout) => docker.stacks([checkout, "/elsewhere/other-card"])],
   [
-    "the step before brought it up",
-    async (docker, _, step) => {
-      await step();
-      docker.stacks([...docker.up(), "/elsewhere/other-card"]);
+    "a hive that was killed left it up",
+    async (docker, checkout) => {
+      docker.stacks([checkout]);
+      writeFileSync(path.join(checkout, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\n");
     },
   ],
+  ["the step before brought it up", async (_, __, step) => void (await step())],
 ];
 
 for (const [how, before] of ALREADY_UP) {
-  test(`a card whose stack is up, as when ${how}, doesn't wait for a slot`, async (t) => {
+  test(`a card whose stack is up, as when ${how}, doesn't wait for a slot, and keeps its slot as it brings up other services, ahead of a card that waits`, async (t) => {
     const docker = fakeDocker(t);
     setSlots(t, "1");
-    fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
     const { checkout, run } = cardWithServices(t);
     await before(docker, checkout, () => run());
-    await run(checkout, { ...factory.steps.review!, services: "all" });
-    assert.ok(docker.calls().some((call) => call.endsWith(" up --wait db cache web")));
-    assert.equal(readServicesWait(checkout), null);
+    const other = cardWithServices(t);
+    const otherRan = other.run();
+    try {
+      await until("the other card is next in line", () => readServicesWait(other.checkout)?.doing === "waiting for services, next in line");
+      const calls = claude.calls().length;
+      await run(checkout, { ...factory.steps.review!, services: "all" });
+      assert.ok(docker.calls().some((call) => call.endsWith(" up --wait db cache web")));
+      assert.equal(readServicesWait(checkout), null);
+      assert.ok(docker.lineAtDown().some((one) => one.checkout === checkout && one.state === "starting"), "it is in the line as its stack is down, so that no card takes its slot meanwhile");
+      assert.equal(claude.calls().length, calls + 1, "only this card's agent has started");
+      assert.deepEqual(docker.up(), [checkout]);
+      assert.equal(readServicesWait(other.checkout)?.doing, "waiting for services, next in line");
+    } finally {
+      docker.stacks([]); // So that the other card doesn't wait on in the tests after this one.
+      await otherRan;
+    }
+    assert.deepEqual(docker.up(), [other.checkout]);
   });
 }
 

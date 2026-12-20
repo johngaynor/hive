@@ -435,7 +435,8 @@ function lineIn(folder: string): InLine[] {
 /**
  * Waits for a service slot for the card in `folder`, unless its stack is up
  * already, and gives back what frees the line once its services are up, or have
- * failed to come up. Cards wait in the order that they began to, while every
+ * failed to come up. A card whose stack is up is in the line without waiting
+ * until then, since bringing up other services takes its stack down first. Cards wait in the order that they began to, while every
  * slot is taken, by the stacks that are up and the cards that are bringing
  * theirs up, and while macOS says that memory pressure is at warning or worse.
  * While it waits, it notes where the card stands, for the watch and the Herdr
@@ -443,15 +444,19 @@ function lineIn(folder: string): InLine[] {
  * the services up then fails with why.
  */
 export async function takeSlot(folder: string): Promise<() => void> {
-  const free = () => {};
-  if (upIn.has(folder)) return free;
-  const stacks = stacksUp(folder);
-  if (stacks === null || stacks.includes(folder)) return free; // Such as one that a hive that was killed left up.
+  const stacks = upIn.has(folder) ? [folder] : stacksUp(folder);
+  if (stacks === null) return () => {};
   const line = hiveFolder(LINE);
   const name = `${String(Date.now()).padStart(15, "0")}-${process.pid}-${++joined}`;
   const entry = path.join(line, name);
   const by = thisProcess();
   const write = (state: InLine["state"]) => save(entry, JSON.stringify({ by, checkout: folder, state }));
+  const leave = () => rmSync(entry, { force: true });
+  // Its stack has the slot already, as after the step before or a hive that was killed. Bringing up other services takes it down first, so it holds its place meanwhile, or the next in line would take the slot.
+  if (stacks.includes(folder)) {
+    write("starting");
+    return leave;
+  }
   write("waiting");
   try {
     let noted = "";
@@ -474,12 +479,12 @@ export async function takeSlot(folder: string): Promise<() => void> {
     }
     write("starting");
   } catch (error) {
-    rmSync(entry, { force: true });
+    leave();
     throw error;
   } finally {
     clearServicesWait(folder);
   }
-  return () => rmSync(entry, { force: true });
+  return leave;
 }
 
 /** The services that are up, for the agent: where each is, and the file that has the same. */
