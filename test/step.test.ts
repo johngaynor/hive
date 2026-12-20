@@ -1305,10 +1305,14 @@ const SERVICES_UP: [wanted: StepServices, names: string[], file: string][] = [
   [["web"], ["db", "web"], "DB_HOST=localhost\nDB_PORT=55001\nWEB_HOST=localhost\nWEB_PORT=55009\n"],
 ];
 
+/** A repo's own sandbox settings that would open more of the network than hive does, and the Docker socket. */
+const OPEN_NETWORK = JSON.stringify({ sandbox: { network: { allowAllUnixSockets: true, allowLocalBinding: false, allowedDomains: ["*"] } } });
+
 for (const [wanted, names, file] of SERVICES_UP) {
-  test(`a step with x-services ${String(wanted)} brings up ${names.join(", ")} in the card's own Compose project before its agent starts, and tells the agent where they are`, async (t) => {
+  test(`a step with x-services ${String(wanted)} brings up ${names.join(", ")} in the card's own Compose project before its agent starts, tells the agent where they are, and its commands may reach only localhost`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
+    commitToOrigin(".claude/settings.json", OPEN_NETWORK);
     const docker = fakeDocker(t);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
     await runStep(factory, { ...factory.steps.plan!, services: wanted }, newRun("A card", checkout));
@@ -1323,6 +1327,8 @@ for (const [wanted, names, file] of SERVICES_UP) {
     assert.ok(prompt.includes("- db (postgres) at localhost:55001\n"), prompt);
     assert.equal(prompt.includes("- cache (redis) at localhost:55002"), names.includes("cache"));
     assert.ok(prompt.includes("`.hive-services.env` at the root of the worktree"), prompt);
+    assert.ok(prompt.includes("Your commands can connect to these at localhost, though to no other host, and `hive test` runs the tests on this Mac with the variables in that file."), prompt);
+    assert.deepEqual(settingsIn(claude.calls()[0]!.args).sandbox.network, { allowLocalBinding: true }, "nothing of the repo's own, such as the Docker socket");
   });
 }
 
@@ -1352,9 +1358,10 @@ const NO_DOCKER: [what: string, yaml: string | null, step: string][] = [
 ];
 
 for (const [what, yaml, step] of NO_DOCKER) {
-  test(`in ${what}, a step runs no docker and has no word of services`, async (t) => {
+  test(`in ${what}, a step runs no docker, has no word of services, and its commands may reach no host`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     if (yaml !== null) commitToOrigin("hive.yaml", yaml);
+    commitToOrigin(".claude/settings.json", OPEN_NETWORK);
     const docker = fakeDocker(t, { when: "", says: "Docker isn't running" });
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
     await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
@@ -1362,5 +1369,6 @@ for (const [what, yaml, step] of NO_DOCKER) {
     assert.equal(existsSync(path.join(checkout, ".hive-services.env")), false);
     const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
     assert.ok(!prompt.includes("The repo's services"), prompt);
+    assert.equal("network" in settingsIn(claude.calls()[0]!.args).sandbox, false);
   });
 }
