@@ -1,10 +1,12 @@
 // Makes and changes spaces, as the hive space commands do: hive space new makes
-// one, and hive space factory sets the factory that it names. Each command checks
-// all that it can before it writes anything, and refuses with a HiveError that
-// says why what it was asked would leave a space that starts no card. Each gives
-// back the change: the lines of the space's hive.yaml that went and came, the
-// links made and removed, and what it left alone that the person may expect it
-// to have changed. With dryRun, it checks the same and writes nothing.
+// one, hive space factory sets the factory that it names, and hive space remove
+// deletes it. Each command checks all that it can before it writes anything, and
+// refuses with a HiveError that says why what it was asked would leave a space
+// that starts no card. Each gives back the change: new and factory, the lines of
+// the space's hive.yaml that went and came and the links made and removed; remove,
+// the links and own factories that went. Each says what it left alone that the
+// person may expect it to have changed. With dryRun, it checks the same and
+// writes nothing.
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
