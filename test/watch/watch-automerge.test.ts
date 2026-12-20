@@ -1,3 +1,4 @@
+// Starts hive: carry-on
 import assert from "node:assert/strict";
 import { existsSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";

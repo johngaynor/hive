@@ -1,3 +1,4 @@
+// Starts hive: test
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";

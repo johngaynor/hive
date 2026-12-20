@@ -1,3 +1,4 @@
+// Starts hive: test
 import assert from "node:assert/strict";
 import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";

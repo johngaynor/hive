@@ -1,3 +1,4 @@
+// Starts hive: notifier
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";

@@ -1,3 +1,4 @@
+// Starts hive: dispatcher, worker, test
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
