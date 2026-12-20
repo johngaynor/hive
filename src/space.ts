@@ -104,15 +104,8 @@ export function spaceGuidance(checkout: string): SpaceGuidance | null {
     if (error instanceof HiveError) return null;
     throw error;
   }
-  let text: string;
-  try {
-    const file = path.join(folder, "CLAUDE.md");
-    if (!statSync(file).isFile()) return null;
-    text = readFileSync(file, "utf8").trim();
-  } catch {
-    return null; // A file that can't be read is none, so that it never stops a card.
-  }
-  if (text === "") return null;
+  const text = spaceClaudeMd(folder);
+  if (text === null) return null;
   let repos: SpaceGuidance["repos"];
   try {
     const own = realpathSync.native(worktreesOf(checkout).repo);
@@ -124,6 +117,19 @@ export function spaceGuidance(checkout: string): SpaceGuidance | null {
     throw error;
   }
   return { name: path.basename(folder), folder, text, repos };
+}
+
+/** The text of the CLAUDE.md in the space's `folder`, trimmed, as each step of its cards is given it, or null when it isn't there, isn't a file, can't be read or is blank. */
+export function spaceClaudeMd(folder: string): string | null {
+  let text: string;
+  try {
+    const file = path.join(folder, "CLAUDE.md");
+    if (!statSync(file).isFile()) return null;
+    text = readFileSync(file, "utf8").trim();
+  } catch {
+    return null; // A file that can't be read is none, so that it never stops a card.
+  }
+  return text === "" ? null : text;
 }
 
 /** The label in Linear that an issue in Todo needs for the watch to start it in the repo that `checkout` is of, as `Space/<name>` after the folder of the repo's space. It throws as spaceOf does. */
@@ -162,6 +168,8 @@ export function whoseFactory(folder: string): string {
 export interface SpaceListing {
   name: string;
   folder: string;
+  /** Whether it has a CLAUDE.md that each step of its cards is given, as spaceClaudeMd says: false when it is missing, isn't a file, can't be read or is blank. */
+  claudeMd: boolean;
   /** The factory that its hive.yaml names, when that resolves to one that the space or hive has. */
   uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
   /** Why no card of the space starts, as factoryOf says it, when one doesn't. */
@@ -222,6 +230,7 @@ export function listSpaces(): SpaceListing[] {
     return {
       name,
       folder: space,
+      claudeMd: spaceClaudeMd(space) !== null,
       ...(uses === undefined ? {} : { uses }),
       ...(problem === undefined ? {} : { problem }),
       factories: [...ownFactories(space).map((one) => listing(one, "space")), ...shipped.map((one) => listing(one, "hive"))],
