@@ -1012,7 +1012,7 @@ function barPart(t, bar, switchBar, switchWidget) {
     .when(!first, (el) => el.border_t(1).border_color(t.border))
     .child(v_flex().flex_1().min_w(0)
       .child(div().font_semibold().text_color(t.foreground).child(name))
-      .when(says !== null, (el) => el.child(div().text_color(t.muted).child(says))))
+      .when(says !== null, (el) => el.child(div().text_size(12).text_color(t.muted).child(says))))
     .child(toggle(t, id, on, dimmed, click));
   return [
     heading(t, "Bottom bar").pt(12),
@@ -1020,7 +1020,7 @@ function barPart(t, bar, switchBar, switchWidget) {
     v_flex().flex_none().px(16).py(4).rounded(12).bg(t.chrome).border_1().border_color(t.border)
       .child(line("settings-bar", "Show the bar", null, bar.on, false, switchBar, true))
       .children(names.map((name) => line(`settings-bar-${name}`, WIDGETS[name].name, WIDGETS[name].says, !bar.off.includes(name), !bar.on, (cx) => switchWidget(name, cx), false))),
-    div().text_color(t.dim).child(`${shown} of ${names.length} widgets show`),
+    div().text_size(12).text_color(t.dim).child(`${shown} of ${names.length} widgets show`),
   ];
 }
 
