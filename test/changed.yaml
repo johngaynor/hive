@@ -1,7 +1,9 @@
 # What hive test --changed reads, beside the paths of the changed files. It
 # places a changed test file as its own area, a file under src/<folder>/ as the
 # area <folder> when test/<folder>/ is there, and a file under herdr/ as herdr.
-# Anything else runs all the tests.
+# Anything else runs all the tests. A changed source file also runs the areas
+# of the files whose relative imports reach it, placed by the same rules, and
+# followed through any that they don't place, such as a helper in test/.
 #
 # all: lists the files that run all the tests when they change, though their
 # paths would place them in one area, since nearly all of hive uses them. An

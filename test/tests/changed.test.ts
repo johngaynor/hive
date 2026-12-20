@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { git, noteRoutine } from "../../src/store.ts";
+import { pickedFor, readList } from "../../src/tests/changed.ts";
 import { RUNS_HERE, hiveTest } from "../dispatching.ts";
 import { clonedRepo } from "../fake-claude.ts";
 
@@ -15,16 +16,29 @@ const ECHOES = "test *areas:\n    @echo {{areas}}\n";
 const BASE: Record<string, string> = {
   justfile: ECHOES,
   "test/changed.yaml": "all:\n  - src/git/worktree.ts\n  - src/kept/\n",
-  "test/card/step.test.ts": "one\n",
+  "test/card/step.test.ts": 'const { b } = await import("../helper.ts");\n',
   "test/watch/watch-main.test.ts": "one\n",
   "test/git/worktree.test.ts": "one\n",
-  "test/kept/kept.test.ts": "one\n",
+  "test/kept/kept.test.ts": 'import {\n  code,\n} from "../../src/code.ts";\n',
   "test/fake.ts": "one\n",
+  "test/helper.ts": 'import "../src/watch/b.ts";\n',
   "src/watch/watch-main.ts": "one\n",
+  "src/watch/b.ts": 'export { a } from "../git/a.ts";\n',
+  "src/git/a.ts": "export const a = 1;\n",
   "src/git/worktree.ts": "one\n",
-  "src/code.ts": "one\n",
+  "src/code.ts": 'import { a } from "./git/a.ts";\n',
+  "herdr/x.js": 'import type { A } from "../src/git/a.ts";\n',
   "package.json": "{}\n",
 };
+
+/** What a change to src/git/a.ts runs, through each form of import: export … from, import "…", import("…"), import … from and import type … from. */
+const REACH_A = [
+  "card/step, for test/card/step.test.ts, whose imports reach src/git/a.ts",
+  "git, for src/git/a.ts",
+  "herdr, for herdr/x.js, whose imports reach src/git/a.ts",
+  "kept/kept, for test/kept/kept.test.ts, whose imports reach src/git/a.ts",
+  "watch, for src/watch/b.ts, whose imports reach src/git/a.ts",
+];
 
 const SETTINGS = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
 
@@ -62,7 +76,11 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["a deleted test file", (c) => (git(c, "rm", "--quiet", "test/card/step.test.ts"), commit(c), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
   ["a file that git ignores beside a source file", (c) => (write(c, ".git/info/exclude", "made/\n"), write(c, "made/out.txt"), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
   ["package.json beside placed files", (c) => (write(c, "src/watch/watch-main.ts"), write(c, "test/card/step.test.ts"), write(c, "package.json")), "", all("package.json can't be placed by its path.")],
+  ["a source file that others import, directly or through other files", (c) => write(c, "src/git/a.ts", "export const a = 2;\n"), "card/step git herdr kept/kept watch", runs(...REACH_A)],
+  ["a source file in an import cycle", (c) => write(c, "src/git/a.ts", 'import { b } from "../watch/b.ts";\n'), "card/step git herdr kept/kept watch", runs(...REACH_A)],
+  ["a source file and a file that imports it", (c) => (write(c, "src/git/a.ts"), write(c, "src/watch/b.ts", 'export { a } from "../git/a.ts";\n// Two\n')), "card/step git herdr kept/kept watch", runs("card/step, for test/card/step.test.ts, whose imports reach src/git/a.ts and src/watch/b.ts", ...REACH_A.slice(1, -1), "watch, for src/watch/b.ts")],
   ["a helper in test/", (c) => write(c, "test/fake.ts"), "", all("test/fake.ts can't be placed by its path.")],
+  ["a helper in test/ that imports, and is imported", (c) => write(c, "test/helper.ts", 'import "../src/watch/b.ts";\n// Two\n'), "", all("test/helper.ts can't be placed by its path.")],
   ["the justfile and a file at the root of src/", (c) => (write(c, "justfile", `${ECHOES}\n`), write(c, "src/code.ts")), "", all("justfile and src/code.ts can't be placed by their paths.")],
   ["a source file whose folder has no tests", (c) => write(c, "src/agent/guard.ts"), "", all("src/agent/guard.ts can't be placed by its path.")],
   ["a file under factories/", (c) => write(c, "factories/default/build.md"), "", all("factories/default/build.md can't be placed by its path.")],
@@ -81,6 +99,20 @@ for (const [what, change, areas, says] of PICKED) {
     change(checkout);
     const { status, stdout, stderr } = hiveTest(checkout, "--changed");
     assert.deepEqual([status, stdout, stderr], [0, `${areas}\n`, `${says}\n${RUNS_HERE}`]);
+  });
+}
+
+/** Each row is a file of hive's own, and areas that CLAUDE.md's table gives for it, which a change to it is to pick among others. */
+const HIVES_OWN: [file: string, areas: string[]][] = [
+  ["src/card/events.ts", ["card", "routine", "watch"]],
+  ["src/spec/services-wait.ts", ["spec", "watch"]],
+];
+
+for (const [file, areas] of HIVES_OWN) {
+  test(`hive test --changed picks the areas that CLAUDE.md gives for a change to hive's own ${file}`, () => {
+    const hive = path.join(import.meta.dirname, "../..");
+    const { areas: picked, says } = pickedFor(hive, [{ file, deleted: false }], readList(hive) as string[]);
+    for (const area of areas) assert.ok(picked.includes(area), `${area} isn't picked:\n${says}`);
   });
 }
 

@@ -942,15 +942,18 @@ hive refuses areas before it runs anything, and says why, in these cases:
 - a file under `src/<folder>/` runs the area `<folder>`, when `test/<folder>/` is there;
 - a file under `herdr/` runs `herdr`.
 
-A file area inside a folder area that it picked too, such as `watch/watch-main` beside `watch`, runs with that one. Before anything runs, it prints each area with the files that brought it:
+A changed file under `src/` or `herdr/` also runs the areas of the files whose imports reach it, directly or through other files, each placed by the same rules. It reads the relative paths in `import … from`, `export … from`, `import "…"` and `import("…")` of the `.ts` and `.js` files under `src/`, `herdr/` and `test/`, and never runs them. A file that these rules give no area, such as a helper in `test/` or a file at the root of `src/`, adds none of its own, but the tests that import it through that file still run. So a change to `src/card/events.ts` also runs `routine`, since `src/routine/routine.ts` imports it, and `watch`, since `src/watch/watch-stands.ts` does. Imports don't show which tests start `src/cli.ts` as a process of their own, so those aren't picked by them.
+
+A file area inside a folder area that it picked too, such as `watch/watch-main` beside `watch`, runs with that one. Before anything runs, it prints each area with the files that brought it, and for an area that imports brought, the file that imports what changed:
 
 ```
 hive test --changed runs these areas:
   card/step, for test/card/step.test.ts
+  routine, for src/routine/routine.ts, whose imports reach src/card/events.ts
   watch, for src/watch/watch-main.ts
 ```
 
-It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json`, a helper in `test/` or a file at the root of `src/`, when a file is in the `all:` list of `test/changed.yaml`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml`, a repo whose `just test` takes no areas, or a routine's checkout. `test/changed.yaml` lists the files that need all the tests though their path would place them, such as `src/git/worktree.ts`, which nearly all of hive uses. An entry that ends in `/` stands for a folder. It looks only at paths, not at what a file imports.
+It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json`, a helper in `test/` or a file at the root of `src/`, when a file is in the `all:` list of `test/changed.yaml`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml`, a repo whose `just test` takes no areas, or a routine's checkout. `test/changed.yaml` lists the files that need all the tests though their path would place them, such as `src/git/worktree.ts`, which nearly all of hive uses. An entry that ends in `/` stands for a folder. A changed file that its path can't place runs all the tests, whatever imports it.
 
 When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
 
