@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
+import { ignoreFolder } from "../../src/git.ts";
 import { git, readRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, worktreesOf } from "../../src/worktree.ts";
@@ -25,6 +26,12 @@ for (const [what, tracker, blocked] of BREAKS) {
     const told: [card: string, stands: string, kept: string | null][] = [];
     watch.on.sliced = ({ folder }, stands, kept) => told.push([path.basename(folder), stands, kept]);
     await pass(watch);
+    const parent = folderOf(checkout, cardName(`${name(13)} Next card`));
+    for (const file of ["project/A.dc.html", "prototypes/x.html"]) {
+      mkdirSync(path.dirname(path.join(parent, ".hive-design", file)), { recursive: true });
+      writeFileSync(path.join(parent, ".hive-design", file), `<html>${file}</html>`);
+    }
+    ignoreFolder(parent, ".hive-design"); // As the steps of a card that links a design have git do.
     if (blocked) next.blockers = [FIRST, LOGIN];
     await go();
     assert.deepEqual(madeOf(changes()), slicedIn(tracker));
@@ -37,6 +44,9 @@ for (const [what, tracker, blocked] of BREAKS) {
     if (!blocked) {
       const run = readRun(own)!;
       assert.deepEqual([run.factory, run.byWatch, run.card.split("\n")[0]], [factory, true, `${name(14)} Download a CSV`]);
+      assert.equal(readFileSync(path.join(own, ".hive-design/project/A.dc.html"), "utf8"), "<html>project/A.dc.html</html>", "it has the files that were saved for the card it is a part of");
+      assert.equal(existsSync(path.join(own, ".hive-design/prototypes")), false, "and not the repo's designs");
+      assert.equal(git(own, "status", "--porcelain", "--untracked-files=all"), "");
     }
     const moves = blocked || tracker.begins === undefined ? [] : [tracker.begins(14)];
     assert.deepEqual(changes().filter((change) => isDeepStrictEqual(Object.keys(change), ["issue", "state"]) && !JSON.stringify(change).match(/id-1[23]"/)), moves);

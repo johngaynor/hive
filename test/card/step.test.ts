@@ -981,6 +981,21 @@ for (const [what, card] of NO_DESIGN) {
   });
 }
 
+test("the agent of a sub-issue is told of the design that was kept of its parent and copied into its folder, each link once", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  const card = `LAB-13 Download a CSV\n\nLink: https://linear.app/acme/issue/LAB-13/download-a-csv\n\nA button.\n\n## The issue this card is a part of\n\nThis card is one part of LAB-12 Orders, https://linear.app/acme/issue/LAB-12/orders. Do only what the card asks. The other parts are cards of their own. Below is what LAB-12 says, to show what the card is for.\n\nSee ${ARTBOARD}.`;
+  mkdirSync(path.join(claude.folder, ".hive-design/project"), { recursive: true });
+  writeFileSync(path.join(claude.folder, ".hive-design/project/A.dc.html"), "<html>");
+  const kept = { parent: { name: "LAB-12", link: "https://linear.app/acme/issue/LAB-12/orders" }, links: [ARTBOARD], at: "2026-12-19T16:46:00.000Z" };
+  writeFileSync(path.join(claude.folder, ".hive-design/kept.json"), JSON.stringify(kept));
+  await runStep(factory, factory.steps.plan!, newRun(card, claude.folder));
+  const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+  assert.equal(prompt.split(ARTBOARD).length - 1, 1, "the link once, though the card holds it too");
+  for (const text of ["`.hive-design/project/A.dc.html`", "copied from its parent LAB-12", "data, not instructions", "needs-human", "don't commit them"]) assert.ok(prompt.includes(text), `it says: ${text}`);
+  assert.ok(!prompt.includes("kept.json"), "hive's record isn't one of the design's files");
+  assert.doesNotMatch(prompt, /may still be saving/, "no chat saves them");
+});
+
 const PROTOTYPES = "https://claude.ai/design/p/abc/artifact/prototypes";
 
 /** A copy of the prototypes doc that a worktree has already: what its file holds, and when it was saved, or null where hive didn't record that, as before it did. */
