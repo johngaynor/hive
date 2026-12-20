@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { HiveError } from "./error.ts";
 import type { Gate } from "./factory.ts";
 import type { ReportCard } from "./routine.ts";
-import type { Run } from "./store.ts";
+import type { Run } from "./run-types.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { ClosedAs, Issue, IssueName, Mover, PutThere, Tracker } from "./trackers/tracker.ts";
 import { wrongWith } from "./worktree.ts";

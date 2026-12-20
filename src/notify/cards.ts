@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import type { Event, EventName } from "../events.ts";
-import { readRun } from "../store.ts";
+import { readRun } from "../run-file.ts";
 import { NOTIFIERS } from "./index.ts";
 import type { Button, Sending } from "./notifier.ts";
 

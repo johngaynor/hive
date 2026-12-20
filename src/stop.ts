@@ -7,9 +7,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
+import { agentIn, agentLeftIn, holdOf, runnerOf } from "./run-file.ts";
+import type { StoppedBy } from "./run-file.ts";
 import { servicesDown } from "./services.ts";
-import { agentIn, agentLeftIn, holdOf, runnerOf, watchOf } from "./store.ts";
-import type { StoppedBy } from "./store.ts";
+import { watchOf } from "./watch-file.ts";
 
 /** How long a hive and its agent get to end. Herdr's Watch tab gives a watch as long. */
 const MOST_SECONDS = 20;

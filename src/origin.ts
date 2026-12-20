@@ -5,7 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import { HiveError, saidBy } from "./error.ts";
-import { git, works } from "./store.ts";
+import { git, works } from "./git.ts";
 
 /** The default branch on origin. */
 export interface Latest {

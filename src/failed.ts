@@ -3,7 +3,7 @@
 
 import { stripVTControlCharacters } from "node:util";
 import { plain } from "./plain.ts";
-import { failedTests } from "./store.ts";
+import { failedTests } from "./tests-report.ts";
 
 /** How long the part is at most, in characters, but for its last line. */
 const PART = 4900;

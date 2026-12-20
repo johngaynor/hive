@@ -32,9 +32,13 @@ import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownNam
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
+import { openOwn } from "./files.ts";
+import { fileOf, git } from "./git.ts";
+import { routineIn } from "./routine-note.ts";
+import type { RoutineNote } from "./routine-note.ts";
+import { isLocked, readRun } from "./run-file.ts";
 import { SERVICES_FILE, servicesEnv } from "./services.ts";
-import { countTests, fileOf, git, isLocked, lockTests, noteTester, noteTests, openOwn, readReport, readRun, reportTests, routineIn, testsReport } from "./store.ts";
-import type { RoutineNote } from "./store.ts";
+import { countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
