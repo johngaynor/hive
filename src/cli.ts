@@ -37,7 +37,7 @@ import type { Stop } from "./card/run.ts";
 import { checkoutOf } from "./git.ts";
 import { carriedIn, holdOf, readRun, saveEnding, saveRun } from "./card/run-file.ts";
 import type { Run } from "./card/run-types.ts";
-import { RECIPES, composeFile, serviceLines, servicesDown } from "./spec/services.ts";
+import { RECIPES, composeFile, serviceAddresses, serviceLines, servicesDown } from "./spec/services.ts";
 import { lockWatch, watchOf } from "./watch/watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./card/start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceDesigns, spaceLabel, spaceOf, spaceOfRepos, whoseFactory } from "./spec/space.ts";
@@ -763,8 +763,10 @@ function services(): string {
   const { services: named } = readRepo(repo);
   if (Object.keys(named).length === 0) return `The hive.yaml of ${repo} names no service. Name each one under services, with its recipe: ${RECIPES.join(", ")}.`;
   const lines = serviceLines(named).map((line) => `#   ${line}`);
-  const note = "# The Compose file that hive would run for them, with each host port left to Docker:";
-  return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here).trimEnd()].join("\n");
+  const { hosts, why } = serviceAddresses();
+  if (why !== undefined) console.error(why); // Not with the rest, which is the Compose file as it stands.
+  const note = `# The Compose file that hive would run for them, with each port published on ${hosts.join(" and ")}, and each host port left to Docker:`;
+  return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here, hosts).trimEnd()].join("\n");
 }
 
 async function watch(): Promise<void> {

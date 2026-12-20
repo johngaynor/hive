@@ -426,8 +426,10 @@ export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { 
 
 /**
  * Puts a docker first on the PATH that notes each call's arguments, a line
- * each, and keeps the Compose file that `up` is given. It says that db is on
- * port 55001, cache on 55002 and any other on 55009. With `fails`, a call
+ * each, and keeps the Compose file that `up` is given. `docker compose ps
+ * --format json` says that db is on port 55001 of 127.0.0.1, cache on 55002 and
+ * web on 55009, each after a binding on ::1 on a port 1000 higher, an object a
+ * line. With `fails`, a call
  * whose arguments have it fails, and says so as Docker would.
  *
  * `docker ps` lists a container of each stack that is up, as hive asks for them:
@@ -447,13 +449,25 @@ export function fakeDocker(t: TestContext, fails?: { when: string; says: string 
   writeFileSync(size, String(16 * 1024 ** 3));
   writeFileSync(pressure, "1");
   const failing = fails === undefined ? "" : `case "$*" in *"${fails.when}"*) echo "${fails.says}" >&2; exit 1 ;; esac\n`;
-  const ports = `case "$*" in *" port db "*) echo 0.0.0.0:55001 ;; *" port cache "*) echo 0.0.0.0:55002 ;; *) echo 0.0.0.0:55009 ;; esac`;
+  // Each service is published on another address first, on a port of its own, and then on 127.0.0.1, as Docker may list them.
+  const published = path.join(folder, "published");
+  const publishers = (target: number, port: number) => [
+    { URL: "::1", TargetPort: target, PublishedPort: port + 1000, Protocol: "tcp" },
+    { URL: "127.0.0.1", TargetPort: target, PublishedPort: port, Protocol: "tcp" },
+  ];
+  const containers = [
+    { Service: "db", Publishers: publishers(5432, 55001) },
+    { Service: "cache", Publishers: publishers(6379, 55002) },
+    { Service: "web", Publishers: publishers(3000, 55009) },
+  ];
+  writeFileSync(published, containers.map((one) => `${JSON.stringify(one)}\n`).join(""));
+  const ports = `case "$*" in *" ps --format json"*) cat "${published}" ;; esac`;
   const lists = `[ "$1" != ps ] || { ${failing.replaceAll("\n", "; ")}case "$*" in *compose.project*) cat "${listed}" ;; *) cut -f2 "${listed}" ;; esac; exit 0; }\n`;
   const upped = `case "$*" in *" up "*) printf '%s\\t%s\\n' "$3" "$(sed -n 's/^ *hive\\.worktree: //p' "${compose}" | head -n 1)" >> "${listed}" ;; esac\n`;
   // What the line of cards for a service slot holds as a stack goes down, which a hive that swaps its stack is to keep its place in.
   const downed = `case "$*" in *" down "*) for one in "$HOME"/.hive/services-line/*; do [ ! -f "$one" ] || { cat "$one"; echo; } >> "${folder}/line-at-down"; done; while IFS= read -r one; do [ "\${one%%\t*}" = "$3" ] || printf '%s\\n' "$one"; done < "${listed}" > "${listed}.new"; mv "${listed}.new" "${listed}" ;; esac\n`;
   commands(t, {
-    docker: `${lists}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}case "$*" in *" port "*) ${ports} ;; esac`,
+    docker: `${lists}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}${ports}`,
     sysctl: `for name in "$@"; do case "$name" in hw.memsize) echo "hw.memsize: $(cat "${size}")" ;; kern.memorystatus_vm_pressure_level) echo "kern.memorystatus_vm_pressure_level: $(cat "${pressure}")" ;; esac; done`,
   });
   return {
