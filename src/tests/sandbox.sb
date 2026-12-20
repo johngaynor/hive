@@ -19,6 +19,10 @@
 ;   - deny-regex: no path that the regular expression matches can be written.
 ;   - allow-file: the one file can be written again.
 ;   A worker gives none.
+; And one list of regular expressions, one to a line, of real paths too:
+; - SOCKETS: no socket nor any file that one matches can be connected to, read or
+;   written. These are Docker's, through which a container could do all that this
+;   denies.
 
 (allow default)
 
@@ -78,6 +82,12 @@
         ((string=? word "deny-regex") (deny file-write* (regex path)))
         ((string=? word "allow-file") (allow file-write* (literal path))))))
   (lines (param "GIT")))
+
+(for-each
+  (lambda (pattern)
+    (deny file* (regex pattern))
+    (deny network-outbound (regex pattern)))
+  (lines (param "SOCKETS")))
 
 ; ps and top are set to run as root, which nothing in a sandbox may start. Tests,
 ; and worker.sh in a run of hive's own tests, need them to tell what runs and how
