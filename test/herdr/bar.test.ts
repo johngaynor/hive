@@ -622,27 +622,28 @@ for (const [what, name, work, kept, visible, runs] of MACHINE_READS) {
 const limit = (used: number, resets: string, at = Infinity) => ({ used, resets, resetsAt: at });
 /** An account with these limits, or why it has none. */
 const account = (name: string | null, limits: object | null, problem: string | null = null) => ({ name, folders: [null], limits, problem });
-const of = (fiveHour: object | null, weekly: object | null) => ({ asOf: Infinity, fiveHour, weekly });
-const BOTH = of(limit(40, "3pm"), limit(56, "Mon 6am"));
+const of = (weekly: object | null) => ({ asOf: Infinity, weekly });
+const WEEKLY = of(limit(56, "Mon 6am"));
 
-/** The Usage widget's texts with their colours, and at Regular each meter's width and colour. */
+/** The Usage widget's texts with their colours, and at Regular each meter's width and colour, whatever its id. */
 function usageOf(tree: any) {
   const { texts, ids } = drawn(drawn(tree).ids.get("bar-usage"));
-  const meter = (id: string) => ids.get(`bar-usage-${id}-meter`);
-  return { said: texts.map(({ text, color }) => [text, color]), meters: ["5-hour", "weekly"].filter((id) => meter(id) !== undefined).map((id) => [meter(id).wide, meter(id).fill]) };
+  const meters = [...ids.keys()].filter((id: string) => /^bar-usage-.*-meter$/.test(id)).map((id) => ids.get(id));
+  return { said: texts.map(({ text, color }) => [text, color]), meters: meters.map((meter) => [meter.wide, meter.fill]) };
 }
 
 /** Each row is the limits, the size, what the widget says, each with its colour, and at Regular each meter's width and colour. */
 const FIGURES: [what: string, limits: object, size: "thin" | "regular", said: string[][], meters: string[][]][] = [
-  ["both limits", BOTH, "thin", [["5-hour", "muted"], ["40%", "foreground"], ["Weekly", "muted"], ["56%", "foreground"], ["· Mon 6am", "muted"]], []],
-  ["no 5-hour figure", of(null, limit(12, "Mon 6am")), "thin", [["5-hour", "muted"], ["–", "dim"], ["Weekly", "muted"], ["12%", "foreground"], ["· Mon 6am", "muted"]], []],
-  ["a week that has started again", of(limit(0, "3pm"), limit(56, "Mon 6am", 0)), "thin", [["5-hour", "muted"], ["0%", "foreground"], ["Weekly", "muted"], ["–", "dim"]], []],
-  ["both limits", BOTH, "regular", [["5-hour", "muted"], ["40%", "foreground"], ["Weekly", "muted"], ["56%", "foreground"], ["Mon 6am", "dim"]], [["40%", "accent"], ["56%", "accent"]]],
-  ["no 5-hour figure, and a week that has started again", of(null, limit(56, "Mon 6am", 0)), "regular", [["5-hour", "muted"], ["–", "dim"], ["Weekly", "muted"], ["–", "dim"]], [["0%", "accent"], ["0%", "accent"]]],
-  ["little left of both", of(limit(76, "3pm"), limit(92, "Dec 21 12:30pm")), "regular", [["5-hour", "muted"], ["76%", "foreground"], ["Weekly", "muted"], ["92%", "foreground"], ["Dec 21 12:30pm", "dim"]], [["76%", "blocked"], ["92%", "ansi1"]]],
+  ["a weekly figure", WEEKLY, "thin", [["Weekly", "muted"], ["56%", "foreground"], ["· Mon 6am", "muted"]], []],
+  ["no weekly figure", of(null), "thin", [["Weekly", "muted"], ["–", "dim"]], []],
+  ["a week that has started again", of(limit(56, "Mon 6am", 0)), "thin", [["Weekly", "muted"], ["–", "dim"]], []],
+  ["a weekly figure", WEEKLY, "regular", [["Weekly", "muted"], ["56%", "foreground"], ["Mon 6am", "dim"]], [["56%", "accent"]]],
+  ["a week that has started again", of(limit(56, "Mon 6am", 0)), "regular", [["Weekly", "muted"], ["–", "dim"]], [["0%", "accent"]]],
+  ["little left of the week", of(limit(76, "Mon 6am")), "regular", [["Weekly", "muted"], ["76%", "foreground"], ["Mon 6am", "dim"]], [["76%", "blocked"]]],
+  ["almost none left of the week", of(limit(92, "Dec 21 12:30pm")), "regular", [["Weekly", "muted"], ["92%", "foreground"], ["Dec 21 12:30pm", "dim"]], [["92%", "ansi1"]]],
 ];
 for (const [what, limits, size, said, meters] of FIGURES) {
-  test(`at ${size}, with ${what}, the Usage widget says ${said.map(([text]) => text).join(" ")}${size === "regular" ? ", with a meter filled to each" : ""}`, async () => {
+  test(`at ${size}, with ${what}, the Usage widget says ${said.map(([text]) => text).join(" ")}${size === "regular" ? ", with a meter filled to it" : ""}`, async () => {
     newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-usage": [account("me@acme.test", limits)] } });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
@@ -651,19 +652,19 @@ for (const [what, limits, size, said, meters] of FIGURES) {
 }
 
 test("the Usage widget has the figures of the first account, of the one picked when there is one, and of another at once when it is picked in the settings", async () => {
-  newWorld({ kept: { "hive-bar": true, "hive-usage": [account("me@acme.test", of(limit(20, "3pm"), limit(30, "Mon 6am"))), account("b@acme.test", of(limit(40, "4pm"), limit(50, "Tue 9am")))] } });
+  newWorld({ kept: { "hive-bar": true, "hive-usage": [account("me@acme.test", of(limit(30, "Mon 6am"))), account("b@acme.test", of(limit(50, "Tue 9am")))] } });
   fakeHerdr();
   const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
   const { Settings } = await import("../../herdr/mods/hive/settings.js");
   const bar = new BarSection();
   const figures = () => usageOf(bar.draw(THEME)).said.map(([text]) => String(text)).filter((text) => text.endsWith("%"));
-  assert.deepEqual(figures(), ["20%", "30%"], "the first, with none picked");
+  assert.deepEqual(figures(), ["30%"], "the first, with none picked");
   world.kept["hive-usage-pick"] = "b@acme.test";
-  assert.deepEqual(figures(), ["40%", "50%"], "the one picked");
+  assert.deepEqual(figures(), ["50%"], "the one picked");
   world.kept["hive-usage-pick"] = "gone@acme.test";
-  assert.deepEqual(figures(), ["20%", "30%"], "the first, when the one picked is gone");
+  assert.deepEqual(figures(), ["30%"], "the first, when the one picked is gone");
   drawn(new Settings(context()).draw(THEME)).ids.get("settings-usage-1").click({}, context());
-  assert.deepEqual(figures(), ["40%", "50%"], "the one clicked in the settings");
+  assert.deepEqual(figures(), ["50%"], "the one clicked in the settings");
 });
 
 /** Each row is the size, the account, and what the widget says in place of its figures, in which colour. */
@@ -688,10 +689,10 @@ for (const [size, shown, said, color] of NOTES) {
 const VIBE = { id: "root", children: [{ id: "hive-limits", hidden: false }] };
 const WORK = { id: "root", children: [{ id: "hive-limits", hidden: true }] };
 const NO_USAGE = { id: "root", children: [{ id: "hive-bar", hidden: false }] };
-const OLD = [account("old@acme.test", BOTH)];
+const OLD = [account("old@acme.test", WEEKLY)];
 /** What limits.ts prints of the accounts. JSON has no Infinity, so they start again in 2100. */
 const LATER = new Date(2100, 0, 1).getTime();
-const PRINTED = [account("me@acme.test", { asOf: LATER, fiveHour: limit(7, "3pm", LATER), weekly: limit(9, "Mon 6am", LATER) })];
+const PRINTED = [account("me@acme.test", { asOf: LATER, weekly: limit(9, "Mon 6am", LATER) })];
 /** How often the bar has run limits.ts. */
 const limitsRuns = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/limits.ts")).length;
 /** Each row is what is kept of the bar, the layout, whether the window can be seen, whether the bar first clears what Herdr kept of the usage, and how often it has run limits.ts as it starts and after its timer's next tick. */

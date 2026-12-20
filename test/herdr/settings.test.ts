@@ -467,28 +467,28 @@ for (const [what, space, answer, linear, admin] of KEY_LINES) {
   });
 }
 
-/** An account as the Usage section shares it, with how much of each limit is used, or null for one with no figure. */
-const ACCOUNT = (name: string | null, fiveHour: number | null, weekly: number | null) => {
+/** An account as the Usage section shares it, with how much of the weekly limit is used, or null for no figure. */
+const ACCOUNT = (name: string | null, weekly: number | null) => {
   const limit = (used: number | null, resets: string) => (used === null ? null : { used, resets, resetsAt: new Date(2100, 0, 1).getTime() });
-  return { name, limits: { asOf: Date.now(), fiveHour: limit(fiveHour, "3pm"), weekly: limit(weekly, "Mon 6am") }, problem: null };
+  return { name, limits: { asOf: Date.now(), weekly: limit(weekly, "Mon 6am") }, problem: null };
 };
-const FIGURES = (fiveHour: string[], weekly: string[]) => [["5-hour", "muted"], fiveHour, ...(fiveHour[0] === "–" ? [] : [["3pm", "muted"]]), ["Weekly", "muted"], weekly, ...(weekly[0] === "–" ? [] : [["Mon 6am", "muted"]])];
+const FIGURES = (weekly: string[]) => [["Weekly", "muted"], weekly, ...(weekly[0] === "–" ? [] : [["Mon 6am", "muted"]])];
 const NAMED = (name: string) => [name, "foreground"];
 const PROBLEM = "Claude Code can't say how much is used: no answer";
 
 /** Each row is what the Usage section last shared of the accounts, or undefined before its first read in this run of Herdr, and what the dialog's Usage part then shows, each text with its colour. */
 const USAGES: [what: string, shared: object[] | undefined, shown: string[][]][] = [
   ["nothing is read yet", undefined, [["Reading the usage of your Claude accounts…", "muted"]]],
-  ["two accounts have figures", [ACCOUNT("me@acme.test", 20, 56), ACCOUNT("b@acme.test", null, 40)], [
-    NAMED("me@acme.test"), ...FIGURES(["20%", "foreground"], ["56%", "foreground"]),
-    NAMED("b@acme.test"), ...FIGURES(["–", "dim"], ["40%", "foreground"]),
+  ["two accounts have figures, and one of them none for the week", [ACCOUNT("me@acme.test", 56), ACCOUNT("b@acme.test", null)], [
+    NAMED("me@acme.test"), ...FIGURES(["56%", "foreground"]),
+    NAMED("b@acme.test"), ...FIGURES(["–", "dim"]),
   ]],
-  ["one has no limits", [ACCOUNT("me@acme.test", 76, 100), { name: "out", limits: null, problem: null }], [
-    NAMED("me@acme.test"), ...FIGURES(["76%", "foreground"], ["100%", "foreground"]),
+  ["one has no limits", [ACCOUNT("me@acme.test", 100), { name: "out", limits: null, problem: null }], [
+    NAMED("me@acme.test"), ...FIGURES(["100%", "foreground"]),
     NAMED("out"), ["None: signed out, or on an API key.", "dim"],
   ]],
-  ["one has a problem, and the read of another failed", [ACCOUNT("me@acme.test", 20, 56), { name: "broken", limits: null, problem: PROBLEM }, { name: null, limits: null, problem: "node ended with 1" }], [
-    NAMED("me@acme.test"), ...FIGURES(["20%", "foreground"], ["56%", "foreground"]),
+  ["one has a problem, and the read of another failed", [ACCOUNT("me@acme.test", 56), { name: "broken", limits: null, problem: PROBLEM }, { name: null, limits: null, problem: "node ended with 1" }], [
+    NAMED("me@acme.test"), ...FIGURES(["56%", "foreground"]),
     NAMED("broken"), [PROBLEM, "ansi1"],
     ["node ended with 1", "ansi1"],
   ]],
@@ -924,7 +924,7 @@ const WIFI_SAYS = "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the 
 const SIZE_LINE = "Thin is one line of text. Regular has room for charts and meters.";
 /** All that the section says, with how many widgets show, at Thin: Services, Machines, Wi-Fi, then Usage. */
 const MACHINES_SAYS = "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait.";
-const USAGE_SAYS = "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again.";
+const USAGE_SAYS = "The weekly limit. Regular adds a meter, and when the week starts again.";
 const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], ["Machines", "foreground"], [MACHINES_SAYS, "muted"], ["Wi-Fi", "foreground"], [WIFI_SAYS, "muted"], ["Usage", "foreground"], [USAGE_SAYS, "muted"], [count, "dim"]];
 /** Each row is what is kept of the bar as the dialog opens, the widget whose switch is clicked, whether that switch is dimmed, what a click on it then keeps, how many widgets show before and after, and whether the widget is then on. */
 const WIDGET_CLICKS: [what: string, kept: object, widget: "services" | "machines" | "wifi" | "usage", dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
