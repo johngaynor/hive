@@ -12,7 +12,7 @@ import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { addressIn } from "../src/reach.ts";
 import { lockWatch, noteRoutine } from "../src/store.ts";
 import { quoted, scriptText } from "../src/tests.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { runScript } from "../src/worker.ts";
 import { CLI, HERE, KEY_NAMES, LIMIT, NAMED, SAYS_KEYS, TAKES, WAITS, didIn, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
 import type { Computer, Dispatching, Named } from "./dispatching.ts";

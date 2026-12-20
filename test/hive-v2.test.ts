@@ -39,7 +39,7 @@ test("just herdr links both layouts into Herdr's folder, and hive-v2 is a layout
 test("hive-v2 looks as hive does, and its sidebar shows only Herdr's top, the word, the spaces and Herdr's foot, as hive has them", () => {
   for (const key of ["type", "titlebar", "traffic_lights", "theme", "colors", "background", "terminal_padding"]) assert.deepEqual(V2[key], V1[key], key);
   const sidebar = byId(V2, "sidebar");
-  assert.deepEqual(V2.children[0], sidebar, "the sidebar is at the left");
+  assert.deepEqual(byId(V2, "window").children[0], sidebar, "the sidebar is at the left");
   for (const key of ["size", "min", "max", "resizable"]) assert.deepEqual(sidebar[key], byId(V1, "sidebar")[key], key);
   const blocks = shownNodes(sidebar).filter(({ type }) => type === "block");
   assert.deepEqual(blocks.map(({ id }) => id), ["sidebar-top", "hive", "spaces", "sidebar-footer"]);
@@ -53,7 +53,7 @@ test("hive-v2 looks as hive does, and its sidebar shows only Herdr's top, the wo
 
 test("the rest is one row of tabs, then a stack of the six tabs: five with nothing in them, and the settings as a page", () => {
   const body = byId(V2, "body");
-  assert.deepEqual(V2.children.map(({ id }: { id: string }) => id), ["sidebar", "body"]);
+  assert.deepEqual(byId(V2, "window").children.map(({ id }: { id: string }) => id), ["sidebar", "body"]);
   assert.equal(body.type, "column");
   const [row, views] = body.children;
   assert.deepEqual(row, { id: "views", type: "block", size: { px: 40 }, window_drag: true, content: { mod: "hive", props: { part: "views", bare: true } } });

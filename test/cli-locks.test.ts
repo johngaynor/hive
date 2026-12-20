@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { git, lockRun, readRun } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { breakPs, clonedRepo, commands, fakeClaude, setEnv, until } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { remember } from "./leftovers.ts";

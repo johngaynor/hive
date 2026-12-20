@@ -17,8 +17,9 @@ const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/
 /** Each row is the areas that run.sh is given, its TEST_SHARD, the tests that it then runs, and what it says when it runs none. The two shards of every file have each test once between them. */
 const RUN: [what: string, areas: string[], shard: string, ran: string[], says: string][] = [
   ["the files of the areas it is given", ["one", "more/three"], "", ["a", "b", "d"], ""],
+  ["every file in the folder of an area", ["more"], "", ["d"], ""],
   ["every file with no areas", [], "", ["a", "b", "c", "d"], ""],
-  ["nothing when an area has no file", ["one", "nope", "three"], "", [], "There is no area nope, since there is no file test/nope.test.ts.\nThere is no area three, since there is no file test/three.test.ts.\n"],
+  ["nothing when an area has no folder and no file", ["one", "nope", "three"], "", [], "There is no area nope, since there is no folder test/nope/ and no file test/nope.test.ts.\nThere is no area three, since there is no folder test/three/ and no file test/three.test.ts.\n"],
   ["the first of two shards", [], "1/2", ["c", "d"], ""],
   ["the second of two shards", [], "2/2", ["a", "b"], ""],
   ["the first of two shards of the areas it is given", ["one", "more/three"], "1/2", ["d"], ""],

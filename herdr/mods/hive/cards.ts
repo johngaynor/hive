@@ -34,8 +34,8 @@ import { isLocked, readRun, runnerOf, savedAt } from "../../../src/run-file.ts";
 import type { Run } from "../../../src/run-types.ts";
 import { readServicesWait } from "../../../src/services-wait.ts";
 import { isTesting, readTests, testersIn } from "../../../src/tests-report.ts";
-import { readLook, readSeen, watchOf } from "../../../src/watch-file.ts";
-import type { Need } from "../../../src/watch-file.ts";
+import { readLook, readSeen, watchOf } from "../../../src/watch/watch-file.ts";
+import type { Need } from "../../../src/watch/watch-file.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
 import type { OffBranch, Worktree } from "../../../src/worktree.ts";
 
