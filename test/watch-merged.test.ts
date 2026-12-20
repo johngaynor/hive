@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { Closing } from "../src/card.ts";
 import { readDid } from "../src/log.ts";
-import { git, holdOf, lockRun, readRun, saveRun } from "../src/store.ts";
+import { fileOf, git, holdOf, lockRun, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { besidesStatuses, clonedRepo, closing, closingLinear, didOf, fakeGh, fakeLinear, ghPull, linearWith, newRun } from "./fake-claude.ts";
@@ -18,8 +18,11 @@ test("a merged card whose run was saved before hive kept when it began is cleare
   assert.deepEqual(await pass(watch), []);
 });
 
-test("a card that merged is cleared away, with its branch", async (t) => {
+test("a card that merged is cleared away, with its branch and the runs of its tests that hive kept", async (t) => {
   const { checkout, folder, gh, watch } = watched(t, [opened]);
+  const kept = fileOf(folder, "hive-test-results/review-2026-12-19T10-15-03");
+  mkdirSync(kept, { recursive: true });
+  writeFileSync(path.join(kept, "trace.zip"), "trace");
   const merged: string[] = [];
   watch.on.merged = (card) => merged.push(card);
   gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
@@ -28,6 +31,7 @@ test("a card that merged is cleared away, with its branch", async (t) => {
   assert.deepEqual(didOf(checkout), ["a-card: Merged, #1. Its worktree and branch are gone."]);
   assert.equal(readDid(checkout)[0]!.pull, "#1");
   assert.equal(existsSync(folder), false);
+  assert.equal(existsSync(kept), false, "the runs that hive kept go with the worktree");
   assert.equal(git(checkout, "branch", "--list", BRANCH), "");
   assert.ok(existsSync(checkout));
 });

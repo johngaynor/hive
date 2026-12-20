@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -407,6 +407,51 @@ for (const [what, handoffs, through] of SERVICES_RUNS) {
     } else {
       assert.deepEqual(ran, { status: 0, stdout: "localhost:55001\n", stderr: "The card's services are up, so the tests run here.\n" }, "only the variables of the services are taken from the file");
     }
+  });
+}
+
+/** Leaves what Playwright leaves of a test that failed. */
+const LEAVES = "mkdir -p test-results/a-test && echo trace > test-results/a-test/trace.zip && echo png > test-results/a-test/test-failed-1.png";
+
+/** The hand-offs after which the card is at build, whose services are up. */
+const AT_BUILD: Run["handoffs"] = [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }];
+
+/** Each row is how just test runs, after which hand-offs of the card, which are none at plan, whose services are none, how often hive test runs, and how each run ends. */
+const KEPT_RUNS: [what: string, just: string, handoffs: Run["handoffs"], runs: number, status: number][] = [
+  ["passes, at a step whose services are up, keeps a folder for each run", `${LEAVES}; echo ran`, AT_BUILD, 2, 0],
+  ["fails, at a step whose services are up, keeps a folder, and says so before the tests that failed", `${LEAVES}; echo ran; echo "failed two" >> "$HIVE_TESTS_REPORT"; exit 1`, AT_BUILD, 1, 1],
+  ["leaves no test-results keeps nothing and says nothing", "echo ran", AT_BUILD, 1, 0],
+  ["runs at a step with no services keeps nothing and says nothing", `${LEAVES}; echo ran`, [], 1, 0],
+];
+
+for (const [what, just, handoffs, runs, status] of KEPT_RUNS) {
+  test(`a run of the tests that ${what}, in git's folder`, (t) => {
+    commands(t, { just });
+    const { checkout } = clonedRepo(t);
+    const card = makeWorktree(checkout, "A card");
+    writeFileSync(path.join(card.folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\n");
+    saveRun({ ...newRun("A card", card.folder), handoffs });
+    t.after(lockRun(card.folder)!);
+    const all = fileOf(card.folder, "hive-test-results");
+    const leaves = just.startsWith(LEAVES);
+    const keeps = leaves && handoffs.length > 0;
+    for (let n = 1; n <= runs; n++) {
+      const ran = spawnSync(process.execPath, [CLI, "test"], { cwd: card.folder, encoding: "utf8" });
+      const folders = existsSync(all) ? readdirSync(all).sort() : [];
+      assert.equal(folders.length, keeps ? n : 0, "a folder for each run");
+      const kept = path.join(all, folders.at(-1) ?? "none");
+      const said = keeps ? `Kept Playwright's output of this run in ${kept}: 1 trace, 1 screenshot, 0 videos.\n` : "";
+      const failed = status === 0 ? "" : "\nThe tests that failed:\n  two\n";
+      assert.deepEqual([ran.status, ran.stdout], [status, `ran\n${said}${failed}`], ran.stderr);
+      assert.equal(ran.stderr, handoffs.length > 0 ? "The card's services are up, so the tests run here.\n" : RUNS_HERE);
+      if (keeps) {
+        assert.match(path.basename(kept), /^build-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d(-2)?$/, "named by the step and the time, and apart from a run that ended in the same second");
+        assert.deepEqual(readdirSync(kept, { recursive: true }).sort(), ["a-test", "a-test/test-failed-1.png", "a-test/trace.zip"]);
+        assert.deepEqual([all, kept].map(modeOf), [0o700, 0o700]);
+      }
+    }
+    const seen = git(card.folder, "status", "--porcelain", "--untracked-files=all").split("\n").filter((line) => line !== "" && line !== "?? .hive-services.env");
+    assert.deepEqual(seen, leaves ? ["?? test-results/a-test/test-failed-1.png", "?? test-results/a-test/trace.zip"] : [], "git sees nothing that was kept, but what the tests left in the checkout");
   });
 }
 
