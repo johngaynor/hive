@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { COMMAND, TEST_COMMAND, speedOf, wifiOf } from "../../herdr/mods/hive/wifi.ts";
+import { COMMAND, IFCONFIG, ROUTE_COMMAND, TEST_COMMAND, ethernetOf, routeOf, speedOf, wifiOf } from "../../herdr/mods/hive/wifi.ts";
 import type { Speed, Wifi } from "../../herdr/mods/hive/wifi.ts";
 
 /** What system_profiler prints for these interfaces. */
@@ -32,6 +32,42 @@ for (const [what, json, wifi] of FORMS) {
   });
 }
 
+// Each row is what `route -n get default` prints, and the interface it names.
+const ROUTES: [what: string, stdout: string, name: string | null][] = [
+  ["an interface", "   route to: default\ndestination: default\n       mask: default\n    gateway: 192.168.1.1\n  interface: en12\n      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>\n", "en12"],
+  ["no interface line", "   route to: default\ndestination: default\n", null],
+];
+for (const [what, stdout, name] of ROUTES) {
+  test(`the default route's interface as route says it, with ${what}`, () => {
+    assert.equal(routeOf(stdout), name);
+  });
+}
+
+/** What `ifconfig` prints for an interface with this media and status. */
+const ifconfig = (media: string | null, status: string) => [
+  "en12: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500",
+  "\tether 00:11:22:33:44:55",
+  "\tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255",
+  ...(media === null ? [] : [`\tmedia: ${media}`]),
+  `\tstatus: ${status}`,
+  "",
+].join("\n");
+// Each row is what ifconfig prints, and the rate of the wired link in Mbps, or null when there is no active one.
+const LINKS: [what: string, stdout: string, mbps: number | null][] = [
+  ["2500Base-T", ifconfig("autoselect (2500Base-T <full-duplex>)", "active"), 2500],
+  ["1000baseT", ifconfig("autoselect (1000baseT <full-duplex,flow-control>)", "active"), 1000],
+  ["100baseTX", ifconfig("autoselect (100baseTX <full-duplex>)", "active"), 100],
+  ["10GBase-T", ifconfig("autoselect (10GBase-T <full-duplex>)", "active"), 10000],
+  ["Wi-Fi's media, with no rate", ifconfig("autoselect", "active"), null],
+  ["an inactive 2500Base-T", ifconfig("autoselect (2500Base-T <full-duplex>)", "inactive"), null],
+  ["a utun, with no media line", "utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380\n\tinet 10.0.0.2 --> 10.0.0.2 netmask 0xffffffff\n", null],
+];
+for (const [what, stdout, mbps] of LINKS) {
+  test(`a wired link as ifconfig says it, ${what}`, () => {
+    assert.equal(ethernetOf(stdout), mbps);
+  });
+}
+
 // Each row is what `networkQuality -c` prints, and what the test gave.
 const TESTS: [what: string, json: string, speed: Speed][] = [
   ["a good result", JSON.stringify({ dl_throughput: 212_400_000, ul_throughput: 48_100_000, responsiveness: 1200 }), { down: 212.4, up: 48.1 }],
@@ -45,8 +81,12 @@ for (const [what, json, speed] of TESTS) {
   });
 }
 
-test("the read runs only system_profiler, which sends nothing over the network; networkQuality runs only with --test, which wifi-reads.js asks for in one place, for Work's cell and the bar alike", () => {
+test("the read runs only route, ifconfig and system_profiler, which send nothing over the network; networkQuality runs only with --test, which wifi-reads.js asks for in one place, for Work's cell and the bar alike", () => {
+  assert.deepEqual(ROUTE_COMMAND, ["/sbin/route", ["-n", "get", "default"]]);
+  assert.equal(IFCONFIG, "/sbin/ifconfig");
   assert.deepEqual(COMMAND, ["/usr/sbin/system_profiler", ["SPAirPortDataType", "-json"]]);
+  const wifi = readFileSync(path.join(import.meta.dirname, "../../herdr/mods/hive/wifi.ts"), "utf8");
+  assert.deepEqual([...wifi.matchAll(/await run\((\w+)/g)].map(([, file]) => file), ["route", "IFCONFIG", "file", "file"], "the read's three, and the test's one");
   assert.deepEqual(TEST_COMMAND, ["/usr/bin/networkQuality", ["-c"]]);
   const source = (name: string) => readFileSync(path.join(import.meta.dirname, `../../herdr/mods/hive/${name}`), "utf8");
   assert.equal(source("wifi-reads.js").match(/--test/g)?.length, 1);
@@ -59,7 +99,8 @@ test("this Mac tells how its Wi-Fi stands, as JSON, on a Mac", { skip: process.p
   const said = execFileSync(process.execPath, [script], { encoding: "utf8" });
   const read = JSON.parse(said);
   const keys = Object.keys(read).sort().join(",");
-  assert.ok(["rate,signal", "off", "none", "problem"].includes(keys), said);
+  assert.ok(["rate,signal", "ethernet", "off", "none", "problem"].includes(keys), said);
+  if ("ethernet" in read) assert.ok(read.ethernet > 0, said);
   if ("rate" in read) assert.ok(read.rate > 0 && read.signal < 0 && read.signal > -120, said);
   if ("off" in read) assert.equal(read.off, true);
   if ("none" in read) assert.equal(read.none, true);
