@@ -428,15 +428,18 @@ export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { 
  * Puts a docker first on the PATH that notes each call's arguments, a line
  * each, and keeps the Compose file that `up` is given. It says that db is on
  * port 55001, cache on 55002 and any other on 55009. With `fails`, a call
- * whose arguments have it fails, and says so as Docker would.
+ * whose arguments have it fails, and says so as Docker would. `docker ps`
+ * lists a container of each of `stacks`, as hive asks for them, with the
+ * Compose project and the worktree that it is labelled with.
  */
-export function fakeDocker(t: TestContext, fails?: { when: string; says: string }): { calls: () => string[]; compose: () => string } {
+export function fakeDocker(t: TestContext, fails?: { when: string; says: string }, stacks: { project: string; worktree: string }[] = []): { calls: () => string[]; compose: () => string } {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const [log, compose] = [path.join(folder, "log"), path.join(folder, "compose.yaml")];
+  const [log, compose, listed] = [path.join(folder, "log"), path.join(folder, "compose.yaml"), path.join(folder, "ps")];
+  writeFileSync(listed, stacks.map(({ project, worktree }) => `${project}\t${worktree}\n`).join(""));
   const failing = fails === undefined ? "" : `case "$*" in *"${fails.when}"*) echo "${fails.says}" >&2; exit 1 ;; esac\n`;
   const ports = `case "$*" in *" port db "*) echo 0.0.0.0:55001 ;; *" port cache "*) echo 0.0.0.0:55002 ;; *) echo 0.0.0.0:55009 ;; esac`;
-  commands(t, { docker: `echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}case "$*" in *" port "*) ${ports} ;; esac` });
+  commands(t, { docker: `echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}case "$*" in *" port "*) ${ports} ;; esac\n[ "$1" != ps ] || cat "${listed}"` });
   return { calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []), compose: () => readFileSync(compose, "utf8") };
 }
 

@@ -105,7 +105,7 @@ function wasOvertaken(error: unknown): boolean {
 }
 
 /** The folder that holds the worktrees of the repo's cards. */
-function besides(repo: string): string {
+export function besides(repo: string): string {
   return `${repo}-worktrees`;
 }
 
