@@ -113,6 +113,14 @@ test("in hive-v2, which has no pixel hive and no terminals, a click on the word 
   assert.deepEqual(world.runs, []);
 });
 
+test("in hive-v2, applying the Work choice asks Herdr to select no terminals, which its stack lacks", async () => {
+  fakeHerdr();
+  newWorld({ layout: stack("dashboard"), kept: { "hive-layout": "work" } });
+  const { applyLayout }: any = await import("../herdr/mods/hive/layout.js");
+  applyLayout();
+  assert.deepEqual(world.runs.filter(([what]: [string]) => what === "layout.select"), []);
+});
+
 test("in hive-v2 the Work choice changes nothing: the row keeps its five tabs, and a click on one still asks Herdr to show it", async () => {
   fakeHerdr();
   newWorld({ layout: stack("dashboard"), kept: { "hive-layout": "work" } });
