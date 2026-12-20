@@ -8,12 +8,54 @@ const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr
 const READING = says({ cpu: 63, memory: 81, pressure: "warning" });
 const WIFI = says({ rate: 866, signal: -52 });
 
-/** What Herdr is asked to do for each choice: the Vibe blocks hidden or shown, and the Work block the other way round. */
+/** What Herdr is asked to do for each choice: the Vibe blocks, with Agents and the chat in the middle, hidden or shown, and the Work block the other way round. Work then shows the terminals, and Vibe leaves the view that shows as it is. */
 const RUNS = (choice: "vibe" | "work") => {
   const [vibe, work] = choice === "work" ? ["layout.hide", "layout.show"] : ["layout.show", "layout.hide"];
-  return [...["hive-tests", "hive-services", "hive-limits", "hive-load"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }]];
+  const terminals = choice === "work" ? [["layout.select", { stack: "right-body", child: "work" }]] : [];
+  return [...["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
 };
-const layoutRuns = () => world.runs.filter(([what]: [string]) => what === "layout.hide" || what === "layout.show");
+const layoutRuns = () => world.runs.filter(([what]: [string]) => what === "layout.hide" || what === "layout.show" || what === "layout.select");
+const selects = () => world.runs.filter(([what]: [string]) => what === "layout.select");
+const stack = (active: string) => ({ id: "right-body", active, children: [] });
+
+test("in Work, the row of tabs has one tab, Terminal, which looks as a selected tab does in Vibe, and the gear that opens the settings; in Vibe, it has all of today's tabs and icons", async () => {
+  await start("vibe");
+  world.layout = stack("dashboard");
+  const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
+  const draw = () => drawn(new ViewsHead().draw(THEME));
+  const named = (ids: Map<string, any>) => [...ids.keys()].filter((id) => typeof id === "string");
+  const vibe = draw().ids;
+  assert.deepEqual(named(vibe), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"]);
+
+  world.kept["hive-layout"] = "work";
+  world.layout = stack("work");
+  const { ids, texts } = draw();
+  assert.deepEqual(named(ids), ["view-terminal", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Terminal"]);
+  const look = (tab: any) => [tab.color, tab.edge];
+  assert.deepEqual(look(ids.get("view-terminal")), look(vibe.get("view-dashboard")), "as the Dashboard's tab while it shows");
+  assert.deepEqual(look(ids.get("view-terminal")), ["foreground", "foreground"]);
+  assert.equal(ids.get("view-settings").tip, "Settings");
+  assert.equal(ids.get("view-settings").click, vibe.get("view-settings").click, "the gear opens the settings, as in Vibe");
+  world.runs = [];
+  ids.get("view-terminal").click();
+  assert.deepEqual(selects(), [], "the terminals show already");
+});
+
+/** Each row is something that would show another view than the terminals, which Work keeps from doing so. */
+const SWITCHES: [what: string, does: () => Promise<void>][] = [
+  ["a click on the word hive", async () => (await import("../herdr/mods/hive/pixel.js")).togglePixel()],
+  ["openDashboard", async () => (await import("../herdr/mods/hive/dashboard.js")).openDashboard("/code/x")],
+  ["the Tests icon's view", async () => (await import("../herdr/mods/hive/views.js")).show("runs")],
+];
+for (const [what, does] of SWITCHES) {
+  test(`in Work, ${what} leaves the terminals showing`, async () => {
+    await start("work");
+    world.layout = stack("work");
+    await does();
+    assert.deepEqual(selects(), []);
+  });
+}
 
 /** A fresh world in which the layout kept is `kept`, or none. */
 async function start(kept?: string) {
