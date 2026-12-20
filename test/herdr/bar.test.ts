@@ -595,8 +595,8 @@ test("the Machines widget shows the figures that the grid of Machines and the Te
 const MACHINE_READS: [what: string, name: string, work: boolean, kept: object, visible: boolean, scripts: string[]][] = [
   ["in hive's Vibe, where the grid reads this Mac and the Tests section the others", "hive", false, {}, true, []],
   ["in hive's Work, where the Work block reads this Mac and nothing asks the others", "hive", true, {}, true, ["macs.ts"]],
-  ["in hive-v2 with Vibe kept, where the grid reads this Mac as in hive's Vibe", "hive-v2", false, {}, true, []],
-  ["in hive-v2 with Work kept, which shows as Vibe, so the grid reads this Mac", "hive-v2", true, {}, true, []],
+  ["in hive-v2 with Vibe kept, whose sidebar is Vibe's, where the grid reads this Mac and the Tests section the others", "hive-v2", false, {}, true, []],
+  ["in hive-v2 with Work kept, whose sidebar is still Vibe's, so the grid reads this Mac and the Tests section the others", "hive-v2", true, {}, true, []],
 ];
 for (const [what, name, work, kept, visible, runs] of MACHINE_READS) {
   test(`${what}, the bar ${runs.length === 0 ? "reads nothing itself" : `runs ${runs.join(" and ")} itself`}, and never tests.ts`, async () => {
@@ -701,6 +701,7 @@ const USAGE_READS: [what: string, bar: object, layout: object | null, visible: b
   ["with no layout read", {}, null, true, true, [1, 2]],
   ["in Work, with the window hidden", {}, WORK, false, false, [1, 1]],
   ["in Vibe, where the Usage section reads", {}, VIBE, true, false, [0, 0]],
+  ["in hive-v2 with Work kept, whose sidebar's Usage section reads", { "hive-layout": "work" }, layoutOf("hive-v2"), true, false, [0, 0]],
   ["in Work, with the bar off", { "hive-bar": false }, WORK, true, false, [0, 0]],
   ["in a layout with no Usage section, with Usage switched off", { "hive-bar-off": ["usage", "machines", "wifi"] }, NO_USAGE, true, true, [0, 0]],
 ];
