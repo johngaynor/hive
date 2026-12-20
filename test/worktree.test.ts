@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { keepDesign, keptDesignFolder } from "../src/design.ts";
 import { HiveError } from "../src/error.ts";
+import { ignoreFolder } from "../src/git.ts";
 import { git } from "../src/store.ts";
 import { cardName, dropWorktree, makeWorktree, pullDefaultBranch } from "../src/worktree.ts";
 import { REAL_COMMANDS, TAMPERED, clonedRepo, setEnv, tamperedRepo } from "./fake-claude.ts";
@@ -55,6 +57,71 @@ for (const [what, recorded, copied] of COPIES) {
     const record = path.join(folder, ".hive-design/saved.json");
     assert.deepEqual(existsSync(record) && JSON.parse(readFileSync(record, "utf8")), copied && { prototypes: { link: PROTOTYPES, at: AT } }, "the copy's link and time go with it");
     assert.equal(existsSync(path.join(folder, ".hive-design/system")), false, "a design that isn't saved isn't copied");
+    assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+  });
+}
+
+const DESIGN = "https://claude.ai/public/artifacts/abc#artboard-A";
+const PARENT = "LAB-12 Orders\n\nLink: https://linear.app/acme/issue/LAB-12/orders\n\n";
+
+/** Each row is what is saved in `.hive-design/` of the worktree of a card that is broken down, besides the repo's designs and their record, and what is kept of it. */
+const KEEPS: [what: string, own: Record<string, string>, kept: string[]][] = [
+  ["with files of its own keeps them, and not the repo's designs", { "project/A.dc.html": "<html>A</html>", "project/styles.css": "a {}" }, ["project/A.dc.html", "project/styles.css"]],
+  ["with only the repo's designs keeps nothing", {}, []],
+];
+
+for (const [what, own, kept] of KEEPS) {
+  test(`a card that is broken down ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, CARD);
+    const design = path.join(folder, ".hive-design");
+    const files = { ...own, "system/S.html": "<html>S</html>", "prototypes/project/P.dc.html": "<html>P</html>", "saved.json": "{}" };
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(design, file)), { recursive: true });
+      writeFileSync(path.join(design, file), text);
+    }
+    const card = `${PARENT}See ${DESIGN} and ${PROTOTYPES}.`;
+    keepDesign({ card, folder }, { prototypes: PROTOTYPES });
+
+    const folderOf = keptDesignFolder(checkout, "LAB-12");
+    assert.ok(folderOf.endsWith(path.join(".git", "hive-design", "cards", "LAB-12")), "in the folder that all of the repo's worktrees share");
+    if (kept.length === 0) return assert.equal(existsSync(folderOf), false, "nothing is kept");
+    const keptFiles = readdirSync(path.join(folderOf, "files"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+    assert.deepEqual(keptFiles.map((entry) => path.relative(path.join(folderOf, "files"), path.join(entry.parentPath, entry.name))).sort(), kept);
+    const record = JSON.parse(readFileSync(path.join(folderOf, "kept.json"), "utf8"));
+    assert.deepEqual({ ...record, at: undefined }, { parent: { name: "LAB-12", link: "https://linear.app/acme/issue/LAB-12/orders" }, links: [DESIGN], at: undefined }, "the card's designs, not the repo's prototypes doc");
+    assert.ok(!Number.isNaN(Date.parse(record.at)));
+
+    writeFileSync(path.join(design, "project/A.dc.html"), "<html>Changed</html>");
+    keepDesign({ card, folder }, { prototypes: PROTOTYPES });
+    assert.equal(readFileSync(path.join(folderOf, "files/project/A.dc.html"), "utf8"), "<html>A</html>", "what was kept before stays as it is");
+  });
+}
+
+/** Each row is the card of a worktree that is made, and whether it gets a copy of what was kept of LAB-12. */
+const KEPT_COPIES: [what: string, card: string, copied: boolean][] = [
+  ["a sub-issue of the card that was broken down", "LAB-13 Download a CSV\n\nLink: https://linear.app/acme/issue/LAB-13/download\n\nA button.\n\n## The issue this card is a part of\n\nThis card is one part of LAB-12 Orders, with, commas, https://linear.app/acme/issue/LAB-12/orders. Do only what the card asks. The other parts are cards of their own.", true],
+  ["a card that is a part of no issue", "LAB-13 Download a CSV\n\nLink: https://linear.app/acme/issue/LAB-13/download\n\nA button.", false],
+  ["a card whose line names an issue that its link isn't", "Download a CSV\n\nThis card is one part of LAB-12 Orders, https://linear.app/acme/issue/LAB-99/other. Do only what the card asks.", false],
+  ["a sub-issue of a card that kept nothing", "LAB-13 Download a CSV\n\nLink: https://linear.app/acme/issue/LAB-13/download\n\nThis card is one part of LAB-14 Other, https://linear.app/acme/issue/LAB-14/other. Do only what the card asks.", false],
+];
+
+for (const [what, card, copied] of KEPT_COPIES) {
+  test(`the worktree of ${what} ${copied ? "gets a copy of what was kept of its parent, though the parent's worktree is gone" : "gets no kept design"}, and git leaves it alone`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const parent = makeWorktree(checkout, "LAB-12 Orders");
+    mkdirSync(path.join(parent.folder, ".hive-design/project"), { recursive: true });
+    writeFileSync(path.join(parent.folder, ".hive-design/project/A.dc.html"), "<html>A</html>");
+    ignoreFolder(parent.folder, ".hive-design"); // As its steps had git do.
+    keepDesign({ card: `${PARENT}See ${DESIGN}.`, folder: parent.folder }, {});
+    dropWorktree(parent.folder);
+    assert.equal(existsSync(parent.folder), false);
+
+    const { folder } = makeWorktree(checkout, card);
+    const copy = path.join(folder, ".hive-design/project/A.dc.html");
+    assert.equal(existsSync(copy) && readFileSync(copy, "utf8"), copied && "<html>A</html>");
+    assert.equal(existsSync(path.join(folder, ".hive-design/kept.json")), copied);
+    assert.equal(existsSync(path.join(folder, ".hive-design")), copied);
     assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
   });
 }
