@@ -163,7 +163,7 @@ try {
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
   else if (command === "space" && args[0] === "factory") spaceFactory(args.slice(1));
-  else if (command === "space" && args[0] === "design") spaceDesign(args.slice(1));
+  else if (command === "space" && args[0] === "design") spaceSetDesign(args.slice(1));
   else if (command === "space" && args[0] === "repo") spaceRepo(args.slice(1));
   else if (command === "space" && args[0] === "rename") await spaceRename(args.slice(1));
   else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
@@ -312,7 +312,7 @@ function spaceFactory(rest: string[]): void {
 }
 
 /** hive space design, with what follows `design`: sets the link of a design that the space's hive.yaml names, or with --remove takes it out, and says what it wrote, as spaceFactory does. A set of arguments that it can't take is the usage, with exit 2. */
-function spaceDesign(rest: string[]): void {
+function spaceSetDesign(rest: string[]): void {
   let parsed;
   try {
     parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
