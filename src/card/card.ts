@@ -286,9 +286,11 @@ function oneLine(error: unknown): string {
  * got and calls `save`, so that the next try goes on from there, and never
  * makes one again that a human has renamed, closed or deleted since. `before`
  * are the slices the card was to be broken down into at first, if a human sent
- * it back. What was made of those is never taken for one of these.
+ * it back. What was made of those is never taken for one of these. Each new
+ * sub-issue gets `space`, the label of the repo's space, where the tracker has
+ * it and reads it, and none when it is null.
  */
-export async function breakDown(link: string, slices: Slice[], before: Slice[], save: () => void): Promise<Issue> {
+export async function breakDown(link: string, slices: Slice[], before: Slice[], save: () => void, space: string | null): Promise<Issue> {
   const { tracker, issue } = (await findIssue(link))!;
   const open = ({ made }: Slice) => issue.subIssues.find((sub) => sub.id === made?.id && !sub.closed);
   for (const slice of slices.filter(({ linked }) => !linked)) {
@@ -296,7 +298,7 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
       // When hive was stopped before it noted one that it made, the title tells.
       let sub = issue.subIssues.find(({ id, title }) => title === slice.title && !isMadeOf([...before, ...slices], id));
       if (sub === undefined) {
-        sub = { ...(await tracker.addSubIssue(issue, slice.title, slice.text)), closed: false, blockers: [] };
+        sub = { ...(await tracker.addSubIssue(issue, slice.title, slice.text, space)), closed: false, blockers: [] };
         issue.subIssues.push(sub);
       }
       slice.made = { id: sub.id, name: sub.name, title: sub.title, link: sub.link };

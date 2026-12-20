@@ -22,6 +22,7 @@ export const github: Tracker = {
     const [, number] = /^#(\d+)$/.exec(name) ?? [];
     return number === undefined ? null : readIssue(number, ...HERE);
   },
+  /** It gets no space's label, since hive reads none on GitHub. */
   async addSubIssue({ id, home }, title, text) {
     const answer = gh(`make the sub-issue ${title}`, CAN_CHANGE, ...graphql(ADD, { home, parent: id, title, text }));
     return nameOf((JSON.parse(answer) as { data: { createIssue: { issue: Name } } }).data.createIssue.issue);
