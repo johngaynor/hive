@@ -12,7 +12,8 @@ import { HiveError, saidBy } from "./error.ts";
 import { GH_COMMANDS } from "./guard.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "./stop.ts";
-import { agentNote, git } from "./store.ts";
+import { git } from "./git.ts";
+import { agentNote } from "./run-file.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */

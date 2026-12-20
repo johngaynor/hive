@@ -16,7 +16,8 @@ import type { Tally } from "../../../src/reach.ts";
 import { position } from "../../../src/run.ts";
 import { standsHere } from "../../../src/stands.ts";
 import type { Stand } from "../../../src/stands.ts";
-import { isLocked, readRun, routineIn } from "../../../src/store.ts";
+import { routineIn } from "../../../src/routine-note.ts";
+import { isLocked, readRun } from "../../../src/run-file.ts";
 
 export interface Row {
   name: string;

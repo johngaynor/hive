@@ -20,7 +20,10 @@ import { RUNS_FOLDER, RUNS_LIST, count, lineOf, outputOf, readRuns } from "./run
 import type { Ended } from "./runs.ts";
 import { CARD_TITLE, MOST_TITLE, routinePrompt } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { ignoreFolder, lockRoutine, noteRoutine, routineIn, sharedFile, testersIn, writeOwn } from "./store.ts";
+import { writeOwn } from "./files.ts";
+import { ignoreFolder, sharedFile } from "./git.ts";
+import { lockRoutine, noteRoutine, routineIn } from "./routine-note.ts";
+import { testersIn } from "./tests-report.ts";
 import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "./worktree.ts";
 
 const ROUTINES = path.join(import.meta.dirname, "../routines");

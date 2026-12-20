@@ -7,7 +7,8 @@
 
 import path from "node:path";
 import { appendLine, readLines } from "./log.ts";
-import { isGoing, sharedFile, thisProcess } from "./store.ts";
+import { sharedFile } from "./git.ts";
+import { isGoing, thisProcess } from "./lock.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 
 /** The record, in the folder that has REPORTS too. */
