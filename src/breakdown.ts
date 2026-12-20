@@ -6,6 +6,8 @@
 import path from "node:path";
 import { afterStarts, breakDown, linked, partsOf, sourceOf } from "./card.ts";
 import type { Slice } from "./card.ts";
+import { readRepo } from "./commands.ts";
+import { keepDesign } from "./design.ts";
 import { isFinished } from "./run.ts";
 import { readRun, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
@@ -40,6 +42,7 @@ export async function makeSlices(run: Run): Promise<Made | null> {
  * rest left to the next hive.
  */
 export async function startFree(run: Run, { issue, slices, before }: Made, start: (issue: IssueName) => Promise<"started" | "left" | "halted">): Promise<boolean> {
+  keepDesign(run, readRepo(run.folder).design); // Before any sub-issue's worktree is made, and before the card's own goes.
   for (const free of partsOf(issue, before).free) {
     const slice = slices.find((slice) => slice.made?.id === free.id);
     if (slice === undefined || slice.start !== undefined) continue; // A human made it, or it was tried before.

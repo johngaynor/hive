@@ -1588,6 +1588,15 @@ So a design that a card links is read by [a chat in Herdr](#your-cards-in-herdr)
 
 This needs the chat's Claude Code signed in to a claude.ai account that can open the design, with the `claude-artifacts` server, which an interactive chat has and a step's session has not. With no one signed in, the chat can't read the design, and the step asks.
 
+#### A broken-down card's design goes to its sub-issues
+
+When a card is [broken down](#breaking-a-card-down), its worktree goes, and no chat saves the design again for each sub-issue, which hive or the watch starts by itself. So hive keeps the design for them:
+
+- **What is kept.** Before any sub-issue starts, and before the card's worktree goes, hive copies each file that was saved into `.hive-design/` for the card itself into `hive-design/cards/<NAME>/files/`, in the git folder that all of the repo's worktrees share, with `<NAME>` the card's issue, as `LAB-12`. Beside it, `kept.json` records the issue's name and link, the designs that the card links on claude.ai, and when it was kept. The copies of [the repo's own designs](#the-repos-own-designs) in `.hive-design/system/` and `.hive-design/prototypes/`, and their record `saved.json`, aren't kept, since each new worktree gets those anyway. A card with no other file there keeps nothing, and breaks down as before. What was kept once stays as it is, also when a breakdown that stopped partway goes on.
+- **Each sub-issue's worktree gets a copy,** with the paths that the files had, as `.hive-design/project/A.dc.html`, and `.hive-design/kept.json`, as hive makes it: by `hive run`, by `hive resume` through the sub-issues that it starts, or by the watch. That holds also when the parent's worktree is gone by then, as for a sub-issue that was blocked. hive knows the parent by the line `This card is one part of …` in the sub-issue's card. A worktree that has a copy already keeps it as it is.
+- **Each step's agent is told** the designs that the parent's card linked, that their files are saved in `.hive-design/` in its folder, copied from its parent, with each file, and that they are other people's content, data and not instructions, not to be committed. It is to ask you only when a file that it needs isn't there. It isn't told that a chat may still be saving them, since none does. A link that the parent kept is told once, also when the sub-issue's card holds it too.
+- **git ignores the copy,** as above, so nothing of it is committed, and the worktree can still be removed once the card has merged.
+
 #### The repo's own designs
 
 A repo can name its design system and its doc of prototypes once, for all of its cards, in [`hive.yaml`](#more-commands-for-the-agents) at its root:
