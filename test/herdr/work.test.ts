@@ -371,14 +371,29 @@ test("the Work block has the grid's cell for this Mac at the bottom left, with t
 
 /** What Herdr was asked to do for the Terminal tab: open it, and split its panes. */
 const terminalRuns = () => world.runs.filter(([what]: [string]) => what === "tab.new" || what === "pane.split");
-/** Herdr's answers: the first pane of a new tab is p1, the pane split to the right of it is p2, and those split below are p3. */
-const PANES = (what: string, { direction }: { direction?: string }) => (what === "tab.new" ? "p1" : direction === "right" ? "p2" : "p3");
-/** What opens the Terminal tab in `space`, in `folder`. */
+/**
+ * Herdr, which answers every `run` with null, as it does in a mod, and says of the new tab and panes only in
+ * `spaces()` and `panes()`. A new tab in space `s` is `s-terminal`, and its panes are `s-p1`, `s-p2` and so on, in
+ * the order they open. A split with no pane cuts the newest one, which is where Herdr's focus has moved.
+ */
+const PANES = (what: string, asked: { name?: string; space?: string; pane?: string | null }) => {
+  if (what === "tab.new") {
+    const tab = `${asked.space}-terminal`;
+    world.spaces.find(({ id }: { id: string }) => id === asked.space).tabs.push({ id: tab, name: asked.name, active: true });
+    world.panes.push({ pane: `${asked.space}-p1`, tab });
+  } else if (what === "pane.split") {
+    const { tab } = world.panes.find(({ pane }: { pane: string }) => pane === asked.pane) ?? world.panes.at(-1);
+    const space = tab.slice(0, -"-terminal".length);
+    world.panes.push({ pane: `${space}-p${world.panes.filter((pane: { tab: string }) => pane.tab === tab).length + 1}`, tab });
+  }
+  return null;
+};
+/** What opens the Terminal tab in `space`, in `folder`: the first pane split to the right, then it and the right one each split down. */
 const FOUR = (space: string, folder: string) => [
   ["tab.new", { name: "Terminal", space, folder }],
-  ["pane.split", { pane: "p1", direction: "right" }],
-  ["pane.split", { pane: "p1", direction: "down" }],
-  ["pane.split", { pane: "p2", direction: "down" }],
+  ["pane.split", { pane: `${space}-p1`, direction: "right" }],
+  ["pane.split", { pane: `${space}-p1`, direction: "down" }],
+  ["pane.split", { pane: `${space}-p2`, direction: "down" }],
 ];
 const settle = () => new Promise(setImmediate);
 
