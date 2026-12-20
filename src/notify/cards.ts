@@ -16,11 +16,11 @@ import type { Button, Sending } from "./notifier.ts";
 /** The events that the human is pinged for, with sound. The others come with none. */
 export const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you"];
 
-/** What a button does, by the letter that its data ends with. Merge asks first, and the Merge under that question merges. */
+/** What a button does, by the letter that its data ends with. No button is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. */
 const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel" } as const;
 export type Letter = keyof typeof ACTIONS;
 
-/** The letters of the buttons that merge, or lead to that, which act on the pull request and run no command. */
+/** The letters of the buttons that merge, or of an older message's Cancel, which act on the pull request and run no command. */
 export const MERGING: Letter[] = ["m", "g", "x"];
 
 /** The buttons of `letters` under the message with number `n`, in a row. */
@@ -53,10 +53,12 @@ export interface Sent {
   /** The card's worktree, or null when the event is of no card. */
   worktree: string | null;
   keys: Keys;
-  /** The buttons it was sent with that act, which Cancel puts back. A message sent before hive kept them has none. */
+  /** The buttons it was sent with that act, which the Cancel of an older message puts back. A message sent before hive kept them has none. */
   actions?: Letter[];
   /** What it offers to merge, when it does. */
   merge?: Omit<Offer, "held">;
+  /** Set once a tap on its Merge has merged, so that another tap is passed over. */
+  merged?: true;
 }
 
 /** How the card in `worktree` stands now, as the Dashboard reads it, or null when there is none there or it can't be read. The Dashboard's code is loaded only then, so that a hive with no panel beside it runs as ever until an event of a card comes. */
