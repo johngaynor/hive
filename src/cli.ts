@@ -5,7 +5,7 @@
 import { isIPv6 } from "node:net";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
-import { inspect, styleText } from "node:util";
+import { inspect, parseArgs, styleText } from "node:util";
 import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
 import { headOf, linked, putInIssue, readCard, settleQuestion, startHint } from "./card.ts";
 import type { Card, NewIssue } from "./card.ts";
@@ -40,6 +40,8 @@ import { lockWatch, watchOf } from "./watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
 import type { SpaceListing } from "./space.ts";
+import { newSpace } from "./space-edit.ts";
+import type { SpaceChange } from "./space-edit.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, leftOpen, newWatch } from "./watch.ts";
@@ -59,6 +61,10 @@ const USAGE = `Usage:
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
                               and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
+  hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
+                              Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
+                              the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
+                              With --dry-run, say what would be written and write nothing. With --json, for a program
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
@@ -123,11 +129,12 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 
 const [command, ...args] = process.argv.slice(2);
 try {
-  if (args.some((arg) => arg.trim() === "")) fail(USAGE, 2);
+  if (command !== "space" && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space says itself what is wrong with an empty name.
   else if (command === "show" && args.length === 1) say(show(readFactory(args[0]!)));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(args[0]!))));
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
+  else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
@@ -220,6 +227,39 @@ function factoriesText(spaces: SpaceListing[]): string {
       return lines.join("\n");
     })
     .join("\n\n");
+}
+
+/** hive space new, with what follows `new`: makes the space, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
+function spaceNew(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { repo: { type: "string" }, factory: { type: "string" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  if (positionals.length !== 1 || values.repo === undefined) return fail(USAGE, 2);
+  const json = values.json === true;
+  let change: SpaceChange;
+  try {
+    change = newSpace({ name: positionals[0]!, repo: values.repo, factory: values.factory, dryRun: values["dry-run"] === true });
+  } catch (error) {
+    if (!json || !(error instanceof HiveError)) throw error;
+    say(JSON.stringify({ refused: error.message }, null, 2));
+    process.exitCode = 1;
+    return;
+  }
+  say(json ? JSON.stringify(change, null, 2) : spaceChangeText(change));
+}
+
+/** What a hive space command changed, or would change, for a person. */
+function spaceChangeText({ space, folder, written, hiveYaml, links, untouched }: SpaceChange): string {
+  const lines = [written ? `Made the space ${space} in ${folder}:` : `The space ${space} would be made in ${folder}, but --dry-run writes nothing:`];
+  if (hiveYaml.removed.length + hiveYaml.added.length > 0) lines.push("  hive.yaml:", ...hiveYaml.removed.map((line) => `    - ${line}`), ...hiveYaml.added.map((line) => `    + ${line}`));
+  for (const { link, to } of links.made) lines.push(`  ${link} → ${to}`);
+  for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
+  if (untouched.length > 0) lines.push("Left as it is:", ...untouched.map((note) => `  ${note}`));
+  return lines.join("\n");
 }
 
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */

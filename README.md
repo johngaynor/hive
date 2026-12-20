@@ -1417,12 +1417,18 @@ The file is kept small: once its oldest line is more than 8 days old, the next h
 A space is a folder in `~/.hive/spaces` for repos that belong together. It names the factory that their cards go through. This makes one called `acme`, with the repo whose main folder is `~/code/api`:
 
 ```sh
-mkdir -p ~/.hive/spaces/acme/repos
-echo "factory: default" > ~/.hive/spaces/acme/hive.yaml
-ln -s ~/code/api ~/.hive/spaces/acme/repos/
+hive space new acme --repo ~/code/api
 ```
 
-To put another repo in it, make one more link in its `repos`.
+That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, and the link `~/.hive/spaces/acme/repos/api` to `~/code/api`. To put another repo in it, make one more link in its `repos`.
+
+- **`hive space new <name> --repo <main folder> [--factory <factory>]` checks all of it first,** and writes nothing when one check fails. It then says why and exits with 1:
+  - **The name** has to be free in `~/.hive/spaces`, and the name of one folder there: not empty, with no `/`, and not starting with `.`, as `..` does.
+  - **`--repo`** has to name the main folder of a git checkout, and not a worktree, a folder inside a checkout, a plain folder or one that is missing. No other space may have the repo already, since no card starts in a repo that is in more than one.
+  - **`--factory`** is written in `hive.yaml` as it is given: a bare name, `hive:<name>` or `space:<name>`, as below. A new space has no factories of its own yet, so it has to be one that hive ships, and one that can be used. For one that can't, hive lists what is wrong with it, as `hive factories` does. With no `--factory`, it is `hive:default`.
+  - **`--dry-run`** makes every check and prints the lines of `hive.yaml` and the link that it would make, and writes nothing.
+  - **`--json`** prints the same for a program: `{ "space", "folder", "written", "hiveYaml": { "removed", "added" }, "links": { "made": [{ "link", "to" }], "removed" }, "untouched" }`, where `written` is false with `--dry-run`, and `untouched` holds notes on what it left alone, such as the label in Linear that the watch makes. A refusal is `{ "refused": "<why>" }` on stdout, with exit 1.
+  - **The space is made whole or not at all:** hive builds it in a folder whose name starts with `.`, which nothing reads as a space, and then gives it its name.
 
 - **The space's folder is the place to run hive from.** In `~/.hive/spaces/acme`, `hive run <card>`, `hive watch`, `hive watching` and `hive do <routine>` act on the space's one repo as they would in its main folder, also in a chat. A card started there gets its worktree and branch in that repo. For now this works only for a space with one repo:
   - **A space with more than one repo is refused,** by each of these commands, with exit 1. hive names each repo, by its link and its main folder, makes nothing, and says to run the command from the main folder of the repo that you mean.

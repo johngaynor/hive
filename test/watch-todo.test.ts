@@ -337,7 +337,7 @@ test("while hive can't tell the space's factory, the watch starts no issue in To
     assert.equal(did.length, i + 1, did.join("\n"));
     assert.ok(did.some((line) => line.startsWith("LAB: None of its issues in Todo is started: ") && line.includes(why)), did.join("\n"));
   }
-  assert.ok(said[0]!.includes("mkdir -p"), "it says how to make a space");
+  assert.ok(said[0]!.includes("hive space new <name> --repo"), "it says how to make a space");
   assert.ok(!asked().some(({ query }) => query.includes('"unstarted"')), "Linear isn't asked for the list");
   assert.deepEqual(worktreesOf(checkout).worktrees, []);
 
