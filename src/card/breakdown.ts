@@ -6,8 +6,8 @@
 import path from "node:path";
 import { afterStarts, breakDown, linked, partsOf, sourceOf } from "./card.ts";
 import type { Slice } from "./card.ts";
-import { readRepo } from "../spec/commands.ts";
-import { keepDesign } from "../spec/design.ts";
+import { keepDesign, linksOfNamed } from "../spec/design.ts";
+import { designsOf } from "../spec/designs-of.ts";
 import { spaceLabel } from "../spec/space.ts";
 import { HiveError } from "../error.ts";
 import { isFinished } from "./run.ts";
@@ -51,7 +51,7 @@ export async function makeSlices(run: Run): Promise<Made | null> {
  * rest left to the next hive.
  */
 export async function startFree(run: Run, { issue, slices, before }: Made, start: (issue: IssueName) => Promise<"started" | "left" | "halted">): Promise<boolean> {
-  keepDesign(run, readRepo(run.folder).design); // Before any sub-issue's worktree is made, and before the card's own goes.
+  keepDesign(run, linksOfNamed(designsOf(run.folder))); // Before any sub-issue's worktree is made, and before the card's own goes.
   for (const free of partsOf(issue, before).free) {
     const slice = slices.find((slice) => slice.made?.id === free.id);
     if (slice === undefined || slice.start !== undefined) continue; // A human made it, or it was tried before.

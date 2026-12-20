@@ -7,7 +7,8 @@ import { linked, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
 import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
-import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
+import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
+import { designsOf } from "../spec/designs-of.ts";
 import { END } from "../spec/factory.ts";
 import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
@@ -124,7 +125,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const starts = [factory.first, ...factory.labelled.map((start) => start.step)];
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
-  const { commands, settings, design, services } = readRepo(folder, latest);
+  const { commands, settings, services } = readRepo(folder, latest);
   // The main agent may push the card's branch at a step that pushes, and never the default one.
   const branch = isMain && step.push && latest !== undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
@@ -135,15 +136,18 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const links = designLinks(card);
   if (links.length > 0) ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
-  copyDesigns(folder, design); // A design saved since the worktree was made, as after a step asked for it.
+  // The space's designs win over the repo's, kind by kind.
+  const named = designsOf(folder, latest);
+  const design = linksOfNamed(named);
+  copyDesigns(folder, named); // A design saved since the worktree was made, as after a step asked for it.
   copyKeptDesign(folder, card); // What was kept of the card's parent since, or in a worktree made before hive kept it.
-  // An artboard of the repo's prototypes doc is copied in by hive, so only the card's other designs wait for a chat, and those that its parent kept are told of with what was kept.
+  // An artboard of the named prototypes doc is copied in by hive, so only the card's other designs wait for a chat, and those that its parent kept are told of with what was kept.
   const kept = keptLinks(folder);
   const { prototypes, others: cardDesigns } = splitDesignLinks(links, design);
   const designs = cardDesigns.filter((link) => !kept.includes(link));
   const keptDesign = keptDesignPrompt(folder);
   const artboards = artboardPrompt(folder, prototypes);
-  const repoDesigns = repoDesignPrompt(folder, design);
+  const repoDesigns = repoDesignPrompt(folder, named);
   // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
   const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.

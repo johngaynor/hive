@@ -7,6 +7,7 @@ import { hasCard } from "./breakdown.ts";
 import type { Card } from "./card.ts";
 import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
+import { designsOf } from "../spec/designs-of.ts";
 import { firstStep, readFactory } from "../spec/factory.ts";
 import { spaceOf } from "../spec/space.ts";
 import { agentLeft } from "./stop.ts";
@@ -51,7 +52,7 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   const started = lockStart(checkout, cardName(card));
   if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
   try {
-    const { folder, branch } = makeWorktree(checkout, card);
+    const { folder, branch } = makeWorktree(checkout, card, (latest) => designsOf(checkout, latest)); // The space's designs too, which git/worktree.ts can't read itself.
     const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, ...(byWatch ? { byWatch } : {}), handoffs: [] };
     let free: (() => void) | undefined;
     try {
