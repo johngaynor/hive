@@ -112,3 +112,13 @@ test("in hive-v2, which has no pixel hive and no terminals, a click on the word 
   show("work");
   assert.deepEqual(world.runs, []);
 });
+
+test("in hive-v2 the Work choice changes nothing: the row keeps its five tabs, and a click on one still asks Herdr to show it", async () => {
+  fakeHerdr();
+  newWorld({ layout: stack("dashboard"), kept: { "hive-layout": "work" } });
+  const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
+  const { ids } = drawn(new ViewsHead({ bare: true }).draw(THEME));
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map((tab) => `view-${tab}`), "view-settings"]);
+  ids.get("view-routines").click();
+  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "routines" }]]);
+});

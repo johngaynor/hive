@@ -14,12 +14,16 @@
 // The layout hive-v2 has it bare, across the whole window, over a stack of only
 // the five tabs: with the gear and none of the other icons. A view that its
 // stack doesn't have, such as the terminals or the pixel hive, is asked for
-// there by nothing.
+// there by nothing. The Vibe or Work choice doesn't change that row.
+//
+// In the Work layout, the row has one tab, Terminal, and the gear, and the
+// terminals are the only view: nothing shows another while Work is on.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
 import { needing } from "./answers.js";
 import { find, tabBox } from "./chat.js";
+import { isWork } from "./layout.js";
 import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
@@ -33,11 +37,13 @@ export const shown = () => find(layout(), STACK)?.active;
 /** How often a view was asked for, so that one can tell that it was opened again. */
 export let asked = 0;
 
-/** Has the stack show `view`, unless it lists its children and that is none of them, as in hive-v2. */
+/** Has the stack show `view`, unless it lists its children and that is none of them, as in hive-v2. In Work, only the terminals show, so it asks for no other view, except in a stack that has no terminals, as in hive-v2, where Work changes nothing. */
 export function show(view) {
-  asked += 1;
   const stack = find(layout(), STACK);
-  const lacks = stack?.children?.length > 0 && !stack.children.some(({ id }) => id === view);
+  const listed = stack?.children?.length > 0;
+  if (view !== "work" && isWork() && !(listed && !stack.children.some(({ id }) => id === "work"))) return;
+  asked += 1;
+  const lacks = listed && !stack.children.some(({ id }) => id === view);
   if (shown() !== view && !lacks) run("layout.select", { stack: STACK, child: view });
 }
 
@@ -48,6 +54,7 @@ export class ViewsHead {
   }
 
   draw(t) {
+    if (isWork() && !this.bare) return workHead(t);
     const answered = new Set(Object.keys(sent()));
     const { cards = [], watch } = seen();
     return head(t, shown(), needing(cards, answered, watch?.needs).count, verdict(), this.bare);
@@ -58,7 +65,15 @@ export class ViewsHead {
 export function samples(t) {
   const none = { count: 0, level: "pending" };
   const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none, false]), ["runs", 0, none, false], ["work", 0, { count: 1, level: "warning" }, false], ["pixel", 0, { count: 3, level: "critical" }, false], ["machines", 2, { count: 1, level: "warning" }, true]];
-  return states.map(([view, waiting, machines, bare]) => div().id(`views-sample-${view}${bare ? "-bare" : ""}`).h(40).flex_none().child(head(t, view, waiting, machines, bare)));
+  return [...states.map(([view, waiting, machines, bare]) => div().id(`views-sample-${view}${bare ? "-bare" : ""}`).h(40).flex_none().child(head(t, view, waiting, machines, bare))), div().id("views-sample-work-layout").h(40).flex_none().child(workHead(t))];
+}
+
+/** The row in the Work layout: one tab, Terminal, which always shows, and the gear. */
+function workHead(t) {
+  return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
+    .child(tabBox(t, "view-terminal", true).on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => show("work")).child("Terminal"))
+    .child(div().flex_1())
+    .child(icon(t, "view-settings", "cog", "Settings", false, openSettings));
 }
 
 /** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, which the Machines tab says as its count. `bare` leaves out the icons of the Tests view, the terminals and the pixel hive. */
