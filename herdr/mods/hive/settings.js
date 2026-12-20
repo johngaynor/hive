@@ -1,6 +1,13 @@
 // The settings dialog, which the gear at the end of the row of tabs opens. It has
 // a section for Linear, one for Claude, one for the layout and one for notifications.
 //
+// In the layout hive-v2, the same settings are the Settings tab of the row: a
+// page that fills the stack under it, which the gear there shows too. It is drawn
+// by the same code as the dialog, so the two have the same sections and do the
+// same, but it has no ×, since another tab is the way out of it. Its Linear team
+// is that of the space you are in now, and it reads all that it shows again each
+// time the tab shows again, as the dialog does each time it opens.
+//
 // Linear's sets the team of the space you are in, by the team's key, such as
 // LAB, for the Issues tab. issues.js keeps it. A key that Linear has no team of
 // is not kept.
@@ -79,7 +86,8 @@
 // on Esc or a click beside it.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, shared, spaces, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, layout, openOverlay, props, setShared, shared, spaces, writeTextFile } from "herdr";
+import { find } from "./chat.js";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { LAYOUTS, layoutChoice, setLayout } from "./layout.js";
 import { presses, seen } from "./seen.js";
@@ -287,7 +295,12 @@ export class Settings {
   /** Whether keys.ts is looking whether a chat has paired. */
   lookingPaired = false;
 
-  constructor(cx) {
+  /** Whether the Settings tab showed when this was last drawn or looked, in a page. */
+  open = false;
+
+  /** `page` is whether this is the Settings tab of hive-v2, a page in the stack under the row, and not the dialog. */
+  constructor(cx, { page = false } = {}) {
+    this.page = page;
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
     this.keyBoxes = { linear: keyBox(), anthropic: keyBox(), admin: keyBox(), telegram: keyBox("Paste a bot's token to set or replace it") };
     /** The box for the name of the API key in `keyBoxes.anthropic`. */
@@ -298,9 +311,6 @@ export class Settings {
       box.on("submit", (_event, cx) => this.setCredit(name, cx));
       box.on("change", (_event, cx) => cx.notify());
     }
-    // The dialog is of the space that was active when it opened, whichever is active later.
-    this.space = space();
-    this.box.set_value(teamFor(this.space?.id) ?? "");
     this.box.on("submit", (_event, cx) => this.save(cx));
     this.box.on("change", (_event, cx) => cx.notify()); // What is said under the box goes once its text is another.
     for (const [key, box] of Object.entries(this.keyBoxes)) {
@@ -309,19 +319,45 @@ export class Settings {
     }
     this.keyName.on("submit", (_event, cx) => this.saveKey("anthropic", cx));
     this.keyName.on("change", (_event, cx) => cx.notify());
+    cx.timer.every(PAIRED_MS, (cx) => {
+      if (this.page && !pageShows()) this.open = false; // Herdr may not draw it while it doesn't show, so it reads again once it does.
+      this.lookPaired(cx);
+    });
+    if (this.page) return; // It reads once it shows.
+    // The dialog is of the space that was active when it opened, whichever is active later.
+    this.follow(space());
+    this.ask(cx);
+  }
+
+  /** Has the Linear team be that of `space`, and its box hold that team. */
+  follow(space) {
+    this.space = space;
+    this.box.set_value(teamFor(space?.id) ?? "");
+    this.say = null;
+  }
+
+  /** Reads all that the settings show from scripts, as the dialog does when it opens. */
+  ask(cx) {
     this.askBilling(cx);
     this.askKeys(cx);
     this.askAccount(cx);
     this.askApiKey(cx);
     this.askSwitches(cx);
-    cx.timer.every(PAIRED_MS, (cx) => this.lookPaired(cx));
   }
 
-  draw(t) {
+  draw(t, _narrow, _width, _height, cx) {
+    if (this.page && !checking()) {
+      // The page is of the space that is active now. It reads again each time its tab shows again, as the dialog does each time it opens.
+      const now = space();
+      if (now?.id !== this.space?.id) this.follow(now);
+      const open = pageShows();
+      if (open && !this.open) this.ask(cx);
+      this.open = open;
+    }
     const of = (say, text) => (say?.of === text ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, running: seen().notifier, presses: presses(), now: Date.now() };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutChoice(), usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, running: seen().notifier, presses: presses(), now: Date.now(), asPage: this.page };
     const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), lay: (choice, cx) => this.lay(choice, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx) };
     return page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
   }
@@ -334,7 +370,8 @@ export class Settings {
 
   samples(t) {
     const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, lay() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {} };
-    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does)));
+    // The last is the first state as the Settings tab of hive-v2 draws it, as wide as a window.
+    return [...STATES, { ...STATES[1], asPage: true }].map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).when(state.asPage === true, (el) => el.w(1100)).flex_none().child(page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does)));
   }
 
   /** Has spend.ts keep what is in the box of `name` in CREDITS, and shows the spend that it then reads. When spend.ts refuses it, it says why under the box, and the line stays as it was. */
@@ -734,6 +771,9 @@ export class Settings {
 
 const space = () => spaces().find((space) => space.active);
 
+/** Whether the stack under the row shows the Settings tab, as in hive-v2. It reads the layout itself, as views.js does, since views.js imports this file. */
+const pageShows = () => find(layout(), "right-body")?.active === "settings";
+
 /** The mode that billing.ts says is on, once it has set `mode`, when there is one. It throws an Error that says why when it couldn't. */
 async function runBilling(mode) {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/billing.ts`, ...(mode === undefined ? [] : [mode])]);
@@ -905,7 +945,7 @@ export function money(cents, short = false) {
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
 
-function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, running, presses = { starts: {}, stops: {} }, now = 0 }, { close, save, saveKey, bill, workOn, payWith, remove, removeApiKey, lay, pickAccount, setCredit, notify, toggle }) {
+function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, layout = "vibe", usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, running, presses = { starts: {}, stops: {} }, now = 0, asPage = false }, { close, save, saveKey, bill, workOn, payWith, remove, removeApiKey, lay, pickAccount, setCredit, notify, toggle }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -931,7 +971,7 @@ function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves 
   return v_flex().size_full().bg(t.background).text_size(12)
     .child(h_flex().flex_none().h(40).px(16).items_center().justify_between().border_b(1).border_color(t.border)
       .child(div().font_semibold().text_size(13).text_color(t.foreground).child("Settings"))
-      .child(div().id("settings-close").px(4).text_size(16).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip("Close").on_click(close).child("×")))
+      .when(!asPage, (el) => el.child(div().id("settings-close").px(4).text_size(16).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip("Close").on_click(close).child("×"))))
     .child(v_flex().id("settings-body").flex_1().min_h(0).p(16).gap(8).overflow_y_scrollbar()
       .child(heading(t, "Linear"))
       .child(div().text_color(t.foreground).child("Linear team"))

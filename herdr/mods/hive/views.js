@@ -12,9 +12,12 @@
 // click elsewhere can change that too.
 //
 // The layout hive-v2 has it bare, across the whole window, over a stack of only
-// the five tabs: with the gear and none of the other icons. A view that its
-// stack doesn't have, such as the terminals or the pixel hive, is asked for
-// there by nothing. The Vibe or Work choice doesn't change that row.
+// six tabs: the five, and Settings after them, which shows the settings as a page
+// that fills the stack, as settings.js draws them. It has the gear and none of the
+// other icons, and there the gear shows the Settings tab, in place of the dialog.
+// A view that its stack doesn't have, such as the terminals or the pixel hive, is
+// asked for there by nothing. The Vibe or Work choice doesn't change that row.
+// The layout hive has no Settings tab, and its gear opens the dialog.
 //
 // In the Work layout, the row has one tab, Terminal, and the gear, and the
 // terminals are the only view: nothing shows another while Work is on.
@@ -30,6 +33,8 @@ import { openSettings } from "./settings.js";
 const STACK = "right-body";
 /** The part of the stack of each view with a tab, and what the tab says. The Services tab is `services-tab`, since `services` is the sidebar's section. The Tests view is `runs`, since `tests` is the sidebar's section too, the terminals are `work` and the pixel hive is `pixel`, which have an icon each. */
 const VIEWS = { dashboard: "Dashboard", routines: "Routines", "services-tab": "Services", machines: "Machines", factories: "Factories" };
+/** The part of hive-v2's stack that is the Settings tab, which only that row has. Its tab is `view-settings-tab`, since the gear is `view-settings`. */
+const SETTINGS = "settings";
 
 /** The part of the stack that shows. */
 export const shown = () => find(layout(), STACK)?.active;
@@ -61,10 +66,10 @@ export class ViewsHead {
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines tab at each level, and the bare row of hive-v2. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines tab at each level, and the bare row of hive-v2, also with its Settings tab shown. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
-  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none, false]), ["runs", 0, none, false], ["work", 0, { count: 1, level: "warning" }, false], ["pixel", 0, { count: 3, level: "critical" }, false], ["machines", 2, { count: 1, level: "warning" }, true]];
+  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none, false]), ["runs", 0, none, false], ["work", 0, { count: 1, level: "warning" }, false], ["pixel", 0, { count: 3, level: "critical" }, false], ["machines", 2, { count: 1, level: "warning" }, true], [SETTINGS, 0, none, true]];
   return [...states.map(([view, waiting, machines, bare]) => div().id(`views-sample-${view}${bare ? "-bare" : ""}`).h(40).flex_none().child(head(t, view, waiting, machines, bare))), div().id("views-sample-work-layout").h(40).flex_none().child(workHead(t))];
 }
 
@@ -76,17 +81,18 @@ function workHead(t) {
     .child(icon(t, "view-settings", "cog", "Settings", false, openSettings));
 }
 
-/** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, which the Machines tab says as its count. `bare` leaves out the icons of the Tests view, the terminals and the pixel hive. */
+/** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, which the Machines tab says as its count. `bare` leaves out the icons of the Tests view, the terminals and the pixel hive, adds the Settings tab, and has the gear show that tab in place of opening the dialog. */
 function head(t, view, waiting, machines, bare = false) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, each === "dashboard" ? { count: waiting, color: t.blocked } : each === "machines" ? { count: machines.count, color: machines.level === "critical" ? t.ansi1 : t.blocked } : { count: 0 })))
+    .when(bare, (el) => el.child(tabBox(t, "view-settings-tab", view === SETTINGS).on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => show(SETTINGS)).child("Settings")))
     .child(div().flex_1())
     .child(h_flex().flex_none().gap(4)
       .when(!bare, (el) => el
         .child(icon(t, "view-runs", "report", "Tests", view === "runs", () => show("runs")))
         .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
         .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel"))))
-      .child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+      .child(icon(t, "view-settings", "cog", "Settings", false, bare ? () => show(SETTINGS) : openSettings)));
 }
 
 /** An icon at the end of the row, which is `file` with .svg after it. It is `lit` while what it shows does. A press on it is kept from the row, as on a tab. */

@@ -236,6 +236,18 @@
               "type": "row",
               "background": "background",
               "children": []
+            },
+            {
+              "id": "settings",
+              "type": "block",
+              "background": "background",
+              "content": {
+                "mod": "hive",
+                "props": {
+                  "part": "settings",
+                  "page": true
+                }
+              }
             }
           ]
         }
