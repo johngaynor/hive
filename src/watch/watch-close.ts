@@ -5,12 +5,12 @@
 // start again. About once an hour it archives the issues of the team that the
 // repo's hive.yaml names that were closed more than a day ago.
 
-import { hasCard } from "../breakdown.ts";
-import { closeIssue, closedBefore } from "../card.ts";
-import type { Closed, Closing } from "../card.ts";
+import { hasCard } from "../card/breakdown.ts";
+import { closeIssue, closedBefore } from "../card/card.ts";
+import type { Closed, Closing } from "../card/card.ts";
 import type { Pull } from "../github.ts";
 import { noteDid } from "../log.ts";
-import { lockRun, readRun, saveRun } from "../run-file.ts";
+import { lockRun, readRun, saveRun } from "../card/run-file.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import type { Status, Watch } from "./watch.ts";
 import { MINUTE, firstLine, isStopped, issueOf, nameOf, numberOf, placeOf } from "./watch-common.ts";

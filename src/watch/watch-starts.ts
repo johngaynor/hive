@@ -5,14 +5,14 @@
 // was broken down. Each is started only when the owner of hive's key put it
 // where it is, and what became of it is said.
 
-import { cardsFrom, hasCard } from "../breakdown.ts";
-import { NotACard, readCard, whoPutThere } from "../card.ts";
-import type { Closed, Dependent } from "../card.ts";
+import { cardsFrom, hasCard } from "../card/breakdown.ts";
+import { NotACard, readCard, whoPutThere } from "../card/card.ts";
+import type { Closed, Dependent } from "../card/card.ts";
 import { noteDid } from "../log.ts";
-import { holdOf } from "../run-file.ts";
-import type { Merged } from "../run-types.ts";
+import { holdOf } from "../card/run-file.ts";
+import type { Merged } from "../card/run-types.ts";
 import { factoryOf, spaceLabel, whoseFactory } from "../space.ts";
-import { isStartedElsewhere, startCard } from "../start.ts";
+import { isStartedElsewhere, startCard } from "../card/start.ts";
 import type { IssueName, PutThere, Todo } from "../trackers/tracker.ts";
 import type { Watch } from "./watch.ts";
 import { carryOn } from "./watch-carry.ts";

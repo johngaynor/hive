@@ -4,16 +4,16 @@
 // starts those that nothing blocks, and clears the card away.
 
 import { setTimeout } from "node:timers/promises";
-import { howStand, makeSlices, startFree } from "../breakdown.ts";
-import type { Slice } from "../card.ts";
-import { startCarrying } from "../detach.ts";
+import { howStand, makeSlices, startFree } from "../card/breakdown.ts";
+import type { Slice } from "../card/card.ts";
+import { startCarrying } from "../card/detach.ts";
 import { END, readFactory } from "../factory.ts";
 import type { Factory } from "../factory.ts";
 import { noteDid } from "../log.ts";
-import { isFinished, position, waitsFor } from "../run.ts";
-import { carriedIn, handRun, holdOf, lockRun, readRun } from "../run-file.ts";
-import type { Run } from "../run-types.ts";
-import { isSeenTo } from "../step.ts";
+import { isFinished, position, waitsFor } from "../card/run.ts";
+import { carriedIn, handRun, holdOf, lockRun, readRun } from "../card/run-file.ts";
+import type { Run } from "../card/run-types.ts";
+import { isSeenTo } from "../card/step.ts";
 import type { Watch } from "./watch.ts";
 import { firstLine, isStopped, issueOf, nameOf } from "./watch-common.ts";
 import { startIssue } from "./watch-starts.ts";

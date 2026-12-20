@@ -30,7 +30,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { headOf } from "../card.ts";
+import { headOf } from "../card/card.ts";
 import { HiveError } from "../error.ts";
 import { allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
@@ -44,7 +44,7 @@ import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, P
 import type { Line, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
-import { readRun } from "../run-file.ts";
+import { readRun } from "../card/run-file.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
