@@ -4,7 +4,7 @@
 // folder is missing. Given `--folder <name>` or `--default`, it sets that first.
 // The settings dialog runs this, so that hive's own code reads and writes the file.
 
-import { readAccount, saveAccount } from "../../../src/billing.ts";
+import { readAccount, saveAccount } from "../../../src/agent/billing.ts";
 
 const [flag, name, ...rest] = process.argv.slice(2);
 try {

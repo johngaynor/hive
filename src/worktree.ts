@@ -9,12 +9,12 @@ import { existsSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readRepo } from "./commands.ts";
-import { copyDesigns } from "./design.ts";
+import { copyDesigns, copyKeptDesign } from "./design.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { git, works } from "./git.ts";
-import { isStarting, readRun } from "./run-file.ts";
+import { isStarting, readRun } from "./card/run-file.ts";
 
 export interface Worktree {
   /** Its folder, as an absolute path. */
@@ -68,6 +68,7 @@ export function makeWorktree(checkout: string, card: string): Worktree {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
       copyDesigns(folder, design); // So that the repo's designs are there before the first step looks.
+      copyKeptDesign(folder, card); // And those of the card that this one is a part of.
     } catch (error) {
       const clear = [
         () => git(checkout, "worktree", "remove", "--force", folder),
