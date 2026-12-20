@@ -206,14 +206,15 @@ function show(factory: Factory): string {
   return lines.join("\n");
 }
 
-/** Each space, for a person: which factory it uses or why none, then its own factories and hive's, with what is wrong with each that can't be used. */
+/** Each space, for a person: which factory it uses or why none, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and hive's, with what is wrong with each that can't be used. */
 function factoriesText(spaces: SpaceListing[]): string {
   if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
   const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
   return spaces
-    .map(({ name, folder, uses, problem, factories }) => {
+    .map(({ name, folder, claudeMd, uses, problem, factories }) => {
       const lines = [`${name}, in ${folder}`];
       if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
+      lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
       if (problem !== undefined) lines.push(`  No card of it starts:`, indent(problem, "    "));
       for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
         const listed = factories.filter((factory) => factory.whose === whose);
