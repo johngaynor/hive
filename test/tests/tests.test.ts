@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { readFactory } from "../../src/factory.ts";
 import { noteInUse } from "../../src/tests/in-use.ts";
-import { runCard } from "../../src/run.ts";
+import { runCard } from "../../src/card/run.ts";
 import { countTests, fileOf, git, lockRun, noteRoutine, saveRun } from "../../src/store.ts";
 import type { Run } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
@@ -512,7 +512,7 @@ for (const [where, whose, args, keeps] of HOOKS) {
   test(`the hook takes any time limit off a command of ${whose}'s agent, and keeps it ${where}`, (t) => {
     setEnv(t, "BASH_MAX_TIMEOUT_MS", "2147483647");
     const tool_input = { command: "git status && hive test", description: "Run the tests", timeout: 5000, run_in_background: true };
-    const { stdout } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../src/no-limit.ts"), ...args], { input: JSON.stringify({ tool_input }), encoding: "utf8" });
+    const { stdout } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../src/agent/no-limit.ts"), ...args], { input: JSON.stringify({ tool_input }), encoding: "utf8" });
     assert.deepEqual(JSON.parse(stdout), {
       hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: tool_input.command, description: tool_input.description, timeout: 2147483647, ...keeps } },
     });

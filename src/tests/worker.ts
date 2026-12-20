@@ -20,7 +20,7 @@ import { promisify } from "node:util";
 import { hasChanged } from "../code.ts";
 import type { Code } from "../code.ts";
 import { saidBy } from "../error.ts";
-import { KEYS, keylessEnv } from "../keys.ts";
+import { KEYS, keylessEnv } from "../agent/keys.ts";
 import { everyTick } from "./lease.ts";
 import { askOrigin } from "../origin.ts";
 import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";

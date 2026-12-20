@@ -8,7 +8,7 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { readFactory } from "../src/factory.ts";
 import type { StepServices } from "../src/factory.ts";
 import { memoryHere, serviceSlots } from "../src/services.ts";
-import { runStep } from "../src/step.ts";
+import { runStep } from "../src/card/step.ts";
 import { readServicesWait } from "../src/services-wait.ts";
 import { lockRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch/watch.ts";

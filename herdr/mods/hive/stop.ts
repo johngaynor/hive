@@ -2,7 +2,7 @@
 // a watch or a routine and the sessions it runs hear it. The panel runs this for
 // Stop.
 
-import { interrupt } from "../../../src/stop.ts";
+import { interrupt } from "../../../src/card/stop.ts";
 
 const pid = Number(process.argv[2]);
 try {
