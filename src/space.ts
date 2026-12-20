@@ -170,7 +170,7 @@ function ownFactories(space: string): string[] {
 }
 
 /** The factories that hive ships, and before them the space's own when `space` is given. */
-function listed(space?: string): string {
+export function listed(space?: string): string {
   const shipped = `The factories that hive ships: ${factories().join(", ")}`;
   if (space === undefined) return shipped;
   const own = ownFactories(space);
@@ -178,7 +178,7 @@ function listed(space?: string): string {
 }
 
 /** The folder of each space in `all` that has a link to the repo whose main folder is `repo`. */
-function spacesWith(repo: string, all: string): string[] {
+export function spacesWith(repo: string, all: string): string[] {
   const main = realpathSync.native(repo); // The native one gives a folder's name in its own capitals, however a link has them.
   return (ifThere(() => readdirSync(all)) ?? [])
     .sort()
@@ -202,7 +202,7 @@ function ifThere<T>(read: () => T): T | null {
 }
 
 /** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its other keys are no concern of hive's yet. */
-function factoryIn(space: string): { written: string; name: string; folder: string; own: boolean } {
+function factoryIn(space: string): ResolvedFactory {
   const file = path.join(space, "hive.yaml");
   const unusable = (why: string) => new HiveError(`${file} ${why}. It has to name the factory that the cards of the space's repos go through, in a line such as:\n  factory: <factory>\n${listed(space)}`);
   const text = ifThere(() => readFileSync(file, "utf8"));
@@ -214,38 +214,53 @@ function factoryIn(space: string): { written: string; name: string; folder: stri
     throw unusable(`isn't YAML: ${(error as Error).message.split("\n")[0]!.replace(/[.:]$/, "")}`);
   }
   const { factory } = Object(data) as Record<string, unknown>;
-  if (typeof factory !== "string" || factory.trim() === "") throw unusable("names no factory");
+  if (typeof factory !== "string") throw unusable("names no factory");
+  const found = resolveFactory(space, factory);
+  if ("why" in found) throw unusable(found.why);
+  return found;
+}
+
+/** A factory that a space's hive.yaml names, as resolveFactory finds it. */
+export interface ResolvedFactory {
+  written: string;
+  name: string;
+  folder: string;
+  own: boolean;
+}
+
+/** The factory that `written` would name in the hive.yaml of the space in `space`, which need not be there yet, or why it names none, as words that follow the file's name, such as "names no factory". It reads only which factories there are, and not whether they can be used. */
+export function resolveFactory(space: string, written: string): ResolvedFactory | { why: string } {
+  if (written.trim() === "") return { why: "names no factory" };
   // Only a name in one of the lists will do, so that no path is one.
-  const own = (name: string) => ({ written: factory, name, folder: path.join(space, "factories", name), own: true });
-  const shipped = (name: string) => ({ written: factory, name, folder: path.join(FACTORIES, name), own: false });
-  const colon = factory.indexOf(":");
+  const own = (name: string) => ({ written, name, folder: path.join(space, "factories", name), own: true });
+  const shipped = (name: string) => ({ written, name, folder: path.join(FACTORIES, name), own: false });
+  const colon = written.indexOf(":");
   if (colon === -1) {
-    if (ownFactories(space).includes(factory)) return own(factory);
-    if (factories().includes(factory)) return shipped(factory);
-    throw unusable(`names the factory ${factory}, which neither the space nor hive has`);
+    if (ownFactories(space).includes(written)) return own(written);
+    if (factories().includes(written)) return shipped(written);
+    return { why: `names the factory ${written}, which neither the space nor hive has` };
   }
-  const [prefix, name] = [factory.slice(0, colon), factory.slice(colon + 1)];
-  if (name.trim() === "") throw unusable("names no factory");
+  const [prefix, name] = [written.slice(0, colon), written.slice(colon + 1)];
+  if (name.trim() === "") return { why: "names no factory" };
   if (prefix === "space") {
     if (ownFactories(space).includes(name)) return own(name);
     const other = factories().includes(name) ? ` hive ships one of that name, which hive:${name} names.` : "";
-    throw unusable(`names the factory ${factory}, but the space has no factory ${name}.${other}`.replace(/\.$/, ""));
+    return { why: `names the factory ${written}, but the space has no factory ${name}.${other}`.replace(/\.$/, "") };
   }
   if (prefix === "hive") {
     if (factories().includes(name)) return shipped(name);
     const other = ownFactories(space).includes(name) ? ` The space has one of that name, which space:${name} names.` : "";
-    throw unusable(`names the factory ${factory}, but hive ships no factory ${name}.${other}`.replace(/\.$/, ""));
+    return { why: `names the factory ${written}, but hive ships no factory ${name}.${other}`.replace(/\.$/, "") };
   }
-  throw unusable(`names the factory ${factory}, but ${prefix}: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own`);
+  return { why: `names the factory ${written}, but ${prefix}: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own` };
 }
 
 function noSpace(repo: string, all: string): string {
-  const space = path.join(all, "<name>");
-  return `${repo} is in no space, so hive can't tell which factory its cards go through. To make a space, with a name and a factory of your choice:
-  mkdir -p "${space}/repos"
-  echo "factory: <factory>" > "${space}/hive.yaml"
-  ln -s "${repo}" "${space}/repos/"
+  return `${repo} is in no space, so hive can't tell which factory its cards go through. To make a space for it, with a name of your choice:
+  hive space new <name> --repo "${repo}"
+Its cards then go through hive's factory default. To have them go through another, add --factory <factory>.
 ${listed()}
-To put the repo in a space that you have already, make only the link.
+To put the repo in a space that you have already, link to it from the space's repos:
+  ln -s "${repo}" "${path.join(all, "<name>")}/repos/"
 The space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.`;
 }

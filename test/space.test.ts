@@ -17,10 +17,10 @@ const SPACES = path.join(homedir(), ".hive/spaces");
 /** What hive says of the repo in `checkout` when it is in no space. */
 const noSpace = (checkout: string) => [
   `${checkout} is in no space`,
-  `\n  mkdir -p "${SPACES}/<name>/repos"\n`,
-  `\n  echo "factory: <factory>" > "${SPACES}/<name>/hive.yaml"\n`,
-  `\n  ln -s "${checkout}" "${SPACES}/<name>/repos/"\n`,
+  `\n  hive space new <name> --repo "${checkout}"\n`,
+  "\nIts cards then go through hive's factory default. To have them go through another, add --factory <factory>.\n",
   "\nThe factories that hive ships: default\n",
+  `\n  ln -s "${checkout}" "${SPACES}/<name>/repos/"\n`,
   "\nThe space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.",
 ];
 
