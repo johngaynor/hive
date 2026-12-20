@@ -88,8 +88,9 @@ sandbox_args() {
   args+=(-D "UNREADABLE=$(places "$HOME/.hive" "$HOME/.ssh" "$HOME/.config/gh" "$HOME/Library/Keychains" "$sealed")")
   set --
   # The shell's profiles, and what git and Claude Code run commands from: git's own config, in the home folder and
-  # in its folder of XDG_CONFIG_HOME, or ~/.config, and Claude Code's settings, with their hooks.
-  for profile in .profile .bashrc .bash_profile .bash_login .zshenv .zprofile .zshrc .zlogin .zlogout .config/fish .gitconfig .config/git .claude; do
+  # in its folder of XDG_CONFIG_HOME, or ~/.config, and Claude Code's settings, with their hooks, and its
+  # ~/.claude.json, with the MCP servers that it starts.
+  for profile in .profile .bashrc .bash_profile .bash_login .zshenv .zprofile .zshrc .zlogin .zlogout .config/fish .gitconfig .config/git .claude .claude.json; do
     set -- "$@" "$HOME/$profile"
   done
   case ${XDG_CONFIG_HOME-} in

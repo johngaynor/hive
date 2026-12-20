@@ -467,8 +467,8 @@ function isSealed(): boolean {
 /** The files of keys and sign-ins that a test isn't to read, from the home folder. */
 const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db"];
 
-/** What a test isn't to write, from the home folder: the shell's profiles, git's own config and Claude Code's settings, which run commands later outside the sandbox. */
-const PROFILES = [".profile", ".bashrc", ".bash_profile", ".bash_login", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".config/fish/config.fish", ".gitconfig", ".config/git/config", ".claude/settings.json"];
+/** What a test isn't to write, from the home folder: the shell's profiles, git's own config and Claude Code's settings and MCP servers, which run commands later outside the sandbox. */
+const PROFILES = [".profile", ".bashrc", ".bash_profile", ".bash_login", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".config/fish/config.fish", ".gitconfig", ".config/git/config", ".claude/settings.json", ".claude.json"];
 
 /** The folders that a home that is bare has none of. */
 const NOT_IN_BARE = [".config", ".claude"];
