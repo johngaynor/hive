@@ -217,12 +217,20 @@ async function guardOutput(args: string[], cwd: string, input: object): Promise<
   const guard = entries.filter((entry) => entry.hooks[0]!.if === undefined);
   assert.equal(guard.length, 1, "one hook runs on every command");
   assert.equal(guard[0]!.matcher, "Bash|Monitor");
-  const child = spawn("sh", ["-c", guard[0]!.hooks[0]!.command], { cwd });
+  const child = spawn("sh", ["-c", guard[0]!.hooks[0]!.command], { cwd, detached: true });
   child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: input, cwd }));
   let printed = "";
   child.stdout.on("data", (data: Buffer) => (printed += data.toString()));
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
+  // Claude Code runs a command that its hook never answers for, so a guard that takes too long lets it through.
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    process.kill(-child.pid!, "SIGKILL");
+  }, 30_000);
   const code = await new Promise((resolve) => child.on("close", resolve));
+  clearTimeout(timer);
+  assert.ok(!late, `the guard answers within 30 seconds for ${JSON.stringify(input)}`);
   assert.equal(code, 0, printed);
   if (printed.trim() === "") return null;
   return JSON.parse(printed).hookSpecificOutput;
@@ -511,6 +519,7 @@ const GUARDED: [command: string, says: string][] = [
   ["xargs git push < refs", "refused"],
   ...WRAPPED.map((command): [string, string] => [command, "refused"]),
   ["timeout 5 git status", "nothing"],
+  [`${"nice ".repeat(40)}; git push origin main`, "refused"],
   ["security find-generic-password -s hive", "refused"],
   ["/usr/bin/security dump-keychain", "refused"],
   ["cat README.md && security find-generic-password -s hive", "refused"],

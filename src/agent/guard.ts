@@ -448,8 +448,21 @@ function kindOf(words: Word[]): Kind | null {
   return sub.text === "fetch" || sub.text === "push" ? sub.text : null;
 }
 
+/** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late to refuse anything. */
+const judged = new Map<string, boolean>();
+
 /** Whether the command, or one that it runs, is one that the guard has a word on. */
 function isGuarded(command: string): boolean {
+  let said = judged.get(command);
+  if (said === undefined) {
+    said = guards(command);
+    judged.set(command, said);
+  }
+  return said;
+}
+
+/** What `isGuarded` says of a command that it hasn't judged yet. */
+function guards(command: string): boolean {
   let tokens: Token[];
   try {
     tokens = lex(command);
@@ -563,6 +576,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
   const { command } = input;
   if (typeof command !== "string") return null;
+  judged.clear();
   let tokens: Token[];
   try {
     tokens = lex(command);
