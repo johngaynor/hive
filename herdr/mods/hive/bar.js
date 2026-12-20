@@ -43,7 +43,10 @@
 // Work's cell does. When the Mac's traffic goes over Ethernet, the widget shows
 // that link in place of the Wi-Fi, with the Ethernet icon: "Ethernet" and the
 // link's rate at Thin, and at Regular the rate with "Ethernet" under it in the
-// signal's place.
+// signal's place. At Regular, on Wi-Fi and Ethernet alike, a last column has the
+// download and upload in use, such as "↓0.7 ↑0.4 Mbps" over "in use", from the
+// byte counters of two reads in a row, or "–" while there are no figures. The
+// upload is orange from 80% of the upload of the last test that gave figures.
 //
 // At the right end, after a gap, is Usage: how much of the Claude 5-hour and
 // weekly limits is used, of the account that the sidebar's Usage section shows,
@@ -67,7 +70,7 @@ import { ServicesSwitch } from "./services.js";
 import { askMacs, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { noteOf, picked, readLimits, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
-import { WifiReads, linkedOf, speedText, wifiText } from "./wifi-reads.js";
+import { WifiReads, linkedOf, speedText, trafficText, wifiText } from "./wifi-reads.js";
 
 /** How often the bar reads this computer, and asks the others, when no section does: as the grid and the Tests section do. */
 const HERE_MS = 2000;
@@ -89,7 +92,7 @@ const IDLE = "click to test";
 export const WIDGETS = {
   services: { name: "Services", says: "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button." },
   machines: { name: "Machines", says: "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait." },
-  wifi: { name: "Wi-Fi", says: "The rate of this Mac's link with its router, or \"Ethernet\" and that link's rate while the Mac is on Ethernet. Regular adds the signal, and a click runs a measured test." },
+  wifi: { name: "Wi-Fi", says: "The rate of this Mac's link with its router, or \"Ethernet\" and that link's rate while the Mac is on Ethernet. Regular adds the signal, the download and upload in use, and a click runs a measured test." },
   usage: { name: "Usage", says: "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again." },
 };
 /** How often the bar reads the limits while it is the one that does, as the Usage section does. */
@@ -268,7 +271,7 @@ export class BarSection {
     const size = barSize();
     const now = Date.now();
     const off = widgetsOff();
-    const wifi = { wifi: this.wifi.wifi, line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), test: (cx) => this.wifi.test(cx) };
+    const wifi = { wifi: this.wifi.wifi, line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), traffic: trafficText(this.wifi.traffic, this.wifi.measured), test: (cx) => this.wifi.test(cx) };
     const read = { seen: seen(), usage: shown(usage() ?? [], picked()), button: size === "regular" ? this.switch.button() : null, now, machines: off.includes("machines") ? null : machinesNow(now), wifi };
     return bar(t, read, off, size);
   }
@@ -398,8 +401,18 @@ function wifiThin(t, { wifi: { wifi } }) {
     .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(said));
 }
 
-/** The widget at Regular: a bigger icon beside the rate, or why there is none, with the signal under it, or "Ethernet" on Ethernet, and the measured test's line. A click runs one test. */
-function wifiRegular(t, { wifi: { wifi, line, test } }) {
+/** The traffic in use, as a column of the widget at Regular: "↓0.7 ↑0.4 Mbps" over "in use", with the upload orange near the last test's, or "–" over "in use" while there are no figures. */
+function trafficColumn(t, traffic) {
+  const figures = traffic === null
+    ? [div().text_color(t.muted).child("–")]
+    : [div().text_color(t.foreground).child(traffic.down), div().text_color(traffic.high ? t.blocked : t.foreground).child(traffic.up), div().text_color(t.muted).child("Mbps")];
+  return v_flex().id("bar-wifi-traffic").flex_none().gap(2)
+    .child(h_flex().flex_none().gap(4).items_center().children(figures))
+    .child(div().text_color(t.muted).child("in use"));
+}
+
+/** The widget at Regular: a bigger icon beside the rate, or why there is none, with the signal under it, or "Ethernet" on Ethernet, and the measured test's line, and after them the traffic in use. A click runs one test. */
+function wifiRegular(t, { wifi: { wifi, line, traffic, test } }) {
   const { name, rate, signal, note, problem } = wifiText(wifi);
   const linked = linkedOf(wifi);
   const testLine = div().id("bar-wifi-test").max_w(240).truncate().text_color(line.problem ? t.ansi1 : t.muted).child(line.text);
@@ -408,7 +421,8 @@ function wifiRegular(t, { wifi: { wifi, line, test } }) {
     .child(v_flex().flex_none().gap(2)
       .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : linked ? t.foreground : t.muted).child(linked ? rate : note))
       .child(h_flex().flex_none().gap(4).items_center().text_color(t.muted)
-        .children(linked ? [onEthernet(wifi) ? name : signalOf(signal), "·", testLine] : [testLine])));
+        .children(linked ? [onEthernet(wifi) ? name : signalOf(signal), "·", testLine] : [testLine])))
+    .child(trafficColumn(t, traffic));
 }
 
 /** The Machines widget at Thin: for each machine, a square in the colour of its CPU, its short name, and its CPU / memory, each coloured by its level. */
@@ -500,7 +514,7 @@ function usageRegular(t, { usage: account }) {
       .when(id === "weekly" && resets !== "", (el) => el.child(div().id("bar-usage-resets").min_w(0).truncate().tooltip(resets).child(resets))))));
 }
 
-/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, and then each of its states and of the measured test is drawn alone. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, and then each of its states, of the measured test and of the traffic in use is drawn alone. They are few, since the check stops a drawing that takes too long. */
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
 /** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
@@ -511,6 +525,12 @@ const TEST_SAMPLES = [
   { speed: null, busy: true },
   { speed: { down: 975.66, up: 31.36, idle: 33.17, loaded: 103.5, at: NOW - 120_000 }, busy: false },
   { speed: { problem: "networkQuality gave no answer in 90 seconds" }, busy: false },
+];
+/** Each state of the traffic in use, in Mbps: some, with no test; none yet; and an upload near the last test's, which is orange. */
+const TRAFFIC_SAMPLES = [
+  { traffic: { down: 0.67, up: 0.43 }, measured: null },
+  { traffic: null, measured: null },
+  { traffic: { down: 850, up: 2.1 }, measured: { down: 212.4, up: 2.4 } },
 ];
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
 const FIGURES = { name: "you@example.com", limits: { asOf: Infinity, fiveHour: limit(40, "3pm"), weekly: limit(56, "Mon 6am") }, problem: null };
@@ -541,11 +561,13 @@ const SAMPLES = [
   // Each state of the Wi-Fi at both sizes, and of the measured test at Regular, with the other widgets off.
   ...["thin", "regular"].flatMap((size) => WIFI_SAMPLES.map((wifi) => [{}, ["services", "machines", "usage"], size, null, wifi])),
   ...TEST_SAMPLES.map((test) => [{}, ["services", "machines", "usage"], "regular", null, WIFI_SAMPLES[1], test]),
+  // Each state of the traffic in use at Regular, alone.
+  ...TRAFFIC_SAMPLES.map((traffic) => [{}, ["services", "machines", "usage"], "regular", null, WIFI_SAMPLES[2], TEST_SAMPLES[0], traffic]),
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([{ usage: account, ...read }, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0]], i) => {
-    const asked = { wifi, line: speedText(speed, busy, NOW, IDLE), test() {} };
+  return SAMPLES.map(([{ usage: account, ...read }, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0], { traffic, measured } = TRAFFIC_SAMPLES[0]], i) => {
+    const asked = { wifi, line: speedText(speed, busy, NOW, IDLE), traffic: trafficText(traffic, measured), test() {} };
     return div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, { seen: read, usage: account, button, now: NOW, machines: MACHINES, wifi: asked }, off, size));
   });
 }
