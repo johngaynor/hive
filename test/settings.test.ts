@@ -889,7 +889,7 @@ for (const [what, seen, dot, said] of NOTIFIERS) {
 function bottomBar(settings: any) {
   const { texts, ids } = read(settings.draw(THEME));
   const part = texts.slice(texts.findIndex(({ text }) => text === "Bottom bar"), texts.findIndex(({ text }) => text === "Notifications"));
-  return { said: part.map(({ text, color }) => [text, color]), bar: ids.get("settings-bar"), services: ids.get("settings-bar-services"), wifi: ids.get("settings-bar-wifi"), usage: ids.get("settings-bar-usage") };
+  return { said: part.map(({ text, color }) => [text, color]), bar: ids.get("settings-bar"), services: ids.get("settings-bar-services"), machines: ids.get("settings-bar-machines"), wifi: ids.get("settings-bar-wifi"), usage: ids.get("settings-bar-usage") };
 }
 
 /** What the dialog has kept of the bar, and what Herdr was asked to do with it. */
@@ -921,23 +921,27 @@ const BAR_LINE = "A bar along the bottom of the window, on this computer, in eve
 const SERVICES_SAYS = "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button.";
 const WIFI_SAYS = "The rate of this Mac's link with its router. Regular adds the signal, and a click runs a measured test.";
 const SIZE_LINE = "Thin is one line of text. Regular has room for charts and meters.";
-/** All that the section says, with how many widgets show, at Thin: Services, then Wi-Fi, then Usage. */
+/** All that the section says, with how many widgets show, at Thin: Services, Machines, Wi-Fi, then Usage. */
+const MACHINES_SAYS = "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait.";
 const USAGE_SAYS = "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again.";
-const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], ["Wi-Fi", "foreground"], [WIFI_SAYS, "muted"], ["Usage", "foreground"], [USAGE_SAYS, "muted"], [count, "dim"]];
+const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], ["Machines", "foreground"], [MACHINES_SAYS, "muted"], ["Wi-Fi", "foreground"], [WIFI_SAYS, "muted"], ["Usage", "foreground"], [USAGE_SAYS, "muted"], [count, "dim"]];
 /** Each row is what is kept of the bar as the dialog opens, the widget whose switch is clicked, whether that switch is dimmed, what a click on it then keeps, how many widgets show before and after, and whether the widget is then on. */
-const WIDGET_CLICKS: [what: string, kept: object, widget: "services" | "wifi" | "usage", dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
-  ["the bar is on and Services shows", { "hive-bar": true }, "services", false, [["hive-bar-off", ["services"]]], "3 of 3 widgets show", "2 of 3 widgets show", false],
-  ["the bar is on and Services is off", { "hive-bar": true, "hive-bar-off": ["services"] }, "services", false, [["hive-bar-off", []]], "2 of 3 widgets show", "3 of 3 widgets show", true],
-  ["the bar is off", {}, "services", true, [], "3 of 3 widgets show", "3 of 3 widgets show", true],
-  ["the bar is on and Wi-Fi shows, as it does by default", { "hive-bar": true }, "wifi", false, [["hive-bar-off", ["wifi"]]], "3 of 3 widgets show", "2 of 3 widgets show", false],
-  ["the bar is on and Wi-Fi is off", { "hive-bar": true, "hive-bar-off": ["wifi"] }, "wifi", false, [["hive-bar-off", []]], "2 of 3 widgets show", "3 of 3 widgets show", true],
-  ["the bar is off, for Wi-Fi", {}, "wifi", true, [], "3 of 3 widgets show", "3 of 3 widgets show", true],
-  ["the bar is on and Usage shows, as it does by default", { "hive-bar": true }, "usage", false, [["hive-bar-off", ["usage"]]], "3 of 3 widgets show", "2 of 3 widgets show", false],
-  ["the bar is on and all three widgets are off", { "hive-bar": true, "hive-bar-off": ["services", "wifi", "usage"] }, "wifi", false, [["hive-bar-off", ["services", "usage"]]], "0 of 3 widgets show", "1 of 3 widgets show", true],
-  ["the bar is off, for Usage", {}, "usage", true, [], "3 of 3 widgets show", "3 of 3 widgets show", true],
+const WIDGET_CLICKS: [what: string, kept: object, widget: "services" | "machines" | "wifi" | "usage", dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
+  ["the bar is on and Services shows", { "hive-bar": true }, "services", false, [["hive-bar-off", ["services"]]], "4 of 4 widgets show", "3 of 4 widgets show", false],
+  ["the bar is on and Services is off", { "hive-bar": true, "hive-bar-off": ["services"] }, "services", false, [["hive-bar-off", []]], "3 of 4 widgets show", "4 of 4 widgets show", true],
+  ["the bar is on and Machines shows", { "hive-bar": true }, "machines", false, [["hive-bar-off", ["machines"]]], "4 of 4 widgets show", "3 of 4 widgets show", false],
+  ["the bar is on and Wi-Fi shows, as it does by default", { "hive-bar": true }, "wifi", false, [["hive-bar-off", ["wifi"]]], "4 of 4 widgets show", "3 of 4 widgets show", false],
+  ["the bar is on and Wi-Fi is off", { "hive-bar": true, "hive-bar-off": ["wifi"] }, "wifi", false, [["hive-bar-off", []]], "3 of 4 widgets show", "4 of 4 widgets show", true],
+  ["the bar is on and Usage shows, as it does by default", { "hive-bar": true }, "usage", false, [["hive-bar-off", ["usage"]]], "4 of 4 widgets show", "3 of 4 widgets show", false],
+  ["the bar is on and every widget is off", { "hive-bar": true, "hive-bar-off": ["services", "machines", "wifi", "usage"] }, "usage", false, [["hive-bar-off", ["services", "machines", "wifi"]]], "0 of 4 widgets show", "1 of 4 widgets show", true],
+  ["the bar is on and every widget is off, for Wi-Fi", { "hive-bar": true, "hive-bar-off": ["services", "machines", "wifi", "usage"] }, "wifi", false, [["hive-bar-off", ["services", "machines", "usage"]]], "0 of 4 widgets show", "1 of 4 widgets show", true],
+  ["the bar is off", {}, "services", true, [], "4 of 4 widgets show", "4 of 4 widgets show", true],
+  ["the bar is off, and Machines is clicked", {}, "machines", true, [], "4 of 4 widgets show", "4 of 4 widgets show", true],
+  ["the bar is off, and Wi-Fi is clicked", {}, "wifi", true, [], "4 of 4 widgets show", "4 of 4 widgets show", true],
+  ["the bar is off, and Usage is clicked", {}, "usage", true, [], "4 of 4 widgets show", "4 of 4 widgets show", true],
 ];
 for (const [what, kept, widget, dimmed, sets, before, after, on] of WIDGET_CLICKS) {
-  test(`while ${what}, the Bottom bar section lists Services, Wi-Fi and then Usage, each with its switch, and how many widgets show, and a click on the switch of ${widget} ${dimmed ? "changes nothing" : "switches it alone, leaving the bar as it is"}`, async () => {
+  test(`while ${what}, the Bottom bar section lists Services, Machines, Wi-Fi and then Usage, each with its switch, and how many widgets show, and a click on the switch of ${widget} ${dimmed ? "changes nothing" : "switches it alone, leaving the bar as it is"}`, async () => {
     const { settings } = await open({ kept });
     const was = bottomBar(settings);
     assert.deepEqual(was.said, BAR_SAID(before));
