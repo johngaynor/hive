@@ -20,6 +20,7 @@ const READINGS = "hive-readings";
 const HERE = "hive-here";
 const NAME = "hive-name";
 const WAITING = "hive-waiting";
+const HERE_READINGS = "hive-here-readings";
 const READ_MS = 2000;
 const ASK_MS = 5000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
@@ -61,13 +62,34 @@ export function readings() {
   return shared(READINGS) ?? {};
 }
 
+/** Asks macs.ts how busy the other machines are, and keeps what they gave. The Tests section asks, and the bar's Machines widget while no section does, in Work. */
+export async function askMacs() {
+  const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
+  if (code === 0) keep(JSON.parse(stdout));
+}
+
+/**
+ * This computer's readings, as the grid of Machines, the Work block or the bar
+ * last read them, for the bar's Machines widget: the history, the reading now,
+ * or null when it couldn't be read, and why, as `problem`. Null before that.
+ * They share it only while the bar shows Machines, since each change has every
+ * part of Herdr drawn again.
+ */
+export function hereReadings() {
+  return shared(HERE_READINGS) ?? null;
+}
+
+export function tellHereReadings(now) {
+  if (JSON.stringify(now) !== JSON.stringify(hereReadings())) setShared(HERE_READINGS, now);
+}
+
 /** The other machines, which are the dispatcher's. None without one, or while it can't say. */
 export function otherNames() {
   return machines().slice(1).map(({ name }) => name);
 }
 
-/** How a machine stands, as the pixel hive, the grid and the tab have it. */
-const stands = ({ name, state, text, more, since, id = null }) => ({ name, state, text, more, since, id });
+/** How a machine stands, as the pixel hive, the grid and the tab have it, with how far its run is for the bar's Machines widget. */
+const stands = ({ name, state, text, more, since, id = null, tests = null }) => ({ name, state, text, more, since, id, tests });
 
 function tell(rows = []) {
   const now = rows.map(stands);
@@ -126,10 +148,12 @@ export class TestsSection {
     if (this.asking || hidden || isWork()) return; // Nothing in Work shows the other machines' readings.
     this.asking = true;
     cx.spawn(async () => {
-      const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
-      this.asking = false;
-      this.asked = true;
-      if (code === 0) keep(JSON.parse(stdout));
+      try {
+        await askMacs();
+      } finally {
+        this.asking = false;
+        this.asked = true;
+      }
     });
   }
 
