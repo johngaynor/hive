@@ -271,29 +271,31 @@ test("once the bar is switched off, its Wi-Fi reads stop, and once it is on agai
 /** Each row is how long after the test the widget is drawn, and how old it says the test is. */
 const AGES: [after: number, said: string][] = [[0, "just now"], [120_000, "2m ago"]];
 for (const [after, ago] of AGES) {
-  test(`at Regular, a click on the Wi-Fi widget runs one measured test, and the widget then shows the download and upload, and ${ago} ${after / 1000}s after it`, async (t) => {
+  test(`at Regular, a click on the Wi-Fi widget runs one measured test, and the widget then shows the download and upload, the idle and loaded latency, and ${ago} ${after / 1000}s after it, with the whole line in its tooltip`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
-    const { click, answer, said } = await wifiBar("regular");
+    const { click, answer, said, draw } = await wifiBar("regular");
     click();
     assert.equal(testsAsked().length, 1);
     assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit, as for Work's cell");
     assert.deepEqual(said().at(-1), ["Testing…", "muted"]);
     click();
     assert.equal(testsAsked().length, 1, "a second click while one runs starts no second");
-    await answer(says({ down: 212.4, up: 48.1 }));
+    await answer(says({ down: 975.66, up: 31.36, idle: 33.17, loaded: 103.5 }));
     t.mock.timers.setTime(1_000_000_000_000 + after);
-    assert.deepEqual(said(), [["866 Mbps", "foreground"], ["−52 dBm", "muted"], ["·", "muted"], [`↓212 ↑48 Mbps · ${ago}`, "muted"]]);
+    const line = `↓976 ↑31 Mbps · 33 ms idle · 104 ms loaded · ${ago}`;
+    assert.deepEqual(said(), [["866 Mbps", "foreground"], ["−52 dBm", "muted"], ["·", "muted"], [line, "muted"]]);
+    assert.equal(draw().ids.get("bar-wifi").tip, line, "the line is cut short in the bar, so its tooltip has all of it");
     click();
     assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
   });
 }
 
-test("at Regular on Ethernet, a click on the widget runs one measured test, and the widget then shows the download and upload under Ethernet's rate", async () => {
+test("at Regular on Ethernet, a click on the widget runs one measured test, and the widget then shows the download and upload under Ethernet's rate, with the loaded latency and no idle one, which the test didn't give", async () => {
   const { click, answer, said } = await wifiBar("regular", [ETHERNET]);
   click();
   assert.equal(testsAsked().length, 1);
-  await answer(says({ down: 212.4, up: 48.1 }));
-  assert.deepEqual(said(), [["2500 Mbps", "foreground"], ["Ethernet", "muted"], ["·", "muted"], ["↓212 ↑48 Mbps · just now", "muted"]]);
+  await answer(says({ down: 212.4, up: 48.1, loaded: 103.5 }));
+  assert.deepEqual(said(), [["2500 Mbps", "foreground"], ["Ethernet", "muted"], ["·", "muted"], ["↓212 ↑48 Mbps · 104 ms loaded · just now", "muted"]]);
 });
 
 /** Each row is how a test ends, and why the widget then says it measured nothing. */

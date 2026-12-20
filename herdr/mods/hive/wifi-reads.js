@@ -65,13 +65,22 @@ export class WifiReads {
   }
 }
 
-/** The measured test's line: what it gave and how long ago, or that it runs, or why it gave nothing, or, before any, `idle`, which says that a click runs one. */
+/**
+ * The measured test's line: what it gave, with the idle latency and the latency under load where it gave them, and how long ago,
+ * or that it runs, or why it gave nothing, or, before any, `idle`, which says that a click runs one.
+ */
 export function speedText(speed, busy, now = Date.now(), idle = "Click to test speed") {
   if (busy) return { text: "Testing…", problem: false };
   if (speed === null) return { text: idle, problem: false };
   if ("problem" in speed) return { text: speed.problem, problem: true };
   const seconds = (now - speed.at) / 1000;
-  return { text: `↓${Math.round(speed.down)} ↑${Math.round(speed.up)} Mbps · ${seconds < 60 ? "just now" : `${age(speed.at, now)} ago`}`, problem: false };
+  const parts = [
+    `↓${Math.round(speed.down)} ↑${Math.round(speed.up)} Mbps`,
+    ...(speed.idle == null ? [] : [`${Math.round(speed.idle)} ms idle`]),
+    ...(speed.loaded == null ? [] : [`${Math.round(speed.loaded)} ms loaded`]),
+    seconds < 60 ? "just now" : `${age(speed.at, now)} ago`,
+  ];
+  return { text: parts.join(" · "), problem: false };
 }
 
 /** Whether wifi.ts said of a link in use, with its rate: the Wi-Fi's or the Ethernet's. */
