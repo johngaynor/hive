@@ -4,12 +4,15 @@
 // for it, and beside it a Wi-Fi cell of the same size, with the rate of this
 // Mac's link with its router and the signal. When the Mac's traffic goes over
 // Ethernet, the cell is titled Ethernet, with that link's rate and no signal,
-// in place of the Wi-Fi. The block is as high as a cell,
+// in place of the Wi-Fi. Under them is the download and upload in use, such as
+// "↓0.7 ↑0.4 Mbps in use", from the byte counters of two reads in a row, or
+// "– in use" while there are no figures, with the upload orange from 80% of the
+// upload of the last test that gave figures. The block is as high as a cell,
 // and Herdr is asked to resize it when the sidebar's width changes that. While
 // the sidebar is narrow, it has only this Mac's row.
 //
 // reading.ts reads this computer every two seconds, as the grid does, and
-// wifi.ts its Wi-Fi every five, which sends nothing over the network. While
+// wifi.ts its Wi-Fi and byte counters every five, which sends nothing over the network. While
 // Work is on, this also reads tests.ts, as the Tests section does in Vibe, so
 // that the cell's light, the pixel hive and the Machines tab keep how the
 // machines stand. In Vibe it reads nothing. While the bar along the bottom
@@ -29,7 +32,7 @@ import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
 import { here, hereName, light, machines, readTests, tellHereReadings } from "./tests.js";
 import { showsMachines } from "./bar.js";
-import { WifiReads, speedText, whyFailed, wifiText } from "./wifi-reads.js";
+import { WifiReads, speedText, trafficText, whyFailed, wifiText } from "./wifi-reads.js";
 
 const READ_MS = 2000;
 const WIFI_MS = 5000;
@@ -57,6 +60,12 @@ const TEST_SAMPLES = {
   testing: { speed: null, busy: true },
   tested: { speed: { down: 975.66, up: 31.36, idle: 33.17, loaded: 103.5, ago: 120_000 }, busy: false },
   failed: { speed: { problem: "networkQuality gave no answer in 90 seconds" }, busy: false },
+};
+/** Each state of the traffic in use, in Mbps, which `herdr-app check` draws in a cell on Ethernet: some, with no test; none yet; and an upload near the last test's, which is orange. */
+const TRAFFIC_SAMPLES = {
+  some: { traffic: { down: 0.67, up: 0.43 }, measured: null },
+  none: { traffic: null, measured: null },
+  high: { traffic: { down: 850, up: 2.1 }, measured: { down: 212.4, up: 2.4 } },
 };
 
 /** How high the block is for this width: the line above it, its padding and one cell. Null while the width isn't known. */
@@ -138,7 +147,7 @@ export class WorkSection {
     const row = machines()[0] ?? (here() === null ? null : { ...here(), name });
     const cell = cellOf(row, { history: this.history, now: this.now }, agents, this.problem, name);
     this.fit(workHeight(width, narrow));
-    const speed = { line: speedText(this.wifi.speed, this.wifi.speedBusy), test: (cx) => this.wifi.test(cx) };
+    const speed = { line: speedText(this.wifi.speed, this.wifi.speedBusy), traffic: trafficText(this.wifi.traffic, this.wifi.measured), test: (cx) => this.wifi.test(cx) };
     return block(t, narrow, cell, width, this.wifi.wifi, speed);
   }
 
@@ -156,12 +165,12 @@ function cellOf(row, gauge, agents, problem, name) {
 }
 
 export function samples(t) {
-  const sample = ({ row, history, now, problem = null }, narrow, id, wifi = WIFI_SAMPLES.connected, { speed, busy } = { speed: null, busy: false }) => {
+  const sample = ({ row, history, now, problem = null }, narrow, id, wifi = WIFI_SAMPLES.connected, { speed, busy } = { speed: null, busy: false }, { traffic, measured } = TRAFFIC_SAMPLES.some) => {
     const at = row === null ? null : { ...row, since: row.since === null ? null : Date.now() + row.since * 60_000 };
     const width = narrow ? 44 : 320;
     const cell = cellOf(at, { history, now }, at?.state === "busy" ? 1 : 0, problem, row?.name ?? HERE);
     const ended = speed !== null && "ago" in speed ? { down: speed.down, up: speed.up, idle: speed.idle, loaded: speed.loaded, at: Date.now() - speed.ago } : speed;
-    const tested = { line: speedText(ended, busy), test() {} };
+    const tested = { line: speedText(ended, busy), traffic: trafficText(traffic, measured), test() {} };
     return div().id(`work-sample-${id}`).w(width).h(workHeight(width, narrow)).flex_none().child(block(t, narrow, cell, width, wifi, tested));
   };
   return [
@@ -169,18 +178,29 @@ export function samples(t) {
     sample(SAMPLES.at(-1), true, "narrow"),
     ...Object.entries(WIFI_SAMPLES).map(([state, wifi]) => sample(SAMPLES[1], false, `wifi-${state}`, wifi)),
     ...Object.entries(TEST_SAMPLES).map(([state, test]) => sample(SAMPLES[1], false, `wifi-${state === "failed" ? "test-failed" : state}`, WIFI_SAMPLES.connected, test)),
+    ...Object.entries(TRAFFIC_SAMPLES).map(([state, traffic]) => sample(SAMPLES[1], false, `traffic-${state}`, WIFI_SAMPLES.ethernet, undefined, traffic)),
   ];
 }
 
-/** This Mac's link in use, Wi-Fi or Ethernet, as high as it is wide, framed as a machine's cell is. Ethernet has no signal line. */
-function wifiCell(t, wifi, side, { line, test }) {
+/** The traffic in use, as a line of the cell: "↓0.7 ↑0.4 Mbps in use", with the upload orange near the last test's, or "– in use" while there are no figures. */
+function trafficLine(t, traffic) {
+  const figures = traffic === null
+    ? [div().child("–")]
+    : [div().text_color(t.foreground).child(traffic.down), div().text_color(traffic.high ? t.blocked : t.foreground).child(traffic.up), div().child("Mbps in use")];
+  return h_flex().id("wifi-traffic").flex_none().gap(4).items_center().overflow_hidden().text_color(t.muted)
+    .children(traffic === null ? [...figures, div().child("in use")] : figures);
+}
+
+/** This Mac's link in use, Wi-Fi or Ethernet, as high as it is wide, framed as a machine's cell is. Ethernet has no signal line. Under them is the traffic in use. */
+function wifiCell(t, wifi, side, { line, traffic, test }) {
   const { name, rate, signal, note, problem } = wifiText(wifi);
   return v_flex().id("wifi").flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(note)
     .cursor_pointer().on_click((_event, cx) => test(cx))
     .child(h_flex().flex_none().items_center().child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(name)))
     .child(v_flex().flex_1().min_h(0).justify_center().gap(4)
       .child(div().flex_none().font_family("JetBrains Mono").text_size(16).line_height(1.1).font_semibold().text_color(t.foreground).child(rate))
-      .children(signal === "" ? [] : [div().flex_none().font_family("JetBrains Mono").child(signal)]))
+      .children(signal === "" ? [] : [div().flex_none().font_family("JetBrains Mono").child(signal)])
+      .child(trafficLine(t, traffic)))
     .child(div().id("wifi-test").flex_none().truncate().text_color(line.problem ? t.ansi1 : t.muted).tooltip(line.text).child(line.text))
     .child(div().flex_none().truncate().text_color(problem ? t.ansi1 : t.muted).child(note));
 }
