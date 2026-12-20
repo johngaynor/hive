@@ -1,3 +1,4 @@
+// Starts hive: show, run, answer, resume, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

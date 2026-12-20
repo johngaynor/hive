@@ -1,3 +1,4 @@
+// Starts hive: dispatcher, worker, test
 // The dispatcher is stopped and started again, with runs in its queues and on the
 // workers.
 

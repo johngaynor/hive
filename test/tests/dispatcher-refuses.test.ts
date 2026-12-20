@@ -1,3 +1,4 @@
+// Starts hive: dispatcher, worker, test
 // The workers that get no runs, or can't do the one they get. The other tests of
 // the workers are in worker.test.ts. They are two files, since node gives each
 // whole file to one shard.

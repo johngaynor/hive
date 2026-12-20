@@ -1,3 +1,4 @@
+// Starts hive: none
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
