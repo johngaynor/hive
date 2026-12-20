@@ -8,7 +8,8 @@
 // hides the middle, with Agents and the chat, so that the right side fills the
 // body, and shows the terminals under it, which views.js keeps showing while
 // Work is on. The sections that Work hides read nothing while it is on.
-import { run, setShared, shared } from "herdr";
+import { layout, run, setShared, shared } from "herdr";
+import { find } from "./chat.js";
 import { openTerminals } from "./terminals.js";
 
 const KEY = "hive-layout";
@@ -43,5 +44,7 @@ export function applyLayout() {
   for (const [choice, ids] of Object.entries(BLOCKS)) {
     for (const id of ids) run(choice === on ? "layout.show" : "layout.hide", { id });
   }
-  if (on === "work") run("layout.select", { stack: "right-body", child: "work" });
+  // Not in a stack that lists its children and has no terminals, as in hive-v2.
+  const children = find(layout(), "right-body")?.children ?? [];
+  if (on === "work" && (children.length === 0 || children.some(({ id }) => id === "work"))) run("layout.select", { stack: "right-body", child: "work" });
 }

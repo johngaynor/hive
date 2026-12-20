@@ -154,10 +154,122 @@ for (const [what, ask, says] of REFUSED) {
   });
 }
 
+/** What hive space factory says of the cards that are under way, once it has set `factory`. */
+const underWay = (factory: string) => `Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`;
+
+test("hive space factory sets the factory in hive.yaml, and keeps its comments and other keys as they were", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "# our space\nfactory: default\nissues: LAB # the team\n" });
+  const { status, stdout, stderr } = hive(checkout, "space", "factory", "acme", "hive:default");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.equal(stdout, `Set the factory of the space acme in ${space}:\n  hive.yaml:\n    - factory: default\n    + factory: hive:default\nLeft as it is:\n  ${underWay("hive:default")}\n`);
+  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), "# our space\nfactory: hive:default\nissues: LAB # the team\n");
+  assert.equal(factoryOf(checkout), FACTORY);
+});
+
+test("hive space factory gives a space with no hive.yaml one, with the factory", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: null });
+  const { status, stdout, stderr } = hive(checkout, "space", "factory", "acme", "default");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.ok(stdout.startsWith(`Set the factory of the space acme in ${space}:\n  hive.yaml:\n    + factory: default\n`), stdout);
+  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), "factory: default\n");
+  assert.equal(factoryOf(checkout), FACTORY);
+});
+
+test("hive space factory --dry-run says what it would write, and writes nothing, and --json gives it for a program", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { factories: ["small"] });
+  const before = spaces();
+  const dry = hive(checkout, "space", "factory", "acme", "space:small", "--dry-run");
+  assert.equal(dry.stderr, "");
+  assert.equal(dry.status, 0);
+  assert.ok(dry.stdout.startsWith(`The factory of the space acme would be set in ${space}, but --dry-run writes nothing:\n  hive.yaml:\n    - factory: default\n    + factory: space:small\n`), dry.stdout);
+  assert.deepEqual(spaces(), before);
+  const expected = (written: boolean) => ({
+    space: "acme",
+    folder: space,
+    written,
+    hiveYaml: { removed: ["factory: default"], added: ["factory: space:small"] },
+    links: { made: [], removed: [] },
+    untouched: [underWay("space:small")],
+  });
+  for (const dryRun of [true, false]) {
+    const { status, stdout, stderr } = hive(checkout, "space", "factory", "acme", "space:small", "--json", ...(dryRun ? ["--dry-run"] : []));
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(stdout), expected(!dryRun));
+    assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), dryRun ? "factory: default\n" : "factory: space:small\n");
+  }
+});
+
+/** Each row is what is wrong, how it comes about for the space acme of the repo in `checkout`, as the space and factory that hive space factory is given, and what hive says of it. */
+const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) => [space: string, factory: string], says: string[]][] = [
+  ["the space isn't there", (t, checkout) => (inSpace(t, checkout), ["nosuch", "default"]), [`The space nosuch isn't there`, "The spaces there are: acme"]],
+  ["the space's name has a /", (t, checkout) => (inSpace(t, checkout), ["acme/repos", "default"]), ["the name of one folder"]],
+  ["the space's name starts with a dot", (t, checkout) => (inSpace(t, checkout), [".acme", "default"]), ["whose names start with a dot"]],
+  ["neither the space nor hive has the factory", (t, checkout) => (inSpace(t, checkout), ["acme", "nosuch"]), ["names the factory nosuch, which neither the space nor hive has", "The space's own factories, in ", "The factories that hive ships: "]],
+  ["the space has no factory of that name", (t, checkout) => (inSpace(t, checkout), ["acme", "space:nosuch"]), ["the space has no factory nosuch"]],
+  ["hive ships no factory of that name", (t, checkout) => (inSpace(t, checkout), ["acme", "hive:nosuch"]), ["hive ships no factory nosuch"]],
+  ["the factory has another prefix", (t, checkout) => (inSpace(t, checkout), ["acme", "acme:small"]), ["acme: is no prefix that hive knows"]],
+  [
+    "the space's own factory can't be used",
+    (t, checkout) => {
+      const space = inSpace(t, checkout, { factories: ["broken"] });
+      writeFileSync(path.join(space, "factories/broken/factory.yaml"), "name: [x");
+      return ["acme", "space:broken"];
+    },
+    ["the space acme's factory broken, which it names, can't be used:\n- factory.yaml: "],
+  ],
+  ["hive.yaml isn't YAML", (t, checkout) => (inSpace(t, checkout, { file: "factory: [default\n" }), ["acme", "default"]), ["hive.yaml isn't YAML", "Put it right by hand"]],
+  ["hive.yaml is a list", (t, checkout) => (inSpace(t, checkout, { file: "- a list\n" }), ["acme", "default"]), ["hive.yaml isn't a mapping of keys to values", "Put it right by hand"]],
+];
+
+for (const [what, ask, says] of REFUSED_FACTORY) {
+  test(`when ${what}, hive space factory says why, with exit 1, and writes nothing, also with --json`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const [space, factory] = ask(t, checkout);
+    const before = spaces();
+    const ownBroken = path.join(SPACES, "acme/factories/broken/factory.yaml");
+    const brokenBefore = existsSync(ownBroken) ? readFileSync(ownBroken, "utf8") : null;
+    const plain = hive(checkout, "space", "factory", space, factory);
+    assert.equal(plain.status, 1, plain.stderr);
+    assert.equal(plain.stdout, "");
+    for (const said of says) assert.ok(plain.stderr.includes(said), `${said} is in ${plain.stderr}`);
+    const json = hive(checkout, "space", "factory", space, factory, "--json");
+    assert.equal(json.status, 1, json.stderr);
+    assert.equal(json.stderr, "");
+    const { refused } = JSON.parse(json.stdout) as { refused: string };
+    for (const said of says) assert.ok(refused.includes(said), `${said} is in ${refused}`);
+    assert.deepEqual(spaces(), before);
+    assert.equal(existsSync(ownBroken) ? readFileSync(ownBroken, "utf8") : null, brokenBefore);
+  });
+}
+
 test("hive space with arguments that it can't take gives the usage, with exit 2", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
   const before = spaces();
-  for (const args of [["space"], ["space", "nope"], ["space", "new"], ["space", "new", "acme"], ["space", "new", "acme", "--repo", checkout, "--bogus"], ["space", "new", "acme", "more", "--repo", checkout], ["space", "new", "acme", "--repo"], ["space", "repo"], ["space", "repo", "acme"], ["space", "repo", "acme", checkout, "--remove"], ["space", "repo", "acme", checkout, "more"], ["space", "repo", "acme", checkout, "--bogus"], ["space", "repo", "--remove"]]) {
+  for (const args of [
+    ["space"],
+    ["space", "nope"],
+    ["space", "new"],
+    ["space", "new", "acme"],
+    ["space", "new", "acme", "--repo", checkout, "--bogus"],
+    ["space", "new", "acme", "more", "--repo", checkout],
+    ["space", "new", "acme", "--repo"],
+    ["space", "factory"],
+    ["space", "factory", "acme"],
+    ["space", "factory", "acme", "default", "more"],
+    ["space", "factory", "acme", "default", "--bogus"],
+    ["space", "repo"],
+    ["space", "repo", "acme"],
+    ["space", "repo", "acme", checkout, "--remove"],
+    ["space", "repo", "acme", checkout, "more"],
+    ["space", "repo", "acme", checkout, "--bogus"],
+    ["space", "repo", "--remove"],
+  ]) {
     const { status, stderr } = hive(checkout, ...args);
     assert.equal(status, 2, args.join(" "));
     assert.match(stderr, /^Usage:\n/);
