@@ -13,7 +13,8 @@ import { copyDesigns } from "./design.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
-import { git, isStarting, readRun, works } from "./store.ts";
+import { git, works } from "./git.ts";
+import { isStarting, readRun } from "./run-file.ts";
 
 export interface Worktree {
   /** Its folder, as an absolute path. */

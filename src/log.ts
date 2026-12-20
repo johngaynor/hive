@@ -14,8 +14,11 @@ import type { SessionError } from "./claude.ts";
 import { dispatcherFile, ownName } from "./reach.ts";
 import type { Handoff } from "./step.ts";
 import { whenKilled } from "./stop.ts";
-import { countTests, git, holdOf, save, sharedFile, writeOwn } from "./store.ts";
-import type { Run } from "./store.ts";
+import { save, writeOwn } from "./files.ts";
+import { git, sharedFile } from "./git.ts";
+import { holdOf } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
+import { countTests } from "./tests-report.ts";
 
 /** One line of the log. */
 export interface Entry {

@@ -10,7 +10,7 @@ import path from "node:path";
 import { stringify } from "yaml";
 import { HiveError } from "./error.ts";
 import type { StepServices } from "./factory.ts";
-import { ignoreFile } from "./store.ts";
+import { ignoreFile } from "./git.ts";
 
 /** The recipes that hive knows how to run. */
 export const RECIPES = ["postgres", "redis", "command"] as const;

@@ -41,7 +41,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { isKey, keyItem, readApiKey, readBilling } from "../../../src/billing.ts";
-import { hiveFolder, save } from "../../../src/store.ts";
+import { hiveFolder, save } from "../../../src/files.ts";
 
 /** The service name of the Admin key's item in the keychain. */
 export const ADMIN_ITEM = "hive-anthropic-admin";
