@@ -9,7 +9,7 @@ import { git, readRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { SOMEONE, all, besidesStatuses, leaveSpace } from "../fake-claude.ts";
-import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
+import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, asks, chain, didFor, folderOf, idle, madeOf, sliced, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
 
 /** Each row is a card that a merge started, its tracker, and whether its issue is blocked by another one by the time that it is broken down. */
@@ -35,7 +35,7 @@ for (const [what, tracker, blocked] of BREAKS) {
     ignoreFolder(parent, ".hive-design"); // As the steps of a card that links a design have git do.
     if (blocked) next.blockers = [FIRST, LOGIN];
     await go();
-    assert.deepEqual(madeOf(changes()), slicedIn(tracker));
+    assert.deepEqual(madeOf(changes()), slicedIn(tracker, checkout));
 
     const card = cardName(`${name(14)} Download a CSV`);
     const own = folderOf(checkout, card);
@@ -122,7 +122,7 @@ test("in a repo that is in no space by then, the watch breaks a card down and cl
   await pass(watch);
   leaveSpace(checkout);
   await go();
-  assert.equal(madeOf(changes()).length, 2, "both sub-issues are made");
+  assert.deepEqual(madeOf(changes()), slicedIn(LINEAR, null).slice(0, 2), "both sub-issues are made, with no label");
   assert.deepEqual(worktreesOf(checkout).worktrees, [], "the one that was broken down goes, and none comes");
   assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
   assert.equal(calls().length, 1);
@@ -150,5 +150,5 @@ test("a card that the watch broke down is listed with why its worktree is still 
   await pass(next);
   await idle(next);
   assert.equal(existsSync(folder), false);
-  assert.deepEqual(madeOf(changes()), SLICED);
+  assert.deepEqual(madeOf(changes()), sliced(checkout));
 });

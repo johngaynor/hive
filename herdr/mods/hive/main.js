@@ -26,10 +26,8 @@
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
-// The layout hive-v2 has only the word, the spaces and that row, bare, over
-// empty tabs and the Settings tab, which settings.js draws as a page in place of
-// the dialog, from the same code. It also has hidden blocks of the Tests section, the Work block
-// and the Machines tab, which keep reading for the line of bees and the counts.
+// The layout hive-v2 is a copy of the layout hive for now, and shows as Vibe
+// does, as layout.js says.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -77,8 +75,8 @@ const SECTIONS = {
   runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
   factories: (cx) => new FactoriesView(cx),
-  views: () => new ViewsHead(props() ?? {}),
-  settings: (cx) => new Settings(cx, props() ?? {}),
+  views: () => new ViewsHead(),
+  settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
 };
 

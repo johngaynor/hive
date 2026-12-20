@@ -7,6 +7,7 @@ import type { Slice } from "../../src/card/card.ts";
 import { git, outputOf, readRun, saveRun } from "../../src/store.ts";
 import type { Run } from "../../src/store.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
+import { spaceLabel } from "../../src/spec/space.ts";
 import { STATES, ghIssue, ghLink, leaveSpace, linearInTurn, linearIssue, newRun } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { CLI, FACTORY, QUESTION, cardsIn, hive, leftSliced, stops, twoSlices } from "../fake-cli.ts";
@@ -35,7 +36,9 @@ for (const [what, tracker, args, handoffs, blocked = false] of BREAKS) {
       const issue = (told: Told) => ({ issue: linearIssue(told) });
       const states = { team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } } };
       const todo = { team: { states: { nodes: STATES.unstarted } } };
-      asked = linearInTurn(t, [issue(orders), issue(orders), todo, { issueCreate: issue(csv) }, todo, { issueCreate: issue(filters) }, { issueRelationCreate: { success: true } }, issue({ ...sub, state: "backlog" }), states, { issueUpdate: { success: true } }]);
+      // The workspace has the label of the repo's space, which each sub-issue gets.
+      const space = { issueLabels: { nodes: [{ id: "space", name: spaceLabel(checkout).slice("Space/".length), parent: { name: "Space" }, team: null }] } };
+      asked = linearInTurn(t, [issue(orders), issue(orders), todo, space, { issueCreate: issue(csv) }, todo, space, { issueCreate: issue(filters) },{ issueRelationCreate: { success: true } }, issue({ ...sub, state: "backlog" }), states, { issueUpdate: { success: true } }]);
     } else gh.answers = [...(handoffs === null ? [ghIssue(orders)] : []), ghIssue(blocked ? { ...orders, blockers: [login] } : orders), made(csv), made(filters), "{}", ghIssue(sub)];
     const folder = folderOf(card("12-export-orders"));
     if (handoffs !== null) {
@@ -63,6 +66,10 @@ for (const [what, tracker, args, handoffs, blocked = false] of BREAKS) {
     assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder, own]);
     // Once it has moved, its card asks, so hive reads it again to post the question there.
     if (isLinear) assert.deepEqual(asked().slice(-2).map(({ variables }) => variables), [{ issue: "id-13", state: "progress" }, { id: "LAB-13" }]);
+    if (isLinear) assert.deepEqual(asked().flatMap(({ variables }) => {
+      const { parent, labels } = variables as { parent?: string; labels?: string[] };
+      return parent === undefined ? [] : [labels];
+    }), [["space"], ["space"]], "each sub-issue has the label of the repo's space");
     const moved = isLinear ? "LAB-13 is now In Progress.\n" : "";
     const started = `
 ${name(13)} has started, since ${name(12)} was broken down and nothing blocks it.

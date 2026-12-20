@@ -9,7 +9,7 @@ import type { Handoff } from "../../src/card/step.ts";
 import { git, lockRun, readRun, saveRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { ghPull, leaveSpace, linearWith, until } from "../fake-claude.ts";
-import { BRANCH, CONFLICT, DONE, NEXT, REVIEWED, SLICED, asks, chain, didFor, fixed, folderOf, handoff, idle, slicing, waitingClaude, watched } from "../fake-watch.ts";
+import { BRANCH, CONFLICT, DONE, NEXT, REVIEWED, asks, chain, didFor, fixed, folderOf, handoff, idle, sliced, slicing, waitingClaude, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
 
 /** Each row is where a card that a merge started had got to when its watch was stopped, and the step that the next watch runs. */
@@ -55,8 +55,8 @@ interface TakenOver {
   /** The hand-offs that the next watch tells of in the end, and what the Watch tab has of those. */
   told: string[];
   noted: string[];
-  /** What Linear is asked for. */
-  changes: object[];
+  /** What Linear is asked for, in the repo of `checkout`. */
+  changes: object[] | ((checkout: string) => object[]);
 }
 const REVIEW_DONE = [handoff("review", "pr")];
 const TAKEN_OVER: TakenOver[] = [
@@ -70,7 +70,7 @@ const TAKEN_OVER: TakenOver[] = [
     stands: null,
     told: ["a-card: plan", "lab-14-download-a-csv: plan"],
     noted: ["plan is done, and breaks the card down", "Broken down into 2 sub-issues. Its worktree and branch are gone."],
-    changes: [...SLICED, { issue: "id-14", state: "progress" }],
+    changes: (checkout) => [...sliced(checkout), { issue: "id-14", state: "progress" }],
   },
   {
     what: "is cleared away once it has merged",
@@ -113,7 +113,7 @@ for (const { what, noSpace = false, handoffs, claude, pull, stands, told, noted,
     else assert.match(status!.text, stands);
     assert.deepEqual([tells, calls().length], [told, told.length], "each session has run once");
     assert.deepEqual(didFor(checkout, "LAB-13"), noted.map((text) => `LAB-13: ${text}`));
-    assert.deepEqual(linear.changes(), changes);
+    assert.deepEqual(linear.changes(), typeof changes === "function" ? changes(checkout) : changes);
   });
 }
 
