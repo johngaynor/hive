@@ -26,16 +26,16 @@ test("in Work, the row of tabs has one tab, Terminal, which looks as a selected 
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const named = (ids: Map<string, any>) => [...ids.keys()].filter((id) => typeof id === "string");
   const vibe = draw().ids;
-  assert.deepEqual(named(vibe), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(named(vibe), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-runs", "view-work", "view-pixel", "view-settings"]);
   assert.deepEqual(lit(vibe), ["view-layout-vibe"]);
 
   world.kept["hive-layout"] = "work";
   world.layout = stack("work");
   const { ids, texts } = draw();
-  assert.deepEqual(named(ids), ["view-terminal", "view-layout-vibe", "view-layout-work", "view-settings"]);
-  assert.deepEqual(texts.map(({ text }) => text), ["Terminal", "Vibe", "Work"]);
+  assert.deepEqual(named(ids), ["view-terminal", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Terminal", "Vibe", "Work", "V2"]);
   assert.deepEqual(lit(ids), ["view-layout-work"]);
-  assert.deepEqual(["view-layout-vibe", "view-layout-work"].map((id) => ids.get(id).tip), ["Vibe", "Work"]);
+  assert.deepEqual(BUTTONS.map((id) => ids.get(id).tip), ["Vibe", "Work", "V2"]);
   const look = (tab: any) => [tab.color, tab.edge];
   assert.deepEqual(look(ids.get("view-terminal")), look(vibe.get("view-dashboard")), "as the Dashboard's tab while it shows");
   assert.deepEqual(look(ids.get("view-terminal")), ["foreground", "foreground"]);
@@ -46,9 +46,12 @@ test("in Work, the row of tabs has one tab, Terminal, which looks as a selected 
   assert.deepEqual(selects(), [], "the terminals show already");
 });
 
+/** The layout buttons of a row, one for each layout. */
+const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2"];
+
 /** The layout buttons of a row that are lit, each checked to look as a lit icon does, or as one that isn't. */
 function lit(ids: Map<string, any>) {
-  return ["view-layout-vibe", "view-layout-work"].filter((id) => {
+  return BUTTONS.filter((id) => {
     const button = ids.get(id);
     const isLit = "fill" in button;
     assert.deepEqual([button.color, isLit && button.fill], isLit ? ["foreground", "selected"] : ["muted", false]);
@@ -73,6 +76,18 @@ for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
     world.runs = [];
     ids().get(`view-layout-${choice}`).click({}, context());
     assert.deepEqual(layoutRuns(), [], "a click on the one that is on asks Herdr for nothing");
+  });
+}
+
+/** Each row is the layout of hive on, from which V2 is clicked. */
+for (const from of ["vibe", "work"] as const) {
+  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, and keeps ${from} for the way back`, async () => {
+    await start(from);
+    world.layout = stack(from === "work" ? "work" : "dashboard");
+    const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
+    await drawn(new ViewsHead().draw(THEME)).ids.get("view-layout-v2").click({}, context());
+    assert.deepEqual(world.runs, [["layout.switch", { name: "hive-v2" }]]);
+    assert.equal(world.kept["hive-layout"], from);
   });
 }
 
@@ -103,9 +118,28 @@ async function marked() {
   const { Settings } = await import("../herdr/mods/hive/settings.js");
   const settings: any = new Settings(context());
   const ids = () => drawn(settings.draw(THEME)).ids;
-  const filled = () => ["vibe", "work"].filter((choice) => ids().get(`settings-layout-${choice}`).fill === "selected");
+  const filled = () => ["vibe", "work", "v2"].filter((choice) => ids().get(`settings-layout-${choice}`).fill === "selected");
   return { settings, ids, filled };
 }
+
+test("under hive-v2's stack, the settings mark V2, a click on it does nothing, and a click on Work has Herdr switch to the layout hive and apply Work, as the row's button does", async () => {
+  await start("vibe");
+  world.layout = { id: "right-body", active: "settings", children: ["dashboard", "settings"].map((id) => ({ id, type: "row", children: [] })) };
+  world.answer = (what: string) => {
+    if (what === "layout.switch") world.layout = null; // hive is on.
+  };
+  const { ids, filled } = await marked();
+  assert.deepEqual(filled(), ["v2"]);
+  await ids().get("settings-layout-v2").click({}, context());
+  assert.deepEqual(world.runs, [], "a click on the one that is on does nothing");
+  const click = context();
+  await ids().get("settings-layout-work").click({}, click);
+  assert.deepEqual(world.runs.filter(([what]: [string]) => what === "layout.switch"), [["layout.switch", { name: "hive" }]]);
+  assert.deepEqual(world.runs[0], ["layout.switch", { name: "hive" }], "it switches first");
+  assert.deepEqual(layoutRuns(), RUNS("work"));
+  assert.equal(world.kept["hive-layout"], "work");
+  assert.ok(click.notified > 0, "the settings are drawn again");
+});
 
 /** Each row is the choice clicked, from the other one. */
 for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {

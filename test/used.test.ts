@@ -80,8 +80,8 @@ test("the row has the tabs Dashboard, Routines, Services, Machines and Factories
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories", "Vibe", "Work"]);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories", "Vibe", "Work", "V2"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-runs", "view-work", "view-pixel", "view-settings"]);
   assert.deepEqual(["view-runs", "view-work", "view-pixel", "view-settings"].map((id) => ids.get(id).tip), ["Tests", "Terminals", "Hive", "Settings"]);
   const [report] = ids.get("view-runs").kids;
   assert.equal(report.file, "mods/hive/report.svg");
