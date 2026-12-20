@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { THEME, fakeHerdr, newWorld, read as drawn, world } from "./fake-herdr.ts";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "./fake-herdr.ts";
 
 const here = (file: string) => path.join(import.meta.dirname, "..", file);
 const layoutOf = (name: string) => JSON.parse(readFileSync(here(`herdr/layouts/${name}.json`), "utf8"));
@@ -20,8 +20,11 @@ function shownNodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-/** The five tabs of the row, as the stack has them. */
-const TABS = ["dashboard", "routines", "services-tab", "machines", "factories"];
+/** The six tabs of the row, as the stack has them. */
+const TABS = ["dashboard", "routines", "services-tab", "machines", "factories", "settings"];
+
+/** The id of each tab in the row: the gear has `view-settings`, so the Settings tab is `view-settings-tab`. */
+const tabId = (tab: string) => (tab === "settings" ? "view-settings-tab" : `view-${tab}`);
 
 const stack = (active: string) => ({ id: "right-body", active, children: TABS.map((id) => ({ id, type: "row", children: [] })) });
 
@@ -48,7 +51,7 @@ test("hive-v2 looks as hive does, and its sidebar shows only Herdr's top, the wo
   for (const id of ["hive-tests", "hive-services", "hive-limits", "hive-load", "hive-work"]) assert.equal(byId(V2, id), undefined, `${id}, which the Vibe and Work choice shows`);
 });
 
-test("the rest is one row of tabs, then a stack of the five tabs with nothing in them", () => {
+test("the rest is one row of tabs, then a stack of the six tabs: five with nothing in them, and the settings as a page", () => {
   const body = byId(V2, "body");
   assert.deepEqual(byId(V2, "window").children.map(({ id }: { id: string }) => id), ["sidebar", "body"]);
   assert.equal(body.type, "column");
@@ -58,10 +61,11 @@ test("the rest is one row of tabs, then a stack of the five tabs with nothing in
   assert.equal(views.type, "stack");
   assert.equal(views.active, "dashboard", "Herdr opens on it");
   assert.deepEqual(views.children.map(({ id }: { id: string }) => id), TABS);
-  for (const view of views.children) {
+  for (const view of views.children.slice(0, 5)) {
     assert.equal(view.content, undefined, view.id);
     assert.deepEqual(view.children, [], view.id);
   }
+  assert.deepEqual(views.children[5], { id: "settings", type: "block", background: "background", content: { mod: "hive", props: { part: "settings", page: true } } });
   const all = nodes(V2);
   assert.ok(!all.some(({ content }) => content !== undefined && ("agent" in content || "tab" in content)), "no chat and no terminals");
   for (const id of ["agents", "chat", "main"]) assert.equal(byId(V2, id), undefined, id);
@@ -77,16 +81,31 @@ test("the sections that keep the counts and the line of bees read in hidden bloc
   for (const part of ["tests", "work", "machines"]) assert.ok(!switched.includes(`"v2-${part}"`), part);
 });
 
-test("the bare row has the five tabs with their counts and the settings at its end, and none of the other icons", async () => {
+test("the bare row has the six tabs with their counts and the gear at its end, which shows the Settings tab, and none of the other icons", async () => {
   fakeHerdr();
   newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }] }, "hive-all-machines": { count: 3, level: "critical" } } });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const { openSettings }: any = await import("../herdr/mods/hive/settings.js");
   const { texts, ids } = drawn(new ViewsHead({ bare: true }).draw(THEME));
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories"]);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map((tab) => `view-${tab}`), "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories", "Settings"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map(tabId), "view-settings"]);
   assert.equal(ids.get("view-settings").tip, "Settings");
-  assert.equal(ids.get("view-settings").click, openSettings);
+  assert.notEqual(ids.get("view-settings").click, openSettings);
+  ids.get("view-settings").click();
+  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "settings" }]]);
+});
+
+test("in hive, in Vibe and in Work, the row has no Settings tab, and the gear opens the dialog", async () => {
+  fakeHerdr();
+  const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
+  const { openSettings }: any = await import("../herdr/mods/hive/settings.js");
+  for (const kept of [{}, { "hive-layout": "work" }]) {
+    newWorld({ layout: null, kept });
+    const { texts, ids } = drawn(new ViewsHead().draw(THEME));
+    assert.ok(!ids.has("view-settings-tab"), JSON.stringify(kept));
+    assert.ok(!texts.some(({ text }) => text === "Settings"), JSON.stringify(kept));
+    assert.equal(ids.get("view-settings").click, openSettings, JSON.stringify(kept));
+  }
 });
 
 for (const tab of TABS.slice(1)) {
@@ -95,13 +114,67 @@ for (const tab of TABS.slice(1)) {
     newWorld({ layout: stack("dashboard") });
     const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
     const draw = () => drawn(new ViewsHead({ bare: true }).draw(THEME)).ids;
-    draw().get(`view-${tab}`).click();
+    draw().get(tabId(tab)).click();
     assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: tab }]]);
     world.layout = stack(tab);
     const ids = draw();
-    assert.deepEqual(TABS.filter((each) => ids.get(`view-${each}`).edge === "foreground"), [tab]);
+    assert.deepEqual(TABS.filter((each) => ids.get(tabId(each)).edge === "foreground"), [tab]);
   });
 }
+
+/** The scripts that the settings read when they open, and when the page shows again. */
+const READS = ["billing.ts", "keys.ts", "account.ts", "api-key.ts", "notify.ts"].map((script) => ["node", [`/home/herdr/mods/hive/${script}`]]);
+
+test("the Settings page draws every section the dialog has, without the ×, and reads again each time its tab is shown", async () => {
+  fakeHerdr();
+  newWorld({ layout: stack("settings"), kept: { "hive-teams": { s1: "LAB", s2: "OPS" } } });
+  const { Settings }: any = await import("../herdr/mods/hive/settings.js");
+  const headings = (tree: any) => drawn(tree).texts.map(({ text }) => text).filter((text) => ["Linear", "Claude", "Layout", "Notifications"].includes(text));
+  const dialog = new Settings(context());
+  const dialogDrawn = dialog.draw(THEME);
+  assert.ok(drawn(dialogDrawn).ids.has("settings-close"), "the dialog has the ×");
+  world.asked = [];
+  world.reads = [];
+
+  const made = context();
+  const page = new Settings(made, { page: true });
+  made.open = false;
+  assert.deepEqual(world.asked, [], "it reads nothing until it is drawn while its tab shows");
+  let last: any;
+  const draw = () => {
+    last = context();
+    const tree = page.draw(THEME, false, 800, 600, last);
+    last.open = false;
+    return tree;
+  };
+  const first = draw();
+  assert.deepEqual(world.asked.map((one: unknown[]) => one.slice(0, 2)), READS);
+  world.reads[0]({ code: 0, stdout: "subscription\n", stderr: "" });
+  await last.spawned[0]; // The others wait for answers that never come.
+  assert.deepEqual(headings(first), headings(dialogDrawn));
+  assert.deepEqual(headings(first), ["Linear", "Claude", "Layout", "Notifications"]);
+  assert.ok(!drawn(first).ids.has("settings-close"), "the page has no ×");
+  assert.equal(page.box.value(), "LAB");
+
+  draw();
+  assert.equal(world.asked.length, 5, "drawn again while it shows, it reads nothing more");
+
+  const click = context();
+  drawn(draw()).ids.get("settings-billing-api").click({}, click);
+  click.open = false;
+  assert.deepEqual(world.asked.slice(5).map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/billing.ts", "api"]]], "a click on API sets it, as in the dialog");
+
+  world.layout = stack("dashboard");
+  draw();
+  world.layout = stack("settings");
+  world.asked = [];
+  draw();
+  assert.deepEqual(world.asked.map((one: unknown[]) => one.slice(0, 2)), READS, "shown again, it reads again");
+
+  world.spaces = [{ id: "s1", name: "api", active: false, tabs: [] }, { id: "s2", name: "ops", active: true, tabs: [] }];
+  draw();
+  assert.equal(page.box.value(), "OPS", "the team box follows the space that is active now");
+});
 
 test("in hive-v2, which has no pixel hive and no terminals, a click on the word asks Herdr for nothing", async () => {
   fakeHerdr();
@@ -121,12 +194,12 @@ test("in hive-v2, applying the Work choice asks Herdr to select no terminals, wh
   assert.deepEqual(world.runs.filter(([what]: [string]) => what === "layout.select"), []);
 });
 
-test("in hive-v2 the Work choice changes nothing: the row keeps its five tabs, and a click on one still asks Herdr to show it", async () => {
+test("in hive-v2 the Work choice changes nothing: the row keeps its six tabs, and a click on one still asks Herdr to show it", async () => {
   fakeHerdr();
   newWorld({ layout: stack("dashboard"), kept: { "hive-layout": "work" } });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const { ids } = drawn(new ViewsHead({ bare: true }).draw(THEME));
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map((tab) => `view-${tab}`), "view-settings"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map(tabId), "view-settings"]);
   ids.get("view-routines").click();
   assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "routines" }]]);
 });

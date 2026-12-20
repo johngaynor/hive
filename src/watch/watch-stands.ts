@@ -14,7 +14,7 @@ import { linesOf, noteDid, stepsLogged } from "../log.ts";
 import { MOST_TIMES, fixedAt, isFinished, position, ranTooOften, sentFor, waitsFor } from "../run.ts";
 import { holdOf, isLocked, readRun, savedAt } from "../run-file.ts";
 import type { Run } from "../run-types.ts";
-import { standsHere } from "../stands.ts";
+import { standsHere } from "../tests/stands.ts";
 import type { Status, Watch } from "./watch.ts";
 import { mergeItself, seeToAutoMerge, turnOffUnchecked, whyHeld } from "./watch-automerge.ts";
 import type { AsksRequired } from "./watch-automerge.ts";

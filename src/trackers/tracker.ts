@@ -61,6 +61,17 @@ export interface Tracker {
    */
   makeLabel?(place: string, label: string): Promise<"there" | "made" | "made-group">;
   /**
+   * Renames the label `from` that an issue of such a place that isPlace takes as
+   * `place` can have, written as an issue's `labels` are, such as `Space/acme`,
+   * to `to`, in the same group, such as `Space/shop`, so that the issues that
+   * have it keep it. Gives back "none" when there is no such label, and changes
+   * nothing then. With `dryRun`, it looks as it would and changes nothing. Throws
+   * a HiveError that says why when the place already has `to`, or the label
+   * can't be looked for or renamed. A tracker that leaves out makeLabel leaves
+   * this out too.
+   */
+  renameLabel?(place: string, from: string, to: string, dryRun?: boolean): Promise<"renamed" | "none">;
+  /**
    * Lists the issues in such a place that were completed or cancelled more than
    * a day ago, for the watch to archive. One that still has an open sub-issue is
    * left out, since hive reads the parent of that, and so is one that is archived
