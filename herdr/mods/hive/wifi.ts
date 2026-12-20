@@ -57,7 +57,7 @@ export function wifiOf(json: string): Wifi {
   if (wifi === undefined) return { none: true };
   const status = wifi.spairport_status_information!;
   if (status === "spairport_status_off") return { off: true };
-  if (status === "spairport_status_disconnected") return { problem: "Wi-Fi is on, but joined to no network" };
+  if (status === "spairport_status_disconnected" || status === "spairport_status_disassociated") return { problem: "Wi-Fi is on, but joined to no network" };
   if (status !== "spairport_status_connected") return { problem: `macOS said that Wi-Fi is ${status.replace(/^spairport_status_/, "").replaceAll("_", " ")}` };
   const network = wifi.spairport_current_network_information ?? {};
   const rate = Number(network.spairport_network_rate);

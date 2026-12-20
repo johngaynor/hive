@@ -20,6 +20,7 @@ const FORMS: [what: string, json: string, wifi: Wifi | RegExp][] = [
   ["with only interfaces that aren't Wi-Fi", profiler(AWDL), { none: true }],
   ["with no list of interfaces", JSON.stringify({ SPAirPortDataType: [{}] }), { none: true }],
   ["on, but joined to no network", profiler({ _name: "en0", spairport_status_information: "spairport_status_disconnected" }), { problem: "Wi-Fi is on, but joined to no network" }],
+  ["on, but disassociated from any network", profiler({ _name: "en0", spairport_status_information: "spairport_status_disassociated" }), { problem: "Wi-Fi is on, but joined to no network" }],
   ["connected with no rate", profiler(connected({ spairport_signal_noise: "-52 dBm / -94 dBm" })), /^macOS didn't say the Wi-Fi link's rate$/],
   ["connected with no signal", profiler(connected({ spairport_network_rate: 866 })), /^macOS didn't say the Wi-Fi signal$/],
   ["garbled", "{ not json", /^macOS didn't say how its Wi-Fi stands$/],
