@@ -10,7 +10,7 @@ import { text } from "node:stream/consumers";
 import { END } from "../src/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
-import { dispatcherOf } from "../src/reach.ts";
+import { dispatcherOf } from "../src/tests/reach.ts";
 import { git, isLocked, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";

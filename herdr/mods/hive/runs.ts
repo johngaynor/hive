@@ -3,6 +3,6 @@
 // Tests view to draw. It is all in a file on this computer, so the panel can run
 // this often. used.js has the words for it, and chart.js works out the charts.
 
-import { usage } from "../../../src/compute.ts";
+import { usage } from "../../../src/tests/compute.ts";
 
 console.log(JSON.stringify(usage()));
