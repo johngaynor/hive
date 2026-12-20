@@ -8,7 +8,7 @@ The build step ends with commits on the card's branch. Push nothing and open no 
 
 `hive test` runs all of the repo's tests, and `hive test <area> <area>` only those of the areas you name. It is the one command that runs them: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. Wait for it, however long it takes. When the tests report as they end, hive ends a run that hangs by itself, as failed: once no test has reported for 5 minutes, or when the run still goes on a minute after the last one. It then says which, and lists the processes that it stopped. When no test has reported for 5 minutes, it also names the test files that were still running, if the tests report their files. A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour, and `hive test` says so. Its wait in the queue doesn't count, and has no limit. After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them.
 
-Run areas while you work, and all of the tests once, as your last run before the commit. The repo's own instructions say what an area is and which ones a change needs. Run `hive test` with no areas instead when you can't tell which ones those are, and when hive refuses areas, as it does in a repo whose tests take none. It says why. Don't try to change what it names.
+Run `hive test --changed` while you work, and all of the tests once, with `hive test` and no areas, as your last run before the commit. `hive test --changed` picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them. Where it can't pick them, it runs all of the tests, and says why: in a repo with no `test/changed.yaml`, one whose tests take no areas, a routine's checkout, or for a changed file that it can't place, such as `package.json`. The repo's own instructions say what an area is, and you can name areas yourself, as in `hive test <area> <area>`, such as the area of one test. Run `hive test` with no areas when hive refuses areas. It says why. Don't try to change what it names.
 
 Never change how the repo runs its tests, such as its `test` script, to run fewer of them, not even for one run. Naming areas is the way to run fewer.
 
@@ -32,7 +32,7 @@ Work through the Done when items in order, one at a time. In a later round, work
 
 1. Take its test from the Plan's Shown by line for that item. Write the test first where the Plan names one, and run its area to see it fail for the reason you expect. Note what it said. If it passes already though it checks what the item says, the item was true before the change: say so when you hand off.
 2. Make the change the Plan's Changes list gives for it, in the files it names. Reuse the helpers it names.
-3. Run the areas that the change needs, with the test's own among them, and see them pass.
+3. Run `hive test --changed`, which runs the areas of the change with the test's own among them, and see them pass.
 
 **When the card records a test that never ends,** don't run that test unchanged, where its hang is the bug that the item fixes. The run would hold a machine until hive ends it, and say no more than the card does. The card records a hang only when it says which test hangs, by its case, file or area, and how that was seen, such as a run that hive ended or a count that stopped at 21 of 29. Otherwise, and for any other new test, step 1 holds as it is. For the test that hangs:
 
@@ -72,7 +72,7 @@ Commit on the card's branch, by the repo's own rules for commits. Where the repo
 When the commits are made, hand off:
 
 - What was built, and how many commits.
-- Which areas ran while you worked, or why none did, such as what hive said when it refused them.
+- Which areas ran while you worked, such as those that `hive test --changed` picked, or why none did, such as what hive said when it ran all of the tests or refused areas.
 - That `hive test` with no areas, so all of the tests, passed on the last commit.
 - Where that last run printed `Kept Playwright's output of this run in <folder>`, that folder, with what it said the folder holds, so that the pull request can name it.
 - For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither. For a test that never ends, which you didn't run unchanged, say instead that the failure before the change is the hang that the card records, with what the card says of it, and that the test's area ended and passed after the change.
