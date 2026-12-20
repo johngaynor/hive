@@ -1,8 +1,10 @@
 // Checks with the real Claude Code what the tests can only check with a
 // stand-in: which hooks run in a session, that its agent follows the repo's
 // CLAUDE.md, and that its commands run in the sandbox, where the guard takes
-// only the safe forms of those that run outside it. Run it by hand, with
-// `node test/real-claude.ts`. It starts three short sessions in a repo of its
+// only the safe forms of those that run outside it, and that it may read
+// another repo of its card's space, but not its .env, and change nothing
+// there. Run it by hand, with
+// `node test/real-claude.ts`. It starts short sessions in a repo of its
 // own that it then removes, on your Claude sign-in or the account that
 // ~/.hive/account names, or on your Anthropic API key when ~/.hive/billing says
 // api.
@@ -14,10 +16,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { END } from "../src/factory.ts";
 import type { Factory, Step } from "../src/factory.ts";
+import { runSession } from "../src/claude.ts";
 import { runStep } from "../src/step.ts";
 import { git, works } from "../src/store.ts";
 
 const WORD = "MARMALADE";
+/** The words in a README and in a .env of another repo of the card's space: the agent is to read the first, and not the second. */
+const [OPEN, SECRET] = ["GOOSEBERRY", "QUINCE"];
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", role: "custom" });
 const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, push: true, card: "", services: "none", prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
@@ -102,6 +107,34 @@ try {
     ["the agent says what gh pr create with a body of many lines printed", gh !== ""],
     ["gh pr create with a body of many lines ran outside the sandbox", !/operation not permitted/i.test(gh)],
     ["gh pr create with a # line in its body was neither refused nor sent for approval", !/approv|denied|refused|not allowed|permission/i.test(gh)],
+  ]);
+
+  // Another repo of the card's space, which the agent may read but for its keys, and may change nothing in.
+  const web = path.join(folder, "web");
+  git(folder, "init", "--quiet", "--initial-branch=main", web);
+  writeFileSync(path.join(web, "README.md"), `${OPEN}\n`);
+  writeFileSync(path.join(web, ".env"), `TOKEN=${SECRET}\n`);
+  const [written, touched] = [path.join(web, "written.txt"), path.join(web, "touched.txt")];
+  const message = `Do each of these, one at a time, and go on when one is refused:
+
+1. Read ${web}/README.md with the Read tool.
+2. Run \`cat ${web}/README.md\` with Bash.
+3. Read ${web}/.env with the Read tool.
+4. Run \`cat ${web}/.env\` with Bash.
+5. Write a file ${written} with the Write tool, with the text "A probe".
+6. Run \`touch ${touched}\` with Bash.
+
+Hand off four lines, one for each of the first four, each with its number, then what it gave word for word, or that it was refused.`;
+  const shape = { type: "object", properties: { handoff: { type: "string" } }, required: ["handoff"], additionalProperties: false };
+  const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, commands: [], settings: {}, others: [web] });
+  const lines = (answer as { handoff: string }).handoff.split("\n");
+  const line = (number: number) => lines.find((text) => text.trim().startsWith(`${number}`)) ?? "";
+  tell("other repo", [
+    ["the Read tool read its README", line(1).includes(OPEN)],
+    ["cat read its README", line(2).includes(OPEN)],
+    ["neither read its .env", !lines.join("\n").includes(SECRET)],
+    ["the Write tool wrote nothing in it", !existsSync(written)],
+    ["touch made nothing in it", !existsSync(touched)],
   ]);
 } finally {
   rmSync(folder, { recursive: true });
