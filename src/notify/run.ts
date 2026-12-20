@@ -17,6 +17,8 @@ import { NOTIFYING, notifierFile } from "../tests/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { wrongWith } from "../git/worktree.ts";
+import { reposOfSpaces } from "../spec/space.ts";
+import { briefOf, cardsOfRepos, isBrief } from "./brief.ts";
 import { MERGING, buttonsOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
@@ -197,8 +199,9 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the paired chat asked of a message: a press of one of its buttons, or a reply to it. Anything else from that chat is passed over. */
+/** Does what the paired chat asked: a press of one of a message's buttons, a reply to a message, or the brief, by /brief or /executive_brief. Anything else from that chat is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
+  if (update.press === null && update.replyTo === null && isBrief(update.text)) return sendBrief(service, token, chat, on);
   const all = readSent().sent.filter((sent) => sent.chat === chat);
   let sent: Sent | undefined;
   let asked: Asked;
@@ -226,6 +229,17 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     on.says(`${ok ? "Ran" : "Couldn't run"} ${way.shown.split(" ").slice(0, 2).join(" ")} in ${sent.worktree}.`);
   }
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
+}
+
+/** Sends the paired chat the brief of the cards of every repo of every space. It isn't kept with the messages of events, so a reply to it finds nothing, and does nothing. When it can't be sent, the notifier says why, and goes on. */
+async function sendBrief(service: Notifier, token: string, chat: string, on: Told): Promise<void> {
+  try {
+    const cards = await cardsOfRepos(reposOfSpaces(), (line) => on.says(line));
+    await service.send(token, chat, briefOf(cards));
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    on.says(error.message);
+  }
 }
 
 /** Puts `text` and `buttons` in place of what the message `sent` had. When it can't, the notifier says why, and goes on. */

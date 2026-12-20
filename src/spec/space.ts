@@ -78,6 +78,14 @@ function spaceAt(folder: string): string | null {
   return path.join(all, path.basename(path.resolve(folder)));
 }
 
+/** The main folder of every repo that a space in ~/.hive/spaces links to, once each, in order. Links that lead to no git checkout are left out. None when there is no ~/.hive/spaces. It throws a HiveError when the spaces can't be read. */
+export function reposOfSpaces(): string[] {
+  const all = path.join(homedir(), ".hive/spaces");
+  const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true);
+  const mains = names.flatMap((name) => checkoutsOf(linksOf(path.join(all, name))).map(({ main }) => main!));
+  return [...new Set(mains)].sort();
+}
+
 /** Those of `links` that lead to a git checkout. */
 function checkoutsOf(links: { link: string; main: string | null }[]): { link: string; main: string | null }[] {
   return links.filter(({ main }) => main !== null && checkoutOf(main) !== null);
