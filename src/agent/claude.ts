@@ -243,8 +243,24 @@ function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): obje
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
 
-/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. */
+/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. The sandbox covers only commands, so SECRETS keeps the file tools from them. */
 const HIDDEN = ["~/.hive", "~/.ssh", "~/.config/gh"];
+
+/**
+ * The rules that keep the file tools (Read, and Grep and Glob through it) from
+ * the keys and sign-ins: those of ssh and gh, the dispatcher's and the
+ * notifier's, and Claude Code's sign-in of every account. Not all of `~/.hive`,
+ * since an account's folder there is where Claude Code reads back its own
+ * output and memory.
+ */
+const SECRETS = [
+  "Read(~/.ssh/**)",
+  "Read(~/.config/gh/**)",
+  "Read(~/.hive/dispatcher/**)",
+  "Read(~/.hive/notifier/**)",
+  "Read(~/.hive/accounts/*/.credentials.json*)",
+  "Read(~/.claude/.credentials.json*)",
+];
 
 /** What no agent may read in another repo of the card's space, at any depth: where its keys and sign-ins may be, and its git folder, whose settings can hold a token in a remote's URL. */
 export const SHIELDED = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json", ".git/**"];
@@ -338,17 +354,19 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * The settings that a session gets: the repo's own, the sandbox, the guard,
  * and the hook of unlimited for an agent that may run the tests. Of what the
  * repo says on permissions and the sandbox, only what it refuses or asks for is
- * kept. The rest could allow more than hive does. The other repos of the
- * card's space are folders that the agent may read, but for what SHIELDED has,
- * and change nothing in.
+ * kept. The rest could allow more than hive does. The file tools may never
+ * read what SECRETS names. The other repos of the card's space are folders that
+ * the agent may read, but for what SHIELDED has, and change nothing in.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
   const { permissions, sandbox, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
   const others = spec.others ?? [];
-  if (others.length > 0) {
-    settings.permissions = { deny: [...(Array.isArray(deny) ? deny : []), ...others.flatMap(otherRepoRules)], ask, additionalDirectories: others };
-  } else if (deny !== undefined || ask !== undefined) settings.permissions = { deny, ask };
+  settings.permissions = {
+    deny: [...(Array.isArray(deny) ? deny : []), ...SECRETS, ...others.flatMap(otherRepoRules)],
+    ask,
+    ...(others.length > 0 ? { additionalDirectories: others } : {}),
+  };
   const hooks = Object(settings.hooks) as Settings;
   const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
   const own = spec.may === "read" ? [guard(spec, folders)] : [unlimited(spec.may), guard(spec, folders)];

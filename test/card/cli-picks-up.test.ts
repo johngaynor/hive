@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { fileOf } from "../../src/store.ts";
+import { fileOf } from "../../src/git/git.ts";
 import { API_KEY, answered, clonedRepo, event, fakeClaude, fakeKeychain, leaveSpace, setBilling } from "../fake-claude.ts";
 import { FACTORY, asks, hive, picksUp } from "../fake-cli.ts";
 import type { Stopped } from "../fake-cli.ts";

@@ -13,8 +13,8 @@ import type { Slice } from "../src/card/card.ts";
 import { readDid } from "../src/log.ts";
 import { PATIENCE } from "../src/git/origin.ts";
 import type { CaseCard } from "../src/card/step.ts";
-import { git } from "../src/store.ts";
-import type { Run } from "../src/store.ts";
+import { git } from "../src/git/git.ts";
+import type { Run } from "../src/card/run-types.ts";
 import "./leftovers.ts";
 
 process.env.HIVE_DISPATCHER_PORT = "0"; // Any that is free, since test files run at once, and whoever runs them may have a dispatcher on the usual one.

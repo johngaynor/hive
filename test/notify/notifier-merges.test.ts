@@ -12,7 +12,7 @@ import type { Event, EventName } from "../../src/card/events.ts";
 import { readPull } from "../../src/git/pulls.ts";
 import { messageOf } from "../../src/notify/cards.ts";
 import { heldLines, offerOf, whyUnmergeable } from "../../src/notify/merge.ts";
-import { saveRun } from "../../src/store.ts";
+import { saveRun } from "../../src/card/run-file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, test, until } from "../dispatching.ts";
 import { clonedRepo, fakeGh, ghPull, newRun } from "../fake-claude.ts";

@@ -8,7 +8,9 @@ import type { TestContext } from "node:test";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../../src/tests/in-use.ts";
 import { logTests } from "../../src/log.ts";
-import { lock, lockRun, noteTests, reportTests, saveRun } from "../../src/store.ts";
+import { lock } from "../../src/lock.ts";
+import { lockRun, saveRun } from "../../src/card/run-file.ts";
+import { noteTests, reportTests } from "../../src/tests/tests-report.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { breakPs, clonedRepo, newRun, setEnv } from "../fake-claude.ts";
 
