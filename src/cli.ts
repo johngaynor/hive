@@ -70,7 +70,7 @@ const USAGE = `Usage:
                               Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
                               It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
                               With --dry-run, say what would be removed and remove nothing. With --json, for a program
-  hive run <card>            Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
+  hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
   hive answer <text>          In a card's worktree, answer what its run asks you,
