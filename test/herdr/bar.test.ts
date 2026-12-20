@@ -163,6 +163,7 @@ test("with every widget switched off, the bar draws none, reads no Wi-Fi and no 
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 const WIFI = says({ rate: 866, signal: -52 });
+const ETHERNET = says({ ethernet: 2500 });
 const tickAll = (cx: any) => cx.timers.forEach(({ tick }: any) => tick(context()));
 /** The indexes in `world.asked` of each read of the Wi-Fi, and of each measured test. */
 const readsAsked = () => world.asked.flatMap(([, args]: [string, string[]], i: number) => (path.basename(args[0]!) === "wifi.ts" && !args.includes("--test") ? [i] : []));
@@ -207,6 +208,8 @@ const FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: macOS di
 const WIFI_STATES: [what: string, answers: object[], thin: string[][], regular: string[][]][] = [
   ["while the first read runs", [], [["Reading", "muted"]], [["Reading", "muted"], ["click to test", "muted"]]],
   ["connected", [WIFI], [["866 Mbps", "muted"]], [["866 Mbps", "foreground"], ["−52 dBm", "muted"], ["·", "muted"], ["click to test", "muted"]]],
+  ["on Ethernet", [ETHERNET], [["Ethernet 2500 Mbps", "muted"]], [["2500 Mbps", "foreground"], ["Ethernet", "muted"], ["·", "muted"], ["click to test", "muted"]]],
+  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], [["Ethernet 2500 Mbps", "muted"]], [["2500 Mbps", "foreground"], ["Ethernet", "muted"], ["·", "muted"], ["click to test", "muted"]]],
   ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], [["Wi-Fi is off", "muted"]], [["Wi-Fi is off", "muted"], ["click to test", "muted"]]],
   ["with no Wi-Fi interface", [says({ none: true })], [["No Wi-Fi interface", "muted"]], [["No Wi-Fi interface", "muted"], ["click to test", "muted"]]],
   ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], [["Wi-Fi is on, but joined to no network", "ansi1"]], [["Wi-Fi is on, but joined to no network", "ansi1"], ["click to test", "muted"]]],
@@ -215,10 +218,11 @@ const WIFI_STATES: [what: string, answers: object[], thin: string[][], regular: 
 ];
 for (const [what, answers, thin, regular] of WIFI_STATES) {
   for (const [size, said] of [["thin", thin], ["regular", regular]] as const) {
-    test(`at ${size}, the bar's Wi-Fi widget ${what} says so as Work's cell does, beside the Wi-Fi icon, with no old figure`, async () => {
+    const icon = answers.at(-1) === ETHERNET ? "ethernet" : "wifi";
+    test(`at ${size}, the bar's Wi-Fi widget ${what} says so as Work's cell does, beside the ${icon === "ethernet" ? "Ethernet" : "Wi-Fi"} icon, with no old figure`, async () => {
       const { said: shown, draw } = await wifiBar(size, answers);
       assert.deepEqual(shown(), said);
-      assert.equal(draw().ids.get("bar-wifi").kids[0]?.file, "mods/hive/wifi.svg", "the icon comes first");
+      assert.equal(draw().ids.get("bar-wifi").kids[0]?.file, `mods/hive/${icon}.svg`, "the icon comes first");
     });
   }
 }
@@ -283,6 +287,14 @@ for (const [after, ago] of AGES) {
     assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
   });
 }
+
+test("at Regular on Ethernet, a click on the widget runs one measured test, and the widget then shows the download and upload under Ethernet's rate", async () => {
+  const { click, answer, said } = await wifiBar("regular", [ETHERNET]);
+  click();
+  assert.equal(testsAsked().length, 1);
+  await answer(says({ down: 212.4, up: 48.1 }));
+  assert.deepEqual(said(), [["2500 Mbps", "foreground"], ["Ethernet", "muted"], ["·", "muted"], ["↓212 ↑48 Mbps · just now", "muted"]]);
+});
 
 /** Each row is how a test ends, and why the widget then says it measured nothing. */
 const FAILED_TESTS: [what: string, answer: object, why: string][] = [

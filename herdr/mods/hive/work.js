@@ -2,7 +2,9 @@
 // place of the Tests, Services, Usage and Machines sections. It has one cell,
 // for this Mac, at the bottom left: the same that the grid of Machines draws
 // for it, and beside it a Wi-Fi cell of the same size, with the rate of this
-// Mac's link with its router and the signal. The block is as high as a cell,
+// Mac's link with its router and the signal. When the Mac's traffic goes over
+// Ethernet, the cell is titled Ethernet, with that link's rate and no signal,
+// in place of the Wi-Fi. The block is as high as a cell,
 // and Herdr is asked to resize it when the sidebar's width changes that. While
 // the sidebar is narrow, it has only this Mac's row.
 //
@@ -45,6 +47,7 @@ const SAMPLES = [
 const WIFI_SAMPLES = {
   reading: null,
   connected: { rate: 866, signal: -52 },
+  ethernet: { ethernet: 2500 },
   off: { off: true },
   none: { none: true },
   failed: { problem: "macOS didn't say the Wi-Fi signal" },
@@ -169,15 +172,15 @@ export function samples(t) {
   ];
 }
 
-/** This Mac's Wi-Fi, as high as it is wide, framed as a machine's cell is. */
+/** This Mac's link in use, Wi-Fi or Ethernet, as high as it is wide, framed as a machine's cell is. Ethernet has no signal line. */
 function wifiCell(t, wifi, side, { line, test }) {
-  const { rate, signal, note, problem } = wifiText(wifi);
+  const { name, rate, signal, note, problem } = wifiText(wifi);
   return v_flex().id("wifi").flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(note)
     .cursor_pointer().on_click((_event, cx) => test(cx))
-    .child(h_flex().flex_none().items_center().child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child("Wi-Fi")))
+    .child(h_flex().flex_none().items_center().child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(name)))
     .child(v_flex().flex_1().min_h(0).justify_center().gap(4)
       .child(div().flex_none().font_family("JetBrains Mono").text_size(16).line_height(1.1).font_semibold().text_color(t.foreground).child(rate))
-      .child(div().flex_none().font_family("JetBrains Mono").child(signal)))
+      .children(signal === "" ? [] : [div().flex_none().font_family("JetBrains Mono").child(signal)]))
     .child(div().id("wifi-test").flex_none().truncate().text_color(line.problem ? t.ansi1 : t.muted).tooltip(line.text).child(line.text))
     .child(div().flex_none().truncate().text_color(problem ? t.ansi1 : t.muted).child(note));
 }

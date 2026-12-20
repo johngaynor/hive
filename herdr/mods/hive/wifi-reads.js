@@ -1,8 +1,10 @@
 // This Mac's Wi-Fi as wifi.ts reads it, and the measured test that only a click
 // runs, for each part that shows them: Work's Wi-Fi cell and the bottom bar's
 // Wi-Fi widget. Each holds a WifiReads of its own, and says when to read, so that
-// each reads only while it shows. A read runs wifi.ts, which asks system_profiler
-// and sends nothing over the network. A measured test runs wifi.ts with networkQuality, which uses data.
+// each reads only while it shows. A read runs wifi.ts, which asks route, ifconfig
+// and system_profiler, and sends nothing over the network. When the default
+// route goes over Ethernet, wifi.ts says so, and that link is shown in place of
+// the Wi-Fi. A measured test runs wifi.ts with networkQuality, which uses data.
 import { appHome, checking, exec } from "herdr";
 import { age } from "./cells.js";
 
@@ -72,9 +74,13 @@ export function speedText(speed, busy, now = Date.now(), idle = "Click to test s
   return { text: `↓${Math.round(speed.down)} ↑${Math.round(speed.up)} Mbps · ${seconds < 60 ? "just now" : `${age(speed.at, now)} ago`}`, problem: false };
 }
 
-/** What is said of the Wi-Fi: the rate and signal, each a dash when there is none now, and what stands in place of them. */
+/** Whether wifi.ts said of a link in use, with its rate: the Wi-Fi's or the Ethernet's. */
+export const linkedOf = (wifi) => wifi !== null && ("rate" in wifi || "ethernet" in wifi);
+
+/** What is said of the link in use: its name, the rate and signal, each a dash when there is none now, and what stands in place of them. Ethernet has no signal. */
 export function wifiText(wifi) {
-  if (wifi !== null && "rate" in wifi) return { rate: `${Math.round(wifi.rate)} Mbps`, signal: `${Math.round(wifi.signal)} dBm`, note: "Link with the router", problem: false };
+  if (wifi !== null && "ethernet" in wifi) return { name: "Ethernet", rate: `${Math.round(wifi.ethernet)} Mbps`, signal: "", note: "Wired link with the router", problem: false };
+  if (wifi !== null && "rate" in wifi) return { name: "Wi-Fi", rate: `${Math.round(wifi.rate)} Mbps`, signal: `${Math.round(wifi.signal)} dBm`, note: "Link with the router", problem: false };
   const note = wifi === null ? "Reading" : "off" in wifi ? "Wi-Fi is off" : "none" in wifi ? "No Wi-Fi interface" : wifi.problem;
-  return { rate: "–", signal: "–", note, problem: wifi !== null && "problem" in wifi };
+  return { name: "Wi-Fi", rate: "–", signal: "–", note, problem: wifi !== null && "problem" in wifi };
 }

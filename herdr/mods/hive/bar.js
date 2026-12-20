@@ -40,7 +40,10 @@
 // measured test of download and upload, which uses data, so that no timer or draw
 // asks for one. The line then says what the test measured and how long ago, or
 // why it measured nothing. With no rate, it says why in the rate's place, as
-// Work's cell does.
+// Work's cell does. When the Mac's traffic goes over Ethernet, the widget shows
+// that link in place of the Wi-Fi, with the Ethernet icon: "Ethernet" and the
+// link's rate at Thin, and at Regular the rate with "Ethernet" under it in the
+// signal's place.
 //
 // At the right end, after a gap, is Usage: how much of the Claude 5-hour and
 // weekly limits is used, of the account that the sidebar's Usage section shows,
@@ -64,7 +67,7 @@ import { ServicesSwitch } from "./services.js";
 import { askMacs, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { noteOf, picked, readLimits, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
-import { WifiReads, speedText, wifiText } from "./wifi-reads.js";
+import { WifiReads, linkedOf, speedText, wifiText } from "./wifi-reads.js";
 
 /** How often the bar reads this computer, and asks the others, when no section does: as the grid and the Tests section do. */
 const HERE_MS = 2000;
@@ -86,7 +89,7 @@ const IDLE = "click to test";
 export const WIDGETS = {
   services: { name: "Services", says: "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button." },
   machines: { name: "Machines", says: "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait." },
-  wifi: { name: "Wi-Fi", says: "The rate of this Mac's link with its router. Regular adds the signal, and a click runs a measured test." },
+  wifi: { name: "Wi-Fi", says: "The rate of this Mac's link with its router, or \"Ethernet\" and that link's rate while the Mac is on Ethernet. Regular adds the signal, and a click runs a measured test." },
   usage: { name: "Usage", says: "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again." },
 };
 /** How often the bar reads the limits while it is the one that does, as the Usage section does. */
@@ -381,26 +384,31 @@ function servicesButton(t, { label, can, tip, click }) {
 /** The signal as the bar writes it, with a true minus sign. */
 const signalOf = (signal) => signal.replace("-", "−");
 
-/** The Wi-Fi widget at Thin: the icon and the rate, or why there is none. */
+/** Whether wifi.ts said that the link in use is Ethernet. */
+const onEthernet = (wifi) => wifi !== null && "ethernet" in wifi;
+/** The icon of the link in use: Ethernet's, or else Wi-Fi's. */
+const iconOf = (wifi) => (onEthernet(wifi) ? "mods/hive/ethernet.svg" : "mods/hive/wifi.svg");
+
+/** The widget at Thin: the icon and the rate, with "Ethernet" before it on Ethernet, or why there is none. */
 function wifiThin(t, { wifi: { wifi } }) {
-  const { rate, note, problem } = wifiText(wifi);
-  const linked = wifi !== null && "rate" in wifi;
+  const { name, rate, note, problem } = wifiText(wifi);
+  const said = !linkedOf(wifi) ? note : onEthernet(wifi) ? `${name} ${rate}` : rate;
   return h_flex().id("bar-wifi").flex_none().gap(6).items_center().text_color(t.muted).tooltip(note)
-    .child(svg("mods/hive/wifi.svg").flex_none().size(14))
-    .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(linked ? rate : note));
+    .child(svg(iconOf(wifi)).flex_none().size(14))
+    .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(said));
 }
 
-/** The Wi-Fi widget at Regular: a bigger icon beside the rate, or why there is none, with the signal under it and the measured test's line. A click runs one test. */
+/** The widget at Regular: a bigger icon beside the rate, or why there is none, with the signal under it, or "Ethernet" on Ethernet, and the measured test's line. A click runs one test. */
 function wifiRegular(t, { wifi: { wifi, line, test } }) {
-  const { rate, signal, note, problem } = wifiText(wifi);
-  const linked = wifi !== null && "rate" in wifi;
+  const { name, rate, signal, note, problem } = wifiText(wifi);
+  const linked = linkedOf(wifi);
   const testLine = div().id("bar-wifi-test").max_w(240).truncate().text_color(line.problem ? t.ansi1 : t.muted).child(line.text);
   return h_flex().id("bar-wifi").flex_none().gap(8).items_center().cursor_pointer().tooltip(linked ? line.text : note).on_click((_event, cx) => test(cx))
-    .child(svg("mods/hive/wifi.svg").flex_none().size(20).text_color(t.muted))
+    .child(svg(iconOf(wifi)).flex_none().size(20).text_color(t.muted))
     .child(v_flex().flex_none().gap(2)
       .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : linked ? t.foreground : t.muted).child(linked ? rate : note))
       .child(h_flex().flex_none().gap(4).items_center().text_color(t.muted)
-        .children(linked ? [signalOf(signal), "·", testLine] : [testLine])));
+        .children(linked ? [onEthernet(wifi) ? name : signalOf(signal), "·", testLine] : [testLine])));
 }
 
 /** The Machines widget at Thin: for each machine, a square in the colour of its CPU, its short name, and its CPU / memory, each coloured by its level. */
@@ -496,7 +504,7 @@ function usageRegular(t, { usage: account }) {
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
 /** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
-const WIFI_SAMPLES = [null, { rate: 866, signal: -52 }, { off: true }, { none: true }, { problem: "Wi-Fi is on, but joined to no network" }, { problem: "macOS didn't say the Wi-Fi signal" }];
+const WIFI_SAMPLES = [null, { rate: 866, signal: -52 }, { ethernet: 2500 }, { off: true }, { none: true }, { problem: "Wi-Fi is on, but joined to no network" }, { problem: "macOS didn't say the Wi-Fi signal" }];
 /** Each state of the measured test: none yet, running, ended 2 minutes before the draw, and failed. */
 const TEST_SAMPLES = [
   { speed: null, busy: false },

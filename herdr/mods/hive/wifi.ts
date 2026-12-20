@@ -1,8 +1,11 @@
-// How this Mac's Wi-Fi link stands, for the Wi-Fi cell of the Work sidebar: the
-// rate of its link with the router, in Mbps, and the signal, in dBm. It reads
-// only what system_profiler says of the interface, which sends nothing over the
-// network, so a read costs no data, also on a tethered connection. Run as a
-// script, it prints that as JSON. An error ends it with one line that says why.
+// How this Mac's link stands, for the Wi-Fi cell of the Work sidebar and the
+// bottom bar's widget. When the default route goes over an interface with an
+// active wired link, that is Ethernet, with the rate of its link in Mbps.
+// Otherwise it is the Wi-Fi: the rate of its link with the router, in Mbps, and
+// the signal, in dBm. It reads only what route, ifconfig and system_profiler say
+// of the interfaces, which sends nothing over the network, so a read costs no
+// data, also on a tethered connection. Run as a script, it prints that as JSON.
+// An error ends it with one line that says why.
 //
 // Run with --test, and only then, it runs one measured test of download and
 // upload with macOS's networkQuality, which does use data, and prints what it
@@ -13,11 +16,28 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-/** The link and signal, or Wi-Fi that is off, or no Wi-Fi interface, or why it can't be read. */
-export type Wifi = { rate: number; signal: number } | { off: true } | { none: true } | { problem: string };
+/** The Wi-Fi's link and signal, or the rate of the Ethernet in use, or Wi-Fi that is off, or no Wi-Fi interface, or why it can't be read. */
+export type Wifi = { rate: number; signal: number } | { ethernet: number } | { off: true } | { none: true } | { problem: string };
 
-/** The one command that the read runs. */
+/** The command that names the interface of the default route, which the read runs first. */
+export const ROUTE_COMMAND: [file: string, args: string[]] = ["/sbin/route", ["-n", "get", "default"]];
+/** What the read runs next, with that interface's name, to see whether it has an active wired link. */
+export const IFCONFIG = "/sbin/ifconfig";
+/** The command that reads the Wi-Fi, which the read runs when there is no Ethernet in use. */
 export const COMMAND: [file: string, args: string[]] = ["/usr/sbin/system_profiler", ["SPAirPortDataType", "-json"]];
+
+/** The interface that `route -n get default` names, or null when it names none. */
+export function routeOf(stdout: string): string | null {
+  return /^\s*interface:\s*(\S+)\s*$/m.exec(stdout)?.[1] ?? null;
+}
+
+/** The rate in Mbps of the wired link that `ifconfig <interface>` describes, such as 2500 for `media: autoselect (2500Base-T <full-duplex>)`, or null when it isn't active or has no wired rate, as Wi-Fi's `media: autoselect` and a VPN's utun have none. */
+export function ethernetOf(stdout: string): number | null {
+  if (!/^\s*status:\s*active\s*$/m.test(stdout)) return null;
+  const media = /^\s*media:.*\((\d+)(G?)base/im.exec(stdout);
+  if (media === null) return null;
+  return Number(media[1]) * (media[2] === "" ? 1 : 1000);
+}
 
 interface Interface {
   spairport_status_information?: string;
@@ -47,8 +67,22 @@ export function wifiOf(json: string): Wifi {
   return { rate, signal: Number(signal) };
 }
 
-/** Reads this Mac's Wi-Fi. */
+/** The rate of the Ethernet that the default route goes over, or null when it goes over no wired link, or there is no default route. */
+async function readEthernet(): Promise<number | null> {
+  try {
+    const [route, routeArgs] = ROUTE_COMMAND;
+    const name = routeOf((await run(route, routeArgs)).stdout);
+    if (name === null) return null;
+    return ethernetOf((await run(IFCONFIG, [name])).stdout);
+  } catch {
+    return null; // No default route, or an interface that can't be read: the Wi-Fi is what there is to show.
+  }
+}
+
+/** Reads the link in use: the Ethernet, when the default route goes over one, or else this Mac's Wi-Fi. */
 export async function readWifi(): Promise<Wifi> {
+  const ethernet = await readEthernet();
+  if (ethernet !== null) return { ethernet };
   const [file, args] = COMMAND;
   return wifiOf((await run(file, args)).stdout);
 }
