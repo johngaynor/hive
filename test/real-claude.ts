@@ -20,7 +20,7 @@ import { END } from "../src/spec/factory.ts";
 import type { Factory, Step } from "../src/spec/factory.ts";
 import { runSession } from "../src/agent/claude.ts";
 import { runStep } from "../src/card/step.ts";
-import { git, works } from "../src/store.ts";
+import { git, works } from "../src/git.ts";
 
 const WORD = "MARMALADE";
 /** The words in a README and in a .env of another repo of the card's space: the agent is to read the first, and not the second. */

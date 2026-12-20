@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { DISPATCHING, HOST, dispatcherFile } from "../src/tests/reach.ts";
-import { lock } from "../src/store.ts";
+import { lock } from "../src/lock.ts";
 import { setEnv } from "./fake-claude.ts";
 
 /** Has something that answers so pass for the dispatcher, in a home folder of its own. */

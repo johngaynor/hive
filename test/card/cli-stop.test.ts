@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { readLog } from "../../src/log.ts";
-import { holdOf, isLocked, readRun } from "../../src/store.ts";
+import { holdOf, isLocked, readRun } from "../../src/card/run-file.ts";
 import { SERVICES_YAML, clonedRepo, copyOfDefault, fakeClaude, fakeDocker, swap, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
