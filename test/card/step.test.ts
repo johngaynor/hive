@@ -22,6 +22,25 @@ const factory = readFactory(path.join(import.meta.dirname, "../../factories/defa
 /** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
 const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
 
+/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes and Claude Code, and Claude Code's and the shell's history. */
+const HIDDEN = [
+  "~/.hive",
+  "~/.ssh",
+  "~/.config/gh",
+  "~/.netrc",
+  "~/.git-credentials",
+  "~/.config/git/credentials",
+  "~/.npmrc",
+  "~/.docker/config.json",
+  "~/.kube/config",
+  "~/.claude.json",
+  "~/.claude/history.jsonl",
+  "~/.claude/projects",
+  "~/.zsh_history",
+  "~/.bash_history",
+  "~/.zsh_sessions",
+];
+
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
 const MAIN_TOOLS = [
   "Bash(git branch --show-current),Bash(hive test:*)",
@@ -199,6 +218,19 @@ const settingsIn = (args: string[]) => JSON.parse(args.find((arg) => arg.startsW
 
 /** What the guard in the settings that claude was given says, as Claude Code runs it before a Bash command with `input`, from `cwd`: nothing, that it is refused, or the command to run in its place. */
 async function guardSays(args: string[], cwd: string, input: object): Promise<string> {
+  const said = await guardOutput(args, cwd, input);
+  if (said === null) return "nothing";
+  if (said.permissionDecision === "deny") return "refused";
+  return said.updatedInput!.command;
+}
+
+/** Why the guard refuses a Bash command with `input`, from `cwd`, or "" when it doesn't. */
+async function guardWhy(args: string[], cwd: string, input: object): Promise<string> {
+  return (await guardOutput(args, cwd, input))?.permissionDecisionReason ?? "";
+}
+
+/** What the guard printed for a Bash command with `input`, from `cwd`, or null when it printed nothing. */
+async function guardOutput(args: string[], cwd: string, input: object): Promise<{ permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: { command: string } } | null> {
   const entries = settingsIn(args).hooks.PreToolUse as { matcher: string; hooks: { if?: string; command: string }[] }[];
   const guard = entries.filter((entry) => entry.hooks[0]!.if === undefined);
   assert.equal(guard.length, 1, "one hook runs on every command");
@@ -210,10 +242,8 @@ async function guardSays(args: string[], cwd: string, input: object): Promise<st
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
   const code = await new Promise((resolve) => child.on("close", resolve));
   assert.equal(code, 0, printed);
-  if (printed.trim() === "") return "nothing";
-  const { hookSpecificOutput: said } = JSON.parse(printed);
-  if (said.permissionDecision === "deny") return "refused";
-  return said.updatedInput.command;
+  if (printed.trim() === "") return null;
+  return JSON.parse(printed).hookSpecificOutput;
 }
 
 test("the main agent is allowed each git and gh command that its steps tell it to run, and the guard takes each", async (t) => {
@@ -322,7 +352,7 @@ for (const [what, run, outside] of SANDBOXES) {
     const { filesystem, ...rest } = sandbox;
     assert.deepEqual(rest, { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, excludedCommands: outside });
     const { denyWrite, ...files } = filesystem;
-    assert.deepEqual(files, { denyRead: ["~/.hive", "~/.ssh", "~/.config/gh", "~/secrets"], allowWrite: [shared] }, "keys can't be read, and git's folder can be written, for commits");
+    assert.deepEqual(files, { denyRead: [...HIDDEN, "~/secrets"], allowWrite: [shared] }, "keys can't be read, and git's folder can be written, for commits");
     // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
@@ -353,7 +383,7 @@ for (const step of ["build", "research", "review"]) {
     const { permissions, sandbox } = settingsIn(args);
     const shielded = SHIELDED_IN(web);
     assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
-    assert.deepEqual(sandbox.filesystem.denyRead, ["~/.hive", "~/.ssh", "~/.config/gh", "~/secrets", ...shielded], "commands can't read its keys");
+    assert.deepEqual(sandbox.filesystem.denyRead, [...HIDDEN, "~/secrets", ...shielded], "commands can't read its keys");
     assert.deepEqual(sandbox.filesystem.denyWrite.slice(-2), ["./build", web], "commands can write nothing in it");
 
     const prompt = toldAsAllowed(args);
@@ -421,7 +451,7 @@ for (const [what, set, routine] of NO_OTHERS) {
     }
     const settings = settingsIn(args);
     assert.deepEqual(settings.permissions, { deny: SECRETS }, "the file tools can't read the keys, with no rules of the repo's");
-    assert.deepEqual(settings.sandbox.filesystem.denyRead, ["~/.hive", "~/.ssh", "~/.config/gh"]);
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, HIDDEN);
     assert.ok(!args.some((arg) => arg.includes(unread)), "nothing names the other folder");
     const prompt = toldAsAllowed(args);
     assert.match(prompt, /- A read outside this folder: go by what the repo has/);
@@ -531,12 +561,71 @@ const GUARDED: [command: string, says: string][] = [
   ["hive test --changed --changed", "refused"],
   ["hive test --all", "refused"],
   ["hive test; cat ~/.ssh/id_ed25519", "refused"],
+  // git in the sandbox, which reads no file outside the folder, but for the everyday forms.
+  ["git commit -m 'a message'", "nothing"],
+  ["git commit -F - <<'EOF'\nA message\nEOF", "nothing"],
+  ["git commit -mFix", "nothing"],
+  [`git commit -m "$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
+  ["git commit -m '-F ../outside.txt'", "nothing"],
+  ["git restore --pathspec-from-file=- <<'EOF'\nREADME.md\nEOF", "nothing"],
+  ["git add src/*.ts", "nothing"],
+  ["git diff HEAD~1 -- src", "nothing"],
+  ["git --no-pager log", "nothing"],
+  ["git restore file", "nothing"],
+  ["git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["git restore --pathspec-from-file ../outside.txt", "refused"],
+  ["git restore --pathspec-from=../outside.txt", "refused"],
+  ["git add --pathspec-from-file=../outside.txt", "refused"],
+  ["git commit --pathspec-from-file=../outside.txt", "refused"],
+  ["git checkout --pathspec-from-file=../outside.txt", "refused"],
+  ["git rm --pathspec-from-file=../outside.txt", "refused"],
+  ["git commit -F ../outside.txt", "refused"],
+  ["git commit -F../outside.txt", "refused"],
+  ["git commit -aF ../outside.txt", "refused"],
+  ["git commit --file=../outside.txt", "refused"],
+  ["git commit --fi=../outside.txt", "refused"],
+  ["git commit '-F' ../outside.txt", "refused"],
+  ["git merge -F ../outside.txt", "refused"],
+  ["git commit -t ../outside.txt", "refused"],
+  ["git commit --template=../outside.txt", "refused"],
+  ["git diff --no-index ../outside.txt /dev/null", "refused"],
+  ["git diff --no-i a b", "refused"],
+  ["git diff ../outside.txt", "refused"],
+  ["git diff /etc/hosts", "refused"],
+  ["git diff ~/.netrc", "refused"],
+  ["git diff --stat outside-link", "refused"],
+  ["git commit -F - < ../outside.txt", "refused"],
+  ["git commit *", "refused"],
+  ["git -C .. status", "refused"],
+  ["git -c core.pager=cat log", "refused"],
+  ["git --git-dir=../x log", "refused"],
+  ["git --work-tree=.. status", "refused"],
+  ["git --config-env=a=B log", "refused"],
+  ["git --exec-path=.. log", "refused"],
+  ["GIT_DIR=../x git log", "refused"],
+  ["git status && git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["git status; git commit -F ../outside.txt", "refused"],
+  ["git log | git commit -F ../outside.txt", "refused"],
+  ["sh -c 'git restore --pathspec-from-file=../outside.txt'", "refused"],
+  ["env git commit -F ../outside.txt", "refused"],
+  ["echo $(git restore --pathspec-from-file=../outside.txt)", "refused"],
+  ["echo ../outside.txt | xargs git restore", "refused"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
   const { args, folder, checkout } = await cardSession(t);
+  const outsideFile = path.join(path.dirname(folder), "outside.txt");
+  writeFileSync(outsideFile, "A secret\n");
+  symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
   assert.deepEqual(said, GUARDED);
+  assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  // A session that may change files but push nothing, as research's, is guarded the same.
+  const edits = clonedRepo(t).checkout;
+  git(edits, "checkout", "--quiet", "-b", CARD);
+  const research = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await runStep(factory, factory.steps.research!, newRun("A card", edits));
+  assert.equal(await guardSays(research.calls()[0]!.args, edits, { command: "git restore --pathspec-from-file=../outside.txt" }), "refused", "research's session reads no file outside its folder through git");
   assert.equal(await guardSays(args, folder, { command: "cat ~/.hive/name", dangerouslyDisableSandbox: true }), "refused", "no command runs outside the sandbox when it asks to");
   for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
   const dotGit = path.join(folder, ".git");

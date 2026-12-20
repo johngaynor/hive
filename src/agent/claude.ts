@@ -243,15 +243,38 @@ function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): obje
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
 
-/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. The sandbox covers only commands, so SECRETS keeps the file tools from them. */
-const HIDDEN = ["~/.hive", "~/.ssh", "~/.config/gh"];
+/**
+ * Where keys, sign-ins and what the user typed are, which no command in the
+ * sandbox may read: hive's own; those of ssh and gh; git's stored passwords
+ * (`~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`); the tokens
+ * of npm, Docker and Kubernetes; Claude Code's own sign-in, history and
+ * transcripts; and the shell's history. Git in the sandbox could otherwise
+ * read them by an option that names a file, which the guard also refuses. The
+ * sandbox covers only commands, so SECRETS keeps the Read tool from the keys.
+ */
+const HIDDEN = [
+  "~/.hive",
+  "~/.ssh",
+  "~/.config/gh",
+  "~/.netrc",
+  "~/.git-credentials",
+  "~/.config/git/credentials",
+  "~/.npmrc",
+  "~/.docker/config.json",
+  "~/.kube/config",
+  "~/.claude.json",
+  "~/.claude/history.jsonl",
+  "~/.claude/projects",
+  "~/.zsh_history",
+  "~/.bash_history",
+  "~/.zsh_sessions",
+];
 
 /**
- * The rules that keep the file tools (Read, and Grep and Glob through it) from
- * the keys and sign-ins: those of ssh and gh, the dispatcher's and the
- * notifier's, and Claude Code's sign-in of every account. Not all of `~/.hive`,
- * since an account's folder there is where Claude Code reads back its own
- * output and memory.
+ * The rules that keep the Read tool from the keys and sign-ins: those of ssh
+ * and gh, the dispatcher's and the notifier's, and Claude Code's sign-in of
+ * every account. Not all of `~/.hive`, since an account's folder there is
+ * where Claude Code reads back its own output and memory.
  */
 const SECRETS = [
   "Read(~/.ssh/**)",
