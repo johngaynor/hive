@@ -333,6 +333,43 @@ export function servicesDown(folder: string): void {
   rmSync(file, { force: true });
 }
 
+/** A Compose project that hive brought up for a card, by its name, and the worktree that its containers are labelled with. */
+export interface Stack {
+  project: string;
+  worktree: string;
+}
+
+/**
+ * The Compose projects whose containers have hive's label, running or not,
+ * since a stopped one still holds its volumes, each once, with its worktree.
+ * Docker runs in `folder`. Gives Docker's reason instead when it can't be asked,
+ * as when it isn't installed or isn't running. It never throws.
+ */
+export function hiveStacks(folder: string): Stack[] | { why: string } {
+  const listed = docker(folder, ["ps", "-a", "--filter", `label=${WORKTREE_LABEL}`, "--format", `{{.Label "com.docker.compose.project"}}\t{{.Label "${WORKTREE_LABEL}"}}`]);
+  if (!listed.ok) return { why: listed.said || "Docker said nothing of why." };
+  const stacks = new Map<string, string>();
+  for (const line of listed.said.split("\n")) {
+    const [project = "", worktree = ""] = line.split("\t");
+    if (project !== "" && worktree !== "" && !stacks.has(project)) stacks.set(project, worktree);
+  }
+  return [...stacks].map(([project, worktree]) => ({ project, worktree }));
+}
+
+/**
+ * Brings down `stack`, with its volumes, with Docker run in `folder`, since its
+ * worktree may be gone, and removes the file in the worktree that says where its
+ * services were. Gives Docker's reason when it fails, and null when it worked.
+ * It never throws.
+ */
+export function stackDown(folder: string, { project, worktree }: Stack): string | null {
+  const down = docker(folder, ["compose", "-p", project, "down", "-v"]);
+  if (!down.ok) return down.said || "Docker said nothing of why.";
+  upIn.delete(worktree);
+  rmSync(path.join(worktree, SERVICES_FILE), { force: true });
+  return null;
+}
+
 /** The services that are up, for the agent: where each is, and the file that has the same. */
 export function servicesPrompt(addresses: ServiceUp[]): string {
   if (addresses.length === 0) return "";
