@@ -1,7 +1,7 @@
 // Starts hive: show, run, answer, resume, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -238,21 +238,40 @@ for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
   });
 }
 
-/** Each row is the hive.yaml on origin's default branch, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service. */
-const SERVICES: [what: string, yaml: string, listed: string[], ports: Record<string, string[]> | null][] = [
-  ["no services", "commands: []", [], null],
+const DB_AND_WEB = "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n";
+
+/** Each row is the hive.yaml on origin's default branch, what ~/.hive/address holds, or null where there is none, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service. */
+const SERVICES: [what: string, yaml: string, address: string | null, listed: string[], ports: Record<string, { target: number; host_ip: string }[]> | null][] = [
+  ["no services", "commands: []", null, [], null],
+  ["a database and an app that waits for it", DB_AND_WEB, null, ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"], { db: [{ target: 5432, host_ip: "127.0.0.1" }], web: [{ target: 3000, host_ip: "127.0.0.1" }] }],
   [
-    "a database and an app that waits for it",
-    "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n",
-    ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"],
-    { db: ["5432"], web: ["3000"] },
+    "a database and an app that waits for it, with an address of this Mac's in ~/.hive/address",
+    DB_AND_WEB,
+    "::1\n",
+    ["db: postgres 17, port 5432"],
+    {
+      db: [
+        { target: 5432, host_ip: "127.0.0.1" },
+        { target: 5432, host_ip: "::1" },
+      ],
+      web: [
+        { target: 3000, host_ip: "127.0.0.1" },
+        { target: 3000, host_ip: "::1" },
+      ],
+    },
   ],
 ];
 
-for (const [what, yaml, listed, ports] of SERVICES) {
+for (const [what, yaml, address, listed, ports] of SERVICES) {
   test(`hive services goes by origin's hive.yaml, whatever the checkout's own says, when it names ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", yaml);
+    const file = path.join(process.env.HOME!, ".hive", "address");
+    if (address !== null) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, address);
+      t.after(() => rmSync(file, { force: true }));
+    }
     writeFileSync(path.join(checkout, "hive.yaml"), "services:\n  mine: {recipe: redis}\n"); // The checkout's own file doesn't count.
     const { status, stdout, stderr } = hive(checkout, "services");
     assert.equal(status, 0, stderr);
@@ -263,7 +282,8 @@ for (const [what, yaml, listed, ports] of SERVICES) {
     for (const line of listed) assert.ok(stdout.includes(`\n#   ${line}\n`), `${line} is listed: ${stdout}`);
     assert.ok(!stdout.includes("mine"), stdout);
     const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
-    assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: string[] }).ports])), ports);
+    assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: unknown }).ports])), ports);
+    assert.equal(stderr, "", "this Mac has the address, so nothing is said of it");
     assert.deepEqual(services.web.volumes, [{ type: "bind", source: checkout, target: "/app" }]);
   });
 }

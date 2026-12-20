@@ -159,7 +159,7 @@
               "id": "hive-limits",
               "type": "block",
               "size": {
-                "px": 64
+                "px": 48
               },
               "content": {
                 "mod": "hive",
