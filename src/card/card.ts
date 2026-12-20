@@ -387,6 +387,17 @@ export function sourceOf(card: string): { name: string; link: string } | null {
 }
 
 /**
+ * The issue that a card is one part of, or null when it is a part of none. That
+ * goes by the line that cardOf writes of the parent, as sourceOf goes by the
+ * card's own.
+ */
+export function partOf(card: string): { name: string; link: string } | null {
+  const [, name, link] = /^This card is one part of (\S+) .*?, (\S+?)\. Do only what the card asks\./m.exec(card) ?? [];
+  // Someone can write such a line in a card of their own, about an issue that isn't the card's parent.
+  return name === undefined || link === undefined || !link.split("/").includes(name.replace("#", "")) ? null : { name, link };
+}
+
+/**
  * The type of the status of the issue that each of `cards` came from, such as
  * `canceled`, by the issue's link as sourceOf gives it. Each tracker that has
  * such statuses is asked once for all of its own, and not at all when none is.

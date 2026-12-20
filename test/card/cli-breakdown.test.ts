@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { git } from "../../src/store.ts";
@@ -36,6 +36,24 @@ test("a card of more than one slice is broken down without asking, and goes once
   assert.equal(existsSync(folder), false);
   assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "card/13-download-a-csv\nmain");
   assert.deepEqual([claude.calls().length, gh.calls().length], [2, 8], "no step runs again, nothing is made or started twice, and once all are the tracker isn't asked");
+});
+
+test("a sub-issue that hive resume starts gets a copy of the files that were saved for the card it is a part of, and not of the repo's designs", async (t) => {
+  const { gh, checkout, folder, folderOf, orders, csv, filters, link, made } = twoSlices(t);
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), new Error("No access."), ghIssue({ ...orders, subIssues: [csv] }), made(filters), "{}", ghIssue({ ...csv, parent: orders }), new Error("It is down.")];
+  assert.equal(hive(checkout, "run", FACTORY, link(12)).status, 1);
+  for (const file of ["project/A.dc.html", "prototypes/x.html"]) {
+    mkdirSync(path.dirname(path.join(folder, ".hive-design", file)), { recursive: true });
+    writeFileSync(path.join(folder, ".hive-design", file), `<html>${file}</html>`);
+  }
+
+  const { status, stderr } = hive(folder, "resume");
+  assert.equal(status, 0, stderr);
+  const sub = folderOf("13-download-a-csv");
+  await stops(sub);
+  assert.equal(readFileSync(path.join(sub, ".hive-design/project/A.dc.html"), "utf8"), "<html>project/A.dc.html</html>");
+  assert.equal(existsSync(path.join(sub, ".hive-design/prototypes")), false, "the repo's designs aren't kept");
+  assert.equal(git(sub, "status", "--porcelain", "--untracked-files=all"), "");
 });
 
 test("a card that can't be broken down goes back to its step with an answer", (t) => {
