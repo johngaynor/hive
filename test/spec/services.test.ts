@@ -1,8 +1,13 @@
+// Starts hive: none
 import assert from "node:assert/strict";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 import { parseHiveFile } from "../../src/spec/commands.ts";
-import { RECIPES, composeFile, isData, serviceLines } from "../../src/spec/services.ts";
+import { RECIPES, composeFile, isData, publishedPorts, serviceAddresses, serviceLines } from "../../src/spec/services.ts";
+import "../fake-claude.ts"; // For a home folder of its own, with a ~/.hive/address of its own.
 
 /** The card's example: a database, and an app that waits for it. */
 const EXAMPLE = "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n";
@@ -20,17 +25,16 @@ test("postgres and redis are data services, and command isn't", () => {
 
 test("the Compose file leaves each host port to Docker, checks each service's health, and starts a service once those it depends on are healthy", () => {
   const { services } = parseHiveFile(EXAMPLE);
-  const text = composeFile(services, "/repos/shop");
-  assert.match(text, /- "5432"\n/, "the port is written as text, so Compose can't take it for anything else");
+  const text = composeFile(services, "/repos/shop", ["127.0.0.1"]);
   const { services: compose } = parse(text);
   assert.deepEqual(Object.keys(compose), ["db", "web"]);
   const { db, web } = compose;
   assert.equal(db.image, "postgres:17");
-  assert.deepEqual(db.ports, ["5432"]);
+  assert.deepEqual(db.ports, [{ target: 5432, host_ip: "127.0.0.1" }]);
   assert.deepEqual(db.environment, { POSTGRES_PASSWORD: "postgres" });
   assert.deepEqual(db.healthcheck.test, ["CMD", "pg_isready", "-h", "localhost"]);
   assert.equal(web.image, "node:22");
-  assert.deepEqual(web.ports, ["3000"]);
+  assert.deepEqual(web.ports, [{ target: 3000, host_ip: "127.0.0.1" }]);
   assert.equal(web.working_dir, "/app");
   assert.deepEqual(web.volumes, [{ type: "bind", source: "/repos/shop", target: "/app" }]);
   assert.deepEqual(web.command, ["sh", "-c", "npm run dev"]);
@@ -43,6 +47,61 @@ test("the Compose file leaves each host port to Docker, checks each service's he
   assert.deepEqual(serviceLines(services), ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"]);
 });
 
+/** Each row is what ~/.hive/address holds, or null where there is no such file, the addresses that each port is published on, and what is said of why the file's address was left out, or null where nothing is. */
+const ADDRESSES: [held: string | null, hosts: string[], why: RegExp | null][] = [
+  [null, ["127.0.0.1"], null],
+  ["", ["127.0.0.1"], null],
+  ["127.0.0.1\n", ["127.0.0.1"], null],
+  ["::1\n", ["127.0.0.1", "::1"], null],
+  ["100.101.102.103\n", ["127.0.0.1"], /~\/\.hive\/address names 100\.101\.102\.103, which this Mac doesn't have now\. If it is a Tailscale address, see that Tailscale is on\. The services are on 127\.0\.0\.1 alone\./],
+  ["not-an-address\n", ["127.0.0.1"], /~\/\.hive\/address holds "not-an-address", which is no IP address\. The services are on 127\.0\.0\.1 alone\./],
+];
+
+for (const [held, hosts, why] of ADDRESSES) {
+  test(`with ${held === null ? "no ~/.hive/address" : `${JSON.stringify(held)} in ~/.hive/address`}, each port is published on ${hosts.join(" and ")} alone`, (t) => {
+    const file = path.join(homedir(), ".hive", "address");
+    mkdirSync(path.dirname(file), { recursive: true });
+    if (held === null) rmSync(file, { force: true });
+    else writeFileSync(file, held);
+    t.after(() => rmSync(file, { force: true }));
+    const addresses = serviceAddresses();
+    assert.deepEqual(addresses.hosts, hosts);
+    if (why === null) assert.equal(addresses.why, undefined);
+    else assert.match(addresses.why ?? "", why);
+    const { services: compose } = parse(composeFile(parseHiveFile(EXAMPLE).services, "/repos/shop", addresses.hosts));
+    assert.deepEqual(
+      compose.db.ports,
+      hosts.map((host) => ({ target: 5432, host_ip: host })),
+    );
+    assert.deepEqual(
+      compose.web.ports,
+      hosts.map((host) => ({ target: 3000, host_ip: host })),
+    );
+  });
+}
+
+/** A container that Docker published on the tailnet address first, and then on 127.0.0.1, each on a port of its own, as `docker compose ps --format json` says it. */
+const PUBLISHED = [
+  { Service: "db", Publishers: [{ URL: "::1", TargetPort: 5432, PublishedPort: 56001, Protocol: "tcp" }, { URL: "127.0.0.1", TargetPort: 5432, PublishedPort: 55001, Protocol: "tcp" }] },
+  { Service: "web", Publishers: [{ URL: "100.64.0.1", TargetPort: 3000, PublishedPort: 56009, Protocol: "tcp" }, { URL: "127.0.0.1", TargetPort: 3000, PublishedPort: 55009, Protocol: "tcp" }] },
+];
+
+/** Each row is how a version of Compose prints its containers: an object a line, or an array. */
+const PS_SHAPES: [shape: string, said: string][] = [
+  ["an object a line", PUBLISHED.map((one) => JSON.stringify(one)).join("\n")],
+  ["an array", JSON.stringify(PUBLISHED)],
+];
+
+for (const [shape, said] of PS_SHAPES) {
+  test(`the port of each service on 127.0.0.1 is read from docker compose ps as ${shape}, whatever the order of its bindings`, () => {
+    const ports = publishedPorts(said);
+    assert.equal(ports("db", 5432), 55001);
+    assert.equal(ports("web", 3000), 55009);
+    assert.equal(ports("cache", 6379), undefined);
+    assert.equal(ports("db", 6379), undefined);
+  });
+}
+
 test("the Compose file runs a command's setup first, sets env over a recipe's own, takes a version, and keeps a $ from Compose", () => {
   const { services } = parseHiveFile(
     [
@@ -52,13 +111,13 @@ test("the Compose file runs a command's setup first, sets env over a recipe's ow
       "  api: {recipe: command, command: node server.js, port: 8080, health: /health, setup: npm ci && npm run migrate, env: {PORT: 8080, HOME_DIR: $HOME}, depends_on: [db, cache]}",
     ].join("\n"),
   );
-  const { services: compose } = parse(composeFile(services, "/repos/shop"));
+  const { services: compose } = parse(composeFile(services, "/repos/shop", ["127.0.0.1"]));
   assert.equal(compose.db.image, "postgres:16");
   assert.deepEqual(compose.db.environment, { POSTGRES_PASSWORD: "secret", POSTGRES_DB: "shop" });
   assert.equal(compose.cache.image, "redis:7.4");
   assert.equal(compose.cache.environment, undefined);
   assert.deepEqual(compose.cache.healthcheck.test, ["CMD", "redis-cli", "ping"]);
-  assert.deepEqual(compose.cache.ports, ["6379"]);
+  assert.deepEqual(compose.cache.ports, [{ target: 6379, host_ip: "127.0.0.1" }]);
   assert.deepEqual(compose.api.command, ["sh", "-c", "npm ci && npm run migrate && node server.js"]);
   assert.deepEqual(compose.api.environment, { PORT: "8080", HOME_DIR: "$$HOME" });
   assert.deepEqual(compose.api.depends_on, { db: { condition: "service_healthy" }, cache: { condition: "service_healthy" } });
