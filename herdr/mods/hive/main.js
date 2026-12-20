@@ -27,7 +27,8 @@
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
 // The layout hive-v2 has only the word, the spaces and that row, bare, over
-// empty tabs. It also has hidden blocks of the Tests section, the Work block
+// empty tabs and the Settings tab, which settings.js draws as a page in place of
+// the dialog, from the same code. It also has hidden blocks of the Tests section, the Work block
 // and the Machines tab, which keep reading for the line of bees and the counts.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -77,7 +78,7 @@ const SECTIONS = {
   machines: (cx) => new MachinesView(cx),
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(props() ?? {}),
-  settings: (cx) => new Settings(cx),
+  settings: (cx) => new Settings(cx, props() ?? {}),
   bar: () => new BarSection(),
 };
 
