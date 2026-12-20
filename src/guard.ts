@@ -19,7 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { hiveFolder } from "./store.ts";
+import { hiveFolder } from "./files.ts";
 
 /** Where a session works, and what it may push. */
 export interface Place {

@@ -11,7 +11,8 @@
 import { readFileSync, statSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "./error.ts";
-import { hiveFolder, isHeld, lock, save } from "./store.ts";
+import { hiveFolder, save } from "./files.ts";
+import { isHeld, lock } from "./lock.ts";
 
 /** Notes that this process runs the tests of `checkout` here, since `began`, until the function it gives back is called. Gives null when another run has the note, or may have. */
 export function noteInUse(checkout: string, began = new Date()): (() => void) | null {

@@ -14,6 +14,11 @@ A test file that you add or change is an area of its own. For any other file, fi
 |---|---|
 | In `src/`: `dispatcher.ts`, `queue.ts`, `kept.ts`, `lease.ts`, `reach.ts`, `stands.ts`, `worker.ts`, `own-worker.ts` | `dispatcher` `dispatcher-restart` `queue` `stands` `in-use` `tests-panel` `tests-count-dispatcher` `tests-part-dispatcher` `tests-wont-end-dispatcher` `routine` `install` `dispatcher-refuses` `worker-updates` `worker`, and for `stands.ts` also `herdr` |
 | In `src/`: `tests.ts`, `marks.ts`, `in-use.ts`, `progress.ts`, `failed.ts`, `runs.ts`, `no-limit.ts`, `worker.sh`, `overdue.sh` | `tests` `tests-count` `tests-count-dispatcher` `tests-goes-on` `tests-panel` `tests-part` `tests-part-dispatcher` `tests-saved` `tests-wont-end` `tests-wont-end-dispatcher` `in-use` `routine`, and for `tests.ts`, `worker.sh` and `overdue.sh` also `dispatcher` `install` `dispatcher-refuses` `worker`, and for `marks.ts` also `dispatcher` `dispatcher-restart` `dispatcher-refuses` `worker`, and for `runs.ts` also `herdr` |
+| `src/run-file.ts` | `store` `events` `herdr` `in-use` `log` `worktree` `watch-waits`, and the areas of `claude.ts`, `dispatcher.ts`, `src/tests.ts`, `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts`, `watch.ts` and `breakdown.ts`, of `src/notify/cards.ts`, and of `cards.ts` and `tests.ts` in `herdr/mods/hive/`, which use it |
+| `src/tests-report.ts` | `store` `stands` `herdr` `log`, and the areas of `src/tests.ts`, `runs.ts`, `progress.ts`, `failed.ts`, `routine.ts` and `watch.ts`, and of `cards.ts` in `herdr/mods/hive/`, which use it |
+| `src/routine-note.ts` | `dispatcher` `stands` `herdr` `worker`, and the areas of `src/tests.ts` and `routine.ts`, and of `cards.ts` and `tests.ts` in `herdr/mods/hive/`, which use it |
+| `src/watch-file.ts` | `store` `space` `stands` `herdr` `worker`, and the areas of `watch.ts`, `cli.ts`, `stop.ts` and `events.ts`, and of `cards.ts` in `herdr/mods/hive/`, which use it |
+| `src/run-types.ts` | None, since it holds only types, and every run of `hive test` checks the types first |
 | `src/launchd.ts` | `install` |
 | `src/events.ts` | `events`, and the areas of `start.ts`, `run.ts`, `routine.ts` and `watch.ts`, which write the events |
 | In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests`, and for `step.ts` also `services-cap` |
@@ -21,13 +26,14 @@ A test file that you add or change is an area of its own. For any other file, fi
 | `src/billing.ts` | `step` `routine` `cli-picks-up` `settings` `limits` |
 | In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch-main` `watch-automerge` `watch-automerge-off` `watch-protected` `worker-updates` |
 | `src/services.ts` | `services` `services-cap` `commands` `cli`, and the areas of `commands.ts` |
+| `src/services-wait.ts` | `services-cap` `herdr`, and the areas of `watch.ts`, which use it |
 | `src/factory.ts`, and all in `factories/`, `routines/` and `schemas/` | `factory` `step` `run` `routine` `cli` |
 | In `src/`: `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts` | `run` `cli` `cli-breakdown` `cli-chat` `cli-cut-short` `cli-goes-round` `cli-killed` `cli-locks` `cli-picks-up` `cli-restart` `cli-starts` `cli-stop` `cli-stop-holds` `cli-terminal` `cli-watch` `linear-questions`, for `cli.ts` also `install`, `dispatcher-restart` and `worker-updates`, for `start.ts` also `space` `watch-leaves` `watch-breakdown` `watch-starts` `watch-todo` `routine`, for `stop.ts` also `watch-canceled`, and for `hold.ts` also `watch-canceled` `watch-automerge` `watch-automerge-off` `watch-protected` |
 | `src/space.ts` | `space` `cli` `cli-starts` `cli-picks-up` `cli-chat` `cli-watch` `watch-leaves` `watch-breakdown` `watch-starts` `watch-todo` `routine` |
 | `src/code.ts` | `cli-restart` `dispatcher-restart` `watch-main` `watch-restart` `worker-updates` |
 | In `src/`: `watch.ts`, `breakdown.ts`, `github.ts` | `watch` `watch-answers` `watch-archives` `watch-automerge` `watch-automerge-off` `watch-breakdown` `watch-breakdown-restart` `watch-canceled` `watch-carries-on` `watch-fixes` `watch-leaves` `watch-limit` `watch-main` `watch-merged` `watch-parent-frees` `watch-parents` `watch-protected` `watch-restart` `watch-rounds` `watch-starts` `watch-stops` `watch-todo` `watch-trouble` `watch-updates` `watch-upwards` `cli-breakdown` `cli-watch` `github` `stands` `tests-panel`, and for `watch.ts` also `services-cap` |
 | `src/card.ts`, and all in `src/trackers/` | `card` `cli` `cli-starts` `cli-breakdown` `linear-questions` `watch-answers` `watch-archives` `watch-breakdown` `watch-canceled` `watch-leaves` `watch-parents` `watch-starts` `watch-todo` `routine` `herdr` `settings` |
-| All in `src/notify/` | `notifier` `notifier-events` `install` `cli` `chats` |
+| All in `src/notify/` | `notifier` `notifier-events` `notifier-merges` `install` `cli` `chats` |
 | `src/ended.ts` | `routine` `herdr` `ended` |
 | `src/compute.ts` | `compute` `tests-saved` |
 | `src/plain.ts` | `plain` `cli-terminal` `tests` `routine` |
@@ -52,5 +58,6 @@ These need all the tests, so run `hive test` with no areas:
 
 - `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper in `test/` whose name doesn't end in `.test.ts`.
 - `package.json`, `package-lock.json` and `justfile`.
-- `src/store.ts`, `src/error.ts`, `src/log.ts` and `src/worktree.ts`, which nearly all of hive uses.
+- `src/files.ts`, `src/git.ts`, `src/lock.ts`, `src/error.ts`, `src/log.ts` and `src/worktree.ts`, which nearly all of hive uses.
+- `src/store.ts`, through which the tests still import what it once held.
 - Any file whose areas you can't tell, such as one that isn't here.

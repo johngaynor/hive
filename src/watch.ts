@@ -12,7 +12,9 @@
 // owner of hive's key, stops a card whose Linear issue was moved to Canceled,
 // whatever runs it, goes on with such a card once that owner has moved the issue
 // to Todo, and says how each card stands. About once an hour it archives that
-// team's issues that were closed more than a day ago. It also keeps
+// team's issues that were closed more than a day ago. It brings down the
+// service stacks that hive brought up for cards that no hive runs any more,
+// as after a kill, or whose worktree is gone. It also keeps
 // the default branch in the repo's main folder up to date, and says when another
 // machine can't run the tests. When the repo's hive.yaml asks for auto-merge,
 // and the pull request leaves alone what only a human may change and has nothing
@@ -39,7 +41,7 @@ import { NotACard, askOnIssue, beginAgain, closeIssue, closedBefore, endsOf, hea
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { HIVE, codeIn, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
-import { COMMANDS_FILE, parseHiveFile, readAutomerge } from "./commands.ts";
+import { COMMANDS_FILE, heldBackOf, parseHiveFile, readAutomerge, readRepo } from "./commands.ts";
 import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
 import { noteCardEvent } from "./events.ts";
@@ -53,16 +55,23 @@ import { filesChanged, hasOrigin, latestOf, onlyMergedSince, readAt } from "./or
 import type { Latest } from "./origin.ts";
 import { progressOf } from "./progress.ts";
 import { MOST_TIMES, QUESTION, answerGate, fixedAt, isFinished, issuesShown, position, ranTooOften, resumeRun, sentFor, waitsFor } from "./run.ts";
+import { readServicesWait } from "./services-wait.ts";
+import { hiveStacks, stackDown } from "./services.ts";
 import { factoryOf, spaceLabel, whoseFactory } from "./space.ts";
 import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
 import { isSeenTo } from "./step.ts";
 import type { Handoff, Note } from "./step.ts";
-import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, readSeen, savedAt, saveLook, saveRun, saveSeen, readServicesWait, readTests } from "./store.ts";
-import type { Merged, Need, Run, Seen, StoppedBy, Updated } from "./store.ts";
+import { checkoutOf } from "./git.ts";
+import { cancellationOf, carriedIn, handRun, holdOf, isLocked, lockRun, readRun, runnerOf, savedAt, saveRun } from "./run-file.ts";
+import type { StoppedBy } from "./run-file.ts";
+import type { Merged, Run, Updated } from "./run-types.ts";
+import { readTests } from "./tests-report.ts";
+import { mergedIn, readLook, readSeen, saveLook, saveSeen } from "./watch-file.ts";
+import type { Need, Seen } from "./watch-file.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName, PutThere, Todo, Tracker } from "./trackers/tracker.ts";
-import { cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
+import { besides, cutOffStart, dropWorktree, isWorktree, offBranch, pullDefaultBranch, removeWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 import type { OffBranch, Worktree } from "./worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests, or the dispatcher when it can't say which do. */
@@ -120,6 +129,8 @@ export interface Watch {
   movesSaid: Map<string, string>;
   /** Each issue in Todo that someone other than the owner of hive's key put there, by its name, with when it was last changed as the list of them says, so that it isn't read again until it changes. */
   othersPut: Map<string, string>;
+  /** Why the service stacks that no card needs couldn't be looked for or brought down last, so that it isn't said again on every pass, or null once they can be. */
+  servicesSaid: string | null;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
@@ -141,7 +152,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), servicesSaid: null, on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */
@@ -236,6 +247,7 @@ export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> 
   const updated = await update(watch);
   // After the cards, so that what a merge started has a card. What it starts is looked at on the next pass.
   await startTodo(watch, asksOnce, stop);
+  sweepStacks(watch, asksOnce, stop);
   await archiveClosed(watch, asksOnce, stop);
   const { asked, problem } = await machines;
   const broken = asked.flatMap(({ machine, why }) => (why === null ? [] : [{ machine, why }]));
@@ -814,17 +826,12 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: P
 /**
  * Why a pull request is the human's to merge though the repo asks for
  * auto-merge, or an empty text when it isn't. `except` is what the repo
- * protects. hive itself protects only the file that holds that list, whatever
- * the list names, since a change to it could take everything else off. A listed
- * folder can also be a link, with no path under it. Case is ignored, since
- * `.Claude` is `.claude` on a Mac's usual disk. One with something that no
- * reviewer saw is the human's too.
+ * protects, which heldBackOf matches. One with something that no reviewer saw
+ * is the human's too.
  */
 function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest, except: string[]): string {
   if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
-  const listed = [COMMANDS_FILE, ...except].map(withoutCase);
-  const isProtected = (name: string) => listed.some((path) => name === path || name.startsWith(`${path}/`));
-  const file = filesChanged(repo, latest, commit).find((name) => isProtected(withoutCase(name)));
+  const [file] = heldBackOf(filesChanged(repo, latest, commit), except);
   return file === undefined ? whyUnreviewed(repo, run, commit, latest) : `it changes ${file}, so it waits for you to merge it`;
 }
 
@@ -843,15 +850,6 @@ function whyUnreviewed(repo: string, { factory, handoffs }: Run, commit: string,
   const seen = handoffs.findLast(({ step, next }) => next !== null && isReview(step))?.commit;
   if (seen === undefined) return "hive has no record of which commit was reviewed, so it waits for you to merge it";
   return onlyMergedSince(repo, latest, seen, commit) ? "" : "its newest commit wasn't reviewed, so it waits for you to merge it";
-}
-
-/**
- * A path in the one form that all its spellings share on a disk that ignores
- * case. Lower case alone would miss `ſ`, which such a disk takes for `s`, and
- * upper case alone `ẞ`, which it takes for `ss`.
- */
-function withoutCase(name: string): string {
-  return name.normalize("NFD").toLowerCase().toUpperCase().normalize("NFD");
 }
 
 const FAILED_CHECK = "has a failed check";
@@ -1782,6 +1780,55 @@ async function archiveClosed(watch: Watch, asks: () => Asks, stop?: AbortSignal)
   if (archived > 0) noteDid(watch.repo, { name: place, text: `Archived ${archived} issue${archived === 1 ? " that was" : "s that were"} closed for more than a day` });
   if (wrong !== null) complain(wrong, `archive every closed issue of the team ${place}`, "Not every closed issue could be archived");
   else if (!isEnding()) watch.archiveSaid = null;
+}
+
+/**
+ * Brings down, with their volumes, the service stacks that hive brought up for
+ * this repo's cards and that no card needs any more: those whose worktree is
+ * gone, has no run, or has a run that no hive holds, as once it has ended, or
+ * after a kill. A stack of a card that a hive runs is left alone, since a step
+ * brings down itself what it doesn't need. Each that it brings down is noted by
+ * its card. It runs only for a repo whose hive.yaml names services, since only
+ * those have stacks. When Docker can't be asked, or a stack can't be brought
+ * down, it says why once, until that changes, and tries again on the next pass.
+ * It never fails.
+ */
+function sweepStacks(watch: Watch, asks: () => Asks, stop?: AbortSignal): void {
+  if (watch.ending || stop?.aborted === true) return;
+  const said = (why: string, did: string) => {
+    if (watch.servicesSaid === why) return;
+    watch.servicesSaid = why;
+    noteDid(watch.repo, { name: path.basename(watch.repo), text: `${did}: ${firstLine(why)}` });
+  };
+  try {
+    const read = asks();
+    if (read.why !== null || Object.keys(readRepo(watch.repo, read.latest).services).length === 0) return;
+    const stacks = hiveStacks(watch.repo);
+    if (!Array.isArray(stacks)) return said(stacks.why, "Couldn't look for services that no card needs, since Docker couldn't be asked");
+    let wrong: string | null = null;
+    for (const stack of stacks) {
+      if (path.dirname(stack.worktree) !== besides(watch.repo)) continue; // Another repo's card, which its own watch sees to.
+      let run: Run | null = null;
+      try {
+        run = isWorktree(stack.worktree) ? readRun(stack.worktree) : null;
+        if (run !== null && runnerOf(stack.worktree) !== null) continue;
+      } catch (error) {
+        wrong ??= wrongWith(error); // Such as ps that can't say whether its hive still goes. It is left until it can.
+        continue;
+      }
+      const why = stackDown(watch.repo, stack);
+      if (why !== null) {
+        wrong ??= why;
+        continue;
+      }
+      const card = run === null ? path.basename(stack.worktree) : issueOf(run);
+      noteDid(watch.repo, { name: card, text: `Brought down its services, ${stack.project}, since ${run === null ? "its worktree or run is gone" : "no run of it goes on"}` });
+    }
+    if (wrong !== null) said(wrong, "Couldn't bring down every stack of services that no card needs");
+    else watch.servicesSaid = null;
+  } catch (error) {
+    said(wrongWith(error), "Couldn't look for services that no card needs");
+  }
 }
 
 function running({ folder }: Worktree | OffBranch): string {

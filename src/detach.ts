@@ -22,8 +22,10 @@ import { closeSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
-import { openOwn, outputOf, runHanded, sharedFile } from "./store.ts";
-import type { Run } from "./store.ts";
+import { openOwn } from "./files.ts";
+import { sharedFile } from "./git.ts";
+import { outputOf, runHanded } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
 
 /** Set in the environment of a chat by claudeWith, in herdr/mods/hive/chats.js. */
 const CHAT = "HIVE_CHAT";

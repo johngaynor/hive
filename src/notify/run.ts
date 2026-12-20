@@ -14,12 +14,16 @@ import { EVENTS } from "../events.ts";
 import type { Event } from "../events.ts";
 import { readLines } from "../log.ts";
 import { NOTIFYING, notifierFile } from "../reach.ts";
-import { hiveFolder, lock, save } from "../store.ts";
-import { messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
-import type { Asked, Sent } from "./cards.ts";
+import { hiveFolder, save } from "../files.ts";
+import { lock } from "../lock.ts";
+import { wrongWith } from "../worktree.ts";
+import { MERGING, buttonsOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
+import type { Asked, Letter, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
+import { confirmOf, mergeOffered, offerOf } from "./merge.ts";
 import { Refused, findToken } from "./notifier.ts";
-import type { Notifier, Update } from "./notifier.ts";
+import type { Button, Notifier, Update } from "./notifier.ts";
+import { readSwitches } from "./switches.ts";
 
 /** What pairs a chat, and what its sender is told then. */
 export const PAIRED = "Paired with hive";
@@ -122,17 +126,21 @@ function eventsAfter(cursor: Cursor): Event[] {
 
 const eventsFile = () => path.join(hiveFolder(), EVENTS);
 
-/** Sends the paired chat each event once, in order, until `stop`. One that can't be sent for now is tried again, and one that Telegram refuses is passed over. With no chat paired, the events are passed over. */
+/** Sends the paired chat each event once, in order, until `stop`. One that can't be sent for now is tried again, and one that Telegram refuses is passed over. With no chat paired, and for an event that `~/.hive/notify` switches off, which it reads on each pass, the events are passed over. Why that file can't be followed is said once, until it changes. */
 async function sendEvents(service: Notifier, token: string, on: Told, stop: AbortSignal, again: number): Promise<void> {
+  let said: string | null = null;
   while (!stop.aborted) {
     let pause = LOOK;
+    const switches = readSwitches();
+    if (switches.problem !== null && switches.problem !== said) on.says(switches.problem);
+    said = switches.problem;
     const cursor = JSON.parse(read("events") ?? "null") as Cursor | null ?? { id: "", time: new Date(0).toISOString() };
     for (const event of eventsAfter(cursor)) {
       if (stop.aborted) return;
       const chat = read("chat");
-      if (chat !== null) {
+      if (chat !== null && switches.on.has(event.event)) {
         try {
-          await sendEvent(service, token, chat, event, stop);
+          await sendEvent(service, token, chat, event, stop, on);
         } catch (error) {
           if (stop.aborted) return;
           if (!(error instanceof HiveError)) throw error;
@@ -150,18 +158,23 @@ async function sendEvents(service: Notifier, token: string, on: Told, stop: Abor
   }
 }
 
-/** Sends `event` to `chat`, and keeps what it sent. A card that the event says has stopped is given a moment to show so, as its hive ends, since its buttons go by how it stands. */
-async function sendEvent(service: Notifier, token: string, chat: string, event: Event, stop: AbortSignal): Promise<void> {
+/** Sends `event` to `chat`, and keeps what it sent. A card that the event says has stopped is given a moment to show so, as its hive ends, since its buttons go by how it stands. A pull request that waits for the human is offered to merge when it could merge now. When GitHub or git can't be asked that, the message goes without the offer, and the notifier says why. */
+async function sendEvent(service: Notifier, token: string, chat: string, event: Event, stop: AbortSignal, on: Told): Promise<void> {
   let card = event.worktree === undefined ? null : await standOf(event.worktree);
   if (event.event === "needs-human" || event.event === "failed") {
     for (const end = Date.now() + SETTLE; card?.status === "Working" && Date.now() < end && !stop.aborted; card = await standOf(event.worktree!)) await wait(250);
   }
+  const offer = await offerOf(event, card).catch((error: unknown) => {
+    on.says(`The ${event.event} message of ${event.card ?? event.repo} offers no merge, since ${wrongWith(error).replace(/[^.]$/, "$&.")}`);
+    return null;
+  });
   const all = readSent();
   const n = all.next;
-  const { text, sending, links, keys } = messageOf(event, card, n);
+  const { text, sending, links, keys, actions, merge } = messageOf(event, card, n, offer);
   const message = await service.send(token, chat, text, sending);
   const now = Date.now();
-  saveSent({ next: n + 1, sent: [...all.sent.filter(({ at }) => at > now - KEPT_DAYS * DAY), { n, chat, message, at: now, text, links, worktree: event.worktree ?? null, keys }] });
+  const sent: Sent = { n, chat, message, at: now, text, links, worktree: event.worktree ?? null, keys, actions, ...(merge !== undefined && { merge }) };
+  saveSent({ next: n + 1, sent: [...all.sent.filter(({ at }) => at > now - KEPT_DAYS * DAY), sent] });
 }
 
 /** The messages sent of events, and the number of the next. */
@@ -197,6 +210,7 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     const press = pressOf(update.press.data);
     if (press === null) return;
     sent = all.find(({ n }) => n === press.n);
+    if (sent !== undefined && MERGING.includes(press.letter)) return seeToMerge(service, token, sent, press.letter, on);
     asked = { letter: press.letter };
   } else if (update.replyTo !== null && update.text.trim() !== "") {
     sent = all.find(({ message }) => message === update.replyTo);
@@ -211,12 +225,34 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     outcome = ok ? `Sent: ${way.shown}` : `Not sent: ${way.shown} failed: ${said}`;
     on.says(`${ok ? "Ran" : "Couldn't run"} ${way.shown.split(" ").slice(0, 2).join(" ")} in ${sent.worktree}.`);
   }
+  await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
+}
+
+/** Puts `text` and `buttons` in place of what the message `sent` had. When it can't, the notifier says why, and goes on. */
+async function editSent(service: Notifier, token: string, sent: Sent, text: string, buttons: Button[][], on: Told): Promise<void> {
   try {
-    await service.edit(token, chat, sent.message, `${sent.text}\n\n${outcome}`.slice(0, 4096), [sent.links]);
+    await service.edit(token, sent.chat, sent.message, text.slice(0, 4096), buttons);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     on.says(error.message);
   }
+}
+
+/**
+ * Does what a button that merges asks of the message `sent`. Merge asks first,
+ * with Cancel before Merge, so that a second tap in the same place cancels.
+ * Cancel puts the message back as it was sent. The Merge under the question
+ * reads the pull request again, merges it only when it is still as the message
+ * showed it, and the message then says whether it merged, or why not.
+ */
+async function seeToMerge(service: Notifier, token: string, sent: Sent, letter: Letter, on: Told): Promise<void> {
+  const offered = sent.merge;
+  if (offered === undefined || sent.worktree === null) return editSent(service, token, sent, `${sent.text}\n\nNot merged: this message offers no merge.`, [sent.links], on);
+  if (letter === "m") return editSent(service, token, sent, `${sent.text}\n\n${confirmOf(offered)}`, [buttonsOf(sent.n, ["x", "g"]), sent.links], on);
+  if (letter === "x") return editSent(service, token, sent, sent.text, [buttonsOf(sent.n, sent.actions ?? ["m"]), sent.links], on);
+  const { merged, outcome } = await mergeOffered(sent.worktree, offered);
+  on.says(merged ? `Merged ${offered.url}, as the paired chat asked.` : `Didn't merge ${offered.url}, as the paired chat asked. ${outcome}`);
+  await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
 }
 
 /** Pairs the chat of `update` when it sends the code and no chat is paired yet, and does what the paired chat asks. Any other chat gets no answer, and is noted by its id alone, since its text can be anything. */

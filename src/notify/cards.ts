@@ -7,16 +7,24 @@
 import { execFile } from "node:child_process";
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import type { Event, EventName } from "../events.ts";
-import { readRun } from "../store.ts";
+import { readRun } from "../run-file.ts";
 import { NOTIFIERS } from "./index.ts";
+import { heldLines } from "./merge.ts";
+import type { Offer } from "./merge.ts";
 import type { Button, Sending } from "./notifier.ts";
 
 /** The events that the human is pinged for, with sound. The others come with none. */
 export const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you"];
 
-/** What a button does, by the letter that its data ends with. */
-const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop" } as const;
+/** What a button does, by the letter that its data ends with. Merge asks first, and the Merge under that question merges. */
+const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel" } as const;
 export type Letter = keyof typeof ACTIONS;
+
+/** The letters of the buttons that merge, or lead to that, which act on the pull request and run no command. */
+export const MERGING: Letter[] = ["m", "g", "x"];
+
+/** The buttons of `letters` under the message with number `n`, in a row. */
+export const buttonsOf = (n: number, letters: Letter[]): Button[] => letters.map((letter) => ({ text: ACTIONS[letter], data: `${n}:${letter}` }));
 
 /** What tells whether the card still stands as it did when its message was sent: the keys of the Dashboard's ways to go on with it, or to stop it. */
 export interface Keys {
@@ -45,6 +53,10 @@ export interface Sent {
   /** The card's worktree, or null when the event is of no card. */
   worktree: string | null;
   keys: Keys;
+  /** The buttons it was sent with that act, which Cancel puts back. A message sent before hive kept them has none. */
+  actions?: Letter[];
+  /** What it offers to merge, when it does. */
+  merge?: Omit<Offer, "held">;
 }
 
 /** How the card in `worktree` stands now, as the Dashboard reads it, or null when there is none there or it can't be read. The Dashboard's code is loaded only then, so that a hive with no panel beside it runs as ever until an event of a card comes. */
@@ -57,10 +69,11 @@ export async function standOf(worktree: string): Promise<Card | null> {
   }
 }
 
-/** What is sent of `event`, given how its card stands now, as the message with number `n`: its text, how it is sent, its links, and its keys. */
-export function messageOf(event: Event, card: Card | null, n: number): { text: string; sending: Sending; links: Button[]; keys: Keys } {
+/** What is sent of `event`, given how its card stands now and what it offers to merge, as the message with number `n`: its text, how it is sent, its links, its keys and its buttons that act. Only a message of a pull request that waits for the human offers a merge. */
+export function messageOf(event: Event, card: Card | null, n: number, offer: Offer | null = null): { text: string; sending: Sending; links: Button[]; keys: Keys; actions: Letter[]; merge?: Omit<Offer, "held"> } {
   const head = event.card !== undefined ? `${event.card}: ${event.title ?? ""}`.trim() : event.routine !== undefined ? `Routine ${event.routine}` : event.repo.split("/").at(-1)!;
-  const text = `${head}\n${event.summary}`;
+  const merges = event.event === "waiting-on-you" ? offer : null;
+  const text = `${head}\n${event.summary}${merges === null ? "" : `\n\n${heldLines(merges)}`}`;
   const links: Button[] = [
     ...(event.pull === undefined ? [] : [{ text: "Open PR", url: event.pull }]),
     ...(event.issue === undefined ? [] : [{ text: /^https:\/\/linear\.app\//.test(event.issue) ? "Open in Linear" : "Open issue", url: event.issue }]),
@@ -84,13 +97,15 @@ export function messageOf(event: Event, card: Card | null, n: number): { text: s
       actions.push("s");
     }
   }
-  const buttons = [actions.map((letter) => ({ text: ACTIONS[letter], data: `${n}:${letter}` })), links];
-  return { text, sending: { silent: !PINGS.includes(event.event), buttons }, links, keys };
+  if (merges !== null) actions.push("m");
+  const buttons = [buttonsOf(n, actions), links];
+  const merge = merges === null ? {} : { merge: { url: merges.url, commit: merges.commit, base: merges.base, name: merges.name } };
+  return { text, sending: { silent: !PINGS.includes(event.event), buttons }, links, keys, actions, ...merge };
 }
 
 /** What a press's data asks of which message, or null when it is no such data. */
 export function pressOf(data: string): { n: number; letter: Letter } | null {
-  const [, n, letter] = /^(\d+):([yars])$/.exec(data) ?? [];
+  const [, n, letter] = /^(\d+):([yarsmgx])$/.exec(data) ?? [];
   return n === undefined ? null : { n: Number(n), letter: letter as Letter };
 }
 
@@ -122,6 +137,8 @@ export function wayOf(sent: Sent, asked: Asked, card: Card | null): { command: s
       return sent.keys.resume !== undefined && card.resume?.key === sent.keys.resume ? way(card.resume.command, "hive resume") : stale("the card is no longer stuck where it was");
     case "s":
       return sent.keys.stop !== undefined && card.stop !== null && stopKeyOf(card) === sent.keys.stop ? way(card.stop.command, "hive stop") : stale("the card is no longer working where it was");
+    default:
+      return { not: "Not sent: this button runs no command." }; // Those that merge are seen to by themselves.
   }
 }
 

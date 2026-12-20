@@ -430,34 +430,37 @@ export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { 
  * port 55001, cache on 55002 and any other on 55009. With `fails`, a call
  * whose arguments have it fails, and says so as Docker would.
  *
- * `docker ps` lists the worktree of each stack that is up, which are those that
- * `stacks` sets and those that `up` brought up since, until `down` takes them
- * down. Its calls aren't among `calls`. It also puts a sysctl first on the
- * PATH, which says that the Mac has 16 GB and normal memory pressure, unless
- * `memory` says otherwise, with pressure as macOS has it: 1, 2 or 4.
+ * `docker ps` lists a container of each stack that is up, as hive asks for them:
+ * the worktree that it is labelled with, or with the Compose project too when
+ * hive asks for that. They are `stacks`, which are those that `setStacks` sets,
+ * and those that `up` brought up since, until `down` takes them down. Its
+ * calls aren't among `calls`. It also puts a sysctl first on the PATH, which
+ * says that the Mac has 16 GB and normal memory pressure, unless `memory`
+ * says otherwise, with pressure as macOS has it: 1, 2 or 4.
  */
-export function fakeDocker(t: TestContext, fails?: { when: string; says: string }): { calls: () => string[]; compose: () => string; stacks: (worktrees: string[]) => void; up: () => string[]; lineAtDown: () => { checkout: string; state: string }[]; memory: (set: { size?: number; pressure?: number }) => void } {
+export function fakeDocker(t: TestContext, fails?: { when: string; says: string }, stacks: { project: string; worktree: string }[] = []): { calls: () => string[]; compose: () => string; stacks: (worktrees: string[]) => void; up: () => string[]; lineAtDown: () => { checkout: string; state: string }[]; memory: (set: { size?: number; pressure?: number }) => void } {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const [log, compose, stacks, size, pressure] = ["log", "compose.yaml", "stacks", "size", "pressure"].map((name) => path.join(folder, name)) as [string, string, string, string, string];
-  writeFileSync(stacks, "");
+  const [log, compose, listed, size, pressure] = ["log", "compose.yaml", "ps", "size", "pressure"].map((name) => path.join(folder, name)) as [string, string, string, string, string];
+  const hold = (held: { project: string; worktree: string }[]) => writeFileSync(listed, held.map(({ project, worktree }) => `${project}\t${worktree}\n`).join(""));
+  hold(stacks);
   writeFileSync(size, String(16 * 1024 ** 3));
   writeFileSync(pressure, "1");
   const failing = fails === undefined ? "" : `case "$*" in *"${fails.when}"*) echo "${fails.says}" >&2; exit 1 ;; esac\n`;
   const ports = `case "$*" in *" port db "*) echo 0.0.0.0:55001 ;; *" port cache "*) echo 0.0.0.0:55002 ;; *) echo 0.0.0.0:55009 ;; esac`;
-  const listed = `[ "$1" != ps ] || { ${failing.replaceAll("\n", "; ")}cat "${stacks}"; exit 0; }\n`;
-  const upped = `case "$*" in *" up "*) sed -n 's/^ *hive\\.worktree: //p' "${compose}" | head -n 1 >> "${stacks}" ;; esac\n`;
+  const lists = `[ "$1" != ps ] || { ${failing.replaceAll("\n", "; ")}case "$*" in *compose.project*) cat "${listed}" ;; *) cut -f2 "${listed}" ;; esac; exit 0; }\n`;
+  const upped = `case "$*" in *" up "*) printf '%s\\t%s\\n' "$3" "$(sed -n 's/^ *hive\\.worktree: //p' "${compose}" | head -n 1)" >> "${listed}" ;; esac\n`;
   // What the line of cards for a service slot holds as a stack goes down, which a hive that swaps its stack is to keep its place in.
-  const downed = `case "$*" in *" down "*) for one in "$HOME"/.hive/services-line/*; do [ ! -f "$one" ] || { cat "$one"; echo; } >> "${folder}/line-at-down"; done; while read -r one; do [ "hive-$(basename "$one")" = "$3" ] || echo "$one"; done < "${stacks}" > "${stacks}.new"; mv "${stacks}.new" "${stacks}" ;; esac\n`;
+  const downed = `case "$*" in *" down "*) for one in "$HOME"/.hive/services-line/*; do [ ! -f "$one" ] || { cat "$one"; echo; } >> "${folder}/line-at-down"; done; while IFS= read -r one; do [ "\${one%%\t*}" = "$3" ] || printf '%s\\n' "$one"; done < "${listed}" > "${listed}.new"; mv "${listed}.new" "${listed}" ;; esac\n`;
   commands(t, {
-    docker: `${listed}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}case "$*" in *" port "*) ${ports} ;; esac`,
+    docker: `${lists}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}case "$*" in *" port "*) ${ports} ;; esac`,
     sysctl: `for name in "$@"; do case "$name" in hw.memsize) echo "hw.memsize: $(cat "${size}")" ;; kern.memorystatus_vm_pressure_level) echo "kern.memorystatus_vm_pressure_level: $(cat "${pressure}")" ;; esac; done`,
   });
   return {
     calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []),
     compose: () => readFileSync(compose, "utf8"),
-    stacks: (worktrees) => writeFileSync(stacks, worktrees.map((one) => `${one}\n`).join("")),
-    up: () => readFileSync(stacks, "utf8").split("\n").filter(Boolean),
+    stacks: (worktrees) => hold(worktrees.map((worktree) => ({ project: `hive-${path.basename(worktree)}`, worktree }))),
+    up: () => readFileSync(listed, "utf8").split("\n").filter(Boolean).map((line) => line.split("\t")[1]!),
     lineAtDown: () => {
       const file = path.join(folder, "line-at-down");
       return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { checkout: string; state: string }) : [];

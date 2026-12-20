@@ -12,8 +12,11 @@ import { setTimeout } from "node:timers/promises";
 import { stringify } from "yaml";
 import { HiveError } from "./error.ts";
 import type { StepServices } from "./factory.ts";
+import { hiveFolder, save } from "./files.ts";
+import { ignoreFile } from "./git.ts";
+import { isGoing, thisProcess } from "./lock.ts";
 import { nth } from "./plain.ts";
-import { clearServicesWait, hiveFolder, ignoreFile, isGoing, noteServicesWait, save, thisProcess } from "./store.ts";
+import { clearServicesWait, noteServicesWait } from "./services-wait.ts";
 
 /** The recipes that hive knows how to run. */
 export const RECIPES = ["postgres", "redis", "command"] as const;
@@ -487,6 +490,43 @@ export async function takeSlot(folder: string): Promise<() => void> {
   return leave;
 }
 
+/** A Compose project that hive brought up for a card, by its name, and the worktree that its containers are labelled with. */
+export interface Stack {
+  project: string;
+  worktree: string;
+}
+
+/**
+ * The Compose projects whose containers have hive's label, running or not,
+ * since a stopped one still holds its volumes, each once, with its worktree.
+ * Docker runs in `folder`. Gives Docker's reason instead when it can't be asked,
+ * as when it isn't installed or isn't running. It never throws.
+ */
+export function hiveStacks(folder: string): Stack[] | { why: string } {
+  const listed = docker(folder, ["ps", "-a", "--filter", `label=${WORKTREE_LABEL}`, "--format", `{{.Label "com.docker.compose.project"}}\t{{.Label "${WORKTREE_LABEL}"}}`]);
+  if (!listed.ok) return { why: listed.said || "Docker said nothing of why." };
+  const stacks = new Map<string, string>();
+  for (const line of listed.said.split("\n")) {
+    const [project = "", worktree = ""] = line.split("\t");
+    if (project !== "" && worktree !== "" && !stacks.has(project)) stacks.set(project, worktree);
+  }
+  return [...stacks].map(([project, worktree]) => ({ project, worktree }));
+}
+
+/**
+ * Brings down `stack`, with its volumes, with Docker run in `folder`, since its
+ * worktree may be gone, and removes the file in the worktree that says where its
+ * services were. Gives Docker's reason when it fails, and null when it worked.
+ * It never throws.
+ */
+export function stackDown(folder: string, { project, worktree }: Stack): string | null {
+  const down = docker(folder, ["compose", "-p", project, "down", "-v"]);
+  if (!down.ok) return down.said || "Docker said nothing of why.";
+  upIn.delete(worktree);
+  rmSync(path.join(worktree, SERVICES_FILE), { force: true });
+  return null;
+}
+
 /** The services that are up, for the agent: where each is, and the file that has the same. */
 export function servicesPrompt(addresses: ServiceUp[]): string {
   if (addresses.length === 0) return "";
@@ -498,7 +538,27 @@ hive has brought these up for this step, in containers of this card's own, on po
 
 ${lines.join("\n")}
 
-The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them.`;
+The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them. Your commands can connect to these at localhost, though to no other host, and \`hive test\` runs the tests on this Mac with the variables in that file.`;
+}
+
+/** A variable of SERVICES_FILE, as servicesFor writes it. */
+const SERVICE_VARIABLE = /^([A-Z0-9_]+_(?:HOST|PORT))=(.*)$/;
+
+/**
+ * The host and port of each service that SERVICES_FILE in `folder` has, as
+ * variables, or none when it isn't there. Only those of the form that
+ * servicesFor writes are taken, since the agent can write the file too, and
+ * shouldn't set PATH and such for the tests through it.
+ */
+export function servicesEnv(folder: string): Record<string, string> {
+  let text: string;
+  try {
+    text = readFileSync(path.join(folder, SERVICES_FILE), "utf8");
+  } catch {
+    return {};
+  }
+  const lines = text.split("\n").map((line) => SERVICE_VARIABLE.exec(line));
+  return Object.fromEntries(lines.filter((found) => found !== null).map(([, name, value]) => [name!, value!]));
 }
 
 /** A service's name as the start of a variable's: in capitals, with anything but letters and digits as _. */

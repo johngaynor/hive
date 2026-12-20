@@ -13,7 +13,8 @@ import { copyDesigns } from "./design.ts";
 import { HiveError, saidBy } from "./error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
-import { git, isStarting, readRun, works } from "./store.ts";
+import { git, works } from "./git.ts";
+import { isStarting, readRun } from "./run-file.ts";
 
 export interface Worktree {
   /** Its folder, as an absolute path. */
@@ -104,7 +105,7 @@ function wasOvertaken(error: unknown): boolean {
 }
 
 /** The folder that holds the worktrees of the repo's cards. */
-function besides(repo: string): string {
+export function besides(repo: string): string {
   return `${repo}-worktrees`;
 }
 
