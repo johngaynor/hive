@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,10 +10,12 @@ import { readFactory } from "../src/factory.ts";
 import { noteInUse } from "../src/in-use.ts";
 import { runCard } from "../src/run.ts";
 import { countTests, fileOf, git, lockRun, noteRoutine, saveRun } from "../src/store.ts";
+import type { Run } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "./dispatching.ts";
 import { answered, clonedRepo, commands, fakeGh, modeOf, newRun, setEnv, until } from "./fake-claude.ts";
+import { fakeDispatcher } from "./fake-dispatcher.ts";
 import { remember } from "./leftovers.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
@@ -372,6 +374,41 @@ test("while a step runs the tests, the watch says so, and the log has when they 
     ],
   );
 });
+
+/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked. */
+const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean][] = [
+  ["at a step whose services are up, the tests run in the checkout, with their addresses, and not through the dispatcher", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false],
+  ["at a step that has no services, the tests go through the dispatcher, whatever file is in the checkout", [], true],
+  ["by hand, the tests go through the dispatcher, whatever file is in the checkout", null, true],
+];
+
+for (const [what, handoffs, through] of SERVICES_RUNS) {
+  test(`while a dispatcher runs, ${what}`, async (t) => {
+    let asked = false;
+    await fakeDispatcher(t, (to) => {
+      asked = true;
+      to.writeHead(500).end("Not now.");
+    });
+    commands(t, { just: 'echo "$DB_HOST:$DB_PORT"' });
+    const { checkout } = clonedRepo(t);
+    const card = makeWorktree(checkout, "A card");
+    writeFileSync(path.join(card.folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
+    if (handoffs !== null) {
+      saveRun({ ...newRun("A card", card.folder), handoffs });
+      t.after(lockRun(card.folder)!);
+    }
+    const ran = await new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
+      execFile(process.execPath, [CLI, "test"], { cwd: card.folder, encoding: "utf8" }, (error, stdout, stderr) => done({ status: error === null ? 0 : (error.code as number | null), stdout, stderr }));
+    });
+    assert.equal(asked, through);
+    if (through) {
+      assert.equal(ran.status, 1);
+      assert.match(ran.stderr, /^The dispatcher didn't take the tests\./);
+    } else {
+      assert.deepEqual(ran, { status: 0, stdout: "localhost:55001\n", stderr: "The card's services are up, so the tests run here.\n" }, "only the variables of the services are taken from the file");
+    }
+  });
+}
 
 for (const [whose, forAgent] of [["by hand", undefined], ["of an agent's", "yes"]] as const) {
   test(`stopping hive test stops the tests of a run ${whose}, which neither passed nor failed, and what they printed is there`, async (t) => {

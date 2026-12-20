@@ -37,6 +37,7 @@ import { fileOf, git } from "./git.ts";
 import { routineIn } from "./routine-note.ts";
 import type { RoutineNote } from "./routine-note.ts";
 import { isLocked, readRun } from "./run-file.ts";
+import { SERVICES_FILE, servicesEnv } from "./services.ts";
 import { countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -73,7 +74,9 @@ exit $code`;
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
- * not at all. However long
+ * not at all. At a step whose services are up, they always run here, outside
+ * the dispatcher's queue, with where the services are in their environment, since
+ * the stack is on this computer. However long
  * a run takes, it goes on while its tests report, since a busy machine can make
  * any run a long one. It is ended, as failed, when no test has reported for 5
  * minutes, or when it hasn't ended a minute after its last test did. The
@@ -92,23 +95,28 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     if (why !== null) throw new HiveError(why);
   }
   if (routine !== null) return testForRoutine(checkout, routine);
-  if (dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
+  const run = readRun(checkout);
+  const inStep = run !== null && isLocked(checkout);
+  const factory = inStep ? readFactory(run.factory) : undefined;
+  const step = inStep ? position(factory!, run).next : undefined;
+  // The stack is on this Mac, so the tests have to be too. Both are asked, so that a file that the agent writes at a step with none doesn't count.
+  const services = step !== undefined && factory!.steps[step]?.services !== "none" && existsSync(path.join(checkout, SERVICES_FILE)) ? servicesEnv(checkout) : null;
+  if (services !== null || dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   try {
-    const run = readRun(checkout);
-    const inStep = run !== null && isLocked(checkout);
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
-    const dispatcher = dispatcherHere();
+    const dispatcher = services === null ? dispatcherHere() : null;
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
-    if (dispatcher === null) sayNone();
+    if (services !== null) console.error("The card's services are up, so the tests run here.");
+    else if (dispatcher === null) sayNone();
     const test = async () => {
       const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`, { areas });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
-      return counted(checkout, through ?? (await testNoted(checkout, { areas })), { card, areas: some });
+      return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {} })), { card, areas: some });
     };
-    const { code } = await (inStep ? logTests(checkout, run, position(readFactory(run.factory), run).next, test, some) : test());
+    const { code } = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
     return code;
   } finally {
     free();
@@ -397,6 +405,8 @@ function noteIfPossible(folder: string, doing: string): void {
 interface Own {
   out?: number | undefined;
   areas?: string[];
+  /** More variables for the tests, when they run here, such as where the card's services are. */
+  env?: Record<string, string>;
 }
 
 /** Runs them here at once, with no dispatcher to wait for. */
@@ -483,21 +493,21 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
 }
 
 /** Runs them here. `out` is as in printing, and `areas` as in Own. */
-async function testHere(folder: string, { out, areas = [] }: Own): Promise<Tested> {
+async function testHere(folder: string, { out, areas = [], env = {} }: Own): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
-    const tested = await testInto(folder, file ?? "inherit", areas);
+    const tested = await testInto(folder, file ?? "inherit", areas, env);
     return { ...tested, report: readReport(folder), failed: countTests(folder).failed };
   });
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. */
-async function testInto(folder: string, out: number | "inherit", areas: string[]): Promise<Tested> {
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. */
+async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>): Promise<Tested> {
   const { shell, script, done } = sandboxed(folder);
   try {
     noteTests(folder, "running the tests", areas);
     const report = testsReport(folder);
     const watch = await watchRun(report, out);
-    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
+    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), ...env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
     watch.begin(tests);
     let times = "";
     tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
