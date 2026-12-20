@@ -3,11 +3,12 @@
 // first has GitHub update its branch when a check failed and that is behind,
 // and has it update the branch too when its checks passed and GitHub holds it
 // back only for being behind, while auto-merge is on. A card whose failed check
-// was put in issues waits for those first.
+// was put in issues waits for those first. A review that asks for changes, by
+// the account that gh is signed in as, sends the card back too, once for each.
 
 import { askOnIssue, endsOf } from "../card/card.ts";
-import { isBehind, updateBranch } from "../git/github.ts";
-import type { Pull } from "../git/github.ts";
+import { isBehind, reviewComments, signedInAs, turnOffAutoMerge, updateBranch } from "../git/github.ts";
+import type { Pull, Review, ReviewComment } from "../git/github.ts";
 import { noteDid } from "../log.ts";
 import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentFor } from "../card/run.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";
@@ -21,7 +22,7 @@ import { stopOf } from "./watch-stands.ts";
 import { wrongWith } from "../git/worktree.ts";
 import type { Worktree } from "../git/worktree.ts";
 
-export { noteUpdated, problemOf, sayUpdated, seeToUpdate, seeToWait, sendBack, settle, triedTooOften };
+export { REVIEW_OPEN, noteUpdated, problemOf, sayUpdated, seeToReview, seeToUpdate, seeToWait, sendBack, settle, triedTooOften };
 
 /**
  * How a card stands that waits for `issues`, the ones that the cards of its
@@ -78,9 +79,87 @@ async function seeToWait(watch: Watch, card: Worktree, run: Run, pull: Pull, iss
 
 const FAILED_CHECK = "has a failed check";
 
-/** Whether the watch has sent the card back as often as it may since a human last answered, or since a try last put things right. */
+/** What a card that the human's review sent back is listed for, after "as its pull request". */
+const REVIEWED = "has your review asking for changes";
+/** Why the watch merges nothing, and has GitHub merge nothing, while such a review is open. */
+const REVIEW_OPEN = "your review asks for changes on it";
+/** The states of a review that neither ask for changes nor take back one that did. */
+const ONLY_SAYS = ["COMMENTED", "PENDING"];
+
+/**
+ * Sees to the reviews of the open pull request of a card at its end. The newest
+ * review that isn't only a comment, by the account that gh is signed in as, is
+ * open when it asks for changes. One that no hand-off has a note of sends the
+ * card back to its last step, with its text and the comments on its lines, once
+ * auto-merge is off, as only the owner of hive's keys may tell an agent what to
+ * do. A review by anyone else that asks for changes sends nothing back, and that
+ * is said once for each. When GitHub can't say what is needed, it says why once,
+ * until that changes, sends nothing back and merges nothing, and the next pass
+ * asks again. Gives back how the card stands when it was sent back or couldn't
+ * be, and else whether a review of the human's that asks for changes is open,
+ * which holds back any merge.
+ */
+async function seeToReview(watch: Watch, card: Worktree, run: Run, pull: Pull, stop?: AbortSignal): Promise<{ stands?: Status; open: boolean }> {
+  if (!pull.reviews.some(({ state }) => state === "CHANGES_REQUESTED")) return { open: false };
+  const { inHand, needsYou } = standsOf(card);
+  let review: Review | undefined;
+  let comments: ReviewComment[] = [];
+  let login: string;
+  try {
+    login = watch.login ??= await signedInAs(card);
+    review = pull.reviews.findLast(({ by, state }) => by === login && !ONLY_SAYS.includes(state));
+    if (review?.state !== "CHANGES_REQUESTED") review = undefined;
+    else if (wasSentFor(run, review)) return { open: true };
+    else comments = await reviewComments(card, review.id);
+    watch.reviewReadSaid.delete(card.folder);
+  } catch (error) {
+    const why = wrongWith(error);
+    const stands = needsYou(`its pull request has a review that asks for changes, but hive couldn't read it, so it sends nothing back and merges nothing until it can: ${firstLine(why)}, ${pull.url}`);
+    if (stop !== undefined && (await isStopped(stop))) return { stands, open: true }; // That may be all that was wrong.
+    if (watch.reviewReadSaid.get(card.folder) !== why) {
+      watch.reviewReadSaid.set(card.folder, why);
+      watch.on.chained?.(`hive couldn't read the review that asks for changes on ${pull.url}, so it doesn't send ${nameOf(card)} back for it yet, and tries again on the next pass:\n${why}`);
+      noteDid(watch.repo, { name: issueOf(run), text: `The review on ${numberOf(pull)} couldn't be read: ${firstLine(why)}`, pull: numberOf(pull) });
+    }
+    return { stands, open: true };
+  }
+
+  for (const { id, by } of pull.reviews.filter(({ by, state }) => state === "CHANGES_REQUESTED" && by !== login)) {
+    if (watch.reviewsSaid.has(id)) continue;
+    watch.reviewsSaid.add(id);
+    watch.on.chained?.(`hive doesn't send ${nameOf(card)} back for the review by ${by} that asks for changes on ${pull.url}, since only a review by ${login}, whom gh is signed in as, sends a card back, as its text would be told to an agent. Ask for those changes in a review of your own to have the card make them.`);
+    noteDid(watch.repo, { name: issueOf(run), text: `Not sent back for the review by ${by} on ${numberOf(pull)}, since only your own counts`, pull: numberOf(pull) });
+  }
+  if (review === undefined) return { open: false };
+
+  try {
+    // First, or GitHub could merge what the step pushes before the review is seen to.
+    if (pull.autoMerge) await turnOffAutoMerge(card, pull);
+  } catch (error) {
+    return { stands: needsYou(`your review asks for changes on ${pull.url}, and the card isn't sent back, since ${wrongWith(error)}`), open: true };
+  }
+  const note: Note = { problem: REVIEWED, commit: pull.commit, text: reviewText(pull, review, comments), review: review.id };
+  return { stands: inHand(sendBack(watch, card, run, stop, { note, pull, also: "" })), open: true };
+}
+
+/** Whether the card was sent back for `review` before. */
+function wasSentFor({ handoffs }: Run, review: Review): boolean {
+  return handoffs.some(({ note }) => note?.review === review.id);
+}
+
+/** What the step's agent is told of the human's review: its text, then each comment on a line of a file. */
+function reviewText({ url, commit }: Pull, { body }: Review, comments: ReviewComment[]): string {
+  const where = ({ path, line }: ReviewComment) => `On \`${path}\`${line === null ? "" : ` line ${line}`}`;
+  return [
+    `The review of the pull request ${url} asks for changes, at its newest commit, ${commit}.`,
+    ...(body.trim() === "" ? [] : [body.trim()]),
+    ...comments.map((comment) => `${where(comment)}: ${comment.body.trim()}`),
+  ].join("\n\n");
+}
+
+/** Whether the watch has sent the card back as often as it may since a human last answered or reviewed the pull request, or since a try last put things right. */
 function triedTooOften({ handoffs }: Run): boolean {
-  const last = handoffs.findLastIndex(({ answers, settled }) => answers.length > 0 || settled);
+  const last = handoffs.findLastIndex(({ answers, settled, note }) => answers.length > 0 || settled || note?.review !== undefined);
   // A hand-off's note comes after its answers and after it settled anything, so it counts.
   return handoffs.slice(Math.max(last, 0)).filter(({ note }) => note !== undefined).length >= MOST_TIMES;
 }
@@ -94,7 +173,8 @@ function settle(card: Worktree, run: Run, { conflicts, checks }: Pull): void {
   const note = sentFor(run);
   const last = run.handoffs.at(-1)!;
   const putRight = note?.problem === FAILED_CHECK ? checks === "passed" : !conflicts;
-  if (note === undefined || last.settled || !putRight) return;
+  // A review counts as the human's word already, as triedTooOften has it.
+  if (note === undefined || note.review !== undefined || last.settled || !putRight) return;
   changeRun(card, run, () => (last.settled = true));
 }
 
@@ -205,13 +285,14 @@ function sendBack(watch: Watch, card: Worktree, run: Run, stop?: AbortSignal, ba
     const last = run.handoffs.at(-1)!;
     last.note = back.note;
     saveRun(run);
-    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${last.step}, since ${whyBack(back.pull)}${back.also}`, pull: numberOf(back.pull) });
+    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${last.step}, since ${whyBack(back.pull, back.note)}${back.also}`, pull: numberOf(back.pull) });
   }
   carryOn(watch, run, free, stop);
   return `${running(card)}${back?.also ?? ""}`;
 }
 
-/** What an open pull request that problemOf finds something wrong with is sent back for, in a few words. */
-function whyBack(pull: Pull): string {
+/** What an open pull request that problemOf finds something wrong with, or that the human's review asks changes of, is sent back for, in a few words. */
+function whyBack(pull: Pull, note: Note): string {
+  if (note.review !== undefined) return `your review on ${numberOf(pull)} asks for changes`;
   return pull.conflicts ? `${numberOf(pull)} conflicts with ${pull.base}` : `a check failed on ${numberOf(pull)}: ${pull.failed.join(", ")}`;
 }

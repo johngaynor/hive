@@ -43,7 +43,7 @@ test("show --mermaid prints every way in and every edge of the factory as a flow
     '  review -->|"Nothing must be fixed."| pr',
     '  review -->|"Something must be fixed."| build',
     '  pr -->|"The pull request is open and has all of the work."| done',
-    '  pr -->|"You settled a conflict or fixed a failed check and have not pushed it."| review',
+    '  pr -->|"You settled a conflict, fixed a failed check or made the changes of the human\'s review, and have not pushed it."| review',
     "",
   ]);
 
