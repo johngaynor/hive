@@ -966,7 +966,6 @@ async function alone(folder: string, work: () => Promise<void>): Promise<void> {
   }
 }
 
-/** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
 /** Runs the test areas of what has changed in `folder`, or all the tests, having said which and why. */
 async function testChanged(folder: string): Promise<number> {
   const { areas, says } = changedAreas(folder);
@@ -974,6 +973,7 @@ async function testChanged(folder: string): Promise<number> {
   return runTests(folder, areas);
 }
 
+/** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
 function checkout(): string {
   const folder = checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd());
   if (folder === null) throw new HiveError("Run this from a checkout of the card's repo. This folder isn't in one.");

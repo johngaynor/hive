@@ -72,6 +72,7 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["no change", () => {}, "", all("no file has changed against origin's default branch.")],
   ["no test/changed.yaml", (c) => (rmSync(path.join(c, "test/changed.yaml")), write(c, "src/watch/watch-main.ts")), "", all("this repo has no test/changed.yaml.")],
   ["no origin", (c) => (git(c, "remote", "remove", "origin"), write(c, "src/watch/watch-main.ts")), "", all("this repo has no origin to tell what changed against.")],
+  ["a just test that takes no areas", (c) => write(c, "justfile", "test:\n    @echo all\n"), "all", all("this repo's just test takes no areas.")],
 ];
 
 for (const [what, change, areas, says] of PICKED) {
@@ -82,13 +83,6 @@ for (const [what, change, areas, says] of PICKED) {
     assert.deepEqual([status, stdout, stderr], [0, `${areas}\n`, `${says}\n${RUNS_HERE}`]);
   });
 }
-
-test("hive test --changed runs all the tests, and says why, where just test takes no areas", (t) => {
-  const checkout = based(t);
-  write(checkout, "justfile", "test:\n    @echo all\n");
-  const { status, stdout, stderr } = hiveTest(checkout, "--changed");
-  assert.deepEqual([status, stdout, stderr], [0, "all\n", `${all("this repo's just test takes no areas.")}\n${RUNS_HERE}`]);
-});
 
 test("hive test --changed runs all of a routine's tests, and says why", (t) => {
   const checkout = based(t);
