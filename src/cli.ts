@@ -40,7 +40,7 @@ import { lockWatch, watchOf } from "./watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
 import type { SpaceListing } from "./space.ts";
-import { newSpace, removeSpace } from "./space-edit.ts";
+import { newSpace, removeSpace, setFactory } from "./space-edit.ts";
 import type { SpaceChange, SpaceRemoval } from "./space-edit.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
@@ -66,6 +66,10 @@ const USAGE = `Usage:
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing. With --json, for a program
+  hive space factory <space> <factory> [--dry-run] [--json]
+                              Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
+                              The file's comments and other keys stay as they were, and cards under way keep their factory.
+                              Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space remove <space> [--dry-run] [--json]
                               Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
                               It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
@@ -140,6 +144,7 @@ try {
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
+  else if (command === "space" && args[0] === "factory") spaceFactory(args.slice(1));
   else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
@@ -245,17 +250,38 @@ function spaceNew(rest: string[]): void {
   }
   const { positionals, values } = parsed;
   if (positionals.length !== 1 || values.repo === undefined) return fail(USAGE, 2);
-  const json = values.json === true;
-  let change: SpaceChange;
+  sayChange(values.json === true, () => newSpace({ name: positionals[0]!, repo: values.repo!, factory: values.factory, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
+    written ? `Made the space ${space} in ${folder}:` : `The space ${space} would be made in ${folder}, but --dry-run writes nothing:`,
+  );
+}
+
+/** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
+function spaceFactory(rest: string[]): void {
+  let parsed;
   try {
-    change = newSpace({ name: positionals[0]!, repo: values.repo, factory: values.factory, dryRun: values["dry-run"] === true });
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  if (positionals.length !== 2) return fail(USAGE, 2);
+  sayChange(values.json === true, () => setFactory({ space: positionals[0]!, factory: positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
+    written ? `Set the factory of the space ${space} in ${folder}:` : `The factory of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`,
+  );
+}
+
+/** Says what `change` did, under the header that `header` gives it, or with `json` all of it for a program. A refusal with `json` is { refused } on stdout, with exit 1, and without it is thrown. */
+function sayChange(json: boolean, change: () => SpaceChange, header: (change: SpaceChange) => string): void {
+  let done: SpaceChange;
+  try {
+    done = change();
   } catch (error) {
     if (!json || !(error instanceof HiveError)) throw error;
     say(JSON.stringify({ refused: error.message }, null, 2));
     process.exitCode = 1;
     return;
   }
-  say(json ? JSON.stringify(change, null, 2) : spaceChangeText(change));
+  say(json ? JSON.stringify(done, null, 2) : spaceChangeText(header(done), done));
 }
 
 /** hive space remove, with what follows `remove`: removes the space, and says what it removed, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
@@ -290,9 +316,9 @@ function spaceRemovalText({ space, folder, removed, links, factories, untouched 
   return lines.join("\n");
 }
 
-/** What a hive space command changed, or would change, for a person. */
-function spaceChangeText({ space, folder, written, hiveYaml, links, untouched }: SpaceChange): string {
-  const lines = [written ? `Made the space ${space} in ${folder}:` : `The space ${space} would be made in ${folder}, but --dry-run writes nothing:`];
+/** What a hive space command changed, or would change, for a person, under `header`. */
+function spaceChangeText(header: string, { hiveYaml, links, untouched }: SpaceChange): string {
+  const lines = [header];
   if (hiveYaml.removed.length + hiveYaml.added.length > 0) lines.push("  hive.yaml:", ...hiveYaml.removed.map((line) => `    - ${line}`), ...hiveYaml.added.map((line) => `    + ${line}`));
   for (const { link, to } of links.made) lines.push(`  ${link} → ${to}`);
   for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
