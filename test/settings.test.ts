@@ -889,7 +889,7 @@ for (const [what, seen, dot, said] of NOTIFIERS) {
 function bottomBar(settings: any) {
   const { texts, ids } = read(settings.draw(THEME));
   const part = texts.slice(texts.findIndex(({ text }) => text === "Bottom bar"), texts.findIndex(({ text }) => text === "Notifications"));
-  return { said: part.map(({ text, color }) => [text, color]), bar: ids.get("settings-bar"), services: ids.get("settings-bar-services"), machines: ids.get("settings-bar-machines") };
+  return { said: part.map(({ text, color }) => [text, color]), bar: ids.get("settings-bar"), services: ids.get("settings-bar-services"), machines: ids.get("settings-bar-machines"), usage: ids.get("settings-bar-usage") };
 }
 
 /** What the dialog has kept of the bar, and what Herdr was asked to do with it. */
@@ -922,22 +922,25 @@ const SERVICES_SAYS = "The watch, the dispatcher and the notifier. Regular adds 
 const SIZE_LINE = "Thin is one line of text. Regular has room for charts and meters.";
 /** All that the section says, with how many widgets show, at Thin. */
 const MACHINES_SAYS = "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait.";
-const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], ["Machines", "foreground"], [MACHINES_SAYS, "muted"], [count, "dim"]];
-/** Each row is what is kept of the bar as the dialog opens, the widget whose switch is clicked, whether the widgets' switches are dimmed, what a click on it then keeps, how many widgets show before and after, and whether that widget is then on. */
-const WIDGET_CLICKS: [what: string, kept: object, widget: "services" | "machines", dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
-  ["the bar is on and Services shows", { "hive-bar": true }, "services", false, [["hive-bar-off", ["services"]]], "2 of 2 widgets show", "1 of 2 widgets show", false],
-  ["the bar is on and Services is off", { "hive-bar": true, "hive-bar-off": ["services"] }, "services", false, [["hive-bar-off", []]], "1 of 2 widgets show", "2 of 2 widgets show", true],
-  ["the bar is on and Machines shows", { "hive-bar": true }, "machines", false, [["hive-bar-off", ["machines"]]], "2 of 2 widgets show", "1 of 2 widgets show", false],
-  ["the bar is on and both are off", { "hive-bar": true, "hive-bar-off": ["services", "machines"] }, "machines", false, [["hive-bar-off", ["services"]]], "0 of 2 widgets show", "1 of 2 widgets show", true],
-  ["the bar is off", {}, "services", true, [], "2 of 2 widgets show", "2 of 2 widgets show", true],
-  ["the bar is off, and Machines is clicked", {}, "machines", true, [], "2 of 2 widgets show", "2 of 2 widgets show", true],
+const USAGE_SAYS = "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again.";
+const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], ["Machines", "foreground"], [MACHINES_SAYS, "muted"], ["Usage", "foreground"], [USAGE_SAYS, "muted"], [count, "dim"]];
+/** Each row is what is kept of the bar as the dialog opens, the widget whose switch is clicked, whether that switch is dimmed, what a click on it then keeps, how many widgets show before and after, and whether the widget is then on. */
+const WIDGET_CLICKS: [what: string, kept: object, widget: "services" | "machines" | "usage", dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
+  ["the bar is on and Services shows", { "hive-bar": true }, "services", false, [["hive-bar-off", ["services"]]], "3 of 3 widgets show", "2 of 3 widgets show", false],
+  ["the bar is on and Services is off", { "hive-bar": true, "hive-bar-off": ["services"] }, "services", false, [["hive-bar-off", []]], "2 of 3 widgets show", "3 of 3 widgets show", true],
+  ["the bar is on and Machines shows", { "hive-bar": true }, "machines", false, [["hive-bar-off", ["machines"]]], "3 of 3 widgets show", "2 of 3 widgets show", false],
+  ["the bar is on and Usage shows, as it does by default", { "hive-bar": true }, "usage", false, [["hive-bar-off", ["usage"]]], "3 of 3 widgets show", "2 of 3 widgets show", false],
+  ["the bar is on and every widget is off", { "hive-bar": true, "hive-bar-off": ["services", "machines", "usage"] }, "usage", false, [["hive-bar-off", ["services", "machines"]]], "0 of 3 widgets show", "1 of 3 widgets show", true],
+  ["the bar is off", {}, "services", true, [], "3 of 3 widgets show", "3 of 3 widgets show", true],
+  ["the bar is off, and Machines is clicked", {}, "machines", true, [], "3 of 3 widgets show", "3 of 3 widgets show", true],
+  ["the bar is off, and Usage is clicked", {}, "usage", true, [], "3 of 3 widgets show", "3 of 3 widgets show", true],
 ];
 for (const [what, kept, widget, dimmed, sets, before, after, on] of WIDGET_CLICKS) {
-  test(`while ${what}, the Bottom bar section lists Services and then Machines, each with its switch, and how many widgets show, and a click on the switch of ${widget} ${dimmed ? "changes nothing" : "switches it, leaving the bar as it is"}`, async () => {
+  test(`while ${what}, the Bottom bar section lists Services, Machines and then Usage, each with its switch, and how many widgets show, and a click on the switch of ${widget} ${dimmed ? "changes nothing" : "switches it, leaving the bar as it is"}`, async () => {
     const { settings } = await open({ kept });
     const was = bottomBar(settings);
     assert.deepEqual(was.said, BAR_SAID(before));
-    assert.deepEqual([was.services.alpha, was.machines.alpha], dimmed ? [0.5, 0.5] : [1, 1]);
+    assert.equal(was[widget].alpha, dimmed ? 0.5 : 1);
     const cx = context();
     was[widget].click({}, cx);
     assert.deepEqual(barSets(), sets);
