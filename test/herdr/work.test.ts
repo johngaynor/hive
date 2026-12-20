@@ -7,6 +7,7 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fa
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 const READING = says({ cpu: 63, memory: 81, pressure: "warning" });
 const WIFI = says({ rate: 866, signal: -52 });
+const ETHERNET = says({ ethernet: 2500 });
 
 /** What Herdr is asked to do for each choice: the Vibe blocks, with Agents and the chat in the middle, hidden or shown, and the Work block the other way round. Work then shows the terminals, and Vibe leaves the view that shows as it is. */
 const RUNS = (choice: "vibe" | "work") => {
@@ -206,6 +207,8 @@ const FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: macOS di
 const WIFI_STATES: [what: string, answers: object[], texts: string[]][] = [
   ["while the first read runs", [], ["Wi-Fi", "–", "–", "Click to test speed", "Reading"]],
   ["connected", [WIFI], ["Wi-Fi", "866 Mbps", "-52 dBm", "Click to test speed", "Link with the router"]],
+  ["on Ethernet", [ETHERNET], ["Ethernet", "2500 Mbps", "Click to test speed", "Wired link with the router"]],
+  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], ["Ethernet", "2500 Mbps", "Click to test speed", "Wired link with the router"]],
   ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], ["Wi-Fi", "–", "–", "Click to test speed", "Wi-Fi is off"]],
   ["with no Wi-Fi interface", [says({ none: true })], ["Wi-Fi", "–", "–", "Click to test speed", "No Wi-Fi interface"]],
   ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], ["Wi-Fi", "–", "–", "Click to test speed", "Wi-Fi is on, but joined to no network"]],
@@ -232,13 +235,13 @@ for (const [what, answers, texts] of WIFI_STATES) {
 
 /** The indexes in `world.asked` of each measured test that was asked for. */
 const testsAsked = () => world.asked.flatMap(([, args]: [string, string[]], i: number) => (path.basename(args[0]!) === "wifi.ts" && args.includes("--test") ? [i] : []));
-/** The Work block in Work, with every first read answered, and the texts of its Wi-Fi cell. */
-async function testable() {
+/** The Work block in Work, with every first read answered, the Wi-Fi's with `wifi`, and the texts of its Wi-Fi cell. */
+async function testable(wifi = WIFI) {
   await start("work");
   const { WorkSection } = await import("../../herdr/mods/hive/work.js");
   const cx = context();
   const work: any = new WorkSection(cx);
-  world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i]));
+  world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, wifi][i]));
   await new Promise(setImmediate);
   const cell = () => drawn(work.draw(THEME, false, 320)).ids.get("wifi");
   const texts = () => drawn(cell()).texts.map(({ text }) => text);
@@ -271,6 +274,14 @@ for (const [after, said] of AGES) {
     assert.equal(testsAsked().length, 1, "a read asks for no test");
   });
 }
+
+test("on Ethernet, a click on the cell runs one measured test, and the cell then shows the download and upload under Ethernet's rate", async () => {
+  const { texts, click, answer } = await testable(ETHERNET);
+  click();
+  assert.equal(testsAsked().length, 1);
+  await answer(TESTED);
+  assert.deepEqual(texts(), ["Ethernet", "2500 Mbps", "↓212 ↑48 Mbps · just now", "Wired link with the router"]);
+});
 
 test("while a test runs, the Wi-Fi cell says that it is testing, and another click starts no second test", async () => {
   const { texts, click, answer } = await testable();
