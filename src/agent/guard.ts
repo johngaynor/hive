@@ -431,8 +431,9 @@ function kindOf(words: Word[]): Kind | null {
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
+    // The command that it runs may start at any of its words, after flags and their values, as in `timeout 5 git push`. So each is taken as the start of one, with every word after it, and alone, for a word that the shell would read as a command of its own.
     const texts = rest.map((word) => word.text);
-    return [texts.join(" "), ...texts].some(isGuarded) ? "hidden" : null;
+    return [...texts.map((_, at) => texts.slice(at).join(" ")), ...texts].some(isGuarded) ? "hidden" : null;
   }
   if (name === "security") return "security";
   if (name === "gh") return "gh";

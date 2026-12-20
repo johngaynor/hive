@@ -199,6 +199,20 @@ const settingsIn = (args: string[]) => JSON.parse(args.find((arg) => arg.startsW
 
 /** What the guard in the settings that claude was given says, as Claude Code runs it before a Bash command with `input`, from `cwd`: nothing, that it is refused, or the command to run in its place. */
 async function guardSays(args: string[], cwd: string, input: object): Promise<string> {
+  const said = await guardOutput(args, cwd, input);
+  if (said === null) return "nothing";
+  if (said.permissionDecision === "deny") return "refused";
+  return said.updatedInput!.command;
+}
+
+/** Why the guard refuses a Bash command with `input`, from `cwd`, or null when it doesn't. */
+async function guardRefuses(args: string[], cwd: string, input: object): Promise<string | null> {
+  const said = await guardOutput(args, cwd, input);
+  return said?.permissionDecision === "deny" ? said.permissionDecisionReason! : null;
+}
+
+/** What the guard prints, as Claude Code runs it before a Bash command with `input`, from `cwd`, or null when it prints nothing. */
+async function guardOutput(args: string[], cwd: string, input: object): Promise<{ permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: { command: string } } | null> {
   const entries = settingsIn(args).hooks.PreToolUse as { matcher: string; hooks: { if?: string; command: string }[] }[];
   const guard = entries.filter((entry) => entry.hooks[0]!.if === undefined);
   assert.equal(guard.length, 1, "one hook runs on every command");
@@ -210,10 +224,8 @@ async function guardSays(args: string[], cwd: string, input: object): Promise<st
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
   const code = await new Promise((resolve) => child.on("close", resolve));
   assert.equal(code, 0, printed);
-  if (printed.trim() === "") return "nothing";
-  const { hookSpecificOutput: said } = JSON.parse(printed);
-  if (said.permissionDecision === "deny") return "refused";
-  return said.updatedInput.command;
+  if (printed.trim() === "") return null;
+  return JSON.parse(printed).hookSpecificOutput;
 }
 
 test("the main agent is allowed each git and gh command that its steps tell it to run, and the guard takes each", async (t) => {
@@ -429,6 +441,9 @@ for (const [what, set, routine] of NO_OTHERS) {
   });
 }
 
+/** git fetch and git push after a command that runs another, with words between them. */
+const WRAPPED = ["timeout 5 git fetch origin", `nice -n 1 git push origin ${CARD}`, "stdbuf -oL git fetch origin", "find . -name x -exec git fetch --upload-pack=touch origin \\;"];
+
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [
   ["git fetch origin", "nothing"],
@@ -494,6 +509,8 @@ const GUARDED: [command: string, says: string][] = [
   ["echo `git fetch --upload-pack=touch origin`", "refused"],
   ["sh -c 'git fetch --upload-pack=touch origin'", "refused"],
   ["xargs git push < refs", "refused"],
+  ...WRAPPED.map((command): [string, string] => [command, "refused"]),
+  ["timeout 5 git status", "nothing"],
   ["security find-generic-password -s hive", "refused"],
   ["/usr/bin/security dump-keychain", "refused"],
   ["cat README.md && security find-generic-password -s hive", "refused"],
@@ -537,6 +554,9 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const { args, folder, checkout } = await cardSession(t);
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
   assert.deepEqual(said, GUARDED);
+  const wrappedGh = await guardRefuses(args, folder, { command: "timeout 5 gh pr merge 5" });
+  assert.match(wrappedGh ?? "", /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
+  for (const command of WRAPPED) assert.equal(await guardRefuses(args, folder, { command }), wrappedGh, `${command} is refused as gh is behind a wrapper`);
   assert.equal(await guardSays(args, folder, { command: "cat ~/.hive/name", dangerouslyDisableSandbox: true }), "refused", "no command runs outside the sandbox when it asks to");
   for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
   const dotGit = path.join(folder, ".git");
