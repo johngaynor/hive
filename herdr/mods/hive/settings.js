@@ -1,6 +1,6 @@
 // The settings dialog, which the gear at the end of the row of tabs opens. It has
-// a section for Linear, one for Claude, one for the layout, one for the bottom bar
-// and one for notifications.
+// a section for Linear, one for Claude, one for the bottom bar and one for
+// notifications. The layout is switched by the buttons of the row of tabs.
 //
 // In the layout hive-v2, the same settings are the Settings tab of the row: a
 // page that fills the stack under it, which the gear there shows too. It is drawn
@@ -59,10 +59,6 @@
 // last credit day, and never more than the credit. A key's spend is counted from
 // that day too, but says nothing of the credit, which is the organization's.
 //
-// Layout's is a choice of Vibe or Work for the sidebar, one for this computer,
-// whatever space you are in, or V2, the layout hive-v2. layout.js keeps Vibe or
-// Work, and switches to the one chosen at once, as the row of tabs' buttons do.
-//
 // Bottom bar's has a choice of the size of the bar along the bottom of the
 // window, Thin or Regular, then a switch for the bar, which is off until it is
 // switched on, and below it one for each of the bar's widgets, with what it
@@ -99,7 +95,6 @@ import { appHome, checking, closeOverlay, exec, layout, openOverlay, props, setS
 import { SIZES, WIDGETS, barOn, barSize, setBar, setBarSize, setWidget, widgetsOff } from "./bar.js";
 import { find } from "./chat.js";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
-import { CHOICES, layoutOn, switchLayout } from "./layout.js";
 import { presses, seen } from "./seen.js";
 import { keyOf } from "./teams.js";
 import { noteOf, pick, picked, row, shown, spend, tellSpend, usage } from "./usage.js";
@@ -247,9 +242,9 @@ const NOT_SWITCHED = "Which events the notifier sends can't be saved in /Users/y
 const NOTIFIER_SINCE = Date.now() - 3 * 3_600_000;
 const NO_TOKEN = "HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, in an item called hive-telegram. Make a bot with @BotFather in Telegram, then save its token in the keychain with this, which asks for it:\n  security add-generic-password -U -s hive-telegram -a \"$USER\" -w";
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, some have one of the agents' account, which is else the one that claude is signed in to, as Settings has it, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `layout` is the one that is on, vibe when there is none, and `bar` is as bar.js has it, off when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. `notifier` and `switches` are as in Settings, `running` is what the panel last read of the notifier, as seen.js has it, or undefined before that, `presses` is as seen.js has them, and `now` is the time that the notifier's line is said at. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, some have one of the agents' account, which is else the one that claude is signed in to, as Settings has it, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `bar` is as bar.js has it, off when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. `notifier` and `switches` are as in Settings, `running` is what the panel last read of the notifier, as seen.js has it, or undefined before that, `presses` is as seen.js has them, and `now` is the time that the notifier's line is said at. */
 const STATES = [
-  { space: null, say: null, billing: UNREAD, account: UNREAD_ACCOUNT, apiKey: UNREAD_API_KEY, keys: null, layout: "work", usage: null },
+  { space: null, say: null, billing: UNREAD, account: UNREAD_ACCOUNT, apiKey: UNREAD_API_KEY, keys: null, usage: null },
   { space: "api", say: null, bar: { on: true, off: [], size: "regular" }, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false, apiKeys: ["default", "work"], telegram: { set: true }, paired: null, hive: HIVE }, apiKey: { on: { name: "default", missing: false }, busy: false, say: null }, account: { on: { folder: SEVERAL[1].name, signIn: null }, busy: true, say: { text: "Setting it to out…", bad: false } }, usage: SEVERAL, picked: SEVERAL[1].name, notifier: { busy: false, say: { text: PAIRING, bad: false } }, switches: { on: [...DEFAULT_ON, "started"], busy: false, say: null }, running: { running: { pid: 7, since: NOTIFIER_SINCE } }, now: NOTIFIER_SINCE + 3 * 3_600_000 },
   { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, bar: { on: true, off: ["services"], size: "thin" }, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false }, telegram: { text: "Telegram refused the bot's token: Unauthorized. Make a new one with @BotFather, and save it in place of the old one.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, admin: { set: true }, environment: true, apiKeys: [], telegram: { set: false }, paired: null, hive: HIVE }, apiKey: { on: { name: "work", missing: true }, busy: false, say: null }, account: { on: { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }, busy: false, say: null }, usage: ONE, spend: { reading: true }, notifier: { busy: false, say: { text: NO_TOKEN, bad: true } }, switches: { on: DEFAULT_ON, busy: false, say: { text: BROKEN, bad: true } }, running: { running: null } },
   { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true }, telegram: { text: KEYS.telegram.saving, bad: false } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, admin: { set: true }, environment: true, apiKeys: ["default", "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-others-here", "work"], telegram: { set: true }, paired: "123456789", hive: HIVE }, apiKey: { on: { name: "default", missing: false }, busy: true, say: { text: "Setting it to work…", bad: false } }, removals: { "hive-linear": removing("Linear key"), "hive-anthropic": removing("API key default"), "hive-anthropic/work": refused("API key work", "security: SecKeychainItemDelete: User interaction is not allowed."), "hive-anthropic-admin": removing("Admin key"), "hive-telegram": removing("Telegram bot's token") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } }, notifier: { busy: true, say: { text: NOTIFIER_SAYS.test, bad: false } }, switches: { on: DEFAULT_ON, busy: true, say: { text: "Switching Merged on…", bad: false } }, running: { problem: "EISDIR: illegal operation on a directory, read" } },
@@ -367,8 +362,8 @@ export class Settings {
     const of = (say, text) => (say?.of === text ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutOn(), bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, running: seen().notifier, presses: presses(), now: Date.now(), asPage: this.page };
-    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), lay: (choice, cx) => this.lay(choice, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx) };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, running: seen().notifier, presses: presses(), now: Date.now(), asPage: this.page };
+    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx) };
     return page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
   }
 
@@ -379,7 +374,7 @@ export class Settings {
   }
 
   samples(t) {
-    const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, lay() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {} };
+    const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {} };
     // The last is the first state as the Settings tab of hive-v2 draws it, as wide as a window.
     return [...STATES, { ...STATES[1], asPage: true }].map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).when(state.asPage === true, (el) => el.w(1100)).flex_none().child(page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does)));
   }
@@ -420,14 +415,6 @@ export class Settings {
       if (box.value() === this.creditFilled[name]) box.set_value(text);
       this.creditFilled[name] = text;
     }
-  }
-
-  /** Switches to the layout `choice`, vibe, work or v2, at once, as the row's button does. */
-  lay(choice, cx) {
-    if (choice === layoutOn()) return;
-    const switched = switchLayout(choice);
-    cx.notify();
-    return switched;
   }
 
   /** Switches the bar along the bottom on when it is off, and off when it is on, at once. */
@@ -976,7 +963,7 @@ export function money(cents, short = false) {
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
 
-function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, layout = "vibe", bar = { on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, running, presses = { starts: {}, stops: {} }, now = 0, asPage = false }, { close, save, saveKey, bill, workOn, payWith, remove, removeApiKey, lay, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle }) {
+function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, running, presses = { starts: {}, stops: {} }, now = 0, asPage = false }, { close, save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -1040,9 +1027,6 @@ function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves 
       .children(keyPart("admin"))
       .when(spent !== null, (el) => el.child(said(t, spent)))
       .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")]))
-      .child(heading(t, "Layout").pt(12))
-      .child(div().text_color(t.muted).child("How the sidebar looks on this computer, in every space. Vibe has hive's Tests, Services, Usage and Machines. Work has none of those, and only a cell for this Mac at the bottom. V2 is the layout hive-v2, a start on a new one with one row of tabs, and Vibe or Work is kept for when you come back. It changes at once."))
-      .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(CHOICES).map(([name, label]) => choice(t, `settings-layout-${name}`, label, name === layout, false, (cx) => lay(name, cx)))))
       .children(barPart(t, bar, switchBar, sizeBar, switchWidget))
       .child(heading(t, "Notifications").pt(12))
       .child(div().text_color(t.muted).child("The events that hive notifier sends to the chat paired with the bot. ~/.hive/notify keeps them, and the notifier follows a change from its next event, with no restart. A message's buttons work whatever is switched off."))

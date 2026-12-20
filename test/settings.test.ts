@@ -547,9 +547,9 @@ async function openWithKey(key: Key) {
   const shows = (of = key) => {
     const { texts, ids } = read(settings.draw(THEME));
     const at = (heading: string) => texts.findIndex(({ text }) => text === heading);
-    // Each key's part ends where the next begins. The Admin key's ends at the monthly credit, when that is there, and else at Layout, the section after Claude's.
+    // Each key's part ends where the next begins. The Admin key's ends at the monthly credit, when that is there, and else at Bottom bar, the section after Claude's.
     const apiKeys = [texts.findIndex(({ text }) => ABOUT_API_KEY.test(text)), at("Usage")] as const;
-    const section = texts.slice(...({ linear: [0, at("Claude")], default: apiKeys, work: apiKeys, admin: [at("Admin key"), at("Monthly credit") === -1 ? at("Layout") : at("Monthly credit")], telegram: [at("Notifications"), at("Notifier")] } as const)[of]);
+    const section = texts.slice(...({ linear: [0, at("Claude")], default: apiKeys, work: apiKeys, admin: [at("Admin key"), at("Monthly credit") === -1 ? at("Bottom bar") : at("Monthly credit")], telegram: [at("Notifications"), at("Notifier")] } as const)[of]);
     const said = section.slice(section.findIndex(({ text }) => text === "Save") + 1);
     return { said: said.map(({ text, color }) => [text, color]), dimmed: ids.get(SAVED[of].button).alpha === 0.5 };
   };
@@ -1316,7 +1316,7 @@ for (const [how, set] of SETS) {
         line: texts.filter(({ text }) => /^API (spend|credit)/.test(text)).map(({ text }) => text),
         boxes: [settings.creditBoxes.credit.value(), settings.creditBoxes.day.value()],
         dimmed: [ids.get("settings-credit-set").alpha, ids.get("settings-credit-day-set").alpha].map((alpha) => alpha === 0.5),
-        red: [saidOf(at("Monthly credit"), at("Credit day")), saidOf(at("Credit day"), at("Layout"))],
+        red: [saidOf(at("Monthly credit"), at("Credit day")), saidOf(at("Credit day"), at("Bottom bar"))],
       };
     };
     const SLICE_1 = "API spend this month: about $12.34, as of 4h ago";
