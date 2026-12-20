@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
-import { git } from "./store.ts";
+import { git } from "./git.ts";
 
 /** The folder of a hive, and the commit that its code is from. */
 export interface Code {

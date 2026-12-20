@@ -10,8 +10,8 @@ import { noteCardEvent } from "./events.ts";
 import { firstStep, readFactory } from "./factory.ts";
 import { spaceOf } from "./space.ts";
 import { agentLeft } from "./stop.ts";
-import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./store.ts";
-import type { Run } from "./store.ts";
+import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
 import { cardName, dropWorktree, makeWorktree } from "./worktree.ts";
 
 /** A card that was started, with none of its steps run yet. */

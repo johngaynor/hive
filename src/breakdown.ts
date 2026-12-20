@@ -7,8 +7,8 @@ import path from "node:path";
 import { afterStarts, breakDown, linked, partsOf, sourceOf } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { isFinished } from "./run.ts";
-import { readRun, saveRun } from "./store.ts";
-import type { Run } from "./store.ts";
+import { readRun, saveRun } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
 import type { Issue, IssueName } from "./trackers/tracker.ts";
 import { cardName, worktreesOf } from "./worktree.ts";
 

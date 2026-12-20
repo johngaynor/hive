@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { appendLine, linesIn, readLines } from "./log.ts";
 import { isOwnName, ownName } from "./reach.ts";
-import { hiveFolder } from "./store.ts";
+import { hiveFolder } from "./files.ts";
 import { worktreesOf } from "./worktree.ts";
 
 /** One run of the tests that ended by itself. */

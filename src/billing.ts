@@ -16,7 +16,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { HiveError } from "./error.ts";
-import { hiveFolder, save } from "./store.ts";
+import { hiveFolder, save } from "./files.ts";
 
 /** Who pays, as the file says it. */
 export type Billing = "api" | "subscription";

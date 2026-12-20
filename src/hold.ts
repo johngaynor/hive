@@ -11,7 +11,7 @@ import { readPull, turnOffAutoMerge } from "./github.ts";
 import type { Pull } from "./github.ts";
 import { position } from "./run.ts";
 import { stopRun } from "./stop.ts";
-import { cancellationOf, holdOf, isLocked, readRun } from "./store.ts";
+import { cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
 import { offBranch, worktreesOf, wrongWith } from "./worktree.ts";
 import type { Worktree } from "./worktree.ts";
 
