@@ -40,7 +40,7 @@ import { lockWatch, watchOf } from "./watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
 import type { SpaceListing } from "./space.ts";
-import { newSpace, renameSpace } from "./space-edit.ts";
+import { changeRepo, newSpace, renameSpace, setFactory } from "./space-edit.ts";
 import type { SpaceChange } from "./space-edit.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
@@ -66,6 +66,14 @@ const USAGE = `Usage:
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing. With --json, for a program
+  hive space factory <space> <factory> [--dry-run] [--json]
+                              Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
+                              The file's comments and other keys stay as they were, and cards under way keep their factory.
+                              Each check is made first, and a refusal writes nothing. --dry-run and --json as above
+  hive space repo <space> <main folder> [--dry-run] [--json]
+  hive space repo <space> --remove [--dry-run] [--json]
+                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
+                              Each check is made first, and a refusal changes nothing. A watch of either repo has to be started again
   hive space rename <space> <new name> [--dry-run] [--json]
                               Rename the space's folder, unless a card is under way through one of its own factories. Say how many
                               open issues still have the old label Space/<space>, and when a watch has to be started again
@@ -139,6 +147,8 @@ try {
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
+  else if (command === "space" && args[0] === "factory") spaceFactory(args.slice(1));
+  else if (command === "space" && args[0] === "repo") spaceRepo(args.slice(1));
   else if (command === "space" && args[0] === "rename") await spaceRename(args.slice(1));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
@@ -210,14 +220,15 @@ function show(factory: Factory): string {
   return lines.join("\n");
 }
 
-/** Each space, for a person: which factory it uses or why none, then its own factories and hive's, with what is wrong with each that can't be used. */
+/** Each space, for a person: which factory it uses or why none, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and hive's, with what is wrong with each that can't be used. */
 function factoriesText(spaces: SpaceListing[]): string {
   if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
   const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
   return spaces
-    .map(({ name, folder, uses, problem, factories }) => {
+    .map(({ name, folder, claudeMd, uses, problem, factories }) => {
       const lines = [`${name}, in ${folder}`];
       if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
+      lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
       if (problem !== undefined) lines.push(`  No card of it starts:`, indent(problem, "    "));
       for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
         const listed = factories.filter((factory) => factory.whose === whose);
@@ -244,17 +255,55 @@ function spaceNew(rest: string[]): void {
   }
   const { positionals, values } = parsed;
   if (positionals.length !== 1 || values.repo === undefined) return fail(USAGE, 2);
-  const json = values.json === true;
-  let change: SpaceChange;
+  sayChange(values.json === true, () => newSpace({ name: positionals[0]!, repo: values.repo!, factory: values.factory, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
+    written ? `Made the space ${space} in ${folder}:` : `The space ${space} would be made in ${folder}, but --dry-run writes nothing:`,
+  );
+}
+
+/** hive space repo, with what follows `repo`: puts the repo whose main folder it is given in the space in place of the links that it has, or with --remove takes them out, and says what it wrote, as spaceNew does. */
+function spaceRepo(rest: string[]): void {
+  let parsed;
   try {
-    change = newSpace({ name: positionals[0]!, repo: values.repo, factory: values.factory, dryRun: values["dry-run"] === true });
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  const remove = values.remove === true;
+  if (positionals.length !== (remove ? 1 : 2)) return fail(USAGE, 2);
+  sayChange(values.json === true, () => changeRepo({ space: positionals[0]!, repo: remove ? null : positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) => {
+    if (remove) return written ? `Took the repo out of the space ${space} in ${folder}:` : `The repo of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
+    return written ? `Changed the repo of the space ${space} in ${folder}:` : `The repo of the space ${space} would be changed in ${folder}, but --dry-run writes nothing:`;
+  });
+}
+
+/** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
+function spaceFactory(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  if (positionals.length !== 2) return fail(USAGE, 2);
+  sayChange(values.json === true, () => setFactory({ space: positionals[0]!, factory: positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
+    written ? `Set the factory of the space ${space} in ${folder}:` : `The factory of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`,
+  );
+}
+
+/** Says what `change` did, under the header that `header` gives it, or with `json` all of it for a program. A refusal with `json` is { refused } on stdout, with exit 1, and without it is thrown. */
+function sayChange(json: boolean, change: () => SpaceChange, header: (change: SpaceChange) => string): void {
+  let done: SpaceChange;
+  try {
+    done = change();
   } catch (error) {
     if (!json || !(error instanceof HiveError)) throw error;
     say(JSON.stringify({ refused: error.message }, null, 2));
     process.exitCode = 1;
     return;
   }
-  say(json ? JSON.stringify(change, null, 2) : spaceChangeText(change));
+  say(json ? JSON.stringify(done, null, 2) : spaceChangeText(header(done), done));
 }
 
 /** hive space rename, with what follows `rename`: renames the space's folder, and says what it did and left as it was, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
@@ -267,30 +316,30 @@ async function spaceRename(rest: string[]): Promise<void> {
   }
   const { positionals, values } = parsed;
   if (positionals.length !== 2) return fail(USAGE, 2);
-  const json = values.json === true;
-  let change: SpaceChange;
+  // It asks Linear, so it is awaited here, and sayChange then says what it gave or why it refused, as for the others.
+  let done: SpaceChange | HiveError;
   try {
-    change = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true });
+    done = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true });
   } catch (error) {
-    if (!json || !(error instanceof HiveError)) throw error;
-    say(JSON.stringify({ refused: error.message }, null, 2));
-    process.exitCode = 1;
-    return;
+    if (!(error instanceof HiveError)) throw error;
+    done = error;
   }
-  say(json ? JSON.stringify(change, null, 2) : spaceChangeText(change));
+  sayChange(
+    values.json === true,
+    () => {
+      if (done instanceof HiveError) throw done;
+      return done;
+    },
+    ({ space, written, renamed }) => {
+      const [from, to] = [renamed!.from, renamed!.to];
+      return written ? `Renamed the space ${space} to ${path.basename(to)}: ${from} → ${to}` : `The space ${space} would be renamed to ${path.basename(to)}: ${from} → ${to}, but --dry-run writes nothing`;
+    },
+  );
 }
 
-/** What a hive space command changed, or would change, for a person. */
-function spaceChangeText({ space, folder, written, hiveYaml, links, untouched, renamed }: SpaceChange): string {
-  const heading =
-    renamed === undefined
-      ? written
-        ? `Made the space ${space} in ${folder}:`
-        : `The space ${space} would be made in ${folder}, but --dry-run writes nothing:`
-      : written
-        ? `Renamed the space ${space} to ${path.basename(renamed.to)}: ${renamed.from} → ${renamed.to}`
-        : `The space ${space} would be renamed to ${path.basename(renamed.to)}: ${renamed.from} → ${renamed.to}, but --dry-run writes nothing`;
-  const lines = [heading];
+/** What a hive space command changed, or would change, for a person, under `header`. */
+function spaceChangeText(header: string, { hiveYaml, links, untouched }: SpaceChange): string {
+  const lines = [header];
   if (hiveYaml.removed.length + hiveYaml.added.length > 0) lines.push("  hive.yaml:", ...hiveYaml.removed.map((line) => `    - ${line}`), ...hiveYaml.added.map((line) => `    + ${line}`));
   for (const { link, to } of links.made) lines.push(`  ${link} → ${to}`);
   for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
