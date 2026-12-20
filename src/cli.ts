@@ -42,8 +42,9 @@ import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory }
 import type { SpaceListing } from "./space.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
-import { keepWatch, leftOpen, newWatch } from "./watch.ts";
+import { keepWatch, newWatch } from "./watch.ts";
 import type { Status } from "./watch.ts";
+import { leftOpen } from "./watch-close.ts";
 import { runTests } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName } from "./trackers/tracker.ts";
