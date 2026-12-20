@@ -578,6 +578,23 @@ async function dispatcherForOthers(t: TestContext, just: string): Promise<Dispat
   return dispatching;
 }
 
+test("a worker's own git, which unpacks the checkout outside the sandbox, runs nothing that a git config in its home names, as tests could have written there", async (t) => {
+  const { home, said } = await dispatcherForOthers(t, ":");
+  const mini = otherComputer(t, tokenOf(home));
+  writeFileSync(path.join(mini.home, ".profile"), profile()); // Or a Mac's login shell would find another just.
+  const [monitored, hooked] = [path.join(mini.home, "fsmonitor-ran"), path.join(mini.home, "hook-ran")];
+  mkdirSync(path.join(mini.home, "hooks"));
+  writeFileSync(path.join(mini.home, "fsmonitor"), `#!/bin/sh\ntouch ${quoted(monitored)}\n`, { mode: 0o755 });
+  writeFileSync(path.join(mini.home, "hooks/post-commit"), `#!/bin/sh\ntouch ${quoted(hooked)}\n`, { mode: 0o755 });
+  writeFileSync(path.join(mini.home, ".gitconfig"), `[core]\n\tfsmonitor = ${path.join(mini.home, "fsmonitor")}\n\thooksPath = ${path.join(mini.home, "hooks")}\n`);
+  startWorker(mini, portOf(home), "mini");
+  await until("it takes runs", () => said().includes(TAKES));
+  const run = startTest(t);
+  assert.equal(await run.ended, 0, run.said());
+  assert.ok(run.said().includes(runsOn("mini")), run.said());
+  assert.deepEqual([existsSync(monitored), existsSync(hooked)], [false, false]);
+});
+
 /** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config, and what gives back that folder once they have run. */
 const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promise<string>][] = [
   [

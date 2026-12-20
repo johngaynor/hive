@@ -141,10 +141,16 @@ ahead() {
 }
 
 # Tests can count on git, as they can in a check on GitHub, which has one commit too.
+# This git reads none of the user's or the system's config, since it runs outside the
+# sandbox, and an earlier run's tests may have written a config that would have it run
+# a command of theirs, as core.fsmonitor or a hook in core.hooksPath, which --no-verify
+# doesn't skip. The tests themselves still get the config, so it isn't exported.
 unpack() {
   local size
-  read -r size <&4 && head -c "$size" <&4 | tar -xzf - && git init -q && git add -Af &&
-    git -c user.name=hive -c user.email=hive@localhost -c commit.gpgsign=false commit -q --no-verify -m "The checkout as it stood"
+  read -r size <&4 && head -c "$size" <&4 | tar -xzf - &&
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q &&
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git add -Af &&
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=hive -c user.email=hive@localhost -c commit.gpgsign=false commit -q --no-verify -m "The checkout as it stood"
 }
 
 # What counts says of the tests, between two marks that text doesn't have.
