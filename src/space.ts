@@ -54,6 +54,30 @@ export function repoOfSpace(folder: string): string | null {
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "${space}/repos/"`);
 }
 
+/** Another repo of a card's space, by the name of its link in the space's repos/, and its main folder. */
+export interface OtherRepo {
+  name: string;
+  folder: string;
+}
+
+/**
+ * The other repos of the space of the repo that `checkout` is of, which the
+ * card's agents may read: each link in the space's repos/ that leads to a git
+ * checkout other than the repo's own main folder, by name. None when the repo is
+ * in no space or in more than one, or when the spaces can't be read, so that a
+ * card under way never fails on it.
+ */
+export function otherReposOf(checkout: string): OtherRepo[] {
+  try {
+    const space = spaceOf(checkout);
+    const own = realpathSync.native(worktreesOf(checkout).repo);
+    return linksOf(space).flatMap(({ link, main }) => (main !== null && main !== own && checkoutOf(main) !== null ? [{ name: link, folder: main }] : []));
+  } catch (error) {
+    if (error instanceof HiveError) return [];
+    throw error;
+  }
+}
+
 /** Each link in the `repos` of the space in `space`, by name, with the main folder that it leads to, or null when it leads nowhere. Names that start with a dot, such as a stray .DS_Store, are left out. */
 function linksOf(space: string): { link: string; main: string | null }[] {
   const repos = path.join(space, "repos");
