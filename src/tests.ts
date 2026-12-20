@@ -6,7 +6,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -76,7 +76,9 @@ exit $code`;
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
  * not at all. At a step whose services are up, they always run here, outside
  * the dispatcher's queue, with where the services are in their environment, since
- * the stack is on this computer. However long
+ * the stack is on this computer. Once those have ended by themselves, a copy of
+ * what Playwright left in the checkout's test-results is kept in git's folder,
+ * and it says where. However long
  * a run takes, it goes on while its tests report, since a busy machine can make
  * any run a long one. It is ended, as failed, when no test has reported for 5
  * minutes, or when it hasn't ended a minute after its last test did. The
@@ -114,7 +116,8 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const test = async () => {
       const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`, { areas });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
-      return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {} })), { card, areas: some });
+      const keep = services === null ? undefined : () => keepResults(checkout, step!);
+      return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {}, keep })), { card, areas: some });
     };
     const { code } = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
     return code;
@@ -407,6 +410,8 @@ interface Own {
   areas?: string[];
   /** More variables for the tests, when they run here, such as where the card's services are. */
   env?: Record<string, string>;
+  /** For once the tests have ended by themselves, here: keeps what they left, and gives back what to say of it, which is printed before the tests that failed. */
+  keep?: (() => string) | undefined;
 }
 
 /** Runs them here at once, with no dispatcher to wait for. */
@@ -493,11 +498,59 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
 }
 
 /** Runs them here. `out` is as in printing, and `areas` as in Own. */
-async function testHere(folder: string, { out, areas = [], env = {} }: Own): Promise<Tested> {
+async function testHere(folder: string, { out, areas = [], env = {}, keep }: Own): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
     const tested = await testInto(folder, file ?? "inherit", areas, env);
+    const kept = tested.stopped || keep === undefined ? "" : keep();
+    if (kept !== "") {
+      if (file === undefined) process.stdout.write(kept);
+      else writeSync(file, kept);
+    }
     return { ...tested, report: readReport(folder), failed: countTests(folder).failed };
   });
+}
+
+/** The folder in the checkout where Playwright leaves the traces, screenshots and videos of its tests. */
+const TEST_RESULTS = "test-results";
+
+/** The folder in git's own folder that has a copy of TEST_RESULTS for each run that kept one, where no commit comes across it, and which goes with the worktree. */
+const KEPT_RESULTS = "hive-test-results";
+
+/**
+ * Keeps a copy of what Playwright left in `checkout` in a folder of KEPT_RESULTS
+ * named by `step` and the time, and gives back the line that says where and what
+ * it holds. With no TEST_RESULTS, it keeps nothing and gives back "". A link
+ * there isn't followed, nor one inside it. When the copy fails, the line says
+ * why, and the run ends as its tests did.
+ */
+function keepResults(checkout: string, step: string): string {
+  const results = path.join(checkout, TEST_RESULTS);
+  if (!lstatSync(results, { throwIfNoEntry: false })?.isDirectory()) return "";
+  let kept: string | null = null;
+  try {
+    const all = fileOf(checkout, KEPT_RESULTS);
+    mkdirSync(all, { recursive: true, mode: 0o700 });
+    chmodSync(all, 0o700);
+    const name = `${step}-${localTime(new Date())}`;
+    for (let n = 1; kept === null || existsSync(kept); n++) kept = path.join(all, n === 1 ? name : `${name}-${n}`); // Two runs can end in the same second.
+    cpSync(results, kept, { recursive: true, verbatimSymlinks: true });
+    chmodSync(kept, 0o700);
+    const files = readdirSync(kept, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map(({ name }) => name);
+    const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+    const traces = count(files.filter((file) => file === "trace.zip").length, "trace");
+    const screenshots = count(files.filter((file) => file.endsWith(".png")).length, "screenshot");
+    const videos = count(files.filter((file) => file.endsWith(".webm")).length, "video");
+    return `Kept Playwright's output of this run in ${kept}: ${traces}, ${screenshots}, ${videos}.\n`;
+  } catch (error) {
+    if (kept !== null) rmSync(kept, { recursive: true, force: true });
+    return `Couldn't keep Playwright's output of this run: ${saidBy(error)}\n`;
+  }
+}
+
+/** `date` in local time, as 2026-12-19T10-15-03, which can be part of a file's name. */
+function localTime(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
 }
 
 /** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. */

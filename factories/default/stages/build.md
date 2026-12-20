@@ -74,6 +74,7 @@ When the commits are made, hand off:
 - What was built, and how many commits.
 - Which areas ran while you worked, or why none did, such as what hive said when it refused them.
 - That `hive test` with no areas, so all of the tests, passed on the last commit.
+- Where that last run printed `Kept Playwright's output of this run in <folder>`, that folder, with what it said the folder holds, so that the pull request can name it.
 - For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither. For a test that never ends, which you didn't run unchanged, say instead that the failure before the change is the hang that the card records, with what the card says of it, and that the test's area ended and passed after the change.
 - Any detail where you followed the code rather than the Plan.
 - Any Done when item you could not show to be true, and why. For one that the human agreed to leave unshown, give the refused command and what they answered.
