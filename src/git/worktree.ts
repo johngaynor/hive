@@ -9,7 +9,8 @@ import { existsSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readRepo } from "../spec/commands.ts";
-import { copyDesigns, copyKeptDesign } from "../spec/design.ts";
+import { copyDesigns, copyKeptDesign, repoNamed } from "../spec/design.ts";
+import type { NamedDesigns } from "../spec/design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
@@ -41,8 +42,8 @@ export function cardName(card: string): string {
   return name.slice(0, LONGEST_NAME).replace(/-$/, "") || "card";
 }
 
-/** Makes the card's worktree beside the repo that `checkout` is of, from the latest of origin's default branch. */
-export function makeWorktree(checkout: string, card: string): Worktree {
+/** Makes the card's worktree beside the repo that `checkout` is of, from the latest of origin's default branch, with a copy of each design that `designsOf` gives for it that is saved. Without it, those are the designs that the repo's own hive.yaml names. */
+export function makeWorktree(checkout: string, card: string, designsOf?: (latest: Latest) => NamedDesigns): Worktree {
   const name = cardName(card);
   const branch = CARD_BRANCH + name;
   const { repo, worktrees } = worktreesOf(checkout);
@@ -61,13 +62,14 @@ export function makeWorktree(checkout: string, card: string): Worktree {
   attempt("Couldn't fetch from origin", () => fetch(checkout)); // The agents compare their work with origin's branches as they are here.
   const latest = latestOf(checkout);
   const { design } = readRepo(checkout, latest); // No step could start with what hive can't take, so nothing is made then.
+  const designs = designsOf === undefined ? repoNamed(checkout, design) : designsOf(latest);
 
   // The branch is made first, on its own: once that works, the branch and the folder are this card's to clear away.
   attempt(`Couldn't make the branch ${branch}`, () => git(checkout, "branch", "--no-track", branch, latest.commit));
   attempt(`Couldn't make a worktree at ${folder}`, () => {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
-      copyDesigns(folder, design); // So that the repo's designs are there before the first step looks.
+      copyDesigns(folder, designs); // So that the designs are there before the first step looks.
       copyKeptDesign(folder, card); // And those of the card that this one is a part of.
     } catch (error) {
       const clear = [
