@@ -14,7 +14,8 @@ import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
-import { DESIGN_KINDS, isSaved, recordSaved, repoDesignFolder, savedDesign, whenSaved } from "./spec/design.ts";
+import { DESIGN_KINDS, isSaved, recordSaved, savedDesign, whenSaved } from "./spec/design.ts";
+import { designsOf } from "./spec/designs-of.ts";
 import type { DesignKind } from "./spec/design.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./card/detach.ts";
 import type { Apart, Kept } from "./card/detach.ts";
@@ -126,10 +127,10 @@ const USAGE = `Usage:
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names
-  hive design                 List the designs on claude.ai that the repo's hive.yaml names, each with the folder that a chat
-                              saves its files into, and when they were saved there
+  hive design                 List the designs on claude.ai that the hive.yaml of the repo's space or the repo's own names, the space's
+                              winning, each with the folder that a chat saves its files into, and when they were saved there
   hive design saved <system|prototypes>
-                              Record that a chat has just saved that design's files, from the link that the repo's hive.yaml names.
+                              Record that a chat has just saved that design's files, from the link that hive design lists.
                               Each card's worktree made from then on gets a copy of them
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
@@ -660,36 +661,38 @@ function watching(): string {
   return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks, through ${whoseFactory(factory)}.`;
 }
 
-/** Lists the designs that the hive.yaml of the repo this is in names, each with its link, the folder that is shared by all of the repo's worktrees to save its files into, and when they were saved there from that link. */
+/** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. */
 function design(): string {
   const { repo } = worktreesOf(checkout());
-  const { design: designs } = readRepo(repo);
+  const designs = designsOf(repo);
   const named = DESIGN_KINDS.filter((kind) => designs[kind] !== undefined);
-  if (named.length === 0) return `The hive.yaml of ${repo} names no design. Name one under design, as system or prototypes, with its link on claude.ai.`;
+  if (named.length === 0) return `Neither the hive.yaml of ${repo} nor that of its space names a design, so the repo names no design. Name one under design, as system or prototypes, with its link on claude.ai, in either.`;
   const lines = named.map((kind) => {
-    const [folder, saved] = [repoDesignFolder(repo, kind), savedDesign(repo, kind, designs[kind]!)];
+    const one = designs[kind]!;
+    const saved = savedDesign(kind, one);
     const state =
       saved !== null
         ? `Its files were saved there on ${whenSaved(saved.at)}.`
-        : isSaved(folder)
+        : isSaved(one.folder)
           ? `Its files there aren't recorded as saved for this link. Save them again, then run hive design saved ${kind}.` // As when the link has changed since.
           : `Nothing is saved there yet. Save its files there, then run hive design saved ${kind}.`;
-    return `  ${kind}: ${designs[kind]}\n    save its files in ${folder}\n    ${state}`;
+    const by = one.from === "space" ? `Named in the space's hive.yaml, ${one.file}.` : "Named in the repo's hive.yaml.";
+    const over = one.overrides === undefined ? "" : `\n    The repo's hive.yaml also names a ${kind} design, ${one.overrides}, which the space's overrides. It can be removed from the repo's hive.yaml.`;
+    return `  ${kind}: ${one.link}\n    save its files in ${one.folder}\n    ${state}\n    ${by}${over}`;
   });
   const note = "Save each file under the path that it has in the design. Each card's worktree gets a copy in .hive-design/ as hive makes it, of each design that is saved.";
-  return [`The designs that the hive.yaml of ${repo} names:`, ...lines, note].join("\n");
+  return [`The designs named for ${repo}:`, ...lines, note].join("\n");
 }
 
-/** Records that a chat has just saved the files of the repo's design of `kind`, from the link that the repo's hive.yaml names now. */
+/** Records that a chat has just saved the files of the design of `kind`, from the link that the hive.yaml of the repo's space or the repo's own names now, beside the folder that `hive design` gives. */
 function designSaved(kind: string): string {
   if (!(DESIGN_KINDS as readonly string[]).includes(kind)) throw new HiveError(`hive design saved takes ${DESIGN_KINDS.join(" or ")}, not ${kind}.`);
   const { repo } = worktreesOf(checkout());
-  const link = readRepo(repo).design[kind as DesignKind];
-  if (link === undefined) throw new HiveError(`The hive.yaml of ${repo} names no ${kind} design, so there is nothing to record. Name it under design, with its link on claude.ai.`);
-  const folder = repoDesignFolder(repo, kind as DesignKind);
-  if (!isSaved(folder)) throw new HiveError(`No file of the ${kind} design is saved in ${folder}. Save its files there first, then run this again.`);
-  const { at } = recordSaved(repo, kind as DesignKind, link);
-  return `Recorded that the ${kind} design, ${link}, was saved in ${folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
+  const one = designsOf(repo)[kind as DesignKind];
+  if (one === undefined) throw new HiveError(`Neither the hive.yaml of ${repo} nor that of its space names a ${kind} design, so the repo names no ${kind} design, and there is nothing to record. Name it under design, with its link on claude.ai, in either.`);
+  if (!isSaved(one.folder)) throw new HiveError(`No file of the ${kind} design is saved in ${one.folder}. Save its files there first, then run this again.`);
+  const { at } = recordSaved(kind as DesignKind, one);
+  return `Recorded that the ${kind} design, ${one.link}, was saved in ${one.folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
 }
 
 /** Lists the services that the hive.yaml of the repo this is in names, as comments, then the Compose file that would run them in this checkout, so that all of it can be saved as that file. */

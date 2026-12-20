@@ -8,8 +8,8 @@
 // human saw it.
 
 import { parse } from "yaml";
-import { DESIGN_KINDS, designLinks } from "./design.ts";
-import type { DesignKind, Designs } from "./design.ts";
+import { parseDesigns } from "./design.ts";
+import type { Designs } from "./design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { hasOrigin, latestOf, readAt } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
@@ -126,16 +126,7 @@ export function parseHiveFile(text: string): Automerge & Pick<Rules, "commands" 
   }
   const place = typeof issues === "string" && TRACKERS.some((tracker) => tracker.isPlace(issues)) ? issues : null;
   if (issues !== undefined && place === null) problems.push(`issues has to be github, or a team's key, in capitals and digits, such as LAB, not ${JSON.stringify(issues)}`);
-  const design: Designs = {};
-  const isMapping = typeof named === "object" && named !== null && !Array.isArray(named);
-  if (named !== undefined && !isMapping) problems.push(`design has to name ${DESIGN_KINDS.join(" and ")}, each on a line of its own, not ${JSON.stringify(named)}`);
-  for (const [kind, link] of isMapping ? Object.entries(named) : []) {
-    // A link is one artifact on claude.ai, as a card's would be found, and nothing else.
-    const isLink = typeof link === "string" && designLinks(link).join(" ") === link;
-    if (!(DESIGN_KINDS as readonly string[]).includes(kind)) problems.push(`hive doesn't know the design ${kind}, only ${DESIGN_KINDS.join(" and ")}`);
-    else if (isLink) design[kind as DesignKind] = link;
-    else problems.push(`design ${kind} has to be one https://claude.ai/ link with artifact in its path, not ${JSON.stringify(link)}`);
-  }
+  const design = parseDesigns(named, problems);
   const services = parseServices(wanted, problems);
   if (!Array.isArray(commands)) throw unusable(COMMANDS_FILE, [...problems, "it needs a list called commands"]);
   for (const entry of commands as unknown[]) {
