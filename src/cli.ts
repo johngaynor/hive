@@ -40,7 +40,7 @@ import { lockWatch, watchOf } from "./watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
 import type { SpaceListing } from "./space.ts";
-import { newSpace, removeSpace, setFactory } from "./space-edit.ts";
+import { changeRepo, newSpace, removeSpace, setFactory } from "./space-edit.ts";
 import type { SpaceChange, SpaceRemoval } from "./space-edit.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
@@ -70,6 +70,10 @@ const USAGE = `Usage:
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
                               Each check is made first, and a refusal writes nothing. --dry-run and --json as above
+  hive space repo <space> <main folder> [--dry-run] [--json]
+  hive space repo <space> --remove [--dry-run] [--json]
+                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
+                              Each check is made first, and a refusal changes nothing. A watch of either repo has to be started again
   hive space remove <space> [--dry-run] [--json]
                               Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
                               It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
@@ -145,6 +149,7 @@ try {
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
   else if (command === "space" && args[0] === "factory") spaceFactory(args.slice(1));
+  else if (command === "space" && args[0] === "repo") spaceRepo(args.slice(1));
   else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
@@ -216,14 +221,15 @@ function show(factory: Factory): string {
   return lines.join("\n");
 }
 
-/** Each space, for a person: which factory it uses or why none, then its own factories and hive's, with what is wrong with each that can't be used. */
+/** Each space, for a person: which factory it uses or why none, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and hive's, with what is wrong with each that can't be used. */
 function factoriesText(spaces: SpaceListing[]): string {
   if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
   const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
   return spaces
-    .map(({ name, folder, uses, problem, factories }) => {
+    .map(({ name, folder, claudeMd, uses, problem, factories }) => {
       const lines = [`${name}, in ${folder}`];
       if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
+      lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
       if (problem !== undefined) lines.push(`  No card of it starts:`, indent(problem, "    "));
       for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
         const listed = factories.filter((factory) => factory.whose === whose);
@@ -253,6 +259,23 @@ function spaceNew(rest: string[]): void {
   sayChange(values.json === true, () => newSpace({ name: positionals[0]!, repo: values.repo!, factory: values.factory, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
     written ? `Made the space ${space} in ${folder}:` : `The space ${space} would be made in ${folder}, but --dry-run writes nothing:`,
   );
+}
+
+/** hive space repo, with what follows `repo`: puts the repo whose main folder it is given in the space in place of the links that it has, or with --remove takes them out, and says what it wrote, as spaceNew does. */
+function spaceRepo(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  const remove = values.remove === true;
+  if (positionals.length !== (remove ? 1 : 2)) return fail(USAGE, 2);
+  sayChange(values.json === true, () => changeRepo({ space: positionals[0]!, repo: remove ? null : positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) => {
+    if (remove) return written ? `Took the repo out of the space ${space} in ${folder}:` : `The repo of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
+    return written ? `Changed the repo of the space ${space} in ${folder}:` : `The repo of the space ${space} would be changed in ${folder}, but --dry-run writes nothing:`;
+  });
 }
 
 /** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
