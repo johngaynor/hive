@@ -40,8 +40,8 @@ import { lockWatch, watchOf } from "./watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
 import type { SpaceListing } from "./space.ts";
-import { newSpace, setFactory } from "./space-edit.ts";
-import type { SpaceChange } from "./space-edit.ts";
+import { changeRepo, newSpace, removeSpace, renameSpace, setFactory } from "./space-edit.ts";
+import type { SpaceChange, SpaceRemoval } from "./space-edit.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, newWatch } from "./watch.ts";
@@ -70,6 +70,17 @@ const USAGE = `Usage:
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
                               Each check is made first, and a refusal writes nothing. --dry-run and --json as above
+  hive space repo <space> <main folder> [--dry-run] [--json]
+  hive space repo <space> --remove [--dry-run] [--json]
+                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
+                              Each check is made first, and a refusal changes nothing. A watch of either repo has to be started again
+  hive space rename <space> <new name> [--dry-run] [--json]
+                              Rename the space's folder, unless a card is under way through one of its own factories. Say how many
+                              open issues still have the old label Space/<space>, and when a watch has to be started again
+  hive space remove <space> [--dry-run] [--json]
+                              Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
+                              It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
+                              With --dry-run, say what would be removed and remove nothing. With --json, for a program
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
@@ -141,6 +152,9 @@ try {
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
   else if (command === "space" && args[0] === "factory") spaceFactory(args.slice(1));
+  else if (command === "space" && args[0] === "repo") spaceRepo(args.slice(1));
+  else if (command === "space" && args[0] === "rename") await spaceRename(args.slice(1));
+  else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
@@ -251,6 +265,23 @@ function spaceNew(rest: string[]): void {
   );
 }
 
+/** hive space repo, with what follows `repo`: puts the repo whose main folder it is given in the space in place of the links that it has, or with --remove takes them out, and says what it wrote, as spaceNew does. */
+function spaceRepo(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  const remove = values.remove === true;
+  if (positionals.length !== (remove ? 1 : 2)) return fail(USAGE, 2);
+  sayChange(values.json === true, () => changeRepo({ space: positionals[0]!, repo: remove ? null : positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) => {
+    if (remove) return written ? `Took the repo out of the space ${space} in ${folder}:` : `The repo of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
+    return written ? `Changed the repo of the space ${space} in ${folder}:` : `The repo of the space ${space} would be changed in ${folder}, but --dry-run writes nothing:`;
+  });
+}
+
 /** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
 function spaceFactory(rest: string[]): void {
   let parsed;
@@ -278,6 +309,69 @@ function sayChange(json: boolean, change: () => SpaceChange, header: (change: Sp
     return;
   }
   say(json ? JSON.stringify(done, null, 2) : spaceChangeText(header(done), done));
+}
+
+/** hive space rename, with what follows `rename`: renames the space's folder, and says what it did and left as it was, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
+async function spaceRename(rest: string[]): Promise<void> {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  if (positionals.length !== 2) return fail(USAGE, 2);
+  // It asks Linear, so it is awaited here, and sayChange then says what it gave or why it refused, as for the others.
+  let done: SpaceChange | HiveError;
+  try {
+    done = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true });
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    done = error;
+  }
+  sayChange(
+    values.json === true,
+    () => {
+      if (done instanceof HiveError) throw done;
+      return done;
+    },
+    ({ space, written, renamed }) => {
+      const [from, to] = [renamed!.from, renamed!.to];
+      return written ? `Renamed the space ${space} to ${path.basename(to)}: ${from} → ${to}` : `The space ${space} would be renamed to ${path.basename(to)}: ${from} → ${to}, but --dry-run writes nothing`;
+    },
+  );
+}
+
+/** hive space remove, with what follows `remove`: removes the space, and says what it removed, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
+function spaceRemove(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  if (positionals.length !== 1) return fail(USAGE, 2);
+  const json = values.json === true;
+  let removal: SpaceRemoval;
+  try {
+    removal = removeSpace({ name: positionals[0]!, dryRun: values["dry-run"] === true });
+  } catch (error) {
+    if (!json || !(error instanceof HiveError)) throw error;
+    say(JSON.stringify({ refused: error.message }, null, 2));
+    process.exitCode = 1;
+    return;
+  }
+  say(json ? JSON.stringify(removal, null, 2) : spaceRemovalText(removal));
+}
+
+/** What hive space remove removed, or would remove, for a person. */
+function spaceRemovalText({ space, folder, removed, links, factories, untouched }: SpaceRemoval): string {
+  const lines = [removed ? `Removed the space ${space} from ${folder}:` : `The space ${space} would be removed from ${folder}, but --dry-run deletes nothing:`];
+  for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
+  for (const name of factories) lines.push(`  factories/${name}, deleted`);
+  if (untouched.length > 0) lines.push("Left as it is:", ...untouched.map((note) => `  ${note}`));
+  return lines.join("\n");
 }
 
 /** What a hive space command changed, or would change, for a person, under `header`. */

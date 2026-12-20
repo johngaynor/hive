@@ -591,7 +591,7 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
   [
     "no links",
     (_, space) => rmSync(path.join(space, "repos"), { recursive: true }),
-    (space) => [`The space ${space} has no repo`, `\n  ln -s "<repo's main folder>" "${space}/repos/"`],
+    (space) => [`The space ${space} has no repo`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
   ],
   [
     "an only link that leads nowhere",
@@ -600,7 +600,7 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
       rmSync(link);
       symlinkSync(path.join(checkout, "gone"), link);
     },
-    (space, checkout) => [`The space ${space} has no repo`, `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`, `\n  ln -s "<repo's main folder>" "${space}/repos/"`],
+    (space, checkout) => [`The space ${space} has no repo`, `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
   ],
 ];
 for (const [what, make, says] of NO_ONE_REPO) {

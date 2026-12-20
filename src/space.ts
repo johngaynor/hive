@@ -51,7 +51,7 @@ export function repoOfSpace(folder: string): string | null {
   }
   const broken = found.map(({ link }) => `  ${path.join(repos, link)}`);
   const leads = broken.length === 0 ? "" : `\nThese links in it lead to no git checkout:\n${broken.join("\n")}`;
-  throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "${space}/repos/"`);
+  throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, name the repo's main folder:\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`);
 }
 
 /** Another repo of a card's space, by the name of its link in the space's repos/, and its main folder. */
@@ -244,7 +244,7 @@ function factories(): string[] {
 }
 
 /** The names of the space's own factories, the folders in its factories/ but those whose names start with a dot. None when it has no factories/. */
-function ownFactories(space: string): string[] {
+export function ownFactories(space: string): string[] {
   const folder = path.join(space, "factories");
   return (ifThere(() => readdirSync(folder)) ?? [])
     .filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(folder, name)).isDirectory()) === true)
