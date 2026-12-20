@@ -26,6 +26,8 @@ const RUNS = (choice: "vibe" | "work") => {
   const terminals = choice === "work" ? [["layout.select", { stack: "right-body", child: "work" }]] : [];
   return [...["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
 };
+/** What Herdr is asked to do in hive-v2: show Vibe's sidebar, hide the middle and the Work block, and show the terminals. */
+const V2_RUNS = [...RUNS("vibe").slice(0, 4), ["layout.hide", { id: "middle" }], ["layout.hide", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]];
 /** Those of the bar's block, which bar.test.ts checks, are left out. */
 const layoutRuns = () => world.runs.filter(([what, asked]: [string, { id?: string }]) => (what === "layout.hide" || what === "layout.show" || what === "layout.select") && asked?.id !== "hive-bar");
 const selects = () => world.runs.filter(([what]: [string]) => what === "layout.select");
@@ -92,7 +94,7 @@ for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
 
 /** Each row is the layout of hive on, from which V2 is clicked. */
 for (const from of ["vibe", "work"] as const) {
-  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, shows Vibe's blocks there, and keeps ${from} for the way back`, async () => {
+  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, shows Vibe's sidebar and the terminals there with the middle hidden, and keeps ${from} for the way back`, async () => {
     await start(from);
     world.layout = stack(from === "work" ? "work" : "dashboard");
     world.answer = (what: string) => {
@@ -100,7 +102,7 @@ for (const from of ["vibe", "work"] as const) {
     };
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     await drawn(new ViewsHead().draw(THEME)).ids.get("view-layout-v2").click({}, context());
-    assert.deepEqual(world.runs.filter(([, asked]: [string, { id?: string }]) => asked?.id !== "hive-bar"), [["layout.switch", { name: "hive-v2" }], ...RUNS("vibe")]);
+    assert.deepEqual(world.runs.filter(([, asked]: [string, { id?: string }]) => asked?.id !== "hive-bar"), [["layout.switch", { name: "hive-v2" }], ...V2_RUNS]);
     assert.equal(world.kept["hive-layout"], from);
   });
 }

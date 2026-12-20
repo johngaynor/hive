@@ -26,8 +26,8 @@
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
-// The layout hive-v2 is a copy of the layout hive for now, and shows as Vibe
-// does, as layout.js says.
+// The layout hive-v2 has Work's body, with the terminals only, beside Vibe's
+// sidebar, as layout.js says.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
