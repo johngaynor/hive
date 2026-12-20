@@ -6,7 +6,7 @@
 // links made and removed, and what it left alone that the person may expect it
 // to have changed. With dryRun, it checks the same and writes nothing.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { isMap, parseDocument } from "yaml";
@@ -14,6 +14,7 @@ import { HiveError } from "./error.ts";
 import { FactoryError, readFactory } from "./factory.ts";
 import { checkoutOf } from "./git.ts";
 import { listed, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { watchOf } from "./watch-file.ts";
 import { worktreesOf } from "./worktree.ts";
 
 /** What a hive space command changed, or would change with dryRun. */
@@ -46,7 +47,7 @@ export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: 
   if (taken(folder)) throw refuse(`${folder} is there already. Give it another name.`);
 
   if (repo === "") throw refuse("--repo names no folder.");
-  const main = mainFolder(path.resolve(repo), refuse);
+  const main = mainFolder(path.resolve(repo), refuse, "--repo");
   const others = spacesWith(main, all);
   if (others.length > 0) throw refuse(`the repo ${main} is in the space ${others.map((one) => path.basename(one)).join(" and ")} already, and no card starts in a repo that is in more than one:\n${others.map((one) => `  ${one}`).join("\n")}`);
 
@@ -77,6 +78,59 @@ export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: 
     renameSync(making, folder);
   } finally {
     rmSync(making, { recursive: true, force: true });
+  }
+  return change;
+}
+
+/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has. It notes each watch that runs for a repo that it takes out or puts in, since that watch has to be started again. */
+export function changeRepo({ space: name, repo: given, dryRun = false }: { space: string; repo: string | null; dryRun?: boolean }): SpaceChange {
+  const all = path.join(homedir(), ".hive/spaces");
+  const folder = path.join(all, name);
+  const refuse = (why: string) => new HiveError(`The repo of the space ${name === "" ? "with no name" : name} can't be ${given === null ? "taken out" : "changed"}, since ${why}`);
+  const isSpace = name !== "" && !name.includes("/") && !name.includes("\0") && !name.startsWith(".") && statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true;
+  if (!isSpace) throw refuse(`there is no such space in ${all}. hive factories lists the spaces there are.`);
+
+  const repos = path.join(folder, "repos");
+  const there = lstatSync(repos, { throwIfNoEntry: false });
+  if (there !== undefined && !there.isDirectory()) throw refuse(`${repos} is no folder. Move it out of the way, and run this again.`);
+  const names = there === undefined ? [] : readdirSync(repos).sort();
+  const notLinks = names.filter((one) => !lstatSync(path.join(repos, one)).isSymbolicLink());
+  if (notLinks.length > 0) throw refuse(`these in ${repos} are no links, and hive removes only links:\n${notLinks.map((one) => `  ${path.join(repos, one)}`).join("\n")}\nMove them out of repos, and run this again.`);
+  const removed = names.map((one) => ({ link: path.join("repos", one), to: readlinkSync(path.join(repos, one)) }));
+
+  let made: { link: string; to: string } | null = null;
+  if (given !== null) {
+    if (given === "") throw refuse("it names no folder.");
+    const main = mainFolder(path.resolve(given), refuse, "hive space repo");
+    const others = spacesWith(main, all).filter((one) => one !== folder);
+    if (others.length > 0) throw refuse(`the repo ${main} is in the space ${others.map((one) => path.basename(one)).join(" and ")} already, and no card starts in a repo that is in more than one:\n${others.map((one) => `  ${one}`).join("\n")}`);
+    made = { link: path.join("repos", path.basename(path.resolve(given))), to: main };
+  }
+
+  const untouched: string[] = [];
+  const touched = new Set<string>();
+  for (const one of names) {
+    let real: string;
+    try {
+      real = realpathSync.native(path.join(repos, one));
+    } catch {
+      continue; // It leads nowhere, so no watch runs for it.
+    }
+    if (statSync(real).isDirectory() && checkoutOf(real) !== null) touched.add(real);
+  }
+  if (made !== null) touched.add(made.to);
+  for (const checkout of touched) {
+    const watch = watchOf(checkout);
+    if (watch !== null) untouched.push(`A hive watch runs for ${checkout} (pid ${watch.pid}), started before this change: stop it and start it again, so that it watches the space as it is now.`);
+  }
+  if (made === null) untouched.push(`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`);
+
+  const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched };
+  if (dryRun) return change;
+  for (const one of names) unlinkSync(path.join(repos, one)); // Only the link, never what it leads to.
+  if (made !== null) {
+    mkdirSync(repos, { recursive: true });
+    symlinkSync(made.to, path.join(folder, made.link));
   }
   return change;
 }
@@ -176,17 +230,17 @@ function taken(folder: string): boolean {
   }
 }
 
-/** The real path of `folder` when it is a git checkout's main folder, or else it throws what `refuse` makes of why it isn't. */
-function mainFolder(folder: string, refuse: (why: string) => HiveError): string {
+/** The real path of `folder` when it is a git checkout's main folder, or else it throws what `refuse` makes of why it isn't. `given` is what the folder was given as, such as --repo. */
+function mainFolder(folder: string, refuse: (why: string) => HiveError, given: string): string {
   let real: string;
   try {
     real = realpathSync.native(folder);
   } catch {
-    throw refuse(`${folder}, which --repo names, isn't there.`);
+    throw refuse(`${folder}, which ${given} names, isn't there.`);
   }
-  if (!statSync(real).isDirectory()) throw refuse(`${folder}, which --repo names, is no folder.`);
+  if (!statSync(real).isDirectory()) throw refuse(`${folder}, which ${given} names, is no folder.`);
   const top = checkoutOf(real);
-  const needs = "--repo has to name the main folder of a git checkout";
+  const needs = `${given} has to name the main folder of a git checkout`;
   if (top === null) throw refuse(`${folder} is in no git checkout, and ${needs}.`);
   if (realpathSync.native(top) !== real) throw refuse(`${folder} is a folder inside the checkout ${top}, and ${needs}.`);
   const { repo } = worktreesOf(real);

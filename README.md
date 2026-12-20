@@ -1424,7 +1424,7 @@ A space is a folder in `~/.hive/spaces` for repos that belong together. It names
 hive space new acme --repo ~/code/api
 ```
 
-That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, and the link `~/.hive/spaces/acme/repos/api` to `~/code/api`. To put another repo in it, make one more link in its `repos`.
+That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, and the link `~/.hive/spaces/acme/repos/api` to `~/code/api`. To point it at another repo, run `hive space repo acme ~/code/web`.
 
 - **`hive space new <name> --repo <main folder> [--factory <factory>]` checks all of it first,** and writes nothing when one check fails. It then says why and exits with 1:
   - **The name** has to be free in `~/.hive/spaces`, and the name of one folder there: not empty, with no `/`, and not starting with `.`, as `..` does.
@@ -1434,11 +1434,19 @@ That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, 
   - **`--json`** prints the same for a program: `{ "space", "folder", "written", "hiveYaml": { "removed", "added" }, "links": { "made": [{ "link", "to" }], "removed" }, "untouched" }`, where `written` is false with `--dry-run`, and `untouched` holds notes on what it left alone, such as the label in Linear that the watch makes. A refusal is `{ "refused": "<why>" }` on stdout, with exit 1.
   - **The space is made whole or not at all:** hive builds it in a folder whose name starts with `.`, which nothing reads as a space, and then gives it its name.
 
+- **`hive space repo <space> <main folder>` makes that repo the space's one repo.** It removes every link in the space's `repos`, also one that leads nowhere, and makes one to the repo, named after its folder. It prints each link that it removed and the one that it made. It never touches a repo, only the links, and it leaves `hive.yaml` as it is. It checks all of it first, and when one check fails it changes nothing, says why and exits with 1:
+  - **The space** has to be a folder in `~/.hive/spaces`.
+  - **The folder** has to be the main folder of a git checkout, as `--repo` of `hive space new` has to, and no other space may have the repo already.
+  - **Everything in `repos`** has to be a link, since hive removes only links. It names each that isn't, such as a folder or a `.DS_Store`, to move out of the way.
+  - **`hive space repo <space> --remove`** removes the links and makes none. It says that no card starts in the space until it has a repo again, and gives the `hive space repo` line that adds one.
+  - **A `hive watch` that runs for the old repo or the new one** is named, with its pid, since it has to be stopped and started again.
+  - **`--dry-run` and `--json`** work as they do for `hive space new`. `hiveYaml` is then empty, `links` has what was made and removed, and `untouched` has the notes on the watches and on a space left with no repo.
+
 - **`hive space factory <space> <factory>` sets the factory that the space's `hive.yaml` names,** as a bare name, `hive:<name>` or `space:<name>`, as below. The file's comments and other keys stay as they were, and a space with no `hive.yaml` gets one. It prints the lines of `hive.yaml` that changed, and that cards under way keep the factory that they started with. It refuses, with exit 1 and nothing written, a space that isn't there, a factory that neither the space nor hive has, with those that they have, one that can't be used, with what is wrong with it as `hive factories` gives it, and a `hive.yaml` that isn't YAML, which you then put right by hand. `--dry-run` and `--json` work as for `hive space new`, with no links.
 
 - **The space's folder is the place to run hive from.** In `~/.hive/spaces/acme`, `hive run <card>`, `hive watch`, `hive watching` and `hive do <routine>` act on the space's one repo as they would in its main folder, also in a chat. A card started there gets its worktree and branch in that repo. For now this works only for a space with one repo:
   - **A space with more than one repo is refused,** by each of these commands, with exit 1. hive names each repo, by its link and its main folder, makes nothing, and says to run the command from the main folder of the repo that you mean.
-  - **A space with no repo is refused too,** and so is one whose links all lead to no git checkout, such as to a folder that is gone. hive names each such link, and gives the `ln -s "<repo's main folder>" "<space>/repos/"` line that adds one.
+  - **A space with no repo is refused too,** and so is one whose links all lead to no git checkout, such as to a folder that is gone. hive names each such link, and gives the `hive space repo "<space>" "<repo's main folder>"` line that adds one.
 
 - **No card starts in a repo that is in no space, or in more than one,** however it is started: with `hive run`, with or without a factory, as a sub-issue, by a merge, from Todo, by a routine or with the Dashboard's Start. hive then makes no worktree and no branch, and says what to do. `hive run` exits with 1.
 - **A card that is under way needs no space.** When its repo is taken out of its space, `hive resume`, `hive answer` and `hive stop` work as before, and so does the watch that carries the card on or sends it back. Only what the card would start, such as its sub-issues, then doesn't start.
