@@ -9,7 +9,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { noteEvent } from "../../src/card/events.ts";
 import type { Event, EventName } from "../../src/card/events.ts";
-import { readPull } from "../../src/git/github.ts";
+import { readPull } from "../../src/git/pulls.ts";
 import { messageOf } from "../../src/notify/cards.ts";
 import { heldLines, offerOf, whyUnmergeable } from "../../src/notify/merge.ts";
 import { saveRun } from "../../src/store.ts";

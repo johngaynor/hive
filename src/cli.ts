@@ -34,7 +34,7 @@ import { routines, runRoutine } from "./routine/routine.ts";
 import type { ReportCard } from "./routine/routine.ts";
 import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./card/run.ts";
 import type { Stop } from "./card/run.ts";
-import { checkoutOf } from "./git.ts";
+import { checkoutOf } from "./git/git.ts";
 import { carriedIn, holdOf, readRun, saveEnding, saveRun } from "./card/run-file.ts";
 import type { Run } from "./card/run-types.ts";
 import { RECIPES, composeFile, serviceLines, servicesDown } from "./spec/services.ts";

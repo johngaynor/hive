@@ -12,7 +12,7 @@ import { HiveError, saidBy } from "../error.ts";
 import { GH_COMMANDS } from "./guard.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
-import { git } from "../git.ts";
+import { git } from "../git/git.ts";
 import { agentNote } from "../card/run-file.ts";
 
 export interface SessionSpec {

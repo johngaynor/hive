@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { HiveError } from "../../src/error.ts";
-import { readPull, requiresCheck } from "../../src/git/github.ts";
+import { readPull, requiresCheck } from "../../src/git/pulls.ts";
 import { CHECK_RULE, FREE_PLAN, UNPROTECTED, fakeGh, ghPull } from "../fake-claude.ts";
 
 const card = { folder: tmpdir(), branch: "card/a" };

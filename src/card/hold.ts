@@ -7,8 +7,8 @@
 import { existsSync } from "node:fs";
 import { HiveError } from "../error.ts";
 import { END, readFactory } from "../spec/factory.ts";
-import { readPull, turnOffAutoMerge } from "../git/github.ts";
-import type { Pull } from "../git/github.ts";
+import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
+import type { Pull } from "../git/pulls.ts";
 import { position } from "./run.ts";
 import { stopRun } from "./stop.ts";
 import { cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";

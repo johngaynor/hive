@@ -8,7 +8,7 @@ import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { read, save, writeOwn } from "../files.ts";
-import { fileOf, sharedFile } from "../git.ts";
+import { fileOf, sharedFile } from "../git/git.ts";
 import { asked, heldBy, holder, isHeld, lock } from "../lock.ts";
 import type { Run } from "./run-types.ts";
 
