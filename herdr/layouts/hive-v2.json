@@ -159,7 +159,7 @@
               "id": "hive-limits",
               "type": "block",
               "size": {
-                "px": 64
+                "px": 48
               },
               "content": {
                 "mod": "hive",
@@ -246,6 +246,7 @@
               },
               "min": 300,
               "resizable": false,
+              "hidden": true,
               "children": [
                 {
                   "id": "middle-top",
@@ -391,7 +392,7 @@
                 {
                   "id": "right-body",
                   "type": "stack",
-                  "active": "dashboard",
+                  "active": "work",
                   "children": [
                     {
                       "id": "work",

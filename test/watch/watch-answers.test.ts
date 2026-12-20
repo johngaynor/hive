@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { holdOf, readRun, saveRun } from "../../src/store.ts";
+import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import type { Watch } from "../../src/watch/watch.ts";
 import { STATES, fakeLinear, linearIssue, newRun, statusAnswer } from "../fake-claude.ts";

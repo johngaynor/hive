@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { read, save } from "../files.ts";
-import { fileOf, sharedFile } from "../git.ts";
+import { fileOf, sharedFile } from "../git/git.ts";
 import { heldSince, lock } from "../lock.ts";
 import type { Merged } from "../card/run-types.ts";
 

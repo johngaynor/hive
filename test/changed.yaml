@@ -9,6 +9,7 @@
 # paths would place them in one area, since nearly all of hive uses them. An
 # entry that ends in / is a folder, and stands for every file under it.
 all:
+  - src/git/git.ts
   - src/git/worktree.ts
 
 # Many tests start src/cli.ts as a process of its own, so their imports don't

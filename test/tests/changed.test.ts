@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { git, noteRoutine } from "../../src/store.ts";
+import { git } from "../../src/git/git.ts";
+import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { CARRY_ON } from "../../src/card/detach.ts";
 import { pickedFor, readChanged } from "../../src/tests/changed.ts";
 import type { Listed } from "../../src/tests/changed.ts";
@@ -150,8 +151,8 @@ for (const [what, change, areas, says] of PICKED) {
  * command of hive notifier, and herdr/chats neither imports nor starts it.
  */
 const HIVES_OWN: [file: string, areas: string[]][] = [
-  ["src/card/events.ts", ["card", "cli", "git/github", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "spec/services-cap", "spec/space", "tests/stands", "tests/tests", "tests/tests-panel", "watch"]],
-  ["src/spec/services-wait.ts", ["spec", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step", "cli", "git/github", "git/worktree", "herdr/herdr", "log", "routine", "tests/stands", "tests/tests", "tests/tests-panel", "tests/worker-updates"]],
+  ["src/card/events.ts", ["card", "cli", "git/pulls", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "spec/services-cap", "spec/space", "tests/stands", "tests/tests", "tests/tests-panel", "watch"]],
+  ["src/spec/services-wait.ts", ["spec", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step", "cli", "git/pulls", "git/worktree", "herdr/herdr", "log", "routine", "tests/stands", "tests/tests", "tests/tests-panel", "tests/worker-updates"]],
   ["src/notify/run.ts", ["notify", "install"]],
 ];
 
@@ -167,6 +168,16 @@ for (const [file, areas] of HIVES_OWN) {
   test(`hive test --changed picks the areas that CLAUDE.md's table gave for a change to hive's own ${file}`, () => {
     const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
     assert.deepEqual(areas.filter((area) => !runsAmong(picked, area)), [], says);
+  });
+}
+
+/** Each row is a file of hive's own that nearly all of hive uses, though its path would place it in one area. */
+const HIVES_ALL = ["src/git/git.ts", "src/git/worktree.ts"];
+
+for (const file of HIVES_ALL) {
+  test(`a change to hive's own ${file} runs all the tests, as its test/changed.yaml says`, () => {
+    const picked = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
+    assert.deepEqual(picked, { areas: [], says: all(`test/changed.yaml says that ${file} needs them all.`) });
   });
 }
 
