@@ -45,6 +45,15 @@ automerge-except:
   - src/commands.ts
   - src/origin.ts
   - src/watch.ts
+  - src/watch-automerge.ts
+  - src/watch-back.ts
+  - src/watch-carry.ts
+  - src/watch-close.ts
+  - src/watch-common.ts
+  - src/watch-linear.ts
+  - src/watch-repo.ts
+  - src/watch-stands.ts
+  - src/watch-starts.ts
   - src/github.ts
   - src/tests.ts
   - src/worker.ts
