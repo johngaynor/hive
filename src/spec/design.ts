@@ -21,7 +21,7 @@ import path from "node:path";
 import { partOf, sourceOf } from "../card/card.ts";
 import type { Run } from "../card/run-types.ts";
 import { save } from "../files.ts";
-import { ignoreFolder, sharedFile } from "../git.ts";
+import { ignoreFolder, sharedFile } from "../git/git.ts";
 
 /** Where the design's files are saved in a card's worktree, with the paths that they have in the artifact. */
 export const DESIGN_FOLDER = ".hive-design";

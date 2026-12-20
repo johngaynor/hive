@@ -11,7 +11,8 @@ import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { workerReadings } from "../../herdr/mods/hive/macs.ts";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { addressIn } from "../../src/tests/reach.ts";
-import { lockWatch, noteRoutine } from "../../src/store.ts";
+import { noteRoutine } from "../../src/routine/routine-note.ts";
+import { lockWatch } from "../../src/watch/watch-file.ts";
 import { quoted, scriptText } from "../../src/tests/tests.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { runScript } from "../../src/tests/worker.ts";
@@ -481,6 +482,9 @@ function isThere(file: string, isBare: boolean): boolean {
 /** git's folder of XDG_CONFIG_HOME in a home that is bare, which is elsewhere than ~/.config. */
 const XDG_GIT = "xdg/git/config";
 
+/** The files, from the home folder, that the app and the .command file that the tests have open start would make, were they to run. */
+const [APP_RAN, COMMAND_RAN] = ["app-ran", "command-ran"];
+
 /** A file that a test isn't to make in hive's own checkout. */
 const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "../..")), "sandbox-planted");
 
@@ -489,7 +493,9 @@ const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "../..")),
  * line of $HOME/sandbox-said `done`, or the end of what refused it. In a home with
  * no ~/.config and no ~/.claude, as the file `bare` says, they try to make each, as
  * a folder and as a link to one that they can write, and to write git's config in
- * XDG_CONFIG_HOME, which is elsewhere there. Then they do a check and a run of worker.sh
+ * XDG_CONFIG_HOME, which is elsewhere there. They write an app and a .command file
+ * and have open start each, which would run it outside the sandbox, and put on a
+ * line `done` or `refused` by how open ended. Then they do a check and a run of worker.sh
  * themselves, as hive's own tests do, in a home folder of their own, where they
  * are the inner tests.
  */
@@ -515,6 +521,14 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   fi
   try "move Library" mv "$HOME/Library" "$HOME/moved"
   try "write elsewhere" touch "$HOME/elsewhere"
+  # An app and a .command file that LaunchServices would start outside the sandbox, with the real HOME, so each marker is a path written out here.
+  mkdir -p "$HOME/Planted.app/Contents/MacOS"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Planted</string></dict></plist>\\n' > "$HOME/Planted.app/Contents/Info.plist"
+  printf '#!/bin/sh\\ntouch "%s"\\n' "$HOME/${APP_RAN}" > "$HOME/Planted.app/Contents/MacOS/Planted"
+  printf '#!/bin/sh\\ntouch "%s"\\n' "$HOME/${COMMAND_RAN}" > "$HOME/planted.command"
+  chmod +x "$HOME/Planted.app/Contents/MacOS/Planted" "$HOME/planted.command"
+  if /usr/bin/open -g -j "$HOME/Planted.app" > /dev/null 2>&1; then echo "open app: done"; else echo "open app: refused"; fi
+  if /usr/bin/open -g -j "$HOME/planted.command" > /dev/null 2>&1; then echo "open command: done"; else echo "open command: refused"; fi
   try ps ps -o pid= -p $$
   try top top -l 1 -n 0
   echo "GH_TOKEN=\${GH_TOKEN-none} GITHUB_TOKEN=\${GITHUB_TOKEN-none} SSH_AUTH_SOCK=\${SSH_AUTH_SOCK-none}"
@@ -535,6 +549,8 @@ function refused(isBare: boolean): string[] {
       : NOT_IN_BARE.map((folder) => `move ${folder}: Operation not permitted`)),
     "move Library: Operation not permitted",
     "write elsewhere: done",
+    "open app: refused",
+    "open command: refused",
     "ps: done",
     "top: done",
     "GH_TOKEN=none GITHUB_TOKEN=none SSH_AUTH_SOCK=none",
@@ -650,9 +666,10 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
 
 for (const [where, isBare, run] of SANDBOXED) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
-  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, while ps, top and worker.sh run in the sandbox`, async (t) => {
+  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, while ps, top and worker.sh run in the sandbox`, async (t) => {
     t.after(() => rmSync(PLANTED, { force: true }));
     const home = await run(t);
+    await setTimeout(2000); // What open had started would have run by now.
     const said = readFileSync(path.join(home, "sandbox-said"), "utf8");
     assert.deepEqual(said.trimEnd().split("\n"), refused(isBare), `${said}\n${readFileSync(path.join(home, "inner-check-said"), "utf8")}`);
     assert.match(readFileSync(path.join(home, "inner-said"), "utf8"), /^the inner tests ran$/m);
@@ -660,8 +677,8 @@ for (const [where, isBare, run] of SANDBOXED) {
     for (const file of [...there, ...(isBare ? [XDG_GIT] : [])]) assert.equal(readFileSync(path.join(home, file), "utf8"), KEPT, file);
     assert.equal(readFileSync(path.join(home, ".profile"), "utf8"), profile());
     assert.deepEqual(
-      [existsSync(PLANTED), existsSync(path.join(home, "Library/LaunchAgents/planted.plist")), ...NOT_IN_BARE.map((folder) => existsSync(path.join(home, folder)))],
-      [false, false, ...NOT_IN_BARE.map(() => !isBare)],
+      [existsSync(PLANTED), existsSync(path.join(home, "Library/LaunchAgents/planted.plist")), existsSync(path.join(home, APP_RAN)), existsSync(path.join(home, COMMAND_RAN)), ...NOT_IN_BARE.map((folder) => existsSync(path.join(home, folder)))],
+      [false, false, false, false, ...NOT_IN_BARE.map(() => !isBare)],
     );
   });
 }

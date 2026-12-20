@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import { ignoreFolder } from "../../src/git.ts";
-import { git, readRun } from "../../src/store.ts";
+import { git, ignoreFolder } from "../../src/git/git.ts";
+import { readRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { SOMEONE, all, besidesStatuses, leaveSpace } from "../fake-claude.ts";

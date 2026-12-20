@@ -7,7 +7,8 @@ import { SessionError } from "../src/agent/claude.ts";
 import { readFactory } from "../src/spec/factory.ts";
 import type { Entry } from "../src/log.ts";
 import { runCard } from "../src/card/run.ts";
-import { git, readRun } from "../src/store.ts";
+import { git } from "../src/git/git.ts";
+import { readRun } from "../src/card/run-file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { answered, clonedRepo, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
 

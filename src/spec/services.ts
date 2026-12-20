@@ -17,7 +17,7 @@ import { HiveError } from "../error.ts";
 import { HOST, addressFile } from "../tests/reach.ts";
 import type { StepServices } from "./factory.ts";
 import { hiveFolder, save } from "../files.ts";
-import { ignoreFile } from "../git.ts";
+import { ignoreFile } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
 import { nth } from "../plain.ts";
 import { clearServicesWait, noteServicesWait } from "./services-wait.ts";
