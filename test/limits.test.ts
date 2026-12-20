@@ -431,7 +431,7 @@ test("a click in the settings changes what the section says at once, and so does
   }
 });
 
-/** The settings dialog, once it has read the billing, the keys, of which the API keys are those called `names`, the agents' account and the API key, which is `apiKey`. */
+/** The settings dialog, once it has read the billing, the keys, of which the API keys are those called `names`, the agents' account, the API key, which is `apiKey`, and which events the notifier sends. */
 async function dialog(billing = "subscription", names = ["default"], apiKey = DEFAULT) {
   const { Settings } = await import("../herdr/mods/hive/settings.js");
   const cx = context();
@@ -440,6 +440,7 @@ async function dialog(billing = "subscription", names = ["default"], apiKey = DE
   world.reads.shift()({ code: 0, stdout: JSON.stringify({ linear: { set: false }, environment: false, apiKeys: names }), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify(OWN), stderr: "" });
   world.reads.shift()({ code: 0, stdout: JSON.stringify(apiKey), stderr: "" });
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ on: ["needs-human", "failed", "waiting-on-you"], problem: null }), stderr: "" });
   await Promise.all(cx.spawned);
   return settings;
 }
