@@ -243,15 +243,18 @@ function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): obje
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
 
-/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. The sandbox covers only commands, so SECRETS keeps the file tools from them. */
+/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. The sandbox covers only commands, so SECRETS keeps the Read tool from them. */
 const HIDDEN = ["~/.hive", "~/.ssh", "~/.config/gh"];
 
 /**
- * The rules that keep the file tools (Read, and Grep and Glob through it) from
- * the keys and sign-ins: those of ssh and gh, the dispatcher's and the
- * notifier's, and Claude Code's sign-in of every account. Not all of `~/.hive`,
- * since an account's folder there is where Claude Code reads back its own
- * output and memory.
+ * The rules that keep the Read tool, the only tool of these sessions that reads
+ * files, since Grep and Glob aren't in them, from the keys and sign-ins: those
+ * of ssh and gh, the dispatcher's and the notifier's, and Claude Code's sign-in
+ * of every account. Claude Code itself refuses a Read outside the session's
+ * working folders. These rules count where one of those folders holds the
+ * keys. Not all of `~/.hive`, since an account's folder there is where Claude
+ * Code reads back its own output and memory. `node test/real-claude.ts` shows
+ * that they hold.
  */
 const SECRETS = [
   "Read(~/.ssh/**)",
@@ -354,7 +357,7 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * The settings that a session gets: the repo's own, the sandbox, the guard,
  * and the hook of unlimited for an agent that may run the tests. Of what the
  * repo says on permissions and the sandbox, only what it refuses or asks for is
- * kept. The rest could allow more than hive does. The file tools may never
+ * kept. The rest could allow more than hive does. The Read tool may never
  * read what SECRETS names. The other repos of the card's space are folders that
  * the agent may read, but for what SHIELDED has, and change nothing in.
  */
