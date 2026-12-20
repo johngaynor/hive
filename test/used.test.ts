@@ -80,8 +80,8 @@ test("the row has the tabs Dashboard, Routines, Services, Machines and Factories
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories", "Vibe", "Work"]);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories", "Vibe", "Work", "V2"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-runs", "view-work", "view-pixel", "view-settings"]);
   assert.deepEqual(["view-runs", "view-work", "view-pixel", "view-settings"].map((id) => ids.get(id).tip), ["Tests", "Terminals", "Hive", "Settings"]);
   const [report] = ids.get("view-runs").kids;
   assert.equal(report.file, "mods/hive/report.svg");
@@ -342,7 +342,7 @@ const space = (name: string, more: object = {}) => ({
   ...more,
 });
 /** What a space's group says when it uses hive's default and has none of its own. */
-const plain = (name: string) => [name, `/spaces/${name}`, "Uses hive's factory default", "●", "default", "hive's", "in use"];
+const plain = (name: string) => [name, `/spaces/${name}`, "Change…", "Uses hive's factory default", "●", "default", "hive's", "in use"];
 const UNREADABLE = "Couldn't read the factories: hive can't read your spaces: EACCES: permission denied";
 const NOT_JSON = `Couldn't read the factories: ${(() => {
   try {
@@ -404,14 +404,14 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
         }),
       ],
     }),
-    ["acme", "/spaces/acme", "Uses the space acme's factory default", "●", "default", "the space's", "in use", "small", "the space's", "default", "hive's", "the space's own default hides it", CLICK],
+    ["acme", "/spaces/acme", "Change…", "Uses the space acme's factory default", "●", "default", "the space's", "in use", "small", "the space's", "default", "hive's", "the space's own default hides it", CLICK],
     [],
   ],
   [
     "a space can't be used",
     null,
     says({ spaces: [space("acme", { uses: undefined, problem: "/spaces/acme/hive.yaml isn't there", factories: [factory("default", "hive")] }), space("good")] }),
-    ["acme", "/spaces/acme", "/spaces/acme/hive.yaml isn't there", "default", "hive's", ...plain("good"), CLICK],
+    ["acme", "/spaces/acme", "Change…", "/spaces/acme/hive.yaml isn't there", "default", "hive's", ...plain("good"), CLICK],
     ["/spaces/acme/hive.yaml isn't there"],
   ],
   [
@@ -423,7 +423,7 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
         space("good"),
       ],
     }),
-    ["acme", "/spaces/acme", "Uses hive's factory default", "broken", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", ...plain("good"), CLICK],
+    ["acme", "/spaces/acme", "Change…", "Uses hive's factory default", "broken", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", ...plain("good"), CLICK],
     ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"],
   ],
   ["there are no spaces", null, says({ spaces: [] }), ["There are no spaces in ~/.hive/spaces."], []],
@@ -506,6 +506,83 @@ for (const [what, clicked, after, chart, red, marked] of CLICKS) {
     assert.deepEqual(texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), red);
     assert.deepEqual(marks(ids), marked);
     assert.deepEqual(world.runs, []);
+    assert.deepEqual(world.hcs, [], "it starts no chat");
     assert.deepEqual(world.asked, Array.from({ length: 1 + after.length }, () => ["node", ["/home/herdr/mods/hive/factories.ts"]]), "it only reads the factories");
   });
 }
+
+/** The folder of the Herdr space you are in, which is no space's in ~/.hive/spaces. */
+const HERDR_FOLDER = "/code/shop";
+const herdrSpace = (more: object = {}) => ({ id: "s1", name: "shop", active: true, folder: HERDR_FOLDER, tabs: [{ id: "t1", active: true }], ...more });
+const CHANGE = "Claude Code in this space's folder, to change it with hive space";
+
+/** Each row is the Herdr space, the hive space whose Change… is clicked, and what the button says when pointed at, which is CHANGE when a click starts a chat. */
+const CHANGES: [what: string, herdr: object, name: string, tip: string][] = [
+  ["the current space", herdrSpace(), "acme", CHANGE],
+  ["another space", herdrSpace(), "other", CHANGE],
+  ["any space, with the Herdr space on another computer", herdrSpace({ machine: "you@mini-1" }), "other", "Chats run only on this computer, and this space is on another one."],
+  ["any space, with no Herdr space open", herdrSpace({ active: false }), "other", "Open a space to chat in it."],
+];
+for (const [what, herdr, name, tip] of CHANGES) {
+  test(`a click on Change… of ${what} in the Factories tab ${tip === CHANGE ? "starts a chat in its folder, in the Chat section of the Herdr space you are in" : "is dimmed and starts nothing"}`, async () => {
+    fakeHerdr();
+    newWorld({ layout: stack("factories"), spaces: [herdr], kept: { "hive-seen": { label: "Space/acme" } } });
+    const { FactoriesView }: any = await import("../herdr/mods/hive/factories.js");
+    const view = new FactoriesView(context());
+    const see = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx)).ids;
+    const cx = context();
+    see(cx);
+    world.reads.shift()(CLICKED());
+    await Promise.all(cx.spawned);
+    const button = see().get(`factories-${name}-change`);
+    assert.equal(button.tip, tip);
+    const read = ["node", ["/home/herdr/mods/hive/factories.ts"]];
+    if (tip !== CHANGE) {
+      assert.equal(button.color, "dim");
+      const press = context();
+      button.click({}, press);
+      assert.deepEqual(press.spawned, [], "a click does nothing");
+      assert.deepEqual(world.asked, [read]);
+      assert.deepEqual(world.hcs, []);
+      return;
+    }
+
+    const press = context();
+    button.click({}, press);
+    press.open = false;
+    see().get(`factories-${name}-change`).click({}, context());
+    assert.deepEqual(world.asked, [read, ["node", ["/home/herdr/mods/hive/cards.ts", `/spaces/${name}`], { timeout: 10_000 }]], "a second click while it starts reads nothing more");
+    world.reads.shift()({ code: 0, stdout: JSON.stringify({ repo: null, label: null, cards: [], watch: null, start: null, space: `/spaces/${name}`, noRepo: null }), stderr: "" });
+    await Promise.all(press.spawned);
+
+    assert.equal(world.hcs.length, 1);
+    const [args] = world.hcs[0];
+    assert.deepEqual(args.slice(0, 8), ["run", "--bg", "--json", "--no-parent", "--cwd", `/spaces/${name}`, "--label", `hive.chat=${HERDR_FOLDER}`]);
+    assert.deepEqual(world.kept["hive-chats"], { [HERDR_FOLDER]: "t1" });
+    assert.deepEqual(world.written, [], "the tab writes nothing");
+    assert.ok(!drawn(view.draw(THEME, false, 800, 600, context())).texts.some(({ text }) => text.startsWith("Couldn't start a chat")));
+  });
+}
+
+test("a chat that Change… can't start says why in red below the groups, and the next click tries again", async () => {
+  fakeHerdr();
+  newWorld({ layout: stack("factories"), spaces: [herdrSpace()], kept: { "hive-seen": { label: "Space/acme" } }, hcEnds: { code: 1, stdout: "", stderr: "no room\n" } });
+  const { FactoriesView }: any = await import("../herdr/mods/hive/factories.js");
+  const view = new FactoriesView(context());
+  const see = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx));
+  const cx = context();
+  see(cx);
+  world.reads.shift()(CLICKED());
+  await Promise.all(cx.spawned);
+  const press = context();
+  see().ids.get("factories-other-change").click({}, press);
+  press.open = false;
+  world.reads.shift()({ code: 1, stdout: "", stderr: "" });
+  await Promise.all(press.spawned);
+
+  const { texts } = see();
+  assert.deepEqual(texts.at(-1), { text: "Couldn't start a chat: no room", color: "ansi1" }, "it is in red below the groups and the chart");
+  assert.equal(world.kept["hive-chats"], undefined);
+  see().ids.get("factories-other-change").click({}, context());
+  assert.equal(world.asked.length, 3, "the next click tries again");
+});
