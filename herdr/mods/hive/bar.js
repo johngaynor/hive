@@ -30,7 +30,7 @@
 // Tests section or the Work block reads, and from this computer's readings,
 // which the grid or the Work block shares while the bar shows Machines. Where
 // none reads them, the bar reads them itself while it shows Machines: this
-// computer, where the layout isn't Work and has no grid, as in hive-v2, and the
+// computer, where the layout isn't Work and has no grid, and the
 // other machines in Work, where nothing else asks them.
 //
 // Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
@@ -48,8 +48,8 @@
 // Thin it is "5-hour 40%" and "Weekly 56% · Mon 6am". At Regular each has a line
 // with a meter filled to it, and the weekly line ends with when the week starts
 // again. With no figures it says why, as the Usage section does. Where no Usage
-// section reads the limits, as in Work, where it is hidden, and in hive-v2,
-// which has none, the bar reads limits.ts itself while Usage shows, every 2
+// section reads the limits, as in Work, where it is hidden, and in a layout
+// that has none, the bar reads limits.ts itself while Usage shows, every 2
 // minutes as that section does, and at once when that becomes its job, and
 // shares what it read through usage.js.
 import { div, svg } from "gpui-kit";
@@ -147,7 +147,7 @@ export function applyBar() {
   if (on && barSize() !== "thin") run("layout.resize", { id: BLOCK, px: SIZES[barSize()].px });
 }
 
-/** Whether the bar reads the limits itself: while it shows Usage, and no Usage section reads them, since the layout has none, as hive-v2, or hides it, as Work does. */
+/** Whether the bar reads the limits itself: while it shows Usage, and no Usage section reads them, since the layout has none, or hides it, as Work does. */
 function readsUsage() {
   if (!barOn() || widgetsOff().includes("usage")) return false;
   const section = find(layout(), "hive-limits");
@@ -170,7 +170,7 @@ export class BarSection {
 
   constructor(cx) {
     if (cx === undefined || checking()) return;
-    // In a layout with no Usage section, as hive-v2, none clears what Herdr kept of the usage from its last run, which would pass for the figures now.
+    // In a layout with no Usage section, none clears what Herdr kept of the usage from its last run, which would pass for the figures now.
     if (find(layout(), "hive-limits") === null) tellUsage(null);
     cx.timer.every(READ_MS, (cx) => this.look(cx, true));
     cx.timer.every(HERE_MS, (cx) => this.readHere(cx));
@@ -223,7 +223,7 @@ export class BarSection {
     return showsMachines() && window()?.visible !== false;
   }
 
-  /** This computer, where no grid or Work block reads it: a layout that isn't Work and has no grid, as hive-v2 has. */
+  /** This computer, where no grid or Work block reads it: a layout that isn't Work and has no grid. */
   readHere(cx) {
     if (!this.readsMachines() || isWork() || find(layout(), "hive-load") !== null) {
       this.now = null; // What it read before the pause would pass for the one now when reads start again.

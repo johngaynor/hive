@@ -80,12 +80,15 @@ for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
 
 /** Each row is the layout of hive on, from which V2 is clicked. */
 for (const from of ["vibe", "work"] as const) {
-  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, and keeps ${from} for the way back`, async () => {
+  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, shows Vibe's blocks there, and keeps ${from} for the way back`, async () => {
     await start(from);
     world.layout = stack(from === "work" ? "work" : "dashboard");
+    world.answer = (what: string) => {
+      if (what === "layout.switch") world.layout = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive-v2.json"), "utf8"));
+    };
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     await drawn(new ViewsHead().draw(THEME)).ids.get("view-layout-v2").click({}, context());
-    assert.deepEqual(world.runs, [["layout.switch", { name: "hive-v2" }]]);
+    assert.deepEqual(world.runs.filter(([, asked]: [string, { id?: string }]) => asked?.id !== "hive-bar"), [["layout.switch", { name: "hive-v2" }], ...RUNS("vibe")]);
     assert.equal(world.kept["hive-layout"], from);
   });
 }

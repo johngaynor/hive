@@ -12,7 +12,7 @@ const BAR = { id: "hive-bar", type: "block", size: { px: 30 }, hidden: true, con
 /** Each row is a layout, and what its row over the bar holds, from the left. */
 const LAYOUTS: [name: string, row: string[]][] = [
   ["hive", ["sidebar", "sheet-left-margin", "body"]],
-  ["hive-v2", ["sidebar", "body"]],
+  ["hive-v2", ["sidebar", "sheet-left-margin", "body"]],
 ];
 for (const [name, row] of LAYOUTS) {
   test(`in ${name}, the bar is a hidden block 30 pixels high along the bottom of the whole window, under the row of the sidebar and the body`, () => {
@@ -471,11 +471,8 @@ test("the Machines widget shows the figures that the grid of Machines and the Te
 const MACHINE_READS: [what: string, name: string, work: boolean, kept: object, visible: boolean, scripts: string[]][] = [
   ["in hive's Vibe, where the grid reads this Mac and the Tests section the others", "hive", false, {}, true, []],
   ["in hive's Work, where the Work block reads this Mac and nothing asks the others", "hive", true, {}, true, ["macs.ts"]],
-  ["in hive-v2's Vibe, which has no grid", "hive-v2", false, {}, true, ["reading.ts"]],
-  ["in hive-v2's Work", "hive-v2", true, {}, true, ["macs.ts"]],
-  ["in hive-v2's Vibe, while the bar is off", "hive-v2", false, { "hive-bar": false }, true, []],
-  ["in hive-v2's Work, while Machines is switched off", "hive-v2", true, { "hive-bar-off": ["usage", "machines", "wifi"] }, true, []],
-  ["in hive-v2's Vibe, while the window is hidden", "hive-v2", false, {}, false, []],
+  ["in hive-v2 with Vibe kept, where the grid reads this Mac as in hive's Vibe", "hive-v2", false, {}, true, []],
+  ["in hive-v2 with Work kept, which shows as Vibe, so the grid reads this Mac", "hive-v2", true, {}, true, []],
 ];
 for (const [what, name, work, kept, visible, runs] of MACHINE_READS) {
   test(`${what}, the bar ${runs.length === 0 ? "reads nothing itself" : `runs ${runs.join(" and ")} itself`}, and never tests.ts`, async () => {
@@ -566,7 +563,7 @@ for (const [size, shown, said, color] of NOTES) {
 /** The layouts, by the blocks of the Usage section that they have. */
 const VIBE = { id: "root", children: [{ id: "hive-limits", hidden: false }] };
 const WORK = { id: "root", children: [{ id: "hive-limits", hidden: true }] };
-const V2 = { id: "root", children: [{ id: "hive-bar", hidden: false }] };
+const NO_USAGE = { id: "root", children: [{ id: "hive-bar", hidden: false }] };
 const OLD = [account("old@acme.test", BOTH)];
 /** What limits.ts prints of the accounts. JSON has no Infinity, so they start again in 2100. */
 const LATER = new Date(2100, 0, 1).getTime();
@@ -576,12 +573,12 @@ const limitsRuns = () => world.asked.filter(([, [script]]: [string, string[]]) =
 /** Each row is what is kept of the bar, the layout, whether the window can be seen, whether the bar first clears what Herdr kept of the usage, and how often it has run limits.ts as it starts and after its timer's next tick. */
 const USAGE_READS: [what: string, bar: object, layout: object | null, visible: boolean, clears: boolean, runs: [number, number]][] = [
   ["in Work, which hides the Usage section", {}, WORK, true, false, [1, 2]],
-  ["in hive-v2, which has no Usage section", {}, V2, true, true, [1, 2]],
+  ["in a layout with no Usage section", {}, NO_USAGE, true, true, [1, 2]],
   ["with no layout read", {}, null, true, true, [1, 2]],
   ["in Work, with the window hidden", {}, WORK, false, false, [1, 1]],
   ["in Vibe, where the Usage section reads", {}, VIBE, true, false, [0, 0]],
   ["in Work, with the bar off", { "hive-bar": false }, WORK, true, false, [0, 0]],
-  ["in hive-v2, with Usage switched off", { "hive-bar-off": ["usage", "machines", "wifi"] }, V2, true, true, [0, 0]],
+  ["in a layout with no Usage section, with Usage switched off", { "hive-bar-off": ["usage", "machines", "wifi"] }, NO_USAGE, true, true, [0, 0]],
 ];
 for (const [what, bar, layout, visible, clears, [first, then]] of USAGE_READS) {
   test(`${what}, the bar runs limits.ts ${first === 0 ? "never" : `as it starts${then === 2 ? " and every 2 minutes" : ", and not again while the window is hidden"}, and shares the accounts`}`, async () => {
