@@ -162,11 +162,13 @@ test("with every widget switched off, the bar draws none, reads no Wi-Fi and no 
 });
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
-const WIFI = says({ rate: 866, signal: -52 });
+const WIFI = says({ rate: 866, signal: -52, noise: -94 });
 const ETHERNET = says({ ethernet: 2500 });
 const tickAll = (cx: any) => cx.timers.forEach(({ tick }: any) => tick(context()));
-/** What wifi.ts --latency answers: the average round-trip in ms and the share lost. */
-const LATENCY = (ms: number | null, lost = 0) => says({ ms, lost: ms === null ? 100 : lost });
+/** A latency as wifi.ts says it: the average round-trip in ms and the share lost. */
+const ping = (ms: number | null, lost = 0) => ({ ms, lost: ms === null ? 100 : lost });
+/** What wifi.ts --latency answers: the latency to the internet, and to the router, 3 ms unless said, or null with no gateway. */
+const LATENCY = (ms: number | null, lost = 0, router: object | null = ping(3)) => says({ router, internet: ping(ms, lost) });
 /** The indexes in `world.asked` of each read of the Wi-Fi, of each read of the latency, and of each measured test. */
 const asked = (flag: string | null) => world.asked.flatMap(([, args]: [string, string[]], i: number) => (path.basename(args[0]!) === "wifi.ts" && (flag === null ? args.length === 1 : args.includes(flag)) ? [i] : []));
 const readsAsked = () => asked(null);
@@ -220,47 +222,63 @@ const wifiThinOf = (name: string, [ms, color]: string[]) => [[name, "muted"], ["
 const firstOf = (rate: string, [ms, color]: string[]) => [[rate, "foreground"], ["·", "muted"], [ms!, color!]];
 const UNREAD = ["–", "muted"];
 const UNREAD_REGULAR = ["–", "foreground"];
-/** Each row is what wifi.ts answers, read after read, and then all that the Wi-Fi widget says at Thin and at Regular, each with its colour, with the latency's read answered with `latencies`, before the column of the traffic in use, which says NO_TRAFFIC at Regular. */
-const WIFI_STATES: [what: string, answers: object[], thin: string[][], regular: string[][], latencies?: object[]][] = [
-  ["while the first read runs", [], [["Reading", "muted"]], [["Reading", "muted"], ["click to test", "muted"]]],
-  ["connected, while the latency's first read runs", [WIFI], wifiThinOf("Wi-Fi", UNREAD), [...firstOf("866 Mbps", UNREAD_REGULAR), ["−52 dBm", "muted"], ["·", "muted"], ["click to test", "muted"]]],
-  ["connected, 18 ms from the internet", [WIFI], wifiThinOf("Wi-Fi", ["18 ms", "muted"]), [...firstOf("866 Mbps", ["18 ms", "foreground"]), ["−52 dBm", "muted"], ["·", "muted"], ["click to test", "muted"]], [LATENCY(18.4)]],
-  ["on Ethernet, while the latency's first read runs", [ETHERNET], wifiThinOf("Ethernet", UNREAD), [...firstOf("2500 Mbps", UNREAD_REGULAR), ["Ethernet", "muted"], ["·", "muted"], ["click to test", "muted"]]],
-  ["on Ethernet, 18 ms from the internet", [ETHERNET], wifiThinOf("Ethernet", ["18 ms", "muted"]), [...firstOf("2500 Mbps", ["18 ms", "foreground"]), ["Ethernet", "muted"], ["·", "muted"], ["click to test", "muted"]], [LATENCY(18.4)]],
-  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], wifiThinOf("Ethernet", UNREAD), [...firstOf("2500 Mbps", UNREAD_REGULAR), ["Ethernet", "muted"], ["·", "muted"], ["click to test", "muted"]]],
-  ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], [["Wi-Fi is off", "muted"]], [["Wi-Fi is off", "muted"], ["click to test", "muted"]], [LATENCY(18.4)]],
-  ["with no Wi-Fi interface", [says({ none: true })], [["No Wi-Fi interface", "muted"]], [["No Wi-Fi interface", "muted"], ["click to test", "muted"]]],
-  ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], [["Wi-Fi is on, but joined to no network", "ansi1"]], [["Wi-Fi is on, but joined to no network", "ansi1"], ["click to test", "muted"]], [LATENCY(null)]],
-  ["when a read fails, after it was connected", [WIFI, FAILS], [["macOS didn't say the Wi-Fi signal", "ansi1"]], [["macOS didn't say the Wi-Fi signal", "ansi1"], ["click to test", "muted"]]],
-  ["when a read fails without a word", [{ code: 3, stdout: "", stderr: "" }], [["node ended with 3", "ansi1"]], [["node ended with 3", "ansi1"], ["click to test", "muted"]]],
+const UNREAD_PINGS = "Router – · Internet –";
+const PINGED = "Router 3 ms · Internet 18 ms";
+const SIGNAL_NOISE = "−52 dBm · noise −94 dBm";
+/** Each row is what wifi.ts answers, read after read, and then all that the Wi-Fi widget says at Thin and at Regular, each with its colour, with the latency's read answered with `latencies`, before the column of the traffic in use, which says NO_TRAFFIC at Regular, and its tooltip at Thin, which at Regular adds the test's line while there is a link. */
+const WIFI_STATES: [what: string, answers: object[], thin: string[][], regular: string[][], tip: string, latencies?: object[]][] = [
+  ["while the first read runs", [], [["Reading", "muted"]], [["Reading", "muted"], ["click to test", "muted"]], "Reading"],
+  ["connected, while the latency's first read runs", [WIFI], wifiThinOf("Wi-Fi", UNREAD), [...firstOf("866 Mbps", UNREAD_REGULAR), ["−52 dBm", "muted"], ["·", "muted"], ["click to test", "muted"]], `${UNREAD_PINGS}. ${SIGNAL_NOISE}`],
+  ["connected, 18 ms from the internet", [WIFI], wifiThinOf("Wi-Fi", ["18 ms", "muted"]), [...firstOf("866 Mbps", ["18 ms", "foreground"]), ["−52 dBm", "muted"], ["·", "muted"], ["click to test", "muted"]], `${PINGED}. ${SIGNAL_NOISE}`, [LATENCY(18.4)]],
+  ["connected, macOS giving no noise", [says({ rate: 866, signal: -52 })], wifiThinOf("Wi-Fi", ["18 ms", "muted"]), [...firstOf("866 Mbps", ["18 ms", "foreground"]), ["−52 dBm", "muted"], ["·", "muted"], ["click to test", "muted"]], `${PINGED}. −52 dBm`, [LATENCY(18.4)]],
+  ["on Ethernet, while the latency's first read runs", [ETHERNET], wifiThinOf("Ethernet", UNREAD), [...firstOf("2500 Mbps", UNREAD_REGULAR), ["Ethernet", "muted"], ["·", "muted"], ["click to test", "muted"]], UNREAD_PINGS],
+  ["on Ethernet, 18 ms from the internet", [ETHERNET], wifiThinOf("Ethernet", ["18 ms", "muted"]), [...firstOf("2500 Mbps", ["18 ms", "foreground"]), ["Ethernet", "muted"], ["·", "muted"], ["click to test", "muted"]], PINGED, [LATENCY(18.4)]],
+  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], wifiThinOf("Ethernet", UNREAD), [...firstOf("2500 Mbps", UNREAD_REGULAR), ["Ethernet", "muted"], ["·", "muted"], ["click to test", "muted"]], UNREAD_PINGS],
+  ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], [["Wi-Fi is off", "muted"]], [["Wi-Fi is off", "muted"], ["click to test", "muted"]], "Wi-Fi is off", [LATENCY(18.4)]],
+  ["with no Wi-Fi interface", [says({ none: true })], [["No Wi-Fi interface", "muted"]], [["No Wi-Fi interface", "muted"], ["click to test", "muted"]], "No Wi-Fi interface"],
+  ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], [["Wi-Fi is on, but joined to no network", "ansi1"]], [["Wi-Fi is on, but joined to no network", "ansi1"], ["click to test", "muted"]], "Wi-Fi is on, but joined to no network", [LATENCY(null)]],
+  ["when a read fails, after it was connected", [WIFI, FAILS], [["macOS didn't say the Wi-Fi signal", "ansi1"]], [["macOS didn't say the Wi-Fi signal", "ansi1"], ["click to test", "muted"]], "macOS didn't say the Wi-Fi signal"],
+  ["when a read fails without a word", [{ code: 3, stdout: "", stderr: "" }], [["node ended with 3", "ansi1"]], [["node ended with 3", "ansi1"], ["click to test", "muted"]], "node ended with 3"],
 ];
-for (const [what, answers, thin, regular, latencies = []] of WIFI_STATES) {
+for (const [what, answers, thin, regular, tip, latencies = []] of WIFI_STATES) {
   for (const [size, said] of [["thin", thin], ["regular", regular]] as const) {
     const icon = answers.at(-1) === ETHERNET ? "ethernet" : "wifi";
-    test(`at ${size}, the bar's Wi-Fi widget ${what} says so as Work's cell does, beside the ${icon === "ethernet" ? "Ethernet" : "Wi-Fi"} icon, with no old figure`, async () => {
+    test(`at ${size}, the bar's Wi-Fi widget ${what} says so as Work's cell does, beside the ${icon === "ethernet" ? "Ethernet" : "Wi-Fi"} icon, with no old figure, and its tooltip says "${tip}"`, async () => {
       const { said: shown, draw } = await wifiBar(size, answers, {}, latencies);
       assert.deepEqual(shown(), size === "regular" ? [...said, ...NO_TRAFFIC] : said);
       assert.equal(draw().ids.get("bar-wifi").kids[0]?.file, `mods/hive/${icon}.svg`, "the icon comes first");
+      const linked = thin.length === 3;
+      assert.equal(draw().ids.get("bar-wifi").tip, size === "regular" && linked ? `${tip}. click to test` : tip);
     });
   }
 }
 
 const PING_FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: ping gave no answer in 10 seconds\n" };
-/** Each row is what the latency's reads answer, read after read, on Ethernet, and what its figure then says, with its colour at Thin and at Regular. */
-const LATENCY_STATES: [what: string, latencies: object[], text: string, thin: string, regular: string][] = [
-  ["usual", [LATENCY(18), LATENCY(19), LATENCY(18.4)], "18 ms", "muted", "foreground"],
-  ["high, at 2× its usual and 20 ms above it, after 3 answered reads", [LATENCY(18), LATENCY(19), LATENCY(17), LATENCY(64)], "64 ms", "blocked", "blocked"],
-  ["high, but with fewer than 3 answered reads", [LATENCY(18), LATENCY(64)], "64 ms", "muted", "foreground"],
-  ["losing packets", [LATENCY(18), LATENCY(18.2, 33.3)], "18 ms · 33% lost", "ansi1", "ansi1"],
-  ["with no answer, after one", [LATENCY(18), LATENCY(null)], "no answer", "ansi1", "ansi1"],
-  ["when its read fails, after one that answered", [LATENCY(18), PING_FAILS], "ping gave no answer in 10 seconds", "ansi1", "ansi1"],
-  ["when its read fails without a word", [{ code: 3, stdout: "", stderr: "" }], "node ended with 3", "ansi1", "ansi1"],
+/** What the latency's read answers with the internet at 18 ms and the router at `ms`, or with no gateway. */
+const ROUTED = (ms: number | null, lost = 0) => LATENCY(18, 0, ping(ms, lost));
+const NO_GATEWAY = LATENCY(18, 0, null);
+/** Each row is what the latency's reads answer, read after read, on Ethernet, what the internet's figure then says in the bar, with its colour at Thin and at Regular, and what the tooltip says of both latencies, which the bar itself never shows of the router. */
+const LATENCY_STATES: [what: string, latencies: object[], text: string, thin: string, regular: string, tip: string][] = [
+  ["usual", [LATENCY(18), LATENCY(19), LATENCY(18.4)], "18 ms", "muted", "foreground", PINGED],
+  ["high, at 2× its usual and 20 ms above it, after 3 answered reads", [LATENCY(18), LATENCY(19), LATENCY(17), LATENCY(64)], "64 ms", "blocked", "blocked", "Router 3 ms · Internet 64 ms"],
+  ["high, but with fewer than 3 answered reads", [LATENCY(18), LATENCY(64)], "64 ms", "muted", "foreground", "Router 3 ms · Internet 64 ms"],
+  ["losing packets", [LATENCY(18), LATENCY(18.2, 33.3)], "18 ms · 33% lost", "ansi1", "ansi1", "Router 3 ms · Internet 18 ms · 33% lost"],
+  ["with no answer, after one, while the router answers", [LATENCY(18), LATENCY(null)], "no answer", "ansi1", "ansi1", "Router 3 ms · Internet no answer"],
+  ["when its read fails, after one that answered", [LATENCY(18), PING_FAILS], "ping gave no answer in 10 seconds", "ansi1", "ansi1", "ping gave no answer in 10 seconds"],
+  ["when its read fails without a word", [{ code: 3, stdout: "", stderr: "" }], "node ended with 3", "ansi1", "ansi1", "node ended with 3"],
+  ["usual, with the router high on its own usual", [ROUTED(3), ROUTED(2.8), ROUTED(3.1), ROUTED(48)], "18 ms", "muted", "foreground", "Router 48 ms · Internet 18 ms"],
+  ["usual, with the router losing packets", [ROUTED(3), ROUTED(3.2, 33.3)], "18 ms", "muted", "foreground", "Router 3 ms · 33% lost · Internet 18 ms"],
+  ["usual, with no answer from the router, after one", [ROUTED(3), ROUTED(null)], "18 ms", "muted", "foreground", "Router no answer · Internet 18 ms"],
+  ["usual, with no gateway", [NO_GATEWAY], "18 ms", "muted", "foreground", "Router no gateway · Internet 18 ms"],
 ];
-for (const [what, latencies, text, thin, regular] of LATENCY_STATES) {
-  test(`the bar's latency to the internet ${what} says "${text}", in ${thin} at Thin and ${regular} at Regular, never the figure before it`, async () => {
+for (const [what, latencies, text, thin, regular, tip] of LATENCY_STATES) {
+  test(`the bar's latency to the internet ${what} says "${text}", in ${thin} at Thin and ${regular} at Regular, never the figure before it, and its tooltip says "${tip}"`, async () => {
     for (const [size, color] of [["thin", thin], ["regular", regular]] as const) {
-      const { said } = await wifiBar(size, [ETHERNET], {}, latencies);
-      assert.deepEqual(said().slice(0, 3), size === "thin" ? wifiThinOf("Ethernet", [text, color]) : firstOf("2500 Mbps", [text, color]), size);
+      const { said, draw } = await wifiBar(size, [ETHERNET], {}, latencies);
+      const first = size === "thin" ? wifiThinOf("Ethernet", [text, color]) : firstOf("2500 Mbps", [text, color]);
+      assert.deepEqual(said().slice(0, 3), first, size);
+      if (size === "thin") assert.equal(said().length, 3, "the bar itself shows no router figure");
+      assert.equal(draw().ids.get("bar-wifi").tip, size === "thin" ? tip : `${tip}. click to test`, size);
     }
   });
 }
@@ -308,7 +326,7 @@ test("a slow latency's read holds no read of the link, and a slow read of the li
 });
 
 test("once the bar is switched off, its Wi-Fi and latency reads stop, and once it is on again, it shows no old figure of either until its read ends", async () => {
-  const { cx, said } = await wifiBar("thin", [WIFI], {}, [LATENCY(18)]);
+  const { cx, said, draw } = await wifiBar("thin", [WIFI], {}, [LATENCY(18)]);
   assert.deepEqual(said(), wifiThinOf("Wi-Fi", ["18 ms", "muted"]));
   world.kept["hive-bar"] = false;
   tickAll(cx);
@@ -320,6 +338,7 @@ test("once the bar is switched off, its Wi-Fi and latency reads stop, and once i
   world.reads[readsAsked().at(-1)!](WIFI);
   await new Promise(setImmediate);
   assert.deepEqual(said(), wifiThinOf("Wi-Fi", UNREAD), "the latency read before is forgotten too");
+  assert.equal(draw().ids.get("bar-wifi").tip, `${UNREAD_PINGS}. ${SIGNAL_NOISE}`, "and the router's");
 });
 
 /** Each row is how long after the test the widget is drawn, and how old it says the test is. */
@@ -338,7 +357,7 @@ for (const [after, ago] of AGES) {
     t.mock.timers.setTime(1_000_000_000_000 + after);
     const line = `↓976 ↑31 Mbps · 33 ms idle · 104 ms loaded · ${ago}`;
     assert.deepEqual(said(), [...firstOf("866 Mbps", UNREAD_REGULAR), ["−52 dBm", "muted"], ["·", "muted"], [line, "muted"], ...NO_TRAFFIC]);
-    assert.equal(draw().ids.get("bar-wifi").tip, line, "the line is cut short in the bar, so its tooltip has all of it");
+    assert.equal(draw().ids.get("bar-wifi").tip, `${UNREAD_PINGS}. ${SIGNAL_NOISE}. ${line}`, "the line is cut short in the bar, so its tooltip has all of it, after the latencies and the signal");
     click();
     assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
   });
