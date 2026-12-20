@@ -6,8 +6,8 @@
 import path from "node:path";
 import { readRepo } from "../commands.ts";
 import { noteDid } from "../log.ts";
-import { readRun, runnerOf } from "../run-file.ts";
-import type { Run } from "../run-types.ts";
+import { readRun, runnerOf } from "../card/run-file.ts";
+import type { Run } from "../card/run-types.ts";
 import { hiveStacks, stackDown } from "../services.ts";
 import type { Status, Watch } from "./watch.ts";
 import { firstLine, issueOf } from "./watch-common.ts";

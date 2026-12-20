@@ -4,7 +4,7 @@
 // `--name <name>`, it picks that key first. The settings dialog runs this, so
 // that hive's own code reads and writes ~/.hive/api-key. It never reads a key.
 
-import { readApiKeyPick, saveApiKey } from "../../../src/billing.ts";
+import { readApiKeyPick, saveApiKey } from "../../../src/agent/billing.ts";
 
 const [flag, name, ...rest] = process.argv.slice(2);
 try {

@@ -6,18 +6,18 @@
 // computer, so the panel can run this often. It asks no other machine anything.
 
 import path from "node:path";
-import { headOf } from "../../../src/card.ts";
+import { headOf } from "../../../src/card/card.ts";
 import { HiveError } from "../../../src/error.ts";
 import { readFactory } from "../../../src/factory.ts";
 import { useNow } from "../../../src/in-use.ts";
 import { countOf } from "../../../src/progress.ts";
 import { ownName, ownNameOrOwn } from "../../../src/reach.ts";
 import type { Tally } from "../../../src/reach.ts";
-import { position } from "../../../src/run.ts";
+import { position } from "../../../src/card/run.ts";
 import { standsHere } from "../../../src/stands.ts";
 import type { Stand } from "../../../src/stands.ts";
-import { routineIn } from "../../../src/routine-note.ts";
-import { isLocked, readRun } from "../../../src/run-file.ts";
+import { routineIn } from "../../../src/routine/routine-note.ts";
+import { isLocked, readRun } from "../../../src/card/run-file.ts";
 
 export interface Row {
   name: string;

@@ -5,15 +5,15 @@
 // tests. It runs no card that was stopped until the human goes on with it, here
 // or in Linear.
 
-import { noteCardEvent } from "../events.ts";
+import { noteCardEvent } from "../card/events.ts";
 import { END, readFactory } from "../factory.ts";
 import { readPull, turnOffAutoMerge } from "../github.ts";
 import type { Pull } from "../github.ts";
-import { keepUnmerged } from "../hold.ts";
+import { keepUnmerged } from "../card/hold.ts";
 import { linesOf, noteDid, stepsLogged } from "../log.ts";
-import { MOST_TIMES, fixedAt, isFinished, position, ranTooOften, sentFor, waitsFor } from "../run.ts";
-import { holdOf, isLocked, readRun, savedAt } from "../run-file.ts";
-import type { Run } from "../run-types.ts";
+import { MOST_TIMES, fixedAt, isFinished, position, ranTooOften, sentFor, waitsFor } from "../card/run.ts";
+import { holdOf, isLocked, readRun, savedAt } from "../card/run-file.ts";
+import type { Run } from "../card/run-types.ts";
 import { standsHere } from "../stands.ts";
 import type { Status, Watch } from "./watch.ts";
 import { mergeItself, seeToAutoMerge, turnOffUnchecked, whyHeld } from "./watch-automerge.ts";

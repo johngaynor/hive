@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { Handoff } from "../../src/step.ts";
+import type { Handoff } from "../../src/card/step.ts";
 import { git, lockRun, readRun, saveRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { ghPull, leaveSpace, linearWith, until } from "../fake-claude.ts";

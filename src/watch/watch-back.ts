@@ -5,14 +5,14 @@
 // back only for being behind, while auto-merge is on. A card whose failed check
 // was put in issues waits for those first.
 
-import { askOnIssue, endsOf } from "../card.ts";
+import { askOnIssue, endsOf } from "../card/card.ts";
 import { isBehind, updateBranch } from "../github.ts";
 import type { Pull } from "../github.ts";
 import { noteDid } from "../log.ts";
-import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentFor } from "../run.ts";
-import { savedAt, saveRun } from "../run-file.ts";
-import type { Run, Updated } from "../run-types.ts";
-import type { Note } from "../step.ts";
+import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentFor } from "../card/run.ts";
+import { savedAt, saveRun } from "../card/run-file.ts";
+import type { Run, Updated } from "../card/run-types.ts";
+import type { Note } from "../card/step.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import type { Status, Watch } from "./watch.ts";
 import { carryOn } from "./watch-carry.ts";

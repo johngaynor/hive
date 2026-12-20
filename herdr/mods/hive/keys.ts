@@ -37,7 +37,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { ANTHROPIC_ITEM, DEFAULT_KEY, isKey, isKeyName, keyItem } from "../../../src/billing.ts";
+import { ANTHROPIC_ITEM, DEFAULT_KEY, isKey, isKeyName, keyItem } from "../../../src/agent/billing.ts";
 import { HiveError } from "../../../src/error.ts";
 import { hiveFolder } from "../../../src/files.ts";
 import { telegram } from "../../../src/notify/telegram.ts";

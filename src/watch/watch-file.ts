@@ -8,7 +8,7 @@ import { HiveError } from "../error.ts";
 import { read, save } from "../files.ts";
 import { fileOf, sharedFile } from "../git.ts";
 import { heldSince, lock } from "../lock.ts";
-import type { Merged } from "../run-types.ts";
+import type { Merged } from "../card/run-types.ts";
 
 /** What the watch saw when it last looked at a card, for the Herdr panel, which asks GitHub nothing itself. */
 export interface Seen {

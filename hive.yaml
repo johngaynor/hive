@@ -39,9 +39,9 @@ automerge-except:
   - bin/
   # The part of hive that decides what agents may do, what merges, where tests
   # run and who may connect.
-  - src/claude.ts
-  - src/step.ts
-  - src/routine.ts
+  - src/agent/claude.ts
+  - src/card/step.ts
+  - src/routine/routine.ts
   - src/commands.ts
   - src/origin.ts
   - src/watch/watch.ts
@@ -60,8 +60,8 @@ automerge-except:
   - src/worker.sh
   - src/dispatcher.ts
   - src/reach.ts
-  - src/no-limit.ts
-  - src/guard.ts
+  - src/agent/no-limit.ts
+  - src/agent/guard.ts
   # The notifier, which holds the token of the human's bot and will act for them.
   - src/notify/
 

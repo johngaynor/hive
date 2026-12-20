@@ -183,7 +183,7 @@ export function tellApiKey(pick) {
 /** The keychain item of the API key called `name`. */
 export const keyItem = (name) => (name === "default" ? "hive-anthropic" : `hive-anthropic/${name}`);
 
-/** Why `name` can't be that of an API key, or null when it can, by the rule of isKeyName in src/billing.ts. It quotes none of `name`, which could be a key. */
+/** Why `name` can't be that of an API key, or null when it can, by the rule of isKeyName in src/agent/billing.ts. It quotes none of `name`, which could be a key. */
 function wrongName(name) {
   if (name === "") return "The key needs a name of your own, such as work.";
   if (/^[A-Za-z0-9._-]{1,64}$/.test(name)) return null;
