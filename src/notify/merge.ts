@@ -7,10 +7,11 @@
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import { heldBackOf, readAutomerge } from "../commands.ts";
 import type { Event } from "../events.ts";
+import { git } from "../git.ts";
 import { mergePull, readPull } from "../github.ts";
 import type { Pull } from "../github.ts";
 import { filesChanged, latestOf } from "../origin.ts";
-import { git, readRun } from "../store.ts";
+import { readRun } from "../run-file.ts";
 import { isWorktree, wrongWith } from "../worktree.ts";
 
 /** What a message offers to merge: the pull request, its newest commit when the message was sent, the branch it goes into, the name of the card's issue or else of the card, and the held-back files that it changes. */
