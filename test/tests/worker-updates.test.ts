@@ -8,7 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { codeIn } from "../../src/code.ts";
 import { HOST } from "../../src/tests/reach.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { work } from "../../src/tests/worker.ts";
 import { KEY_NAMES, LIMIT, NAMED, dispatchHere, hasBegun, isGoing, letEnd, network, otherComputer, ownHome, portOf, startDispatcher, startNamed, startWorker, tokenOf } from "../dispatching.ts";
 import { clonedHive, commands, until as untilIn } from "../fake-claude.ts";

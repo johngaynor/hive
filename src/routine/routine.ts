@@ -21,7 +21,7 @@ import type { Ended } from "../tests/runs.ts";
 import { CARD_TITLE, MOST_TITLE, routinePrompt } from "../card/step.ts";
 import { hearInterrupt } from "../card/stop.ts";
 import { writeOwn } from "../files.ts";
-import { ignoreFolder, sharedFile } from "../git.ts";
+import { ignoreFolder, sharedFile } from "../git/git.ts";
 import { lockRoutine, noteRoutine, routineIn } from "./routine-note.ts";
 import { testersIn } from "../tests/tests-report.ts";
 import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "../git/worktree.ts";

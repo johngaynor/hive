@@ -7,9 +7,9 @@
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import { heldBackOf, readAutomerge } from "../spec/commands.ts";
 import type { Event } from "../card/events.ts";
-import { git } from "../git.ts";
-import { mergePull, readPull } from "../git/github.ts";
-import type { Pull } from "../git/github.ts";
+import { git } from "../git/git.ts";
+import { mergePull, readPull } from "../git/pulls.ts";
+import type { Pull } from "../git/pulls.ts";
 import { filesChanged, latestOf } from "../git/origin.ts";
 import { readRun } from "../card/run-file.ts";
 import { isWorktree, wrongWith } from "../git/worktree.ts";

@@ -25,7 +25,7 @@ import { everyTick } from "./lease.ts";
 import { askOrigin } from "../git/origin.ts";
 import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
-import { git } from "../git.ts";
+import { git } from "../git/git.ts";
 import { noting, sandboxSettings, scriptText } from "./tests.ts";
 import { pullDefaultBranch, wrongWith } from "../git/worktree.ts";
 
