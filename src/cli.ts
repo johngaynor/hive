@@ -69,7 +69,7 @@ const USAGE = `Usage:
   hive space rename <space> <new name> [--dry-run] [--json]
                               Rename the space's folder, unless a card is under way through one of its own factories. Say how many
                               open issues still have the old label Space/<space>, and when a watch has to be started again
-  hive run <card>            Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
+  hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
   hive answer <text>          In a card's worktree, answer what its run asks you,

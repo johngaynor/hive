@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -233,14 +233,20 @@ for (const [what, ask, says] of RENAME_REFUSED) {
 }
 
 /** Each row is whose factory a card under way in the space's repo runs through, and whether that stops the rename. */
-const UNDER_WAY: [whose: string, stops: boolean][] = [
-  ["the space's own", true],
-  ["hive's", false],
+const UNDER_WAY: [whose: string, stops: boolean, linked: boolean][] = [
+  ["the space's own", true, false],
+  ["the space's own, a link to a folder outside the space,", true, true],
+  ["hive's", false, false],
 ];
 
-for (const [whose, stops] of UNDER_WAY) {
+for (const [whose, stops, linked] of UNDER_WAY) {
   test(`a card under way through ${whose} factory ${stops ? "stops hive space rename until it is done" : "doesn't stop hive space rename"}, and hive factories lists the space by its new name`, (t) => {
     const { checkout, space, old, now } = toRename(t, ["small"]);
+    if (linked) {
+      const outside = path.join(path.dirname(checkout), "small"); // Taken away with the repo.
+      renameSync(path.join(space, "factories/small"), outside);
+      symlinkSync(outside, path.join(space, "factories/small"));
+    }
     const { folder } = makeWorktree(checkout, "A card");
     const run = newRun("A card", folder);
     saveRun(stops ? { ...run, factory: path.join(space, "factories/small") } : run);

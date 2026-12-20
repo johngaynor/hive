@@ -129,7 +129,8 @@ export function cardsUnderWay(space: string): string[] {
     worktreesOf(repo).worktrees.flatMap(({ folder }) => {
       const run = readRun(folder);
       if (run === null) return [];
-      const inside = path.relative(factories, real(run.factory));
+      // Only the folder that holds the factory is resolved, since a factory of the space's may be a link to one outside it, and the run names it by the link.
+      const inside = path.relative(factories, path.join(real(path.dirname(run.factory)), path.basename(run.factory)));
       return inside !== "" && !inside.startsWith("..") && !path.isAbsolute(inside) ? [folder] : [];
     }),
   );
