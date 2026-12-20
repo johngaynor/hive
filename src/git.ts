@@ -18,8 +18,16 @@ export function checkoutOf(folder: string): string | null {
 
 /** Has git leave the folder called `name` at the root of `checkout` alone, so that it shows as no change. It does so in all of the repo's worktrees from then on. */
 export function ignoreFolder(checkout: string, name: string): void {
+  ignore(checkout, `/${name}/`);
+}
+
+/** Has git leave the file called `name` at the root of `checkout` alone, as ignoreFolder does a folder. */
+export function ignoreFile(checkout: string, name: string): void {
+  ignore(checkout, `/${name}`);
+}
+
+function ignore(checkout: string, line: string): void {
   const file = fileOf(checkout, "info/exclude");
-  const line = `/${name}/`;
   const had = read(file) ?? "";
   if (had.split("\n").includes(line)) return;
   mkdirSync(path.dirname(file), { recursive: true }); // A git folder made from an empty template has no info folder.

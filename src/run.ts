@@ -10,6 +10,7 @@ import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "./factory.ts";
 import type { Factory, Gate, Step } from "./factory.ts";
 import { logStep } from "./log.ts";
+import { servicesDown } from "./services.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Note } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
@@ -127,6 +128,14 @@ export async function runCard(
   run: Run,
   on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void; asked?: (line: string) => void; startCard?: StartCard } = {},
 ): Promise<Stop> {
+  try {
+    return await goOn(factory, run, on);
+  } finally {
+    servicesDown(run.folder); // However it stops, no step runs until the next run, which brings up what it needs.
+  }
+}
+
+async function goOn(factory: Factory, run: Run, on: Parameters<typeof runCard>[2] = {}): Promise<Stop> {
   const hold = holdOf(run.folder);
   let ran = false;
   for (;;) {

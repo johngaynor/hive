@@ -9,6 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import { agentIn, agentLeftIn, holdOf, runnerOf } from "./run-file.ts";
 import type { StoppedBy } from "./run-file.ts";
+import { servicesDown } from "./services.ts";
 import { watchOf } from "./watch-file.ts";
 
 /** How long a hive and its agent get to end. Herdr's Watch tab gives a watch as long. */
@@ -95,6 +96,7 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
       if (byWatch) stopAgent(); // The watch may have been just about to start one.
       await setTimeout(100);
     }
+    servicesDown(checkout); // The hive that ran the card brings them down as it stops, unless it was only its agent that was stopped.
   } catch (error) {
     await setTimeout(100); // Git may be only partway through removing the worktree.
     if (existsSync(checkout)) throw error;

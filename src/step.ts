@@ -13,6 +13,7 @@ import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
 import { git, ignoreFolder, works } from "./git.ts";
 import type { Run, Told } from "./run-types.ts";
+import { servicesFor, servicesPrompt, wantedServices } from "./services.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 
 /** How a step ended. */
@@ -121,7 +122,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const starts = [factory.first, ...factory.labelled.map((start) => start.step)];
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
-  const { commands, settings, design } = readRepo(folder, latest);
+  const { commands, settings, design, services } = readRepo(folder, latest);
   // The main agent may push the card's branch at a step that pushes, and never the default one.
   const branch = isMain && step.push && latest !== undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
@@ -139,13 +140,15 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const repoDesigns = repoDesignPrompt(folder, design);
   // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
   const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
+  // Last before the session, since what is up stays so until the run stops or a step needs others.
+  const servicesUp = servicesPrompt(servicesFor(folder, services, wantedServices(services, step.services)));
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
+    prompt: `${agent.prompt}\n\n${isMain ? mainAgent(step.push) : OTHER_AGENTS} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}${servicesUp === "" ? "" : `\n\n${servicesUp}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: !isMain ? "read" : step.push ? "change" : "edit",

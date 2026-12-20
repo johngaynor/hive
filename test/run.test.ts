@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -11,8 +11,8 @@ import { cardsShown } from "../src/step.ts";
 import type { CardStart, CaseCard, Handoff } from "../src/step.ts";
 import { fileOf, readRun, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
-import type { Factory } from "../src/factory.ts";
-import { KEY, STATES, answered, clonedRepo, fakeClaude, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "./fake-claude.ts";
+import type { Factory, StepServices } from "../src/factory.ts";
+import { KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -204,6 +204,61 @@ for (const [what, handoffs, step, crashes] of STUCK) {
     assert.doesNotMatch(messages[1]!, /The card was stuck/);
   });
 }
+
+/** The default factory with each step's x-services as `services` has it, and none where it doesn't. */
+function withServices(services: Record<string, StepServices>, from: Factory = factory): Factory {
+  return { ...from, steps: Object.fromEntries(Object.entries(from.steps).map(([name, step]) => [name, { ...step, services: services[name] ?? "none" }])) };
+}
+
+/** What docker was asked to do, less where each service is: `up` with the names, or `down`. */
+function upsAndDowns(calls: string[]): string[] {
+  return calls.filter((call) => !call.includes(" port ")).map((call) => (call.endsWith(" down -v") ? "down" : `up ${call.split(" up --wait ")[1]}`));
+}
+
+const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
+
+/** Each row is how a run stops after a step that has its services up: the step and what its agent gives, with a gate after it or not, and how the run stops. */
+const STOPS: [how: string, step: string, output: string, gated: boolean, stop: string | RegExp][] = [
+  ["asks the human", "plan", asks, false, "gate"],
+  ["reaches a gate", "plan", plan, true, "gate"],
+  ["fails", "plan", noGitHub, false, "failed"],
+  ["crashes", "plan", "", false, /no answer/],
+  ["ends", "pr", pr, false, "end"],
+  ["is broken down", "plan", answered("main", { status: "done", handoff: "Two slices.", slices: [{ title: "Download a CSV", text: "A button.", needs: [] }] }), false, "sliced"],
+];
+for (const [how, step, output, gated, stop] of STOPS) {
+  test(`a run that ${how} brings its services down, with their volumes, and removes the file that says where they were`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    const docker = fakeDocker(t);
+    const claude = fakeClaude(t, [output]);
+    const served = withServices({ [step]: "data" });
+    // Only a card with an issue can be broken down, and the others' questions would go to it.
+    const run = { ...newRun("A card", checkout), start: step, ...(stop === "sliced" ? { issue: "https://github.com/acme/api/issues/12" } : {}) };
+    const used = gated ? { ...served, steps: { ...served.steps, plan: { ...served.steps.plan!, gates: [gate] } } } : served;
+    if (typeof stop === "string") assert.equal(await runCard(used, run), stop);
+    else await assert.rejects(runCard(used, run), stop);
+    assert.equal(claude.calls().length, 1);
+    assert.deepEqual(upsAndDowns(docker.calls()), ["up db cache", "down"]);
+    assert.equal(docker.calls().at(-1), `compose -p hive-${path.basename(checkout)} down -v`);
+    assert.equal(existsSync(path.join(checkout, ".hive-services.env")), false);
+  });
+}
+
+test("a step that needs the same services as the one before leaves them up, one that needs none brings them down, and one that needs others brings those up", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml", SERVICES_YAML);
+  const docker = fakeDocker(t);
+  const claude = fakeClaude(t, [plan, build, passed, asks]);
+  const served = withServices({ plan: "data", build: "data", review: "none", pr: "all" });
+  const seen: string[][] = [];
+  const run = newRun("A card", checkout);
+  assert.equal(await runCard(served, run, { start: () => seen.push(upsAndDowns(docker.calls())) }), "gate");
+  assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "build", "review", "pr"]);
+  assert.equal(claude.calls().length, 4);
+  assert.deepEqual(seen, [[], ["up db cache"], ["up db cache"], ["up db cache", "down"]], "as each step starts, what the one before had is still as it was");
+  assert.deepEqual(upsAndDowns(docker.calls()), ["up db cache", "down", "up db cache web", "down"]);
+});
 
 /** Each row is a card that no step is left to run for, and why an answer to it is refused. */
 const REFUSED: [what: string, last: Handoff, why: RegExp][] = [
