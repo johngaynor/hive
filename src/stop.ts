@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "./error.ts";
+import { servicesDown } from "./services.ts";
 import { agentIn, agentLeftIn, holdOf, runnerOf, watchOf } from "./store.ts";
 import type { StoppedBy } from "./store.ts";
 
@@ -94,6 +95,7 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
       if (byWatch) stopAgent(); // The watch may have been just about to start one.
       await setTimeout(100);
     }
+    servicesDown(checkout); // The hive that ran the card brings them down as it stops, unless it was only its agent that was stopped.
   } catch (error) {
     await setTimeout(100); // Git may be only partway through removing the worktree.
     if (existsSync(checkout)) throw error;

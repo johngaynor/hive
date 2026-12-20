@@ -4,14 +4,16 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, uti
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { parse } from "yaml";
 import { readCard } from "../src/card.ts";
 import { SessionError } from "../src/claude.ts";
 import { HiveError } from "../src/error.ts";
 import { END, readFactory } from "../src/factory.ts";
+import type { StepServices } from "../src/factory.ts";
 import { runRoutine } from "../src/routine.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { API_KEY, KEY, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeKeychain, fickleOrigin, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap } from "./fake-claude.ts";
+import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap } from "./fake-claude.ts";
 import type { OriginDoes } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
@@ -1293,5 +1295,72 @@ for (const [how, output] of SIGNED_OUT) {
       return true;
     });
     assert.equal(claude.calls().length, 1);
+  });
+}
+
+/** Each row is the x-services of a step, in a repo with SERVICES_YAML, the services that come up for it, in hive.yaml's order, and the file that says where they are. */
+const SERVICES_UP: [wanted: StepServices, names: string[], file: string][] = [
+  ["data", ["db", "cache"], "DB_HOST=localhost\nDB_PORT=55001\nCACHE_HOST=localhost\nCACHE_PORT=55002\n"],
+  ["all", ["db", "cache", "web"], "DB_HOST=localhost\nDB_PORT=55001\nCACHE_HOST=localhost\nCACHE_PORT=55002\nWEB_HOST=localhost\nWEB_PORT=55009\n"],
+  [["web"], ["db", "web"], "DB_HOST=localhost\nDB_PORT=55001\nWEB_HOST=localhost\nWEB_PORT=55009\n"],
+];
+
+for (const [wanted, names, file] of SERVICES_UP) {
+  test(`a step with x-services ${String(wanted)} brings up ${names.join(", ")} in the card's own Compose project before its agent starts, and tells the agent where they are`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    const docker = fakeDocker(t);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
+    await runStep(factory, { ...factory.steps.plan!, services: wanted }, newRun("A card", checkout));
+    const project = `hive-${path.basename(checkout)}`;
+    assert.deepEqual(docker.calls()[0], `compose -p ${project} -f - up --wait ${names.join(" ")}`);
+    const { services } = parse(docker.compose());
+    assert.deepEqual(Object.keys(services), ["db", "cache", "web"], "it is the repo's Compose file");
+    for (const one of Object.values(services)) assert.deepEqual((one as { labels: object }).labels, { "hive.worktree": checkout });
+    assert.equal(readFileSync(path.join(checkout, ".hive-services.env"), "utf8"), file);
+    assert.equal(git(checkout, "status", "--porcelain"), "", "git leaves the file alone");
+    const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+    assert.ok(prompt.includes("- db (postgres) at localhost:55001\n"), prompt);
+    assert.equal(prompt.includes("- cache (redis) at localhost:55002"), names.includes("cache"));
+    assert.ok(prompt.includes("`.hive-services.env` at the root of the worktree"), prompt);
+  });
+}
+
+/** Each row is a step's x-services that can't be had, what docker fails with, if it is asked, and what the step fails with. */
+const NO_SERVICES: [what: string, wanted: StepServices, fails: { when: string; says: string } | undefined, error: RegExp, downs: boolean][] = [
+  ["names a service the repo doesn't have", ["db", "queue"], undefined, /needs the service queue, which the repo's hive\.yaml doesn't name\. It names only db, cache, web\./, false],
+  ["has a stack that doesn't come up healthy", "data", { when: " up ", says: "container db is unhealthy" }, /The services db, cache didn't come up healthy:\ncontainer db is unhealthy/, true],
+];
+
+for (const [what, wanted, fails, error, downs] of NO_SERVICES) {
+  test(`a step that ${what} fails with why before its agent starts, and leaves nothing up`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    const docker = fakeDocker(t, fails);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
+    await assert.rejects(runStep(factory, { ...factory.steps.plan!, services: wanted }, newRun("A card", checkout)), error);
+    assert.equal(claude.calls().length, 0);
+    assert.equal(docker.calls().at(-1), downs ? `compose -p hive-${path.basename(checkout)} down -v` : undefined);
+    assert.equal(existsSync(path.join(checkout, ".hive-services.env")), false);
+  });
+}
+
+/** Each row is what the repo's hive.yaml has, and the step that runs, of the default factory. */
+const NO_DOCKER: [what: string, yaml: string | null, step: string][] = [
+  ["a repo with no services, at a step that wants data", null, "build"],
+  ["a repo with services, at a step that wants none", SERVICES_YAML, "plan"],
+];
+
+for (const [what, yaml, step] of NO_DOCKER) {
+  test(`in ${what}, a step runs no docker and has no word of services`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    if (yaml !== null) commitToOrigin("hive.yaml", yaml);
+    const docker = fakeDocker(t, { when: "", says: "Docker isn't running" });
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
+    assert.deepEqual(docker.calls(), []);
+    assert.equal(existsSync(path.join(checkout, ".hive-services.env")), false);
+    const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+    assert.ok(!prompt.includes("The repo's services"), prompt);
   });
 }

@@ -15,6 +15,7 @@ blueprint:
       x-model: opus
       x-web: true               # the only step that can search the web and read pages
       x-push: false             # so a page that steers it can't have it commit, push or open a pull request
+      x-services: none          # the repo's services that are up while it runs: none, data, all, or a list of their names
       prompt: { file: stages/research.md }
       outputs: The Research section, with what the human approved and turned down at its end.
       to:
@@ -23,18 +24,21 @@ blueprint:
     plan:
       worker: foreman
       x-model: opus
+      x-services: none
       prompt: { file: stages/plan.md }
       outputs: The plan, on one page.
       to: build
     build:
       worker: foreman
       x-model: opus
+      x-services: data          # the repo's databases and caches, such as postgres and redis
       prompt: { file: stages/build.md }
       outputs: What changed, and how each Done when item is met.
       to: review
     review:
       worker: reviewer          # a separate agent
       x-model: opus
+      x-services: all           # the whole stack, to check the change running
       prompt: { file: stages/review.md }
       inputs: The card, the plan and the change, not the chat.
       outputs: Each Done when item, met or not, and any defects.
@@ -45,6 +49,7 @@ blueprint:
       worker: foreman
       x-model: sonnet
       x-card: Flow/research     # for a failed check that the change doesn't explain, since research looks for the cause
+      x-services: all           # as review has, so that the stack stays up between the two
       prompt: { file: stages/pr.md }
       outputs: The link to the pull request, or a fix for the reviewer to check.
       to:
