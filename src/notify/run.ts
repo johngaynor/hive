@@ -21,6 +21,7 @@ import type { Asked, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
 import { Refused, findToken } from "./notifier.ts";
 import type { Notifier, Update } from "./notifier.ts";
+import { readSwitches } from "./switches.ts";
 
 /** What pairs a chat, and what its sender is told then. */
 export const PAIRED = "Paired with hive";
@@ -123,15 +124,19 @@ function eventsAfter(cursor: Cursor): Event[] {
 
 const eventsFile = () => path.join(hiveFolder(), EVENTS);
 
-/** Sends the paired chat each event once, in order, until `stop`. One that can't be sent for now is tried again, and one that Telegram refuses is passed over. With no chat paired, the events are passed over. */
+/** Sends the paired chat each event once, in order, until `stop`. One that can't be sent for now is tried again, and one that Telegram refuses is passed over. With no chat paired, and for an event that `~/.hive/notify` switches off, which it reads on each pass, the events are passed over. Why that file can't be followed is said once, until it changes. */
 async function sendEvents(service: Notifier, token: string, on: Told, stop: AbortSignal, again: number): Promise<void> {
+  let said: string | null = null;
   while (!stop.aborted) {
     let pause = LOOK;
+    const switches = readSwitches();
+    if (switches.problem !== null && switches.problem !== said) on.says(switches.problem);
+    said = switches.problem;
     const cursor = JSON.parse(read("events") ?? "null") as Cursor | null ?? { id: "", time: new Date(0).toISOString() };
     for (const event of eventsAfter(cursor)) {
       if (stop.aborted) return;
       const chat = read("chat");
-      if (chat !== null) {
+      if (chat !== null && switches.on.has(event.event)) {
         try {
           await sendEvent(service, token, chat, event, stop);
         } catch (error) {
