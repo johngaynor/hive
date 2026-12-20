@@ -1,3 +1,4 @@
+// Starts hive: run, resume, answer
 import { answered } from "../fake-claude.ts";
 import { picksUp } from "../fake-cli.ts";
 import "../leftovers.ts";

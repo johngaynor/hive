@@ -10,3 +10,62 @@
 # entry that ends in / is a folder, and stands for every file under it.
 all:
   - src/git/worktree.ts
+
+# Many tests start src/cli.ts as a process of its own, so their imports don't
+# show what they run. Each such test file names the hive commands that it
+# starts in a line among the comments at its top, as in
+#   // Starts hive: run, resume, test
+# or says that it starts none with // Starts hive: none. A one-word name stands
+# for that command and every two-word one that starts with it, so install
+# stands for install worker, install notifier and the rest.
+#
+# commands: gives the modules that src/cli.ts calls for each command it
+# handles, by its one or two words. A changed source file runs each test that
+# starts a command whose modules are that file or reach it through imports. A
+# change to src/cli.ts runs every test that starts a command. Each command that
+# src/cli.ts handles is here, and test/tests/changed.test.ts fails when one isn't.
+commands:
+  show: [src/spec/factory.ts]
+  factories: [src/spec/space.ts]
+  space new: [src/spec/space-edit.ts]
+  space factory: [src/spec/space-edit.ts]
+  space repo: [src/spec/space-edit.ts]
+  space rename: [src/spec/space-edit.ts]
+  space remove: [src/spec/space-edit.ts]
+  run: [src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/space.ts, src/spec/factory.ts]
+  answer: [src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
+  resume: [src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
+  stop: [src/card/hold.ts, src/card/run-file.ts]
+  test: [src/tests/tests.ts, src/tests/changed.ts]
+  dispatcher: [src/tests/dispatcher.ts, src/tests/worker.ts, src/launchd.ts]
+  worker: [src/tests/worker.ts, src/tests/reach.ts, src/code.ts]
+  install worker: [src/launchd.ts, src/tests/reach.ts]
+  install dispatcher: [src/launchd.ts, src/tests/reach.ts]
+  install notifier: [src/launchd.ts, src/tests/reach.ts]
+  install watch: [src/launchd.ts, src/git/worktree.ts]
+  uninstall worker: [src/launchd.ts, src/tests/reach.ts]
+  uninstall dispatcher: [src/launchd.ts, src/tests/reach.ts]
+  uninstall notifier: [src/launchd.ts, src/tests/reach.ts]
+  uninstall watch: [src/launchd.ts, src/git/worktree.ts]
+  notifier: [src/notify/run.ts, src/tests/reach.ts, src/launchd.ts]
+  notifier pair: [src/notify/run.ts, src/tests/reach.ts]
+  notifier unpair: [src/notify/run.ts]
+  notifier test: [src/notify/run.ts]
+  do: [src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
+  compute: [src/tests/compute.ts]
+  watch: [src/watch/watch.ts, src/watch/watch-file.ts, src/watch/watch-close.ts, src/card/stop.ts]
+  watching: [src/watch/watch-file.ts, src/spec/commands.ts, src/spec/space.ts, src/trackers/index.ts]
+  design: [src/spec/design.ts, src/spec/commands.ts]
+  design saved: [src/spec/design.ts, src/spec/commands.ts]
+  services: [src/spec/services.ts, src/spec/commands.ts]
+  carry-on: [src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/breakdown.ts, src/spec/factory.ts]
+
+# starts-cli: lists the helpers in test/ that start src/cli.ts. A test file
+# whose imports reach one and that has no // Starts hive: line counts as
+# starting every command, so that it is never missed.
+starts-cli:
+  - test/fake-cli.ts
+  - test/dispatching.ts
+  - test/fake-claude.ts
+  - test/partway.ts
+  - test/last-part.ts

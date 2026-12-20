@@ -1,8 +1,9 @@
 // Works out which test areas cover what has changed in a checkout, for
 // hive test --changed. It goes by the paths of the files, by the relative
-// imports that the repo's files hold, and by test/changed.yaml. It only reads
-// them, and never runs any of the repo's code. Whatever it can't place by its
-// path runs all the tests, and it never refuses.
+// imports that the repo's files hold, by the hive commands that each test file
+// says it starts, and by test/changed.yaml. It only reads them, and never runs
+// any of the repo's code. Whatever it can't place by its path runs all the
+// tests, and it never refuses.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -13,8 +14,24 @@ import { hasOrigin, latestOf } from "../git/origin.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import { AREA, takesAreas } from "./tests.ts";
 
-/** The file that lists what needs all the tests, by its path from the repo's root. */
+/** The file that lists what needs all the tests, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. */
 export const CHANGED_FILE = "test/changed.yaml";
+
+/** The command line, which tests start as a process of its own. A change to it picks every test that starts it. */
+const CLI = "src/cli.ts";
+
+/** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
+export const HEADER = "// Starts hive:";
+
+/** What test/changed.yaml says: the files that need all the tests, the modules that handle each command, by its one or two words, and the helpers in test/ that start the CLI. */
+export interface Listed {
+  all: string[];
+  commands: Record<string, string[]>;
+  startsCli: string[];
+}
+
+/** How a command is named, in the map and in a header: one word, or two, as in install worker. */
+const COMMAND = /^[a-z][\w-]*( [a-z][\w-]*)?$/;
 
 /** What hive test --changed runs: the areas, or none for all the tests, and what it says of that before it runs them. */
 export interface Picked {
@@ -39,7 +56,7 @@ export function changedAreas(checkout: string): Picked {
   } catch (error) {
     return all(`${lowered(saidBy(error))}.`);
   }
-  const listed = readList(checkout);
+  const listed = readChanged(checkout);
   if (typeof listed === "string") return all(listed);
   if (!hasOrigin(checkout)) return all("this repo has no origin to tell what changed against.");
   let changes: Change[];
@@ -52,32 +69,52 @@ export function changedAreas(checkout: string): Picked {
   return pickedFor(checkout, changes, listed);
 }
 
-/** The areas that cover `changes` in `checkout`, where `listed` is what test/changed.yaml says needs all the tests, or all of them, with why. */
-export function pickedFor(checkout: string, changes: Change[], listed: string[]): Picked {
+/**
+ * The areas that cover `changes` in `checkout`, where `listed` is what
+ * test/changed.yaml says, or all of them, with why. With `headers` false, it
+ * leaves out what the test files say of the commands they start, and then a
+ * change to src/cli.ts can't be placed.
+ */
+export function pickedFor(checkout: string, changes: Change[], listed: Listed, { headers = true }: { headers?: boolean } = {}): Picked {
   const all = (why: string): Picked => ({ areas: [], says: `${ALL} ${why}` });
-  const needAll = changes.filter(({ file }) => listed.some((entry) => file === entry || (entry.endsWith("/") && file.startsWith(entry))));
+  const needAll = changes.filter(({ file }) => listed.all.some((entry) => file === entry || (entry.endsWith("/") && file.startsWith(entry))));
   if (needAll.length > 0) return all(`${CHANGED_FILE} says that ${listing(needAll.map(({ file }) => file))} ${needAll.length === 1 ? "needs" : "need"} them all.`);
   const brought = new Map<string, string[]>();
+  const bring = (area: string, why: string) => brought.set(area, [...(brought.get(area) ?? []), why]);
   const unplaced: string[] = [];
+  let cli = false;
   for (const change of changes) {
+    if (headers && change.file === CLI) {
+      cli = true; // It brings the tests that start it, below.
+      continue;
+    }
     const area = placed(checkout, change);
     if (area === undefined) unplaced.push(change.file);
-    else if (area !== null) brought.set(area, [...(brought.get(area) ?? []), change.file]);
+    else if (area !== null) bring(area, change.file);
   }
   if (unplaced.length > 0) return all(`${listing(unplaced)} can't be placed by ${unplaced.length === 1 ? "its path" : "their paths"}.`);
+  const changed = new Set(changes.map(({ file }) => file));
+  let walk: Walk | undefined;
+  const walked = () => (walk ??= importersIn(checkout));
   // The tests of what uses a changed source file run too, placed by the same rules, and a file
   // that its path doesn't place, such as a helper in test/, is followed through to what uses it.
-  const sources = changes.filter(({ file, deleted }) => !deleted && !(file.startsWith("test/") && file.endsWith(".test.ts")));
+  const sources = changes.filter(({ file, deleted }) => !deleted && !isTest(file));
   if (sources.length > 0) {
-    const importers = importersIn(checkout);
-    const changed = new Set(changes.map(({ file }) => file));
+    const { importers } = walked();
     const reaches = new Map<string, string[]>();
     for (const { file } of sources) {
       for (const importer of reaching(importers, file)) if (!changed.has(importer)) reaches.set(importer, [...(reaches.get(importer) ?? []), file]);
     }
     for (const [importer, reached] of reaches) {
       const area = placed(checkout, { file: importer, deleted: false });
-      if (typeof area === "string") brought.set(area, [...(brought.get(area) ?? []), `${importer}, whose imports reach ${listing(reached)}`]);
+      if (typeof area === "string") bring(area, `${importer}, whose imports reach ${listing(reached)}`);
+    }
+  }
+  // The tests that start the CLI, which their imports don't show, run too for what the commands they start reach.
+  if (headers && (cli || sources.length > 0)) {
+    for (const [test, why] of startersOf(checkout, sources, changed, listed, walked(), cli)) {
+      const area = placed(checkout, { file: test, deleted: false });
+      if (typeof area === "string") bring(area, why);
     }
   }
   // A file area inside a folder area runs with it, so its files are that area's.
@@ -92,18 +129,97 @@ export function pickedFor(checkout: string, changes: Change[], listed: string[])
   return { areas, says: ["hive test --changed runs these areas:", ...areas.map((area) => `  ${area}, for ${brought.get(area)!.join(", ")}`)].join("\n") };
 }
 
-/** The files that test/changed.yaml says need all the tests, or why it can't say. An entry that ends in / is a folder. */
-export function readList(checkout: string): string[] | string {
+/** What test/changed.yaml says, or why it can't say. An entry of all: that ends in / is a folder. */
+export function readChanged(checkout: string): Listed | string {
   const file = path.join(checkout, CHANGED_FILE);
   if (!existsSync(file)) return `this repo has no ${CHANGED_FILE}.`;
-  let all: unknown;
+  let read: { all?: unknown; commands?: unknown; "starts-cli"?: unknown } | null;
   try {
-    all = (parse(readFileSync(file, "utf8")) as { all?: unknown } | null)?.all ?? [];
+    read = parse(readFileSync(file, "utf8")) as typeof read;
   } catch (error) {
     return `${CHANGED_FILE} can't be read: ${saidBy(error)}`;
   }
-  if (!Array.isArray(all) || !all.every((entry) => typeof entry === "string")) return `the all: of ${CHANGED_FILE} isn't a list of paths.`;
-  return all as string[];
+  const { all = [], commands = {}, "starts-cli": startsCli = [] } = read ?? {};
+  if (!isPaths(all)) return `the all: of ${CHANGED_FILE} isn't a list of paths.`;
+  const isMap = typeof commands === "object" && commands !== null && !Array.isArray(commands);
+  if (!isMap || !Object.entries(commands).every(([name, modules]) => COMMAND.test(name) && isPaths(modules))) return `the commands: of ${CHANGED_FILE} isn't a map of hive commands to lists of paths.`;
+  if (!isPaths(startsCli)) return `the starts-cli: of ${CHANGED_FILE} isn't a list of paths.`;
+  return { all, commands: commands as Record<string, string[]>, startsCli };
+}
+
+function isPaths(list: unknown): list is string[] {
+  return Array.isArray(list) && list.every((entry) => typeof entry === "string");
+}
+
+/** The commands that the header of a test file's text names, with none for `// Starts hive: none`, or null when it has no header. The header is among the comment lines at its top. */
+export function headerOf(text: string): string[] | null {
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "") continue;
+    if (!trimmed.startsWith("//")) return null;
+    if (!trimmed.startsWith(HEADER)) continue;
+    const names = trimmed.slice(HEADER.length).split(",").map((name) => name.trim().replace(/\s+/g, " ")).filter((name) => name !== "");
+    return names.length === 1 && names[0] === "none" ? [] : names;
+  }
+  return null;
+}
+
+/**
+ * The test files that start a command whose modules are a changed source file
+ * or reach it through imports, each with why, and all those that start any
+ * command when `cli` says that src/cli.ts has changed. A test file that names a
+ * command the map lacks, or names none and imports a helper of starts-cli:,
+ * counts as starting every command. A changed test file runs already.
+ */
+function startersOf(checkout: string, sources: Change[], changed: Set<string>, listed: Listed, { files, importers }: Walk, cli: boolean): [test: string, why: string][] {
+  const keys = Object.keys(listed.commands);
+  const covers = (name: string) => keys.filter((key) => key === name || key.startsWith(`${name} `));
+  const helperOf = new Map<string, string>();
+  for (const helper of listed.startsCli) for (const file of reaching(importers, helper)) if (!helperOf.has(file)) helperOf.set(file, helper);
+  // For each command, the changed source files that its modules are or reach.
+  const reachedBy = new Map<string, string[]>();
+  for (const { file } of sources) {
+    const up = new Set([file, ...reaching(importers, file)]);
+    for (const key of keys) if (listed.commands[key]!.some((module) => up.has(module))) reachedBy.set(key, [...(reachedBy.get(key) ?? []), file]);
+  }
+  const found: [string, string][] = [];
+  for (const test of files.filter(isTest)) {
+    if (changed.has(test)) continue;
+    let text: string;
+    try {
+      text = readFileSync(path.join(checkout, test), "utf8");
+    } catch {
+      continue;
+    }
+    const names = headerOf(text);
+    let starts: string[];
+    let every: string | null = null; // Why it counts as starting every command.
+    if (names === null) {
+      const helper = helperOf.get(test);
+      if (helper === undefined) continue;
+      [starts, every] = [keys, `it starts hive through ${helper} and names no commands`];
+    } else {
+      const unknown = names.filter((name) => covers(name).length === 0);
+      if (unknown.length > 0) [starts, every] = [keys, `it names hive ${listing(unknown)}, which ${CHANGED_FILE} doesn't map`];
+      else starts = keys.filter((key) => names.some((name) => covers(name).includes(key)));
+    }
+    if (cli && every !== null) found.push([test, `${test}, which counts as starting every command of ${CLI}, since ${every}`]);
+    else if (cli && names !== null && names.length > 0) found.push([test, `${test}, which starts hive ${listing(names)} through ${CLI}`]);
+    // Each changed file once, by the first command that reaches it.
+    const told = new Set<string>();
+    for (const key of starts) {
+      const reached = (reachedBy.get(key) ?? []).filter((file) => !told.has(file));
+      if (reached.length === 0) continue;
+      for (const file of reached) told.add(file);
+      const reach = `${test}, which ${every === null ? "starts" : "counts as starting"} hive ${key}, whose modules reach ${listing(reached)}`;
+      found.push([test, every === null ? reach : `${reach}, since ${every}`]);
+    }
+  }
+  return found;
+}
+
+function isTest(file: string): boolean {
+  return file.startsWith("test/") && file.endsWith(".test.ts");
 }
 
 /** The files changed since HEAD left origin's default branch, committed or not, and the files that git doesn't follow yet but doesn't ignore. */
@@ -132,8 +248,14 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
 /** The relative specifiers of import … from, export … from, import "…" and import("…"). */
 const IMPORT = /\b(?:import|export)\s[^"';]*?\bfrom\s*["'](\.\.?\/[^"']+)["']|\bimport\s*\(?\s*["'](\.\.?\/[^"']+)["']/g;
 
-/** For each .ts and .js file under src/, herdr/ and test/ that another one imports by a relative path, the files that import it. Each file is only read, and one that can't be read imports nothing. */
-function importersIn(checkout: string): Map<string, Set<string>> {
+/** The .ts and .js files under src/, herdr/ and test/, and for each that another one imports by a relative path, the files that import it. */
+interface Walk {
+  files: string[];
+  importers: Map<string, Set<string>>;
+}
+
+/** What Walk holds, for `checkout`. Each file is only read, and one that can't be read imports nothing. */
+function importersIn(checkout: string): Walk {
   const files = git(checkout, "ls-files", "--cached", "--others", "--exclude-standard", "--full-name", "-z", "--", "src", "herdr", "test")
     .split("\0")
     .filter((file) => file.endsWith(".ts") || file.endsWith(".js"));
@@ -152,7 +274,7 @@ function importersIn(checkout: string): Map<string, Set<string>> {
       importers.set(imported, (importers.get(imported) ?? new Set()).add(file));
     }
   }
-  return importers;
+  return { files, importers };
 }
 
 /** The files whose imports reach `file`, directly or through other files, nearest first. */

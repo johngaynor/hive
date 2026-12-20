@@ -1,11 +1,14 @@
+// Starts hive: test
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { git, noteRoutine } from "../../src/store.ts";
-import { pickedFor, readList } from "../../src/tests/changed.ts";
+import { CARRY_ON } from "../../src/card/detach.ts";
+import { pickedFor, readChanged } from "../../src/tests/changed.ts";
+import type { Listed } from "../../src/tests/changed.ts";
 import { RUNS_HERE, hiveTest } from "../dispatching.ts";
 import { clonedRepo } from "../fake-claude.ts";
 
@@ -15,7 +18,22 @@ const ECHOES = "test *areas:\n    @echo {{areas}}\n";
 /** What the checkout has, and origin's default branch too, before each row changes it. */
 const BASE: Record<string, string> = {
   justfile: ECHOES,
-  "test/changed.yaml": "all:\n  - src/git/worktree.ts\n  - src/kept/\n",
+  "test/changed.yaml": [
+    "all:\n  - src/git/worktree.ts\n  - src/kept/\n",
+    "commands:\n  run: [src/card/r.ts]\n  install worker: [src/watch/w.ts]\n  install notifier: [src/watch/n.ts]\n",
+    "starts-cli:\n  - test/fake-cli.ts\n",
+  ].join(""),
+  "src/cli.ts": "one\n",
+  "src/card/r.ts": 'import { q } from "./q.ts";\n',
+  "src/card/q.ts": "export const q = 1;\n",
+  "src/watch/w.ts": "export const w = 1;\n",
+  "src/watch/n.ts": "export const n = 1;\n",
+  "test/fake-cli.ts": "export const CLI = 1;\n",
+  "test/cli/runs.test.ts": '// Starts hive: run\nimport { CLI } from "../fake-cli.ts";\n',
+  "test/cli/installs.test.ts": '// Starts hive install worker and install notifier.\n\n// Starts hive: install\nimport { CLI } from "../fake-cli.ts";\n',
+  "test/cli/none.test.ts": '// Starts hive: none\nimport { CLI } from "../fake-cli.ts";\n',
+  "test/cli/bare.test.ts": 'import { CLI } from "../fake-cli.ts";\n// Starts hive: run\n',
+  "test/cli/odd.test.ts": "// Starts hive: frob, run\n",
   "test/card/step.test.ts": 'const { b } = await import("../helper.ts");\n',
   "test/watch/watch-main.test.ts": "one\n",
   "test/git/worktree.test.ts": "one\n",
@@ -61,7 +79,11 @@ function based(t: TestContext): string {
   return checkout;
 }
 
-const all = (why: string) => `hive test --changed runs all the tests, since ${why}`;
+/** Why test/cli/bare.test.ts, whose one header comes after an import, and test/cli/odd.test.ts count as starting every command. */
+const NO_HEADER = "it starts hive through test/fake-cli.ts and names no commands";
+const FROB = "it names hive frob, which test/changed.yaml doesn't map";
+
+const all = (why: string) =>`hive test --changed runs all the tests, since ${why}`;
 const runs = (...lines: string[]) => ["hive test --changed runs these areas:", ...lines.map((line) => `  ${line}`)].join("\n");
 
 /** Each row is what changes in the checkout, the areas that the justfile is then given, and what hive says first on stderr. */
@@ -79,6 +101,25 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["a source file that others import, directly or through other files", (c) => write(c, "src/git/a.ts", "export const a = 2;\n"), "card/step git herdr kept/kept watch", runs(...REACH_A)],
   ["a source file in an import cycle", (c) => write(c, "src/git/a.ts", 'import { b } from "../watch/b.ts";\n'), "card/step git herdr kept/kept watch", runs(...REACH_A)],
   ["a source file and a file that imports it", (c) => (write(c, "src/git/a.ts"), write(c, "src/watch/b.ts", 'export { a } from "../git/a.ts";\n// Two\n')), "card/step git herdr kept/kept watch", runs("card/step, for test/card/step.test.ts, whose imports reach src/git/a.ts and src/watch/b.ts", ...REACH_A.slice(1, -1), "watch, for src/watch/b.ts")],
+  ["a source file that the modules of a command named in a header reach through imports", (c) => write(c, "src/card/q.ts"), "card cli/bare cli/odd cli/runs", runs(
+    "card, for src/card/q.ts, src/card/r.ts, whose imports reach src/card/q.ts",
+    `cli/bare, for test/cli/bare.test.ts, which counts as starting hive run, whose modules reach src/card/q.ts, since ${NO_HEADER}`,
+    `cli/odd, for test/cli/odd.test.ts, which counts as starting hive run, whose modules reach src/card/q.ts, since ${FROB}`,
+    "cli/runs, for test/cli/runs.test.ts, which starts hive run, whose modules reach src/card/q.ts",
+  )],
+  ["a source file that is the module of a two-word command, named by its first word", (c) => write(c, "src/watch/w.ts"), "cli/bare cli/installs cli/odd watch", runs(
+    `cli/bare, for test/cli/bare.test.ts, which counts as starting hive install worker, whose modules reach src/watch/w.ts, since ${NO_HEADER}`,
+    "cli/installs, for test/cli/installs.test.ts, which starts hive install worker, whose modules reach src/watch/w.ts",
+    `cli/odd, for test/cli/odd.test.ts, which counts as starting hive install worker, whose modules reach src/watch/w.ts, since ${FROB}`,
+    "watch, for src/watch/w.ts",
+  )],
+  ["src/cli.ts", (c) => write(c, "src/cli.ts"), "cli/bare cli/installs cli/odd cli/runs", runs(
+    `cli/bare, for test/cli/bare.test.ts, which counts as starting every command of src/cli.ts, since ${NO_HEADER}`,
+    "cli/installs, for test/cli/installs.test.ts, which starts hive install through src/cli.ts",
+    `cli/odd, for test/cli/odd.test.ts, which counts as starting every command of src/cli.ts, since ${FROB}`,
+    "cli/runs, for test/cli/runs.test.ts, which starts hive run through src/cli.ts",
+  )],
+  ["src/cli.ts beside package.json", (c) => (write(c, "src/cli.ts"), write(c, "package.json")), "", all("package.json can't be placed by its path.")],
   ["a helper in test/", (c) => write(c, "test/fake.ts"), "", all("test/fake.ts can't be placed by its path.")],
   ["a helper in test/ that imports, and is imported", (c) => write(c, "test/helper.ts", 'import "../src/watch/b.ts";\n// Two\n'), "", all("test/helper.ts can't be placed by its path.")],
   ["the justfile and a file at the root of src/", (c) => (write(c, "justfile", `${ECHOES}\n`), write(c, "src/code.ts")), "", all("justfile and src/code.ts can't be placed by their paths.")],
@@ -108,13 +149,47 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["src/spec/services-wait.ts", ["spec", "watch"]],
 ];
 
+const HIVE = path.join(import.meta.dirname, "../..");
+
+/** What hive's own test/changed.yaml says. */
+const hivesList = () => readChanged(HIVE) as Listed;
+
 for (const [file, areas] of HIVES_OWN) {
   test(`hive test --changed picks the areas that CLAUDE.md gives for a change to hive's own ${file}`, () => {
-    const hive = path.join(import.meta.dirname, "../..");
-    const { areas: picked, says } = pickedFor(hive, [{ file, deleted: false }], readList(hive) as string[]);
+    const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
     for (const area of areas) assert.ok(picked.includes(area), `${area} isn't picked:\n${says}`);
   });
 }
+
+test("a change to hive's own src/notify/run.ts picks install only through the header of test/install.test.ts, which starts hive notifier", () => {
+  const change = [{ file: "src/notify/run.ts", deleted: false }];
+  const { areas, says } = pickedFor(HIVE, change, hivesList());
+  assert.ok(areas.includes("install"), says);
+  assert.ok(says.includes("install, for test/install.test.ts, which starts hive notifier, whose modules reach src/notify/run.ts"), says);
+  const ignored = pickedFor(HIVE, change, hivesList(), { headers: false });
+  assert.ok(!ignored.areas.includes("install"), ignored.says);
+});
+
+test("hive's own test/changed.yaml maps each command that src/cli.ts handles, to modules that are there", () => {
+  const { commands } = hivesList();
+  const handled = new Set<string>();
+  for (const line of readFileSync(path.join(HIVE, "src/cli.ts"), "utf8").split("\n")) {
+    const command = /\bcommand === (?:"([^"]+)"|CARRY_ON\b)/.exec(line);
+    if (command === null) continue;
+    const name = command[1] ?? CARRY_ON;
+    const subs = [...line.matchAll(/\bargs\[0\] === "([a-z][\w-]*)"/g)].map(([, sub]) => `${name} ${sub}`);
+    for (const one of subs.length > 0 ? subs : [name]) handled.add(one);
+  }
+  assert.ok(handled.has("carry-on") && handled.has("install worker") && handled.has("uninstall notifier"), [...handled].join(", "));
+  assert.deepEqual([...handled].filter((one) => !(one in commands) && !(one.split(" ")[0]! in commands)), []);
+  const missing = Object.entries(commands).flatMap(([command, modules]) => modules.filter((module) => !existsSync(path.join(HIVE, module))).map((module) => `${command}: ${module}`));
+  assert.deepEqual(missing, []);
+});
+
+test("each of hive's own test files that starts the CLI names commands that test/changed.yaml maps, or none", () => {
+  const { says } = pickedFor(HIVE, [{ file: "src/cli.ts", deleted: false }], hivesList());
+  assert.deepEqual(says.split("\n").filter((line) => line.includes("counts as starting every command")), []);
+});
 
 test("hive test --changed runs all of a routine's tests, and says why", (t) => {
   const checkout = based(t);
