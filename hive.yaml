@@ -44,16 +44,16 @@ automerge-except:
   - src/routine.ts
   - src/commands.ts
   - src/origin.ts
-  - src/watch.ts
-  - src/watch-automerge.ts
-  - src/watch-back.ts
-  - src/watch-carry.ts
-  - src/watch-close.ts
-  - src/watch-common.ts
-  - src/watch-linear.ts
-  - src/watch-repo.ts
-  - src/watch-stands.ts
-  - src/watch-starts.ts
+  - src/watch/watch.ts
+  - src/watch/watch-automerge.ts
+  - src/watch/watch-back.ts
+  - src/watch/watch-carry.ts
+  - src/watch/watch-close.ts
+  - src/watch/watch-common.ts
+  - src/watch/watch-linear.ts
+  - src/watch/watch-repo.ts
+  - src/watch/watch-stands.ts
+  - src/watch/watch-starts.ts
   - src/github.ts
   - src/tests.ts
   - src/worker.ts

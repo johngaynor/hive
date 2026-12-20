@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
+import { git, readRun } from "../../src/store.ts";
+import { newWatch, pass } from "../../src/watch/watch.ts";
+import { cardName, worktreesOf } from "../../src/worktree.ts";
+import { SOMEONE, all, besidesStatuses, leaveSpace } from "../fake-claude.ts";
+import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
+import type { Chained } from "../fake-watch.ts";
+
+/** Each row is a card that a merge started, its tracker, and whether its issue is blocked by another one by the time that it is broken down. */
+const BREAKS: [what: string, tracker: Chained, blocked: boolean][] = [
+  ["a Linear card that a merge started is broken down into its sub-issues and cleared away, and the one that nothing blocks is started", LINEAR, false],
+  ["a GitHub card that a merge started is broken down into its sub-issues and cleared away, and the one that nothing blocks is started", GITHUB, false],
+  ["a card whose issue is blocked since is broken down all the same, and none of its sub-issues is started", LINEAR, true],
+];
+
+for (const [what, tracker, blocked] of BREAKS) {
+  test(what, async (t) => {
+    const next = { ...NEXT };
+    const { checkout, factory, watch, said, calls, changes, go } = chain(t, [next], { claude: [slicing, asks], tracker });
+    const { name, link } = tracker;
+    const told: [card: string, stands: string, kept: string | null][] = [];
+    watch.on.sliced = ({ folder }, stands, kept) => told.push([path.basename(folder), stands, kept]);
+    await pass(watch);
+    if (blocked) next.blockers = [FIRST, LOGIN];
+    await go();
+    assert.deepEqual(madeOf(changes()), slicedIn(tracker));
+
+    const card = cardName(`${name(14)} Download a CSV`);
+    const own = folderOf(checkout, card);
+    const started = blocked ? [] : [{ folder: own, branch: `card/${card}` }];
+    assert.deepEqual(worktreesOf(checkout).worktrees, started, "the one that was broken down goes");
+    assert.equal(git(checkout, "branch", "--format=%(refname:short)"), [...started.map(({ branch }) => branch), "main"].join("\n"));
+    if (!blocked) {
+      const run = readRun(own)!;
+      assert.deepEqual([run.factory, run.byWatch, run.card.split("\n")[0]], [factory, true, `${name(14)} Download a CSV`]);
+    }
+    const moves = blocked || tracker.begins === undefined ? [] : [tracker.begins(14)];
+    assert.deepEqual(changes().filter((change) => isDeepStrictEqual(Object.keys(change), ["issue", "state"]) && !JSON.stringify(change).match(/id-1[23]"/)), moves);
+    const lines = blocked ? [] : [`${name(14)} has started, since ${name(13)} was broken down and nothing blocks it. It runs in ${own}, on the branch card/${card}, through the factory in ${factory}.`];
+    assert.deepEqual(said.filter((line) => !line.startsWith(`${name(13)} `)), [...lines, ...moves.map(() => `${name(14)} is now In Progress.`)]);
+
+    assert.deepEqual(didFor(checkout, name(13)).slice(-2), [`${name(13)}: plan is done, and breaks the card down`, `${name(13)}: Broken down into 2 sub-issues. Its worktree and branch are gone.`]);
+    assert.deepEqual(didFor(checkout, name(14)), blocked ? [] : [`${name(14)}: Started, since ${name(13)} was broken down`, `${name(14)}: plan asks you`]);
+    assert.deepEqual(told.map(([card, , kept]) => [card, kept]), [[cardName(`${name(13)} Next card`), null]]);
+    const [first, second] = [`- ${name(14)} Download a CSV, ${link(14)}`, `- ${name(15)} Keep the filters, ${link(15)}`];
+    const stands = blocked
+      ? `Blocked:\n${first}\n  It waits for LAB-9 Log in. No merge starts this one, so start it yourself once nothing blocks it any more.\n${second}\n  It waits for LAB-14 Download a CSV and LAB-9 Log in.`
+      : `Nothing blocks:\n${first}\n  It has started.\n\nBlocked:\n${second}\n  It waits for ${name(14)} Download a CSV.`;
+    assert.ok(told[0]![1].endsWith(`Closed so far: 0 of 2.\n\n${stands}`), told[0]![1]);
+
+    assert.deepEqual((await pass(watch)).map(({ text }) => text), blocked ? [] : ["plan asks you: Which one?"]);
+    await idle(watch);
+    assert.equal(calls().length, blocked ? 1 : 2);
+  });
+}
+
+test("when a sub-issue can't be started, the watch says why, starts the others, and no watch tries that one again", async (t) => {
+  const { checkout, watch, said, calls, requests, go } = chain(t, [NEXT], { claude: [slicingApart, asks] });
+  const stands: string[] = [];
+  watch.on.sliced = (_, text) => stands.push(text);
+  await pass(watch);
+  git(checkout, "branch", "card/lab-14-download-a-csv");
+  const folder = folderOf(checkout, "lab-13-next-card");
+  writeFileSync(path.join(folder, "notes.txt"), "Mine"); // So that the next watch looks at the card again.
+  await go();
+  const cards = () => worktreesOf(checkout).worktrees.map((worktree) => path.basename(worktree.folder)).sort();
+  assert.deepEqual(cards(), ["lab-13-next-card", "lab-15-keep-the-filters"]);
+  const failed = said.filter((line) => line.includes("couldn't start"));
+  assert.equal(failed.length, 1, said.join("\n"));
+  assert.match(failed[0]!, /^hive couldn't start LAB-14 after LAB-13 was broken down: https:\/\/linear\.app\/acme\/issue\/LAB-14\nThere is a branch card\/lab-14-download-a-csv already\./);
+  assert.match(didFor(checkout, "LAB-14").join("\n"), /^LAB-14: Couldn't be started after LAB-13 was broken down: There is a branch card\/lab-14-download-a-csv already\.[^\n]*$/);
+  assert.match(stands[0]!, /Nothing blocks:\n- LAB-14 Download a CSV, \S+\n  hive didn't start it, so start it yourself\.\n- LAB-15 Keep the filters, \S+\n  It has started\.$/);
+
+  git(checkout, "branch", "-D", "card/lab-14-download-a-csv"); // It could be started now.
+  rmSync(path.join(folder, "notes.txt"));
+  const before = [said.length, calls().length, besidesStatuses(requests).length];
+  const next = newWatch(checkout, { chained: (line) => said.push(line) });
+  await pass(next);
+  await idle(next);
+  assert.deepEqual(cards(), ["lab-15-keep-the-filters"]);
+  assert.deepEqual([said.length, calls().length, besidesStatuses(requests).length], before, "nothing is tried, and Linear is asked only for statuses");
+});
+
+test("a sub-issue that Linear says someone other than the owner of hive's key made isn't started, and the watch says why", async (t) => {
+  const { checkout, watch, said, calls, go } = chain(t, [NEXT], { claude: [slicing, asks] });
+  const inner = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const response = await inner(url, init);
+    const { query, variables } = JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
+    if (!query.includes("history(") || variables.id !== "LAB-14") return response;
+    const { data } = (await response.json()) as { data: { issue: object } };
+    return new Response(JSON.stringify({ data: { ...data, issue: { ...data.issue, history: all([]), creator: { id: SOMEONE } } } }));
+  });
+  await pass(watch);
+  await go();
+  const why = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
+  assert.ok(said.includes(`hive didn't start LAB-14, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: https://linear.app/acme/issue/LAB-14`), said.join("\n"));
+  assert.deepEqual(didFor(checkout, "LAB-14"), [`LAB-14: Not started, since ${why}`]);
+  assert.deepEqual(worktreesOf(checkout).worktrees, []);
+  assert.equal(calls().length, 1, "only the step that broke the card down ran");
+});
+
+test("in a repo that is in no space by then, the watch breaks a card down and clears it away, and says why it starts no sub-issue", async (t) => {
+  const { checkout, watch, said, calls, changes, go } = chain(t, [NEXT], { claude: [slicingApart, asks] });
+  const stands: string[] = [];
+  watch.on.sliced = (_, text) => stands.push(text);
+  await pass(watch);
+  leaveSpace(checkout);
+  await go();
+  assert.equal(madeOf(changes()).length, 2, "both sub-issues are made");
+  assert.deepEqual(worktreesOf(checkout).worktrees, [], "the one that was broken down goes, and none comes");
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.equal(calls().length, 1);
+  for (const name of ["LAB-14", "LAB-15"]) {
+    assert.ok(said.some((line) => line.startsWith(`hive couldn't start ${name} after LAB-13 was broken down: ${LINEAR.link(Number(name.slice(4)))}\n${checkout} is in no space, `)), said.join("\n"));
+    assert.match(didFor(checkout, name).join("\n"), /^LAB-1\d: Couldn't be started after LAB-13 was broken down: \S+ is in no space, [^\n]*$/);
+  }
+  assert.equal(stands[0]!.match(/hive didn't start it, so start it yourself\./g)?.length, 2, stands[0]);
+});
+
+test("a card that the watch broke down is listed with why its worktree is still there, and nothing is made again", async (t) => {
+  const { checkout, watch, changes, go } = chain(t, [NEXT], { claude: [slicing, asks] });
+  await pass(watch);
+  const folder = folderOf(checkout, "lab-13-next-card");
+  writeFileSync(path.join(folder, "notes.txt"), "Mine");
+  await go();
+  const stands = await pass(watch);
+  await idle(watch);
+  const kept = "its worktree is still there, since it has changes that aren't committed";
+  assert.deepEqual(stands.find(({ card }) => card === "lab-13-next-card"), { card: "lab-13-next-card", folder, text: `broken down, but ${kept}`, needsYou: true, resume: true, answer: false });
+  assert.equal(didFor(checkout, "LAB-13").at(-1), `LAB-13: Broken down into 2 sub-issues, but ${kept}`);
+
+  rmSync(path.join(folder, "notes.txt"));
+  const next = newWatch(checkout);
+  await pass(next);
+  await idle(next);
+  assert.equal(existsSync(folder), false);
+  assert.deepEqual(madeOf(changes()), SLICED);
+});

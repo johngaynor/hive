@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { lockRun, saveRun } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";

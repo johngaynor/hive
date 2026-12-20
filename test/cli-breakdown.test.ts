@@ -5,7 +5,7 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { git } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { didOf, ghIssue, until } from "./fake-claude.ts";
 import { CLI, FACTORY, cardsIn, hive, leftSliced, stops, twoSlices } from "./fake-cli.ts";
 import "./leftovers.ts";

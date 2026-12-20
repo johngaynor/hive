@@ -12,7 +12,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { lockRun, readTests, save, saveRun } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "./dispatching.ts";
 import { TAKES_AREAS, commands, fakeGh, newRun, until } from "./fake-claude.ts";
