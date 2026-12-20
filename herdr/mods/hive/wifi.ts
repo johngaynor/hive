@@ -2,9 +2,12 @@
 // bottom bar's widget. When the default route goes over an interface with an
 // active wired link, that is Ethernet, with the rate of its link in Mbps.
 // Otherwise it is the Wi-Fi: the rate of its link with the router, in Mbps, and
-// the signal, in dBm. It reads only what route, ifconfig and system_profiler say
-// of the interfaces, which sends nothing over the network, so a read costs no
-// data, also on a tethered connection. Run as a script, it prints that as JSON.
+// the signal, in dBm. With either, it gives the byte counters in and out of the
+// interface that the default route goes over, as netstat prints them, from which
+// wifi-reads.js works out the traffic in use. It reads only what route,
+// ifconfig, netstat and system_profiler say of the interfaces, which sends
+// nothing over the network, so a read costs no data, also on a tethered
+// connection. Run as a script, it prints that as JSON.
 // An error ends it with one line that says why.
 //
 // Run with --test, and only then, it runs one measured test of download and
@@ -16,13 +19,19 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
+/** The bytes that have gone in and out of an interface since it came up. */
+export type Counters = { in: number; out: number };
 /** The Wi-Fi's link and signal, or the rate of the Ethernet in use, or Wi-Fi that is off, or no Wi-Fi interface, or why it can't be read. */
-export type Wifi = { rate: number; signal: number } | { ethernet: number } | { off: true } | { none: true } | { problem: string };
+export type Link = { rate: number; signal: number } | { ethernet: number } | { off: true } | { none: true } | { problem: string };
+/** The link, with the counters of the interface that the default route goes over, when there is one and netstat read it. */
+export type Wifi = Link & { bytes?: Counters & { interface: string } };
 
 /** The command that names the interface of the default route, which the read runs first. */
 export const ROUTE_COMMAND: [file: string, args: string[]] = ["/sbin/route", ["-n", "get", "default"]];
 /** What the read runs next, with that interface's name, to see whether it has an active wired link. */
 export const IFCONFIG = "/sbin/ifconfig";
+/** What the read runs with `-I <interface> -b` to read that interface's byte counters. */
+export const NETSTAT = "/usr/sbin/netstat";
 /** The command that reads the Wi-Fi, which the read runs when there is no Ethernet in use. */
 export const COMMAND: [file: string, args: string[]] = ["/usr/sbin/system_profiler", ["SPAirPortDataType", "-json"]];
 
@@ -39,13 +48,28 @@ export function ethernetOf(stdout: string): number | null {
   return Number(media[1]) * (media[2] === "" ? 1 : 1000);
 }
 
+/**
+ * The byte counters that `netstat -I <interface> -b` prints in the interface's
+ * `<Link#…>` row, or null when it has none. Its other rows are its addresses.
+ * The fields are counted from the row's end, since a utun has no address and an
+ * address can run into the next column: Obytes is the second from last, and
+ * Ibytes the fifth.
+ */
+export function netstatOf(stdout: string): Counters | null {
+  const row = stdout.split("\n").map((line) => line.trim().split(/\s+/)).find((fields) => fields[2]?.startsWith("<Link#"));
+  if (row === undefined) return null;
+  const [ins, outs] = [row.at(-5), row.at(-2)];
+  if (!/^\d+$/.test(ins ?? "") || !/^\d+$/.test(outs ?? "")) return null;
+  return { in: Number(ins), out: Number(outs) };
+}
+
 interface Interface {
   spairport_status_information?: string;
   spairport_current_network_information?: { spairport_network_rate?: unknown; spairport_signal_noise?: unknown };
 }
 
 /** Reads what `system_profiler SPAirPortDataType -json` prints. It throws when that can't be read. */
-export function wifiOf(json: string): Wifi {
+export function wifiOf(json: string): Link {
   let said: { SPAirPortDataType?: { spairport_airport_interfaces?: Interface[] }[] };
   try {
     said = JSON.parse(json);
@@ -67,24 +91,36 @@ export function wifiOf(json: string): Wifi {
   return { rate, signal: Number(signal) };
 }
 
-/** The rate of the Ethernet that the default route goes over, or null when it goes over no wired link, or there is no default route. */
-async function readEthernet(): Promise<number | null> {
+/** The interface that the default route goes over, or null when there is none, with the rate of its wired link, or null when it has no active one. */
+async function readRoute(): Promise<{ name: string | null; ethernet: number | null }> {
+  let name: string | null = null;
   try {
     const [route, routeArgs] = ROUTE_COMMAND;
-    const name = routeOf((await run(route, routeArgs)).stdout);
-    if (name === null) return null;
-    return ethernetOf((await run(IFCONFIG, [name])).stdout);
+    name = routeOf((await run(route, routeArgs)).stdout);
+    if (name === null) return { name, ethernet: null };
+    return { name, ethernet: ethernetOf((await run(IFCONFIG, [name])).stdout) };
   } catch {
-    return null; // No default route, or an interface that can't be read: the Wi-Fi is what there is to show.
+    return { name, ethernet: null }; // No default route, or an interface that can't be read: the Wi-Fi is what there is to show.
   }
 }
 
-/** Reads the link in use: the Ethernet, when the default route goes over one, or else this Mac's Wi-Fi. */
+/** The byte counters of the interface `name`, or null when netstat can't say them, which never fails the read. */
+async function readCounters(name: string): Promise<Counters | null> {
+  try {
+    return netstatOf((await run(NETSTAT, ["-I", name, "-b"])).stdout);
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the link in use: the Ethernet, when the default route goes over one, or else this Mac's Wi-Fi, with the byte counters of the route's interface. */
 export async function readWifi(): Promise<Wifi> {
-  const ethernet = await readEthernet();
-  if (ethernet !== null) return { ethernet };
+  const { name, ethernet } = await readRoute();
+  const counters = name === null ? null : await readCounters(name);
+  const bytes = counters === null ? {} : { bytes: { interface: name!, ...counters } };
+  if (ethernet !== null) return { ethernet, ...bytes };
   const [file, args] = COMMAND;
-  return wifiOf((await run(file, args)).stdout);
+  return { ...wifiOf((await run(file, args)).stdout), ...bytes };
 }
 
 /** What a measured test gave, in Mbps, or why it gave nothing. */

@@ -193,30 +193,30 @@ for (const [what, pause, resume] of PAUSES) {
       return { mac: drawn(ids.get("machine-0")).texts.map(({ text }) => text).includes("63%"), wifi: drawn(ids.get("wifi")).texts.map(({ text }) => text) };
     };
     await answerAll();
-    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "Click to test speed", "Link with the router"] });
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] });
 
     pause();
     tickAll(cx);
     resume();
-    assert.deepEqual(shown(), { mac: false, wifi: ["Wi-Fi", "–", "–", "Click to test speed", "Reading"] }, "until the next read ends");
+    assert.deepEqual(shown(), { mac: false, wifi: ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Reading"] }, "until the next read ends");
     tickAll(cx);
     await answerAll();
-    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "Click to test speed", "Link with the router"] });
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] });
   });
 }
 
 const FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: macOS didn't say the Wi-Fi signal\n    at wifiOf\n" };
 /** Each row is what wifi.ts answers, read after read, and what the Wi-Fi cell then says, from the top. */
 const WIFI_STATES: [what: string, answers: object[], texts: string[]][] = [
-  ["while the first read runs", [], ["Wi-Fi", "–", "–", "Click to test speed", "Reading"]],
-  ["connected", [WIFI], ["Wi-Fi", "866 Mbps", "-52 dBm", "Click to test speed", "Link with the router"]],
-  ["on Ethernet", [ETHERNET], ["Ethernet", "2500 Mbps", "Click to test speed", "Wired link with the router"]],
-  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], ["Ethernet", "2500 Mbps", "Click to test speed", "Wired link with the router"]],
-  ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], ["Wi-Fi", "–", "–", "Click to test speed", "Wi-Fi is off"]],
-  ["with no Wi-Fi interface", [says({ none: true })], ["Wi-Fi", "–", "–", "Click to test speed", "No Wi-Fi interface"]],
-  ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], ["Wi-Fi", "–", "–", "Click to test speed", "Wi-Fi is on, but joined to no network"]],
-  ["when a read fails, after it was connected", [WIFI, FAILS], ["Wi-Fi", "–", "–", "Click to test speed", "macOS didn't say the Wi-Fi signal"]],
-  ["when a read fails without a word", [{ code: 3, stdout: "", stderr: "" }], ["Wi-Fi", "–", "–", "Click to test speed", "node ended with 3"]],
+  ["while the first read runs", [], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Reading"]],
+  ["connected", [WIFI], ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"]],
+  ["on Ethernet", [ETHERNET], ["Ethernet", "2500 Mbps", "–", "in use", "Click to test speed", "Wired link with the router"]],
+  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], ["Ethernet", "2500 Mbps", "–", "in use", "Click to test speed", "Wired link with the router"]],
+  ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Wi-Fi is off"]],
+  ["with no Wi-Fi interface", [says({ none: true })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "No Wi-Fi interface"]],
+  ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Wi-Fi is on, but joined to no network"]],
+  ["when a read fails, after it was connected", [WIFI, FAILS], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "macOS didn't say the Wi-Fi signal"]],
+  ["when a read fails without a word", [{ code: 3, stdout: "", stderr: "" }], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "node ended with 3"]],
 ];
 for (const [what, answers, texts] of WIFI_STATES) {
   test(`the Wi-Fi cell ${what} says so, with no old figure`, async () => {
@@ -268,12 +268,12 @@ for (const [after, said] of AGES) {
     assert.equal(testsAsked().length, 1);
     await answer(TESTED);
     t.mock.timers.setTime(1_000_000_000_000 + after);
-    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", `↓212 ↑48 Mbps · ${said}`, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", `↓212 ↑48 Mbps · ${said}`, "Link with the router"]);
     tickAll(cx);
     const at = world.asked.findLastIndex(([, args]: [string, string[]]) => path.basename(args[0]!) === "wifi.ts" && !args.includes("--test"));
     world.reads[at](says({ rate: 144, signal: -71 }));
     await new Promise(setImmediate);
-    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", "-71 dBm", `↓212 ↑48 Mbps · ${said}`, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", "-71 dBm", "–", "in use", `↓212 ↑48 Mbps · ${said}`, "Link with the router"]);
     assert.equal(testsAsked().length, 1, "a read asks for no test");
   });
 }
@@ -283,7 +283,7 @@ test("on Ethernet, a click on the cell runs one measured test, and the cell then
   click();
   assert.equal(testsAsked().length, 1);
   await answer(TESTED);
-  assert.deepEqual(texts(), ["Ethernet", "2500 Mbps", "↓212 ↑48 Mbps · just now", "Wired link with the router"]);
+  assert.deepEqual(texts(), ["Ethernet", "2500 Mbps", "–", "in use", "↓212 ↑48 Mbps · just now", "Wired link with the router"]);
 });
 
 test("while a test runs, the Wi-Fi cell says that it is testing, and another click starts no second test", async () => {
@@ -292,7 +292,7 @@ test("while a test runs, the Wi-Fi cell says that it is testing, and another cli
   click();
   assert.equal(testsAsked().length, 1);
   assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit of 90 seconds, which says why");
-  assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "Testing…", "Link with the router"]);
+  assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", "Testing…", "Link with the router"]);
   await answer(TESTED);
   click();
   assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
@@ -323,10 +323,52 @@ for (const [what, failed, why] of FAILED_TESTS) {
     await answer(TESTED);
     click();
     await answer(failed);
-    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", why, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", why, "Link with the router"]);
     const line = drawn(cell()).ids.get("wifi-test");
     assert.equal(line.color, "ansi1");
     assert.equal(line.tip, why);
+  });
+}
+
+/** A read on Ethernet with these byte counters of `name`, as wifi.ts says it. */
+const counted = (bytesIn: number, bytesOut: number, name = "en12") => says({ ethernet: 2500, bytes: { interface: name, in: bytesIn, out: bytesOut } });
+/** The counters of en12 that netstat printed, and 5 seconds later: 421,246 bytes in and 268,501 out. */
+const FIRST = counted(26453328415, 9803489460);
+const LATER = counted(26453749661, 9803757961);
+const TEST_FAILED = { code: 1, stdout: "", stderr: "file:///wifi.ts:80\nError: networkQuality gave no answer in 90 seconds\n" };
+const NO_TRAFFIC = [["–", "muted"], ["in use", "muted"]];
+/** What the line says of FIRST and then LATER, with the upload's colour. */
+const IN_USE = (up: string) => [["↓0.7", "foreground"], ["↑0.4", up], ["Mbps in use", "muted"]];
+/** Each row is the measured tests answered after the first read, the reads answered 5 seconds apart, and then what the cell's line of the traffic in use says. */
+const TRAFFIC: [what: string, tests: object[], reads: object[], said: string[][]][] = [
+  ["from two reads 5 s apart", [], [FIRST, LATER], IN_USE("foreground")],
+  ["before a second read", [], [FIRST], NO_TRAFFIC],
+  ["after a read with no counters", [], [FIRST, LATER, ETHERNET], NO_TRAFFIC],
+  ["after a read with no counters, and one with them", [], [FIRST, ETHERNET, LATER], NO_TRAFFIC],
+  ["after a read that failed", [], [FIRST, LATER, FAILS], NO_TRAFFIC],
+  ["after counters lower than the last, as after a reset", [], [LATER, FIRST], NO_TRAFFIC],
+  ["after counters of another interface, even higher ones", [], [FIRST, counted(36453749661, 19803757961, "en0")], NO_TRAFFIC],
+  ["at 86% of the last test's upload", [says({ down: 212.4, up: 0.5 })], [FIRST, LATER], IN_USE("blocked")],
+  ["at 72% of the last test's upload", [says({ down: 212.4, up: 0.6 })], [FIRST, LATER], IN_USE("foreground")],
+  ["after only a failed test", [TEST_FAILED], [FIRST, LATER], IN_USE("foreground")],
+  ["near the last successful test's upload, after a test that failed", [says({ down: 212.4, up: 0.5 }), TEST_FAILED], [FIRST, LATER], IN_USE("blocked")],
+];
+for (const [what, tests, reads, said] of TRAFFIC) {
+  test(`the Wi-Fi cell shows the traffic in use under the link's rate ${what}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
+    const { cx, cell, click, answer } = await testable(reads[0] as typeof WIFI);
+    for (const tested of tests) {
+      click();
+      await answer(tested);
+    }
+    for (const [i, read] of reads.slice(1).entries()) {
+      t.mock.timers.setTime(1_000_000_000_000 + (i + 1) * 5000);
+      tickAll(cx);
+      const at = world.asked.findLastIndex(([, args]: [string, string[]]) => path.basename(args[0]!) === "wifi.ts" && !args.includes("--test"));
+      world.reads[at](read);
+      await new Promise(setImmediate);
+    }
+    assert.deepEqual(drawn(drawn(cell()).ids.get("wifi-traffic")).texts.map(({ text, color }) => [text, color]), said);
   });
 }
 
