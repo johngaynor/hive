@@ -7,7 +7,7 @@
 
 import path from "node:path";
 import { appendLine, readLines } from "../log.ts";
-import { sharedFile } from "../git.ts";
+import { sharedFile } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 

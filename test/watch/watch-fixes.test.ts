@@ -4,7 +4,7 @@ import { utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readDid } from "../../src/log.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { isLocked, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName } from "../../src/git/worktree.ts";

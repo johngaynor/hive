@@ -956,7 +956,7 @@ hive test --changed runs these areas:
   watch, for src/watch/watch-main.ts
 ```
 
-It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json`, a helper in `test/` or a file at the root of `src/` other than `src/cli.ts`, when a file is in the `all:` list of `test/changed.yaml`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml`, a repo whose `just test` takes no areas, or a routine's checkout. `test/changed.yaml` lists the files that need all the tests though their path would place them, such as `src/git/worktree.ts`, which nearly all of hive uses. An entry that ends in `/` stands for a folder. A changed file that its path can't place runs all the tests, whatever imports it.
+It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json`, a helper in `test/` or a file at the root of `src/` other than `src/cli.ts`, when a file is in the `all:` list of `test/changed.yaml`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml`, a repo whose `just test` takes no areas, or a routine's checkout. `test/changed.yaml` lists the files that need all the tests though their path would place them, such as `src/git/git.ts` and `src/git/worktree.ts`, which nearly all of hive uses. An entry that ends in `/` stands for a folder. A changed file that its path can't place runs all the tests, whatever imports it.
 
 When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
 

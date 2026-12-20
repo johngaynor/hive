@@ -8,7 +8,7 @@
 import { hasCard } from "../card/breakdown.ts";
 import { closeIssue, closedBefore } from "../card/card.ts";
 import type { Closed, Closing } from "../card/card.ts";
-import type { Pull } from "../git/github.ts";
+import type { Pull } from "../git/pulls.ts";
 import { dropKeptDesign } from "../spec/design.ts";
 import { noteDid } from "../log.ts";
 import { lockRun, readRun, saveRun } from "../card/run-file.ts";

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { holdOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
