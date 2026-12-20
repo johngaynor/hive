@@ -49,6 +49,7 @@ import { TestsSection, machines, samples as testsSamples, waiting } from "./test
 import { ViewsHead, samples as viewsSamples } from "./views.js";
 import { WorkSection, samples as workSamples } from "./work.js";
 import { applyLayout } from "./layout.js";
+import { openTerminals } from "./terminals.js";
 import { GAP, SIDE, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "./wordmark.js";
 
 const READ_MS = 5000;
@@ -134,6 +135,7 @@ export default class Hive extends View {
 
   /** Reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other sections. */
   look(cx) {
+    openTerminals(); // In Work, even while the window is hidden or a read still runs.
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
     if (this.busy || hidden) return;
     this.busy = true;
