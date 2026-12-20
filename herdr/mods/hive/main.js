@@ -23,14 +23,18 @@
 // machines.js draws, the Factories tab, which factories.js draws, and the row of tabs and
 // icons that switches between those seven and your terminals, which views.js draws.
 // The Tests view, the terminals and the pixel hive have an icon there, and the others a tab.
+// Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
+// the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
 // The layout hive-v2 has only the word, the spaces and that row, bare, over
-// empty tabs. It also has hidden blocks of the Tests section, the Work block
+// empty tabs and the Settings tab, which settings.js draws as a page in place of
+// the dialog, from the same code. It also has hidden blocks of the Tests section, the Work block
 // and the Machines tab, which keep reading for the line of bees and the counts.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
+import { BarSection, applyBar, samples as barSamples } from "./bar.js";
 import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
 import { Dashboard, samples as dashboardSamples } from "./dashboard.js";
 import { FactoriesView, samples as factoriesSamples } from "./factories.js";
@@ -74,7 +78,8 @@ const SECTIONS = {
   machines: (cx) => new MachinesView(cx),
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(props() ?? {}),
-  settings: (cx) => new Settings(cx),
+  settings: (cx) => new Settings(cx, props() ?? {}),
+  bar: () => new BarSection(),
 };
 
 /** Where the repo may be, the likeliest first. */
@@ -129,6 +134,7 @@ export default class Hive extends View {
       return;
     }
     applyLayout(); // The one that was chosen, which Herdr kept over a restart.
+    applyBar(); // The same of the bar along the bottom.
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
   }
@@ -172,7 +178,7 @@ export default class Hive extends View {
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. The samples
     // share that time, so keep them few. A view of their own for each section isn't drawn there, so a mistake in one would pass.
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...workSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...routinesSamples(t), ...servicesTabSamples(t), ...runsSamples(t), ...machinesSamples(t), ...factoriesSamples(t),...viewsSamples(t), ...this.settings.samples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...workSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...routinesSamples(t), ...servicesTabSamples(t), ...runsSamples(t), ...machinesSamples(t), ...factoriesSamples(t),...viewsSamples(t), ...barSamples(t), ...this.settings.samples(t)] : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

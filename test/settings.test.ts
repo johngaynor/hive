@@ -885,6 +885,64 @@ for (const [what, seen, dot, said] of NOTIFIERS) {
   });
 }
 
+/** The Bottom bar section, from its heading to Notifications: what it says, each with its colour, and its switches. */
+function bottomBar(settings: any) {
+  const { texts, ids } = read(settings.draw(THEME));
+  const part = texts.slice(texts.findIndex(({ text }) => text === "Bottom bar"), texts.findIndex(({ text }) => text === "Notifications"));
+  return { said: part.map(({ text, color }) => [text, color]), bar: ids.get("settings-bar"), services: ids.get("settings-bar-services") };
+}
+
+/** What the dialog has kept of the bar, and what Herdr was asked to do with it. */
+const barSets = () => world.sets.filter(([key]: [string]) => key === "hive-bar" || key === "hive-bar-off");
+const barRuns = () => world.runs.filter(([, asked]: [string, { id?: string }]) => asked?.id === "hive-bar");
+/** How a switch's track is filled, on or off. */
+const TRACK = (on: boolean) => (on ? "accent" : "#3a3226");
+
+/** Each row is what is kept of the bar as the dialog opens, whether a click on its switch then has it on, and what Herdr is then asked. */
+const BAR_CLICKS: [what: string, kept: object, on: boolean, run: string][] = [
+  ["off, as it is by default", {}, true, "layout.show"],
+  ["on", { "hive-bar": true }, false, "layout.hide"],
+];
+for (const [what, kept, on, run] of BAR_CLICKS) {
+  test(`a click on the Bottom bar's switch while the bar is ${what} keeps the other choice for this computer, applies it at once, and marks it`, async () => {
+    const { settings } = await open({ kept });
+    const before = bottomBar(settings);
+    assert.equal(before.bar.fill, TRACK(!on));
+    const cx = context();
+    before.bar.click({}, cx);
+    assert.deepEqual(barSets(), [["hive-bar", on]]);
+    assert.deepEqual(barRuns(), [[run, { id: "hive-bar" }]]);
+    assert.ok(cx.notified > 0, "the dialog is drawn again");
+    assert.equal(bottomBar(settings).bar.fill, TRACK(on));
+  });
+}
+
+const BAR_LINE = "A bar along the bottom of the window, on this computer, in every space. It changes at once.";
+const SERVICES_SAYS = "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button.";
+/** All that the section says, with how many widgets show. */
+const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], [count, "dim"]];
+/** Each row is what is kept of the bar as the dialog opens, whether the switch of Services is dimmed, what a click on it then keeps, how many widgets show before and after, and whether Services is then on. */
+const WIDGET_CLICKS: [what: string, kept: object, dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
+  ["the bar is on and Services shows", { "hive-bar": true }, false, [["hive-bar-off", ["services"]]], "1 of 1 widgets show", "0 of 1 widgets show", false],
+  ["the bar is on and Services is off", { "hive-bar": true, "hive-bar-off": ["services"] }, false, [["hive-bar-off", []]], "0 of 1 widgets show", "1 of 1 widgets show", true],
+  ["the bar is off", {}, true, [], "1 of 1 widgets show", "1 of 1 widgets show", true],
+];
+for (const [what, kept, dimmed, sets, before, after, on] of WIDGET_CLICKS) {
+  test(`while ${what}, the Bottom bar section lists Services with its switch and how many widgets show, and a click on that switch ${dimmed ? "changes nothing" : "switches it, leaving the bar as it is"}`, async () => {
+    const { settings } = await open({ kept });
+    const was = bottomBar(settings);
+    assert.deepEqual(was.said, BAR_SAID(before));
+    assert.equal(was.services.alpha, dimmed ? 0.5 : 1);
+    const cx = context();
+    was.services.click({}, cx);
+    assert.deepEqual(barSets(), sets);
+    assert.deepEqual(barRuns(), [], "the bar shows also with no widget");
+    const now = bottomBar(settings);
+    assert.deepEqual(now.said, BAR_SAID(after));
+    assert.equal(now.services.fill, TRACK(on));
+  });
+}
+
 /** Each row is what keys.ts answers, or null while it hasn't, all that the Telegram section then says after its Save, and whether its buttons can be pressed. */
 const BOT_LINES: [what: string, answer: object | null, said: unknown[], can: boolean][] = [
   ["the keychain hasn't been looked at", null, [["Looking for the bot's token in the keychain…", "muted"], ...PAIR_BUTTONS], false],

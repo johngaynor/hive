@@ -14,7 +14,8 @@ const RUNS = (choice: "vibe" | "work") => {
   const terminals = choice === "work" ? [["layout.select", { stack: "right-body", child: "work" }]] : [];
   return [...["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
 };
-const layoutRuns = () => world.runs.filter(([what]: [string]) => what === "layout.hide" || what === "layout.show" || what === "layout.select");
+/** Those of the bar's block, which bar.test.ts checks, are left out. */
+const layoutRuns = () => world.runs.filter(([what, asked]: [string, { id?: string }]) => (what === "layout.hide" || what === "layout.show" || what === "layout.select") && asked?.id !== "hive-bar");
 const selects = () => world.runs.filter(([what]: [string]) => what === "layout.select");
 const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
@@ -25,13 +26,16 @@ test("in Work, the row of tabs has one tab, Terminal, which looks as a selected 
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const named = (ids: Map<string, any>) => [...ids.keys()].filter((id) => typeof id === "string");
   const vibe = draw().ids;
-  assert.deepEqual(named(vibe), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(named(vibe), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(lit(vibe), ["view-layout-vibe"]);
 
   world.kept["hive-layout"] = "work";
   world.layout = stack("work");
   const { ids, texts } = draw();
-  assert.deepEqual(named(ids), ["view-terminal", "view-settings"]);
-  assert.deepEqual(texts.map(({ text }) => text), ["Terminal"]);
+  assert.deepEqual(named(ids), ["view-terminal", "view-layout-vibe", "view-layout-work", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Terminal", "Vibe", "Work"]);
+  assert.deepEqual(lit(ids), ["view-layout-work"]);
+  assert.deepEqual(["view-layout-vibe", "view-layout-work"].map((id) => ids.get(id).tip), ["Vibe", "Work"]);
   const look = (tab: any) => [tab.color, tab.edge];
   assert.deepEqual(look(ids.get("view-terminal")), look(vibe.get("view-dashboard")), "as the Dashboard's tab while it shows");
   assert.deepEqual(look(ids.get("view-terminal")), ["foreground", "foreground"]);
@@ -41,6 +45,36 @@ test("in Work, the row of tabs has one tab, Terminal, which looks as a selected 
   ids.get("view-terminal").click();
   assert.deepEqual(selects(), [], "the terminals show already");
 });
+
+/** The layout buttons of a row that are lit, each checked to look as a lit icon does, or as one that isn't. */
+function lit(ids: Map<string, any>) {
+  return ["view-layout-vibe", "view-layout-work"].filter((id) => {
+    const button = ids.get(id);
+    const isLit = "fill" in button;
+    assert.deepEqual([button.color, isLit && button.fill], isLit ? ["foreground", "selected"] : ["muted", false]);
+    return isLit;
+  });
+}
+
+/** Each row is the layout whose button in the row of tabs is clicked, from the other one. */
+for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
+  test(`a click on ${choice} in the row of tabs keeps it for this computer, hides and shows the sidebar's blocks at once, lights it, and the settings mark it`, async () => {
+    await start(from);
+    world.layout = stack(from === "work" ? "work" : "dashboard");
+    const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
+    const ids = () => drawn(new ViewsHead().draw(THEME)).ids;
+    assert.deepEqual(lit(ids()), [`view-layout-${from}`]);
+    ids().get(`view-layout-${choice}`).click({}, context());
+    assert.equal(world.kept["hive-layout"], choice);
+    assert.deepEqual(layoutRuns(), RUNS(choice));
+    assert.deepEqual(lit(ids()), [`view-layout-${choice}`]);
+    assert.deepEqual((await marked()).filled(), [choice]);
+
+    world.runs = [];
+    ids().get(`view-layout-${choice}`).click({}, context());
+    assert.deepEqual(layoutRuns(), [], "a click on the one that is on asks Herdr for nothing");
+  });
+}
 
 /** Each row is something that would show another view than the terminals, which Work keeps from doing so. */
 const SWITCHES: [what: string, does: () => Promise<void>][] = [
