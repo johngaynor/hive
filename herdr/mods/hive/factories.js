@@ -27,7 +27,9 @@
 // The chat changes the space with hive space, as chat.md says, and this tab
 // shows the change once it reads the list again. A space that can start no card
 // has Fix in chat in its place, whose chat has hive's reason as its first
-// message.
+// message. Below the groups, also with none, New space… starts a chat in the
+// folder of the Herdr space you are in, whose first message says that you want
+// a new hive space, so that it makes one with hive space new.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -49,6 +51,9 @@ const BETWEEN = 12;
 const CLICK = "Click a factory to draw it";
 const CHANGE = "Claude Code in this space's folder, to change it with hive space";
 const FIX = "Claude Code in this space's folder, told why no card of it starts, to fix it with hive space";
+const NEW_SPACE = "Claude Code in this Herdr space's folder, to make a hive space for its repo with hive space new";
+/** The first message of the chat that New space… starts. */
+const FIRST_NEW = "I want to make a new hive space.";
 /** How many cards a step shows before it says how many more there are. */
 const CARDS_SHOWN = 2;
 /** A step with gates has one. */
@@ -143,6 +148,7 @@ const SAMPLES = [
   [SPACES_READ, "hive"],
   [SPACES_READ, "hive", `${HOME}/spaces/api/factories/small`],
   [{ spaces: [] }, null],
+  [{ spaces: [] }, null, null, [], { folder: null, away: true }],
   [{ problem: "hive can't read your spaces, so it can't tell which factory this repo's cards go through: EACCES: permission denied, scandir '/Users/you/.hive/spaces'" }, null],
   [using("gates", { name: "gated", graph: GATED }), "gates"],
   [using("loops", { name: "loops", graph: LOOPS }), "loops"],
@@ -181,7 +187,7 @@ export class FactoriesView {
   over = {};
   /** The folder of the factory clicked, which is drawn while it is in the list, or null. */
   chosen = null;
-  /** Whether a chat that Change… asked for is starting, and why the last one couldn't, or null. */
+  /** Whether a chat that Change…, Fix in chat or New space… asked for is starting, and why the last one couldn't, or null. */
   starting = false;
   problem = null;
 
@@ -222,7 +228,7 @@ export class FactoriesView {
     return page(t, "factories", this.data, current(), this.chosen, choose, seen().cards ?? [], chat);
   }
 
-  /** Starts a chat in the folder of `space`, picked in the Chat section of the Herdr space whose folder is `at`, with `first` as its first message, if any. A click while one starts does nothing. */
+  /** Starts a chat in the folder `space`, of a hive space or for New space… the Herdr space's own, picked in the Chat section of the Herdr space whose folder is `at`, with `first` as its first message, if any. A click while one starts does nothing. */
   change(at, space, cx, first) {
     if (this.starting) return;
     this.starting = true;
@@ -245,14 +251,15 @@ export function samples(t) {
     div().id(`factories-sample-${i}`).w(720).h(900).flex_none().child(page(t, `factories-sample-${i}-view`, data, here, chosen, () => {}, cards, { ...at, problem, change: () => {} })));
 }
 
-/** `chosen` is the folder of the factory clicked, or null, `choose` what a click on a factory calls with its folder, `cards` the running cards of the repo you are in, as cards.ts gives them, and `chat` what Change… and Fix in chat need: the folder of the Herdr space you are in, or null, whether that space is on another computer, why the last chat couldn't start, or null, and what a click calls with the space's folder, the click's cx and the chat's first message, if any. */
+/** `chosen` is the folder of the factory clicked, or null, `choose` what a click on a factory calls with its folder, `cards` the running cards of the repo you are in, as cards.ts gives them, and `chat` what Change…, Fix in chat and New space… need: the folder of the Herdr space you are in, or null, whether that space is on another computer, why the last chat couldn't start, or null, and what a click calls with the chat's folder, the click's cx and the chat's first message, if any. New space… is below the groups, or what is there in their place once the list is read, and above the chart. */
 function page(t, id, data, here, chosen, choose, cards, chat) {
   const shows = Array.isArray(data?.spaces) ? drawn(data.spaces, here, chosen) : null;
+  const add = () => h_flex().w_full().child(change(t, `${id}-new-space`, chat.folder, chat, "New space…", NEW_SPACE, FIRST_NEW));
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(PAD).gap(BETWEEN).text_size(12).text_color(t.muted)
     .children(data === null ? [div().child("Looking…")]
-      : data.problem !== undefined ? [div().text_color(t.ansi1).child(`Couldn't read the factories: ${data.problem}`)]
-      : data.spaces.length === 0 ? [div().child(NO_SPACES)]
-      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space, shows?.folder, choose, cards, chat)), chart(t, `${id}-chart`, shows, cards)])
+      : data.problem !== undefined ? [div().text_color(t.ansi1).child(`Couldn't read the factories: ${data.problem}`), add()]
+      : data.spaces.length === 0 ? [div().child(NO_SPACES), add()]
+      : [...ordered(data.spaces, here).map((space) => group(t, `${id}-${space.name}`, space, shows?.folder, choose, cards, chat)), add(), chart(t, `${id}-chart`, shows, cards)])
     .when(chat.problem !== null, (el) => el.child(div().id(`${id}-chat-problem`).text_color(t.ansi1).child(chat.problem)));
 }
 
@@ -373,7 +380,7 @@ function group(t, id, { name, folder, uses, problem, factories }, shows, choose,
     .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, each.whose === "hive" && hidden.has(each.name), each.folder === shows, choose, cards))));
 }
 
-/** Change… or Fix in chat, as `label` says, drawn as Start a chat is in chat.js, which starts a chat in the space's `folder`, with `first` as its first message, if any, and says `tip` when pointed at. With no Herdr space here to show the chat in, it is dimmed, says why when pointed at, and a click does nothing. A press on it is kept from what is around it, as on a factory. */
+/** Change…, Fix in chat or New space…, as `label` says, drawn as Start a chat is in chat.js, which starts a chat in `folder`, the space's or for New space… the Herdr space's, with `first` as its first message, if any, and says `tip` when pointed at. With no Herdr space here to show the chat in, it is dimmed, says why when pointed at, and a click does nothing. A press on it is kept from what is around it, as on a factory. */
 function change(t, id, folder, { folder: at, away, change }, label, tip, first) {
   const button = h_flex().id(id).flex_none().h(26).px(12).items_center().rounded(6).border_1().border_color(t.input).bg(t.raised)
     .on_mouse_down("left", (_event, cx) => cx.stop_propagation());

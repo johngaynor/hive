@@ -8,7 +8,7 @@ import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../../src/tests/in-use.ts";
 import { logTests } from "../../src/log.ts";
 import { lock, lockRun, noteTests, reportTests, saveRun } from "../../src/store.ts";
-import { makeWorktree } from "../../src/worktree.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { breakPs, clonedRepo, newRun, setEnv } from "../fake-claude.ts";
 
 /** Gives the note a home folder of its own, and gives back the folder it is kept in. */

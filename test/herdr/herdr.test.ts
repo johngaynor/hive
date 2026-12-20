@@ -1,0 +1,961 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
+import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards.ts";
+import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
+import { SessionError } from "../../src/agent/claude.ts";
+import { END, readRoutine } from "../../src/spec/factory.ts";
+import { appendLine, logStep, logTests } from "../../src/log.ts";
+import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/tests/reach.ts";
+import type { WorkerState } from "../../src/tests/reach.ts";
+import { routines } from "../../src/routine/routine.ts";
+import { MOST_TIMES } from "../../src/card/run.ts";
+import { keepRun } from "../../src/tests/runs.ts";
+import type { Handoff } from "../../src/card/step.ts";
+import { agentNote, fileOf, git, lock, lockRoutine, lockRun, lockTests, lockWatch, noteRoutine, noteTests, reportTests, saveRun, saveSeen } from "../../src/store.ts";
+import { newWatch, pass } from "../../src/watch/watch.ts";
+import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
+import { all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
+
+const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
+
+/** A card in a worktree of its own that has got as far as `handoffs`. */
+function cardAt(checkout: string, name: string, handoffs: Handoff[]) {
+  const { folder } = makeWorktree(checkout, name);
+  const run = { ...newRun(name, folder), handoffs };
+  saveRun(run);
+  return { folder, run };
+}
+
+/** What cards.ts prints when it is given these folders. */
+const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher; notifier: Notifier };
+
+const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
+
+const SLICE = { title: "First part", text: "Do it.", needs: [] };
+
+/** The issue that the pr step's card for a failed case was put in. */
+const FLAKY = { id: "id-21", name: "#21", title: "Fix the flaky test of the timer", link: ghLink(21) };
+/** The pr step's hand-off when its change doesn't explain a failed check, whose card is in FLAKY, so that the card waits for that. */
+const waiting = handoff("pr", null, { needsHuman: true, cards: [{ title: FLAKY.title, text: "It timed out.", case: "test/timer.test.ts > the timer ends", put: { issue: FLAKY, how: "made", labelled: true, readsLabels: false } }], blocking: {} });
+
+/** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, and the step that spoke last. The one whose factory can't be read is stuck with none. */
+const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null][] = [
+  [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null],
+  [[handoff("plan", null, { needsHuman: true })], "Asking", "plan asks: What plan said.", [], null],
+  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", ["resume", "answer"], "plan"],
+  [[handoff("build", "review")], "Stuck", "stopped before review was done", ["resume", "answer"], "build"],
+  [[handoff("build", null)], "Stuck", "build failed: What build said.", ["resume", "answer"], "build"],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, ["resume", "answer"], "build"],
+  [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again.", [], null],
+  [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", ["resume", "answer"], "plan"],
+  [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan"],
+  [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands.", [], null],
+  [[waiting], "On PR", `waits for #21 ${FLAKY.title}, ${FLAKY.link}, before its failed check is seen to. Only hive watch can say whether it is closed, and see to the card once it is.`, [], null],
+];
+for (const [handoffs, status, text, goesOn, saidBy] of STANDS) {
+  test(`the panel says of a card that ${text}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", handoffs);
+    assert.deepEqual(only(checkout), [[status, text]]);
+    const { asks, resume, answer, said, link } = cardsOf([checkout]).cards[0]!;
+    assert.deepEqual(asks && [asks.text, asks.quick], status === "Asking" ? ["What plan said.\nMore.", "yes"] : null);
+    assert.deepEqual([resume && "resume", answer && "answer"].filter((way) => way !== null), goesOn);
+    if (answer !== null) assert.equal(answer.key, resume!.key, "so that sending one keeps the other from being sent");
+    assert.deepEqual(said, saidBy && { step: saidBy, text: `What ${saidBy} said.\nMore.`, session: "main" });
+    assert.equal(link, null);
+  });
+}
+
+test("the panel tells what a card asks from what it asked before", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", [handoff("plan", null, { needsHuman: true })]);
+  const key = () => cardsOf([folder]).cards[0]!.asks!.key;
+  const first = key();
+  assert.equal(key(), first);
+  saveRun({ ...run, handoffs: [handoff("plan", null, { needsHuman: true, answers: ["yes"] }), handoff("plan", null, { needsHuman: true })] });
+  assert.notEqual(key(), first, "the step asks again in the same words");
+});
+
+/** Each row is a card, the command that goes on with it, what is added at the end of the command, and the card as it is once it runs. */
+const COMMANDS: [what: string, handoffs: Handoff[], of: "asks" | "resume" | "answer", more: string[]][] = [
+  ["answers", [handoff("plan", null, { needsHuman: true })], "asks", ["yes"]],
+  ["resumes", [handoff("build", "review")], "resume", []],
+  ["says what to do differently to", [handoff("build", null)], "answer", ["Sort by date"]],
+];
+for (const [what, handoffs, of, more] of COMMANDS) {
+  test(`the panel has the command that ${what} a card, and none while the card runs`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", handoffs);
+    const [file, ...args] = cardsOf([folder]).cards[0]![of]!.command;
+    t.after(lockRun(folder)!);
+    assert.equal(cardsOf([folder]).cards[0]![of], null);
+
+    // It is the one for the card, since this one is turned away and not told how hive is used.
+    const { status, stderr } = spawnSync(file!, [...args, ...more], { cwd: folder, encoding: "utf8" });
+    assert.equal(status, 1);
+    assert.match(stderr, /^This card is running already/);
+  });
+}
+
+test("the panel has the command that stops a card only while the card runs, with the same key on its next step and once only its agent is left", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", []);
+  const stop = () => cardsOf([folder]).cards[0]!.stop;
+  assert.equal(stop(), null);
+  const free = lockRun(folder)!;
+  const { key, command } = stop()!;
+  assert.equal(key, folder);
+  await logStep(run, "plan", async () => handoff("plan", "build"));
+  assert.equal(stop()!.key, key);
+
+  const agent = spawn("sleep", ["60"]);
+  t.after(() => agent.kill());
+  agentNote(folder)(agent.pid!);
+  free(); // As a hive that was interrupted or killed, which is gone before its agent.
+  assert.deepEqual([cardsOf([folder]).cards[0]!.pid, stop()], [null, { key, command }]);
+  // It is run only from here on, since it would have interrupted these tests, which had the lock.
+  const stopIt = () => spawnSync(command[0]!, command.slice(1), { cwd: folder, encoding: "utf8" });
+  assert.ok(stopIt().stderr.endsWith(`or stop it with:\n  kill ${agent.pid}\n`));
+
+  agent.kill();
+  await once(agent, "exit");
+  assert.equal(stop(), null);
+  const { status, stderr } = stopIt();
+  assert.deepEqual([status, stderr], [1, "This card isn't running, so there is nothing to stop.\n"]);
+});
+
+test("the panel tells a stop from the stop before, also when the step crashes again with the same hand-offs", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", []);
+  const key = () => cardsOf([folder]).cards[0]!.resume!.key;
+  await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage."))));
+  const first = key();
+  assert.equal(key(), first);
+  await setTimeout(5);
+  await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage."))));
+  assert.notEqual(key(), first, "the same step crashed again");
+});
+
+const opened = handoff("pr", END);
+/** The hand-offs of a card that the watch has sent back for `problem` with the pull request's newest commit, and that has ended again. */
+const sentBack = (problem: string) => [{ ...opened, note: { problem, commit: "c1", text: "" } }, opened];
+
+/** Each row is a card whose steps have ended, what GitHub says of its pull request, and how the card stands once a watch has looked. */
+/** Each row ends with the pull request's link that the card has, which is none when there is no pull request or GitHub couldn't be asked, and no card has a resume. */
+const PULLS: [handoffs: Handoff[], pull: object | string | null, status: string, text: string, link: string | null][] = [
+  [[opened], ghPull({ checks: [{ name: "tests", state: "QUEUED" }] }), "On PR", "waits for the checks on https://gh.test/1", "https://gh.test/1"],
+  [[opened], ghPull(), "See PR", "ready to merge, https://gh.test/1", "https://gh.test/1"],
+  [sentBack("has a failed check"), ghPull({ checks: [{ name: "tests", state: "FAILURE" }] }), "See PR", "its pull request still has a failed check, https://gh.test/1. pr said: What pr said.", "https://gh.test/1"],
+  [sentBack("conflicts with main"), ghPull({ mergeable: "CONFLICTING" }), "See PR", "its pull request still conflicts with main, https://gh.test/1. pr said: What pr said.", "https://gh.test/1"],
+  [[opened], ghPull({ state: "CLOSED" }), "See PR", "its pull request was closed without merging, https://gh.test/1", "https://gh.test/1"],
+  [[opened], "error connecting to api.github.com", "See PR", "GitHub couldn't be asked about its pull request: error connecting to api.github.com", null],
+  [[handoff("review", END)], null, "No PR", "ended after review, with no pull request", null],
+  [[waiting], ghPull({ checks: [{ name: "tests", state: "FAILURE" }] }), "On PR", `waits for #21 ${FLAKY.title}, ${FLAKY.link}, before its failed check on https://gh.test/1 is seen to`, "https://gh.test/1"],
+];
+for (const [handoffs, pull, status, text, link] of PULLS) {
+  test(`the panel says what the watch saw of a card: ${text}`, async (t) => {
+    const gh = fakeGh(t);
+    gh.tell([{ number: 21, title: FLAKY.title }]); // The issue that a card may wait for, which is open.
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", handoffs);
+    if (pull !== null) gh.set({ "card/a-card": pull });
+    t.after(lockWatch(checkout)!);
+    await pass(newWatch(checkout));
+    assert.deepEqual(only(checkout), [[status, text]]);
+    const [card] = cardsOf([checkout]).cards;
+    assert.deepEqual([card!.link, card!.resume], [link, null]);
+  });
+}
+
+test("the panel doesn't repeat what an earlier watch saw of a pull request", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", [opened]);
+  gh.set({ "card/a-card": ghPull() });
+  const free = lockWatch(checkout)!;
+  await pass(newWatch(checkout));
+  assert.deepEqual(only(checkout), [["See PR", "ready to merge, https://gh.test/1"]]);
+  const link = () => cardsOf([checkout]).cards[0]!.link;
+  assert.equal(link(), "https://gh.test/1");
+  free();
+  assert.deepEqual(only(checkout), [["On PR", "ended after pr. Only hive watch can say how its pull request stands."]]);
+  assert.equal(link(), null, "no watch runs");
+  t.after(lockWatch(checkout)!);
+  assert.deepEqual(only(checkout), [["On PR", "ended after pr. hive watch hasn't looked at its pull request yet."]]);
+  assert.equal(link(), null, "the watch that runs hasn't looked");
+});
+
+test("the panel has no link for a card that a watch saw before links were saved", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", [opened]);
+  gh.set({ "card/a-card": ghPull() });
+  t.after(lockWatch(checkout)!);
+  await pass(newWatch(checkout));
+  const file = path.join(checkout, ".git/worktrees/a-card/hive-pull.json");
+  const { url: _url, ...before } = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify(before));
+  const [card] = cardsOf([checkout]).cards;
+  assert.deepEqual([card!.status, card!.text, card!.link], ["See PR", "ready to merge, https://gh.test/1", null]);
+});
+
+test("the panel doesn't repeat what the watch saw of a pull request before the card ran again", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", [opened]);
+  gh.set({ "card/a-card": ghPull() });
+  t.after(lockWatch(checkout)!);
+  await pass(newWatch(checkout));
+  saveRun({ ...run, handoffs: sentBack("conflicts with main") });
+  assert.deepEqual(only(checkout), [["On PR", "ended after pr. hive watch hasn't looked at its pull request yet."]]);
+});
+
+test("a card is finished once its pull request has merged, for as long as its worktree is kept", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", [opened]);
+  gh.set({ "card/a-card": ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
+  writeFileSync(path.join(folder, "notes.txt"), "Mine");
+  const free = lockWatch(checkout)!;
+  await pass(newWatch(checkout));
+  const kept = [["Finished", "merged, but its worktree is still there, since it has changes that aren't committed"]];
+  assert.deepEqual(only(checkout), kept);
+  const unlock = lockRun(folder)!;
+  assert.deepEqual(only(checkout), kept, "also while a hive has it");
+  unlock();
+  free();
+  assert.deepEqual(only(checkout), [["Finished", "merged, but its worktree is still there"]], "a merge is for good, but the reason may be gone");
+});
+
+test("a merged card is finished while the watch clears it away", async (t) => {
+  const gh = fakeGh(t);
+  const { origin, checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", [opened]);
+  git(folder, "push", "--quiet", "origin", "card/a-card");
+  gh.set({ "card/a-card": ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
+  // Origin looks at the panel as the watch removes the branch there, which comes before the worktree goes.
+  const seen = path.join(origin, "seen.json");
+  const panel = path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts");
+  mkdirSync(path.join(origin, "hooks"), { recursive: true });
+  writeFileSync(path.join(origin, "hooks/pre-receive"), `#!/bin/sh\n"${process.execPath}" "${panel}" "${checkout}" > "${seen}"\n`, { mode: 0o755 });
+  t.after(lockWatch(checkout)!);
+  assert.deepEqual(await pass(newWatch(checkout)), []);
+  const { cards } = JSON.parse(readFileSync(seen, "utf8")) as ReturnType<typeof cardsOf>;
+  assert.deepEqual(cards.map(({ status, text }) => [status, text]), [["Finished", "merged, and its worktree and branch are being removed"]]);
+  assert.deepEqual(only(checkout), []);
+});
+
+test("the panel says which step of a card is running, since when, and whether it is at the tests",async (t: TestContext) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+  const free = lockRun(folder)!;
+  const before = Date.now();
+  await logStep(run, "build", async () => {
+    const [card] = cardsOf([folder]).cards;
+    assert.deepEqual([card!.name, card!.status, card!.text], ["a-card", "Working", "build"]);
+    assert.ok(card!.since >= before && card!.since <= Date.now());
+    const done = lockTests(folder)!;
+    noteTests(folder, "running the tests on mini");
+    assert.deepEqual(only(folder), [["Working", "build, running the tests on mini"]]);
+    reportTests(folder, { passed: 142, failed: 1 });
+    assert.deepEqual(only(folder), [["Working", "build, running the tests on mini: 143 so far, 1 failed"]]);
+    const sent = [{ ...opened, note: { problem: "conflicts with main", commit: "c1", text: "" } }];
+    saveRun({ ...run, handoffs: sent });
+    assert.deepEqual(only(folder), [["Working", "pr, running the tests on mini, as its pull request conflicts with main: 143 so far, 1 failed"]]);
+    done();
+    assert.deepEqual(only(folder), [["Working", "pr, as its pull request conflicts with main"]]);
+    return handoff("build", "review");
+  });
+  free();
+});
+
+test("a routine's lines in the log change nothing of a card in the panel or the watch", async (t) => {
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+  t.after(lockRun(folder)!);
+  t.after(lockTests(folder)!);
+  await logStep(run, "plan", async () => handoff("plan", "build", { sessionCost: 0.5 }));
+  /** Logs a run that passed, with as many tests as `passed`. */
+  const passes = (where: string, ...by: [typeof run | null, string]) => (passed: number) => logTests(where, ...by, async () => {
+    reportTests(where, { passed, failed: 0 });
+    return { code: 0, stopped: false, seconds: 1 };
+  });
+  await passes(folder, run, "build")(185);
+  noteTests(folder, "running the tests");
+  reportTests(folder, { passed: 143, failed: 0 });
+  const watch = newWatch(checkout);
+  const look = async () => ({ cards: cardsOf([checkout]).cards, watch: (await pass(watch)).map(({ text }) => text) });
+
+  const before = await look();
+  assert.deepEqual(before.cards.map(({ text, cost }) => [text, cost]), [["build, running the tests: 143 of about 185", 0.5]]);
+  assert.match(before.watch.join("\n"), /^build is running the tests, since \d\d:\d\d: 143 of about 185$/);
+  await setTimeout(5); // So that the routine's lines have a later time than the card's.
+  await passes(checkout, null, "flaky-tests")(200);
+  assert.deepEqual(await look(), before);
+});
+
+/** Each row ends with the link of the issue that the card came from, which is none for one that the human wrote. */
+const HEADS: [card: string, id: string | null, title: string, issue: string | null][] = [
+  ["LAB-123 Export orders as CSV\n\nLink: https://linear.app/a/issue/LAB-123", "LAB-123", "Export orders as CSV", "https://linear.app/a/issue/LAB-123"],
+  ["#12 Fix the login link\n\nLink: https://github.com/a/b/issues/12", "#12", "Fix the login link", "https://github.com/a/b/issues/12"],
+  ["# Add a --json flag\n\nTo every list command.", null, "Add a --json flag", null],
+  ["\nUTF-8 is read wrong\nMore.", null, "UTF-8 is read wrong", null],
+];
+for (const [card, id, title, issue] of HEADS) {
+  test(`the panel gives the name, the title and the issue of the card "${title}"`, (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, card, []);
+    const [read] = cardsOf([checkout]).cards;
+    assert.deepEqual([read!.id, read!.title, read!.issue], [id, title, issue]);
+  });
+}
+
+/** Each row is how far a card has got, how many of its steps are behind it, and the step that it starts at, when its run says so. */
+const PLACES: [what: string, handoffs: Handoff[], at: number, start?: string][] = [
+  ["that hasn't begun", [], 0],
+  ["that hasn't begun, and has no label", [], 0, "plan"],
+  ["whose plan is done", [handoff("plan", "build")], 1],
+  ["that went back from its review", [handoff("build", "review"), handoff("review", "build")], 1],
+  ["whose build asks something", [handoff("build", null, { needsHuman: true })], 1],
+  ["that was broken down", [handoff("plan", END, { slices: [SLICE] })], 0],
+  ["that has ended", [handoff("pr", END)], 4],
+  ["that is to be researched", [], 0, "research"],
+  ["whose research is done", [handoff("research", "plan")], 1, "research"],
+  ["that ended with its research", [handoff("research", END)], 5, "research"],
+];
+for (const [what, handoffs, at, start] of PLACES) {
+  test(`the panel has a card ${what} past ${at} of its steps`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", handoffs);
+    if (start !== undefined) saveRun({ ...run, start });
+    const [card] = cardsOf([checkout]).cards;
+    assert.deepEqual([card!.steps, card!.at], [[...(start === "research" ? ["research"] : []), "plan", "build", "review", "pr"], at]);
+  });
+}
+
+const MODELS: [what: string, handoffs: Handoff[], model: string][] = [
+  ["on a step with a model has that model", [], "fable"],
+  ["on a step with none has no model", [handoff("plan", "build")], ""],
+  ["that asks something has the model of the step that asks", [handoff("plan", null, { needsHuman: true })], "fable"],
+  ["that was broken down has no model", [handoff("plan", END, { slices: [SLICE] })], ""],
+  ["that has ended has no model", [handoff("pr", END)], ""],
+];
+for (const [what, handoffs, model] of MODELS) {
+  test(`the panel's card ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", handoffs);
+    const factory = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(factory, { recursive: true }));
+    cpSync(run.factory, factory, { recursive: true });
+    const spec = path.join(factory, "factory.yaml");
+    // Only plan names a model, whatever the default factory's steps name.
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^ +x-model: .*\n/gm, "").replace("to: build\n", "to: build\n      x-model: fable\n"));
+    saveRun({ ...run, factory });
+    assert.equal(cardsOf([checkout]).cards[0]!.model, model);
+  });
+}
+
+/** Each row is a card's run, and whether it is saved with a copy of its factory in a folder of its own. */
+const FACTORIES: [what: string, copied: boolean][] = [
+  ["through hive's default factory", false],
+  ["through a factory in another folder", true],
+];
+for (const [what, copied] of FACTORIES) {
+  test(`the panel's card ${what} has its run's factory folder`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    let factory = run.factory;
+    if (copied) {
+      factory = mkdtempSync(path.join(tmpdir(), "hive-"));
+      t.after(() => rmSync(factory, { recursive: true }));
+      cpSync(run.factory, factory, { recursive: true });
+      saveRun({ ...run, factory });
+    }
+    const [card] = cardsOf([checkout]).cards;
+    assert.deepEqual([card!.factory, card!.steps[card!.at]], [factory, "build"]);
+  });
+}
+
+test("the panel has a card that waits for your approval on the step you are to approve", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+  const factory = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(factory, { recursive: true }));
+  cpSync(run.factory, factory, { recursive: true });
+  const spec = path.join(factory, "factory.yaml");
+  const text = readFileSync(spec, "utf8");
+  writeFileSync(spec, text.replace("      to: build\n", "      to: build\n      gates:\n        approval: { prompt: Approve the plan., outputs: Approved. }\n"));
+  saveRun({ ...run, factory });
+  const [card] = cardsOf([folder]).cards;
+  assert.deepEqual([card!.status, card!.text, card!.at], ["Approve?", "after plan: Approve the plan.", 0]);
+  assert.deepEqual([card!.asks!.text, card!.asks!.quick], ["What plan said.\nMore.\n\nApprove the plan.", "approve"]);
+});
+
+/** Each row is a card that waits for the human, with the step's hand-off, and whether the plan step has a gate. */
+const WAITS: [status: string, last: Handoff, gated: boolean][] = [
+  ["Asking", handoff("plan", null, { needsHuman: true }), false],
+  ["Approve?", handoff("plan", "build"), true],
+];
+for (const [status, last, gated] of WAITS) {
+  test(`the panel gives the brief of a card that is ${status}, or null when its hand-off has none`, (t) => {
+    const { checkout } = clonedRepo(t);
+    for (const brief of ["Export orders as CSV.\nShould it have a header line?", undefined]) {
+      const { folder, run } = cardAt(checkout, `A card ${brief === undefined ? "without" : "with"} a brief`, [{ ...last, ...(brief !== undefined && { brief }) }]);
+      if (gated) {
+        const factory = mkdtempSync(path.join(tmpdir(), "hive-"));
+        t.after(() => rmSync(factory, { recursive: true }));
+        cpSync(run.factory, factory, { recursive: true });
+        const spec = path.join(factory, "factory.yaml");
+        writeFileSync(spec, readFileSync(spec, "utf8").replace("      to: build\n", "      to: build\n      gates:\n        approval: { prompt: Approve the plan., outputs: Approved. }\n"));
+        saveRun({ ...run, factory });
+      }
+      const [card] = cardsOf([folder]).cards;
+      assert.equal(card!.status, status);
+      assert.equal(card!.asks!.brief, brief ?? null);
+      assert.ok(card!.asks!.text.startsWith("What plan said.\nMore."), "what it asks is all there still");
+    }
+  });
+}
+
+test("the panel adds up what a card's steps have cost, and says which hive runs it", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder, run } = cardAt(checkout, "A card", []);
+  const look = () => {
+    const [card] = cardsOf([folder]).cards;
+    return [card!.cost, card!.pid];
+  };
+  assert.deepEqual(look(), [null, null]);
+  const free = lockRun(folder)!;
+  await logStep({ ...run, started: "2025-01-01T00:00:00.000Z" }, "plan", async () => handoff("plan", "build", { session: "earlier", sessionCost: 8 }));
+  assert.deepEqual(look(), [null, process.pid], "an earlier run of a card of that name doesn't count");
+  await logStep(run, "research", async () => handoff("research", "plan", { session: "research", sessionCost: 2 }));
+  await logStep(run, "plan", async () => handoff("plan", "build", { sessionCost: 0.5 }));
+  await logStep(run, "build", async () => handoff("build", "review", { sessionCost: 1.75 }));
+  assert.deepEqual(look(), [3.75, process.pid], "each session counts once");
+  free();
+  assert.deepEqual(look(), [3.75, null]);
+});
+
+test("the panel says when a card's sub-issues are being made", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", [handoff("plan", END, { slices: [SLICE] })]);
+  t.after(lockRun(folder)!);
+  assert.deepEqual(only(folder), [["Working", "its sub-issues are being made"]]);
+});
+
+test("the panel says why a step's session gave no answer, until the step has run again", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", []);
+  await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage.\nMore."))));
+  assert.deepEqual(only(checkout), [["Stuck", "plan stopped: Out of usage."]]);
+  const said = () => cardsOf([checkout]).cards[0]!.said;
+  assert.deepEqual(said(), { step: "plan", text: "Out of usage.\nMore.", session: null });
+  await assert.rejects(logStep(run, "plan", () => Promise.reject(new SessionError("Cut off.\nMore.", { id: "s1", cost: 0 }))));
+  assert.deepEqual(said(), { step: "plan", text: "Cut off.\nMore.", session: "s1" });
+  await logStep(run, "plan", async () => handoff("plan", "build"));
+  saveRun({ ...run, handoffs: [handoff("plan", "build")] });
+  assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
+});
+
+test("the panel says that hive was killed during a step, also when the step had failed before and has run the tests", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", [handoff("build", null)]);
+  const log = (step: string, event: string) => appendLine(path.join(checkout, ".git/hive-log.jsonl"), { time: new Date().toISOString(), card: "a-card", run: run.started, step, event });
+  log("build", "killed");
+  log("build/tests", "failed"); // The tests are a process of their own, which can end after hive.
+  assert.deepEqual(only(checkout), [["Stuck", "hive was killed during build"]]);
+  const { resume, answer, said } = cardsOf([checkout]).cards[0]!;
+  assert.ok(resume !== null && answer !== null);
+  assert.equal(said!.text, "What build said.\nMore.");
+});
+
+const NOTE = "its worktree is on no branch, and needs to go back to card/a-card";
+/** Each row is where a card has got to whose worktree is on no branch, what else is so of it, and how it stands. */
+const OFF_BRANCH: [handoffs: Handoff[], also: (folder: string, t: TestContext) => void, status: string, text: string][] = [
+  [[handoff("plan", null, { needsHuman: true })], () => {}, "Asking", `plan asks: What plan said. (${NOTE})`],
+  [[handoff("build", null)], () => {}, "Stuck", `build failed: What build said. (${NOTE})`],
+  [[handoff("plan", "build")], (folder, t) => t.after(lockRun(folder)!), "Working", "build"],
+  [[opened], () => {}, "Stuck", NOTE],
+  [[opened], (folder) => saveSeen(folder, { pull: "merged", text: "", needsYou: true, handoffs: 1 }), "Finished", `merged, but its worktree is still there (${NOTE})`],
+];
+for (const [handoffs, also, status, text] of OFF_BRANCH) {
+  test(`the panel lists a card on no branch as ${status}: ${text}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", handoffs);
+    git(folder, "checkout", "--quiet", "--detach");
+    also(folder, t);
+    assert.deepEqual(only(checkout), [[status, text]]);
+    assert.equal(cardsOf([checkout]).cards[0]!.asks?.text, status === "Asking" ? "What plan said.\nMore." : undefined);
+  });
+}
+
+/** Each row is a worktree that someone made by hand: what it is, where, and on which branch, or none. */
+const NOT_HIVES: [what: string, folder: string, branch: string | null][] = [
+  ["beside the cards, on a branch that isn't a card's", "repo-worktrees/mine", "mine"],
+  ["beside the cards, on another card's branch", "repo-worktrees/mine", "card/other"],
+  ["elsewhere, on a card's branch", "elsewhere/mine", "card/mine"],
+  ["beside the cards, on no branch, with no card's branch of its name", "repo-worktrees/mine", null],
+];
+for (const [what, place, branch] of NOT_HIVES) {
+  test(`a worktree ${what}, is in neither list when hive didn't make it`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    git(checkout, "worktree", "add", "--quiet", ...(branch === null ? ["--detach"] : ["-b", branch]), path.join(path.dirname(checkout), place));
+    assert.deepEqual([await pass(newWatch(checkout)), cardsOf([checkout]).cards], [[], []]);
+  });
+}
+
+test("the panel lists the cards that need you first", async (t) => {
+  const gh = fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "Is ready", [opened]);
+  cardAt(checkout, "Ended", [opened]);
+  gh.set({ "card/is-ready": ghPull(), "card/ended": ghPull({ url: "https://gh.test/2", checks: [{ name: "tests", state: "QUEUED" }] }) });
+  cardAt(checkout, "Asks", [handoff("plan", null, { needsHuman: true })]);
+  cardAt(checkout, "Is stuck", [handoff("plan", null)]);
+  const { folder } = cardAt(checkout, "Runs", []);
+  t.after(lockRun(folder)!);
+  t.after(lockWatch(checkout)!);
+  await pass(newWatch(checkout));
+  assert.deepEqual(cardsOf([checkout]).cards.map(({ name }) => name), ["is-stuck", "asks", "is-ready", "runs", "ended"]);
+});
+
+test("the panel reads the same each time of a card whose run can't be read, since it redraws when something has changed", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  writeFileSync(path.join(checkout, ".git/worktrees/a-card/hive-run.json"), "{");
+  const [card] = cardsOf([folder]).cards;
+  assert.deepEqual([card!.title, card!.status], ["a-card", "Stuck"]);
+  await setTimeout(5);
+  assert.deepEqual(cardsOf([folder]).cards, [card]);
+});
+
+test("the panel leaves out a card whose worktree is being removed", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  rmSync(path.join(folder, ".git")); // Git may remove this before the rest of the folder.
+  assert.deepEqual(only(checkout), []);
+});
+
+test("the panel takes the first folder that is in a repo, and prints what it finds as JSON", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(nowhere, { recursive: true }));
+  const read = (...folders: string[]) => printed<ReturnType<typeof cardsOf> & { version: string }>(...folders);
+  const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../package.json"), "utf8")) as { version: string };
+  const all = read(path.join(nowhere, "gone"), nowhere, folder);
+  const { repo, cards, watch, start, version, dispatcher, notifier } = all;
+  assert.equal(Object.hasOwn(all, "web"), false, "nothing of hive web");
+  assert.equal(repo, checkout);
+  assert.deepEqual(start, ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "run"]);
+  assert.equal(version, hive.version, "hive's own, whatever the repo");
+  assert.deepEqual(cards.map((card) => card.folder), [folder]);
+  assert.equal(watch!.running, null);
+  assert.equal(dispatcher.running, null);
+  assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+});
+
+test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  t.after(lockRoutine(routineAt(checkout, "flaky-tests-1")));
+  const space = ownSpaceFolder(checkout);
+  assert.deepEqual(cardsOf([space]), { ...cardsOf([checkout]), space });
+  assert.equal(cardsOf([checkout]).space, null);
+  const routines = printed<{ routines: Routines }>(space).routines;
+  assert.equal(routines.running.length, 1);
+  assert.deepEqual(routines, printed<{ routines: Routines }>(checkout).routines);
+
+  const other = clonedRepo(t).checkout;
+  assert.deepEqual([cardsOf([other, space]).repo, cardsOf([space, other]).repo], [other, checkout]);
+});
+
+/** Each row is a space that the panel can't use from its folder, how it comes to that, and the parts of what the panel then says, given the space's folder and its repo's main folder. They are those of the same rows in space.test.ts. */
+const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[]][] = [
+  [
+    "two repos",
+    (t, space) => symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(space, "repos/api")),
+    (space, checkout) => [`The space ${space} has more than one repo`, "\n  api → ", `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
+  ],
+  [
+    "no links",
+    (_, space) => rmSync(path.join(space, "repos"), { recursive: true }),
+    (space) => [`The space ${space} has no repo`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
+  ],
+  [
+    "an only link that leads nowhere",
+    (_, space, checkout) => {
+      const link = path.join(space, "repos", path.basename(path.dirname(checkout)));
+      rmSync(link);
+      symlinkSync(path.join(checkout, "gone"), link);
+    },
+    (space, checkout) => [`The space ${space} has no repo`, `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
+  ],
+];
+for (const [what, make, says] of NO_ONE_REPO) {
+  test(`from the folder of a space with ${what}, the panel has no repo, and says why`, (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", []);
+    const space = ownSpaceFolder(checkout);
+    make(t, space, checkout);
+    const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
+    assert.deepEqual([rest.repo, rest.label, rest.cards, rest.watch, rest.start, rest.space], [null, null, [], null, null, space]);
+    for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
+  });
+}
+
+test("the panel has the label of the repo's space, from a card's worktree too, and none when the repo is in no space or in several", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  const label = () => [cardsOf([checkout]).label, cardsOf([folder]).label];
+  assert.deepEqual(label(), Array(2).fill(`Space/${path.basename(path.dirname(checkout))}`));
+  leaveSpace(checkout);
+  assert.deepEqual(label(), [null, null]);
+  inSpace(t, checkout);
+  assert.deepEqual(label(), ["Space/acme", "Space/acme"]);
+  inSpace(t, checkout, { name: "beta" });
+  assert.deepEqual(label(), [null, null]);
+});
+
+/** Each row is a service of which this computer has one, the file of its lock, what that lock says, and what its command says when another runs. */
+const ONE_EACH: [service: "dispatcher" | "notifier", file: () => string, says: string, refused: RegExp][] = [
+  ["dispatcher", () => dispatcherFile("lock"), DISPATCHING, /^A dispatcher is running already on this computer/],
+  ["notifier", () => notifierFile("lock"), NOTIFYING, /^A notifier is running already on this computer/],
+];
+for (const [service, fileOf, says, refused] of ONE_EACH) {
+  test(`the panel has the repo's cards also when it can't be told whether there is a ${service}, and then why`, (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", []);
+    const file = fileOf();
+    mkdirSync(file, { recursive: true }); // No file, so it can't be read.
+    t.after(() => rmSync(path.dirname(file), { recursive: true }));
+    const read = printed<ReturnType<typeof cardsOf>>(checkout);
+    assert.deepEqual(read.cards.map(({ title }) => title), ["A card"]);
+    assert.deepEqual(read[service], { problem: "EISDIR: illegal operation on a directory, read" });
+  });
+
+  test(`the panel says whether this computer has a ${service}, and how to start one`, (t) => {
+    const file = fileOf();
+    mkdirSync(path.dirname(file), { recursive: true });
+    t.after(() => rmSync(path.dirname(file), { recursive: true }));
+    const running = () => printed()[service].running;
+    writeFileSync(file, "999999 Sun Dec 13 10:00:00 2026");
+    assert.equal(running(), null, "one that was killed left its lock");
+
+    const free = lock(file, says)!;
+    const now = running();
+    assert.equal(now?.pid, process.pid);
+    assert.ok(Math.abs(Date.now() - now.since) < 10_000);
+
+    // The command is the one for this service, since this one is turned away.
+    const { start, folder } = printed()[service];
+    const { status, stderr } = spawnSync(start[0]!, start.slice(1), { cwd: folder, encoding: "utf8", timeout: 30_000 });
+    assert.equal(status, 1);
+    assert.match(stderr, refused);
+    free();
+    assert.equal(running(), null);
+  });
+}
+
+test("the panel says whether the repo has a watch, and how to start one", (t) => {
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  const { running, start } = cardsOf([folder]).watch!;
+  assert.equal(running, null);
+  const free = lockWatch(checkout)!;
+  const now = cardsOf([folder]).watch!.running!;
+  assert.equal(now.pid, process.pid);
+  assert.ok(Math.abs(Date.now() - now.since) < 10_000);
+
+  // The command is the one for a watch, since this one is turned away.
+  const { status, stderr } = spawnSync(start[0]!, start.slice(1), { cwd: checkout, encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.match(stderr, /^A hive watch is running already for /);
+  free();
+});
+
+const LOOK = ".git/hive-watch.json";
+/** Each row is what becomes of a watch that has looked at a repo whose main can't be brought up to date, and whether the panel then says when it looked, and what needs you. */
+const WATCHES: [what: string, then: (checkout: string, stop: () => void) => void, looked: boolean, needs: boolean][] = [
+  ["that runs and has looked", () => {}, true, true],
+  [
+    "of an older hive, whose look also has the cards that it waits for",
+    (checkout) => {
+      const file = path.join(checkout, LOOK);
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), waitsFor: ["LAB-796"] }));
+    },
+    true,
+    true,
+  ],
+  [
+    "that has yet to look, after one that has",
+    (checkout, stop) => {
+      stop();
+      lockWatch(checkout);
+    },
+    false,
+    false,
+  ],
+  ["that is gone", (_checkout, stop) => stop(), true, false],
+  ["whose look isn't there", (checkout) => rmSync(path.join(checkout, LOOK), { force: true }), false, false],
+  ["whose look was cut off", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","nee'), false, false],
+  ["whose look has something else in it", (checkout) => writeFileSync(path.join(checkout, LOOK), '{"at":"2999-01-01T00:00:00.000Z","needs":[null]}'), false, false],
+];
+for (const [what, then, looked, needs] of WATCHES) {
+  test(`the panel says when it looked, and what needs you that isn't a card, of a watch ${what}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    git(checkout, "switch", "--quiet", "--create", "mine");
+    commitToOrigin("a.txt");
+    const stop = lockWatch(checkout)!;
+    const before = Date.now();
+    await pass(newWatch(checkout));
+    const after = Date.now();
+    then(checkout, stop);
+    const watch = cardsOf([checkout]).watch!;
+    if (looked) assert.ok(watch.looked! >= before && watch.looked! <= after, String(watch.looked));
+    else assert.equal(watch.looked, null);
+    assert.deepEqual(watch.needs, needs ? [{ kind: "repo", name: "repo", text: "main isn't up to date, since the checkout is on mine" }] : []);
+  });
+}
+
+const DID = [
+  { time: "2026-01-05T13:40:00.000Z", name: "repo", text: "The watch started" },
+  { time: "2026-01-05T13:41:00.000Z", name: "LAB-12", text: "Merged, #1. Its worktree and branch are gone.", pull: "#1" },
+];
+const [STARTED, MERGED] = DID.map((line) => `${JSON.stringify(line)}\n`) as [string, string];
+/** Each row is what the file of what the watches did, or the dispatcher, has in it, if there is one, whether one runs, and what the panel has then. */
+const DONE: [what: string, file: string | null, runs: boolean, did: object[]][] = [
+  ["while one runs", STARTED + MERGED, true, DID.toReversed()],
+  ["while none runs", STARTED + MERGED, false, DID.toReversed()],
+  ["when nothing is noted", null, true, []],
+  ["without a line that was cut off", `${STARTED}${MERGED.slice(0, 30)}`, true, [DID[0]!]],
+  ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n${MERGED}`, true, [DID[1]!]],
+];
+for (const [what, file, runs, did] of DONE) {
+  test(`the panel has what the watches did, the newest first, ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    if (file !== null) writeFileSync(path.join(checkout, ".git/hive-watch.jsonl"), file);
+    if (runs) t.after(lockWatch(checkout)!);
+    assert.deepEqual(cardsOf([checkout]).watch!.did, did);
+  });
+
+  test(`the panel has what the dispatcher did, the newest first, ${what}`, (t) => {
+    const folder = path.dirname(dispatcherFile("lock"));
+    mkdirSync(folder, { recursive: true });
+    t.after(() => rmSync(folder, { recursive: true }));
+    if (file !== null) writeFileSync(path.join(folder, "did.jsonl"), file);
+    if (runs) t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+    assert.deepEqual(printed().dispatcher.did, did);
+  });
+}
+
+/** A line of the record of routines as one ends, and one on what became of its card. */
+const ends = (id: string, more: object = {}) => `${JSON.stringify({ time: "2026-01-05T13:40:00.000Z", id, name: "flaky-tests", passed: 7, failed: 3, problem: null, ...more })}\n`;
+const becomes = (id: string, card: unknown) => `${JSON.stringify({ time: "2026-01-05T13:41:00.000Z", id, card })}\n`;
+const IN_ISSUE = { what: "made", issue: { name: "LAB-12", title: "Fix it", link: "https://linear.app/acme/issue/LAB-12" } };
+const HUNDRED = Array.from({ length: 101 }, (_, i) => `r${i}`);
+/** Each row is what the record has in it, if there is one, and the routines that the panel has then, each with what became of its card. */
+const ENDED: [what: string, file: string | null, has: [id: string, card: object | null][]][] = [
+  ["when none has ended", null, []],
+  ["when two ended at once", ends("a") + ends("b") + becomes("a", IN_ISSUE) + becomes("b", { what: "printed" }), [["b", { what: "printed" }], ["a", IN_ISSUE]]],
+  ["with what was noted last of a card", ends("a") + becomes("a", IN_ISSUE) + becomes("a", { ...IN_ISSUE, why: "It is down." }), [["a", { ...IN_ISSUE, why: "It is down." }]]],
+  ["without a line that was cut off", ends("a") + ends("b").slice(0, 30), [["a", null]]],
+  ["without lines that have something else in them", `null\n"text"\n${ends("b", { time: "soon" })}${becomes("b", IN_ISSUE)}${ends("a")}${becomes("a", { what: "made" })}${becomes("a", "made")}`, [["a", null]]],
+  ["only the newest 100", HUNDRED.map((id) => ends(id)).join(""), HUNDRED.slice(1).reverse().map((id) => [id, null])],
+];
+for (const [what, file, has] of ENDED) {
+  test(`the panel has the routines that ended, the newest first, ${what}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    if (file !== null) writeFileSync(path.join(checkout, ".git/hive-routines.jsonl"), file);
+    const routine = { time: "2026-01-05T13:40:00.000Z", name: "flaky-tests", passed: 7, failed: 3, problem: null };
+    assert.deepEqual((await routinesOf(checkout)).ended, has.map(([id, card]) => ({ ...routine, id, card, file: path.join(checkout, ".git/hive-reports", id, "report.md") })));
+  });
+}
+
+/** Each row is how the process stands that a routine's line has as it starts, given a lock of this one, what a ps of the test's own does, if it has one, given the record, and how the panel has the routine, or null when it doesn't. */
+const BEGAN: [what: string, by: (own: string) => string, ps: ((record: string) => string) | null, how: "stopped" | "killed" | null][] = [
+  ["still goes on, though its checkout is gone", (own) => own, null, null],
+  ["has ended", () => `${spawnSync("true").pid} Thu Jan  1 00:00:00 2026`, null, "killed"],
+  ["went with a restart, and whose id another has by now", () => `${process.pid} Thu Jan  1 00:00:00 2026`, null, "killed"],
+  ["ends with a line just as the panel looks", (own) => own, (record) => `echo '${JSON.stringify({ time: "2026-01-05T12:30:00.000Z", id: "cut", name: "flaky-tests", how: "stopped", runs: 4 })}' >> "${record}"; exit 1`, "stopped"],
+  ["ps can't tell of", (own) => own, () => "echo no >&2; exit 2", null],
+];
+for (const [what, by, ps, how] of BEGAN) {
+  test(`the panel has ${how === null ? "no" : `as ${how} a`} routine with no line for its end, whose hive ${what}, beside the one that ended after it`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const [record, held] = [path.join(checkout, ".git/hive-routines.jsonl"), path.join(checkout, ".git/held")];
+    t.after(lock(held, "this test runs")!);
+    const began = "2026-01-05T12:00:00.000Z";
+    writeFileSync(record, `${ends("a")}${JSON.stringify({ time: began, id: "cut", name: "flaky-tests", by: by(readFileSync(held, "utf8")) })}\n`);
+    if (ps !== null) commands(t, { ps: ps(record) });
+    const [first, ...others] = (await routinesOf(checkout)).ended;
+    assert.equal(first?.id, "a");
+    const [time, runs] = how === "killed" ? [null, null] : ["2026-01-05T12:30:00.000Z", 4];
+    assert.deepEqual(others, how === null ? [] : [{ id: "cut", name: "flaky-tests", how, began, time, runs, why: null }]);
+  });
+}
+
+for (const [what, line] of [["is still being written",'{"time":"2026-'], ["was cut off, with the next one after it", '{"time":"2026-{"step":"plan"}\n']] as const) {
+  test(`a line of the log that ${what} does not get in the panel's way`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", []);
+    const log = path.join(checkout, ".git/hive-log.jsonl");
+    writeFileSync(log, line.endsWith("\n") ? line : "");
+    await assert.rejects(logStep(run, "plan", () => Promise.reject(new Error("Out of usage."))));
+    if (!line.endsWith("\n")) appendFileSync(log, line);
+    assert.deepEqual(only(checkout), [["Stuck", "plan stopped: Out of usage."]], "the other lines still count");
+  });
+}
+
+/** The checkout of a routine in the repo, as runRoutine makes it, with no hive that does it yet. */
+function routineAt(checkout: string, name: string): string {
+  const folder = throwawayOf(checkout, name);
+  makeThrowaway(checkout, folder, "HEAD");
+  noteRoutine(folder, { name: "flaky-tests", kept: path.dirname(folder) });
+  return folder;
+}
+
+/** Has a process of its own hold the lock that `name` gives for it in `folder`. */
+function holding(t: TestContext, folder: string, name: (pid: number) => string) {
+  const holder = spawn("sleep", ["60"]);
+  t.after(() => holder.kill());
+  agentNote(folder)(holder.pid!); // The only lock that can be made for another process.
+  renameSync(fileOf(folder, "hive-agent.lock"), fileOf(folder, name(holder.pid!)));
+  return holder;
+}
+
+/** The routines that the panel can start in a repo, as hive do lists them, and the command that starts one. */
+const CAN = routines().map(readRoutine).map(({ name, description, step }) => ({ name, description, card: step.card !== "" }));
+const DO = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "do"];
+
+test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, whether it gives a card, and the command that starts one", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { can, start } = await routinesOf(checkout);
+  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["flaky-tests", true], ["security", true]]);
+  assert.deepEqual(can, CAN);
+  assert.match(can[0]!.description, /^Runs the repo's tests many times /);
+  assert.deepEqual(start, DO);
+  assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
+});
+
+/** Each row is the hive.yaml on origin's default branch, or null for none, and where the panel says that a routine's card goes. */
+const ISSUES: [what: string, file: string | null, issues: string | null][] = [
+  ["a team's key", "issues: LAB\n", "LAB"],
+  ["github", "issues: github\n", "github"],
+  ["no issues", "commands: []\n", null],
+  ["an unusable one", "issues: lab\n", null],
+  ["none", null, null],
+];
+for (const [what, file, issues] of ISSUES) {
+  test(`the panel reads where a routine's card goes from the hive.yaml on origin's default branch, as last fetched, with ${what}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin(...(file === null ? [] : ["hive.yaml", file]));
+    git(checkout, "fetch", "--quiet", "origin");
+    assert.equal((await routinesOf(checkout)).issues, issues);
+  });
+}
+
+const worker = (name: string, checkout: string | null): WorkerState => ({ name, state: checkout === null ? "idle" : "busy", why: null, since: 5, checkout });
+
+test("the panel has each of two routines that run at once, until its hive is killed, though its checkout is still there", async (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  const [one, two] = [routineAt(checkout, "flaky-tests-1"), routineAt(checkout, "flaky-tests-2")];
+  const began = Date.now();
+  t.after(lockRoutine(one));
+  const other = holding(t, two, () => "hive-routine.lock");
+  await keepRun(two, path.dirname(two), async () => ({ code: 0, stopped: false, seconds: 1 }));
+  const { running } = await routinesOf(checkout);
+  assert.deepEqual(running.map(({ since: _, ...rest }) => rest), [
+    { name: "flaky-tests", pid: process.pid, ended: 0, waiting: 0 },
+    { name: "flaky-tests", pid: other.pid, ended: 1, waiting: 0 },
+  ]);
+  for (const { since } of running) assert.ok(Math.abs(since - began) < 10_000, String(since));
+  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running, ended: [], can: CAN, start: DO, issues: null }, "it is printed so, from any checkout of the repo");
+
+  other.kill("SIGKILL");
+  await once(other, "exit");
+  assert.deepEqual((await routinesOf(checkout)).running.map(({ pid }) => pid), [process.pid]);
+});
+
+/** Each row is the workers of the dispatcher, given the routine's checkout, or null when it can't say, how many runs of that there are, whether one of them runs here without the dispatcher, and how many wait. */
+const WAITING: [what: string, workers: ((checkout: string) => WorkerState[]) | null, runs: number, here: boolean, waiting: number | null][] = [
+  ["several machines have one, with two workers on this computer", (checkout) => [OWN, hostname(), "mini"].map((name) => worker(name, checkout)), 5, false, 2],
+  ["a machine has a run of another checkout", () => [worker(OWN, null), worker("mini", "/code/other")], 2, false, 2],
+  ["one began here before the dispatcher did", () => [worker(OWN, null)], 3, true, 2],
+  ["a machine still has one whose hive test was killed", (checkout) => [worker("mini", checkout)], 0, false, 0],
+  ["the dispatcher can't say which go on", null, 3, false, null],
+];
+for (const [what, workers, runs, here, waiting] of WAITING) {
+  test(`the panel says that ${waiting ?? "an unknown number"} of a routine's ${runs} runs wait when ${what}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = routineAt(checkout, "flaky-tests-1");
+    await fakeDispatcher(t, (to) => void (workers === null ? to.writeHead(401).end() : to.writeHead(200).end(JSON.stringify({ workers: workers(folder), waiting: [] }))));
+    t.after(lockRoutine(folder));
+    if (here) t.after(lockTests(folder)!);
+    for (let i = 0; i < runs; i++) holding(t, folder, (pid) => `hive-tests-${pid}.lock`);
+    assert.deepEqual((await routinesOf(checkout)).running.map(({ name, waiting }) => [name, waiting]), [["flaky-tests", waiting]]);
+  });
+}
+
+test("the panel leaves out a routine whose checkout goes while it is read, and still has the other", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const [goes, stays] = [routineAt(checkout, "flaky-tests-1"), routineAt(checkout, "flaky-tests-2")];
+  t.after(lockRoutine(goes));
+  const other = holding(t, stays, () => "hive-routine.lock");
+  await fakeDispatcher(t, (to) => {
+    rmSync(path.join(goes, ".git"));
+    to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] }));
+  });
+  assert.deepEqual((await routinesOf(checkout)).running.map(({ pid }) => pid), [other.pid]);
+});
+
+test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
+  const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };
+  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: all([{ ...issue, labels: all([{ name: "api", parent: { name: "Space" } }]), inverseRelations: all([{ type: "blocks", issue: { id: "id-2" } }]) }]) } }));
+  assert.deepEqual(await answer(["LAB"]), { issues: [{ ...issue, labels: ["Space/api"], blockers: [{ id: "id-2" }] }] });
+  assert.deepEqual(await answer(["--team", "LAB"]), { team: { key: "LAB", name: "Lab" } });
+  await assert.rejects(answer([]), /is given a team's key/);
+});
+
+test("the panel's script for the issues ends with one line that says why, whatever lines Linear's words have", (t) => {
+  assert.equal(reasonOf(new Error("Linear couldn't list the open issues of the team LAB: Not allowed\nCheck the team's key.")), "Linear couldn't list the open issues of the team LAB: Not allowed Check the team's key.");
+  setEnv(t, "LINEAR_API_KEY", undefined); // The keychain stand-in of the tests has no key either.
+  const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/issues.ts"), "LAB"], { encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.equal(stdout, "");
+  assert.match(stderr, /^Error: LINEAR_API_KEY isn't set, and hive found no key.*Create a key .*\n$/);
+  assert.equal(stderr.trim().split("\n").length, 1, "the panel reads the one line");
+});
+
+test("a panel that is newer than its link has Herdr load it again, once", (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), "hive-herdr-"));
+  t.after(() => rmSync(home, { recursive: true }));
+  const panel = path.join(import.meta.dirname, "../../herdr/mods/hive");
+  const link = path.join(home, "hive");
+  symlinkSync(panel, link);
+  const look = () => {
+    execFileSync("node", [path.join(link, "cards.ts"), home]);
+    return lstatSync(link).mtimeMs;
+  };
+
+  const linked = lstatSync(link).mtimeMs;
+  assert.equal(look(), linked);
+
+  lutimesSync(link, 1, 1);
+  const loaded = look();
+  assert.ok(loaded >= statSync(path.join(panel, "main.js")).mtimeMs);
+  assert.equal(look(), loaded);
+});

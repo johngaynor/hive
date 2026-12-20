@@ -4,15 +4,15 @@
 // whose worktree is gone.
 
 import path from "node:path";
-import { readRepo } from "../commands.ts";
+import { readRepo } from "../spec/commands.ts";
 import { noteDid } from "../log.ts";
 import { readRun, runnerOf } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
-import { hiveStacks, stackDown } from "../services.ts";
+import { hiveStacks, stackDown } from "../spec/services.ts";
 import type { Status, Watch } from "./watch.ts";
 import { firstLine, issueOf } from "./watch-common.ts";
 import type { Asks } from "./watch-common.ts";
-import { besides, isWorktree, pullDefaultBranch, wrongWith } from "../worktree.ts";
+import { besides, isWorktree, pullDefaultBranch, wrongWith } from "../git/worktree.ts";
 
 export { sweepStacks, update };
 

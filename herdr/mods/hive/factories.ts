@@ -3,6 +3,6 @@
 // what `hive factories --json` prints, from hive's own code, so the tab works out
 // nothing about spaces or factories itself. factories.js draws it.
 
-import { listSpaces } from "../../../src/space.ts";
+import { listSpaces } from "../../../src/spec/space.ts";
 
 console.log(JSON.stringify({ spaces: listSpaces() }));

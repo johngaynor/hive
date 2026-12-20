@@ -1,8 +1,8 @@
 // Which layout the sidebar has: Vibe, which is hive's own, with the Tests,
 // Services, Usage and Machines sections, or Work, which has none of those and
 // only a cell for this Mac at the bottom. It is one choice for this computer,
-// whatever space you are in, and Herdr keeps it when it restarts. The settings
-// set it, and the word's view applies it once as Herdr starts.
+// whatever space you are in, and Herdr keeps it when it restarts. The buttons of
+// the row of tabs set it, and the word's view applies it once as Herdr starts.
 //
 // Both are the same layout file, with the blocks of the other hidden. Work also
 // hides the middle, with Agents and the chat, so that the right side fills the
@@ -10,7 +10,7 @@
 // Work is on. The sections that Work hides read nothing while it is on.
 //
 // The layout hive-v2 is another layout file, which Herdr switches to by its name.
-// The buttons of the row of tabs and the settings offer it as a third choice, V2.
+// The buttons of the row of tabs offer it as a third choice, V2.
 // It isn't kept with Vibe or Work: going to V2 keeps whichever of those was on,
 // and going back to Vibe or Work from V2 has Herdr switch to the layout hive, then
 // applies that choice there.
@@ -24,9 +24,9 @@ const BLOCKS = {
   vibe: ["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"],
   work: ["hive-work"],
 };
-/** The choices, and what the settings call each. */
+/** The choices, and what the row's buttons call each. */
 export const LAYOUTS = { vibe: "Vibe", work: "Work" };
-/** What the buttons of the row and the settings offer: the two choices, and V2, the layout hive-v2. */
+/** What the buttons of the row offer: the two choices, and V2, the layout hive-v2. */
 export const CHOICES = { ...LAYOUTS, v2: "V2" };
 
 /** Whether the layout hive-v2 is on: its stack lists its children, and none of them is the terminals, which hive's has. */

@@ -6,8 +6,8 @@
 // was put in issues waits for those first.
 
 import { askOnIssue, endsOf } from "../card/card.ts";
-import { isBehind, updateBranch } from "../github.ts";
-import type { Pull } from "../github.ts";
+import { isBehind, updateBranch } from "../git/github.ts";
+import type { Pull } from "../git/github.ts";
 import { noteDid } from "../log.ts";
 import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentFor } from "../card/run.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";
@@ -18,8 +18,8 @@ import type { Status, Watch } from "./watch.ts";
 import { carryOn } from "./watch-carry.ts";
 import { CHECKS_START, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, running, standsOf, takeRun } from "./watch-common.ts";
 import { stopOf } from "./watch-stands.ts";
-import { wrongWith } from "../worktree.ts";
-import type { Worktree } from "../worktree.ts";
+import { wrongWith } from "../git/worktree.ts";
+import type { Worktree } from "../git/worktree.ts";
 
 export { noteUpdated, problemOf, sayUpdated, seeToUpdate, seeToWait, sendBack, settle, triedTooOften };
 

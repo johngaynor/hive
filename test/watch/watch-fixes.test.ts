@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { readDid } from "../../src/log.ts";
 import { git, isLocked, readRun, runnerOf, saveRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { cardName } from "../../src/worktree.ts";
+import { cardName } from "../../src/git/worktree.ts";
 import { answered, commands, copyOfDefault, didOf, ghLink, ghPull, linearWith, swap, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { BRANCH, CONFLICT, FAILED, FIRST, REVIEWED, SLICE, URL, didFor, fixed, handoff, idle, opened, watched } from "../fake-watch.ts";

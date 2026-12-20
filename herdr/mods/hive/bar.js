@@ -11,8 +11,8 @@
 // which shows also with none, empty.
 //
 // It is Thin, 30 pixels high with one line of text, until Regular is chosen,
-// which is 52 pixels high. The widgets are Services, Machines and Usage, in that
-// order, with a thin line between Services and Machines while both show.
+// which is 52 pixels high. The widgets are Services, Machines, Wi-Fi and Usage,
+// in that order, with a thin line between two widgets, but not before Usage.
 //
 // Services is from what the sidebar's Services section reads, which main.js
 // shares through seen.js. At Thin it is a light and a name for the watch, the
@@ -33,6 +33,15 @@
 // computer, where the layout isn't Work and has no grid, as in hive-v2, and the
 // other machines in Work, where nothing else asks them.
 //
+// Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
+// only while the bar shows the widget and the window can be seen. At Thin it is
+// the Wi-Fi icon and the rate of the link with the router. At Regular the icon is
+// bigger, beside the rate with the signal under it, and what a click does: one
+// measured test of download and upload, which uses data, so that no timer or draw
+// asks for one. The line then says what the test measured and how long ago, or
+// why it measured nothing. With no rate, it says why in the rate's place, as
+// Work's cell does.
+//
 // At the right end, after a gap, is Usage: how much of the Claude 5-hour and
 // weekly limits is used, of the account that the sidebar's Usage section shows,
 // the one picked in the settings or else the first, as usage.js shares them. At
@@ -43,7 +52,7 @@
 // which has none, the bar reads limits.ts itself while Usage shows, every 2
 // minutes as that section does, and at once when that becomes its job, and
 // shares what it read through usage.js.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, layout, run, setShared, shared, window } from "herdr";
 import { HERE, KEPT, cellsOf, short } from "./cells.js";
@@ -55,6 +64,7 @@ import { ServicesSwitch } from "./services.js";
 import { askMacs, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { noteOf, picked, readLimits, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
+import { WifiReads, speedText, wifiText } from "./wifi-reads.js";
 
 /** How often the bar reads this computer, and asks the others, when no section does: as the grid and the Tests section do. */
 const HERE_MS = 2000;
@@ -67,11 +77,16 @@ const OFF = "hive-bar-off";
 const SIZE = "hive-bar-size";
 /** The bar's block in the layouts. */
 const BLOCK = "hive-bar";
+/** How often the Wi-Fi is read while the widget shows, as Work's cell reads it. */
+const WIFI_MS = 5000;
+/** What the Wi-Fi widget says at Regular before any test. */
+const IDLE = "click to test";
 
 /** The widgets, in the order of the bar, by their names, with what the settings call each and say of it. */
 export const WIDGETS = {
   services: { name: "Services", says: "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button." },
   machines: { name: "Machines", says: "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait." },
+  wifi: { name: "Wi-Fi", says: "The rate of this Mac's link with its router. Regular adds the signal, and a click runs a measured test." },
   usage: { name: "Usage", says: "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again." },
 };
 /** How often the bar reads the limits while it is the one that does, as the Usage section does. */
@@ -141,6 +156,8 @@ function readsUsage() {
 
 export class BarSection {
   switch = new ServicesSwitch(); // The Services widget's button at Regular, which has its own clicks, as the sidebar's does.
+  /** This Mac's Wi-Fi and the last measured test, for the Wi-Fi widget. */
+  wifi = new WifiReads();
   /** Whether a read of limits.ts is running, whether the bar has read it once, and whether it was the one to read the limits when it last looked. */
   busy = false;
   readOnce = false;
@@ -161,6 +178,18 @@ export class BarSection {
     this.look(cx, true);
     this.readHere(cx);
     this.ask(cx);
+    cx.timer.every(WIFI_MS, (cx) => this.readWifi(cx));
+    this.readWifi(cx);
+  }
+
+  /** Whether the Wi-Fi widget shows, and so is read: while the bar is on, the widget isn't switched off, and the window can be seen. */
+  showsWifi() {
+    return barOn() && !widgetsOff().includes("wifi") && window()?.visible !== false;
+  }
+
+  readWifi(cx) {
+    if (this.showsWifi()) this.wifi.read(cx);
+    else this.wifi.clear(); // Reading, as before the first, so that no old figure passes for the one now.
   }
 
   /** Reads the limits when the bar is the one to: on the timer, or else at once when that has just become its job, as when Work hides the Usage section, or the bar or its Usage is switched on. */
@@ -236,7 +265,8 @@ export class BarSection {
     const size = barSize();
     const now = Date.now();
     const off = widgetsOff();
-    const read = { seen: seen(), usage: shown(usage() ?? [], picked()), button: size === "regular" ? this.switch.button() : null, now, machines: off.includes("machines") ? null : machinesNow(now) };
+    const wifi = { wifi: this.wifi.wifi, line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), test: (cx) => this.wifi.test(cx) };
+    const read = { seen: seen(), usage: shown(usage() ?? [], picked()), button: size === "regular" ? this.switch.button() : null, now, machines: off.includes("machines") ? null : machinesNow(now), wifi };
     return bar(t, read, off, size);
   }
 }
@@ -291,24 +321,24 @@ export function ranFor(since, now) {
 }
 
 /** What each widget draws, by its name, at each size, from what is read for the bar. */
-const DRAWS = { services: { thin: services, regular: servicesRegular }, machines: { thin: machinesThin, regular: machinesRegular }, usage: { thin: usageThin, regular: usageRegular } };
+const DRAWS = { services: { thin: services, regular: servicesRegular }, machines: { thin: machinesThin, regular: machinesRegular }, wifi: { thin: wifiThin, regular: wifiRegular }, usage: { thin: usageThin, regular: usageRegular } };
 
 /**
  * The bar at `size`, as the design has it, with the widgets that aren't switched
- * off, a thin line between Services and Machines, and a gap before Usage, which
- * sits at its right end, unless Machines, which fills the room, comes before it.
+ * off, a thin line between two of them, and a gap before Usage, which sits at its
+ * right end, unless Machines, which fills the room, comes before it.
  * `read` has what seen.js has, as `seen`, the account that usage.js has the Usage
  * section show, as `usage`, the Services widget's button at Regular, as
  * ServicesSwitch gives it, as `button`, the machines as machinesOf gives them,
- * and the time that it is drawn at, as `now`.
+ * the Wi-Fi as `wifi`, with what wifi.ts last said, the measured test's line and
+ * what a click does, and the time that it is drawn at, as `now`.
  */
 function bar(t, read, off, size) {
   const box = h_flex().id("bar").size_full().overflow_hidden().px(14).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(12);
   const names = Object.keys(WIDGETS).filter((name) => !off.includes(name));
   return (size === "regular" ? box.py(8).gap(12) : box.py(4).gap(14))
     .children(names.flatMap((name, i) => {
-      const before = names[i - 1];
-      const between = name === "usage" ? (before === "machines" ? [] : [div().id("bar-gap").flex_1()]) : i === 0 ? [] : [div().id(`bar-sep-${i}`).flex_none().w(1).h_full().bg(t.border)];
+      const between = name === "usage" ? (names.slice(0, i).includes("machines") ? [] : [div().id("bar-gap").flex_1()]) : i === 0 ? [] : [div().id(`bar-sep-${i}`).flex_none().w(1).h_full().bg(t.border)];
       return [...between, DRAWS[name][size](t, read)];
     }));
 }
@@ -346,6 +376,31 @@ function servicesButton(t, { label, can, tip, click }) {
   const box = h_flex().id(`bar-services-${label.toLowerCase()}`).flex_none().min_h(28).px(10).items_center().rounded(6).border_1().border_color(t.input).text_color(t.foreground).child(label);
   if (!can) return box.opacity(0.6);
   return box.tooltip(tip).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => click(cx));
+}
+
+/** The signal as the bar writes it, with a true minus sign. */
+const signalOf = (signal) => signal.replace("-", "−");
+
+/** The Wi-Fi widget at Thin: the icon and the rate, or why there is none. */
+function wifiThin(t, { wifi: { wifi } }) {
+  const { rate, note, problem } = wifiText(wifi);
+  const linked = wifi !== null && "rate" in wifi;
+  return h_flex().id("bar-wifi").flex_none().gap(6).items_center().text_color(t.muted).tooltip(note)
+    .child(svg("mods/hive/wifi.svg").flex_none().size(14))
+    .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(linked ? rate : note));
+}
+
+/** The Wi-Fi widget at Regular: a bigger icon beside the rate, or why there is none, with the signal under it and the measured test's line. A click runs one test. */
+function wifiRegular(t, { wifi: { wifi, line, test } }) {
+  const { rate, signal, note, problem } = wifiText(wifi);
+  const linked = wifi !== null && "rate" in wifi;
+  const testLine = div().id("bar-wifi-test").max_w(240).truncate().text_color(line.problem ? t.ansi1 : t.muted).child(line.text);
+  return h_flex().id("bar-wifi").flex_none().gap(8).items_center().cursor_pointer().tooltip(linked ? line.text : note).on_click((_event, cx) => test(cx))
+    .child(svg("mods/hive/wifi.svg").flex_none().size(20).text_color(t.muted))
+    .child(v_flex().flex_none().gap(2)
+      .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : linked ? t.foreground : t.muted).child(linked ? rate : note))
+      .child(h_flex().flex_none().gap(4).items_center().text_color(t.muted)
+        .children(linked ? [signalOf(signal), "·", testLine] : [testLine])));
 }
 
 /** The Machines widget at Thin: for each machine, a square in the colour of its CPU, its short name, and its CPU / memory, each coloured by its level. */
@@ -437,9 +492,18 @@ function usageRegular(t, { usage: account }) {
       .when(id === "weekly" && resets !== "", (el) => el.child(div().id("bar-usage-resets").min_w(0).truncate().tooltip(resets).child(resets))))));
 }
 
-/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, and then each of its states and of the measured test is drawn alone. They are few, since the check stops a drawing that takes too long. */
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
+/** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
+const WIFI_SAMPLES = [null, { rate: 866, signal: -52 }, { off: true }, { none: true }, { problem: "Wi-Fi is on, but joined to no network" }, { problem: "macOS didn't say the Wi-Fi signal" }];
+/** Each state of the measured test: none yet, running, ended 2 minutes before the draw, and failed. */
+const TEST_SAMPLES = [
+  { speed: null, busy: false },
+  { speed: null, busy: true },
+  { speed: { down: 212.4, up: 48.1, at: NOW - 120_000 }, busy: false },
+  { speed: { problem: "networkQuality gave no answer in 90 seconds" }, busy: false },
+];
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
 const FIGURES = { name: "you@example.com", limits: { asOf: Infinity, fiveHour: limit(40, "3pm"), weekly: limit(56, "Mon 6am") }, problem: null };
 const HIGH = { name: "you@example.com", limits: { asOf: Infinity, fiveHour: null, weekly: limit(92, "Dec 21 12:30pm") }, problem: null };
@@ -466,8 +530,14 @@ const SAMPLES = [
   [{ usage: BROKEN }, ["machines"], "regular", { label: "Start", can: false, tip: "", click() {} }],
   [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, [], "thin"],
   [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, [], "regular", { label: "Stop", can: true, tip: "", click() {} }],
+  // Each state of the Wi-Fi at both sizes, and of the measured test at Regular, with the other widgets off.
+  ...["thin", "regular"].flatMap((size) => WIFI_SAMPLES.map((wifi) => [{}, ["services", "machines", "usage"], size, null, wifi])),
+  ...TEST_SAMPLES.map((test) => [{}, ["services", "machines", "usage"], "regular", null, WIFI_SAMPLES[1], test]),
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([{ usage: account, ...read }, off, size, button = null], i) => div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, { seen: read, usage: account, button, now: NOW, machines: MACHINES }, off, size)));
+  return SAMPLES.map(([{ usage: account, ...read }, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0]], i) => {
+    const asked = { wifi, line: speedText(speed, busy, NOW, IDLE), test() {} };
+    return div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, { seen: read, usage: account, button, now: NOW, machines: MACHINES, wifi: asked }, off, size));
+  });
 }

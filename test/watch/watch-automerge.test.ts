@@ -6,7 +6,7 @@ import type { TestContext } from "node:test";
 import type { Handoff } from "../../src/card/step.ts";
 import { git, holdOf, readRun, saveRun } from "../../src/store.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { makeWorktree } from "../../src/worktree.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { CHECK_RULE, FREE_PLAN, copyOfDefault, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, handoff, idle, mergeIn, opened, reviewAt, runFile, turnOn, watched } from "../fake-watch.ts";
 

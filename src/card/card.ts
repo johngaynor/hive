@@ -9,12 +9,12 @@
 
 import { createHash } from "node:crypto";
 import { HiveError } from "../error.ts";
-import type { Gate } from "../factory.ts";
+import type { Gate } from "../spec/factory.ts";
 import type { ReportCard } from "../routine/routine.ts";
 import type { Run } from "./run-types.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import type { ClosedAs, Issue, IssueName, Mover, PutThere, Tracker } from "../trackers/tracker.ts";
-import { wrongWith } from "../worktree.ts";
+import { wrongWith } from "../git/worktree.ts";
 
 export interface Card {
   /** What the human wants done. Its first line names it. */

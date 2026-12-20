@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { END } from "../../src/factory.ts";
+import { END } from "../../src/spec/factory.ts";
 import { appendLine } from "../../src/log.ts";
 import { MOST_TIMES } from "../../src/card/run.ts";
 import type { Handoff } from "../../src/card/step.ts";

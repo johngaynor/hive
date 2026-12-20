@@ -8,8 +8,8 @@
 import { hasCard } from "../card/breakdown.ts";
 import { closeIssue, closedBefore } from "../card/card.ts";
 import type { Closed, Closing } from "../card/card.ts";
-import { dropKeptDesign } from "../design.ts";
-import type { Pull } from "../github.ts";
+import type { Pull } from "../git/github.ts";
+import { dropKeptDesign } from "../spec/design.ts";
 import { noteDid } from "../log.ts";
 import { lockRun, readRun, saveRun } from "../card/run-file.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -19,8 +19,8 @@ import type { Asks } from "./watch-common.ts";
 import { mergedIn } from "./watch-file.ts";
 import { asMerged, asParent, startNext } from "./watch-starts.ts";
 import type { Part } from "./watch-starts.ts";
-import { removeWorktree, wrongWith } from "../worktree.ts";
-import type { Worktree } from "../worktree.ts";
+import { removeWorktree, wrongWith } from "../git/worktree.ts";
+import type { Worktree } from "../git/worktree.ts";
 
 export { archiveClosed, clearAway, startLeft };
 

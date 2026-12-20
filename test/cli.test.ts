@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { git, readRun } from "../src/store.ts";
-import { worktreesOf } from "../src/worktree.ts";
+import { worktreesOf } from "../src/git/worktree.ts";
 import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, setEnv, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";

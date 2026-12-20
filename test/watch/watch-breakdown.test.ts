@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { ignoreFolder } from "../../src/git.ts";
 import { git, readRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { cardName, worktreesOf } from "../../src/worktree.ts";
+import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { SOMEONE, all, besidesStatuses, leaveSpace } from "../fake-claude.ts";
 import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";

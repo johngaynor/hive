@@ -20,7 +20,7 @@ import { dispatch } from "../src/tests/dispatcher.ts";
 import type { Did, Entry } from "../src/log.ts";
 import { ask } from "../src/tests/reach.ts";
 import { git, lockRun, readTests, saveRun } from "../src/store.ts";
-import { makeWorktree } from "../src/worktree.ts";
+import { makeWorktree } from "../src/git/worktree.ts";
 import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");

@@ -5,7 +5,7 @@
 
 import path from "node:path";
 import { beginAgain, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo } from "../card/card.ts";
-import { END, readFactory } from "../factory.ts";
+import { END, readFactory } from "../spec/factory.ts";
 import { stopFromLinear } from "../card/hold.ts";
 import { noteDid } from "../log.ts";
 import { answerGate, position, resumeRun } from "../card/run.ts";
@@ -14,8 +14,8 @@ import type { Run } from "../card/run-types.ts";
 import type { Watch } from "./watch.ts";
 import { carryOn } from "./watch-carry.ts";
 import { firstLine, isStopped, issueOf, running, takeRun } from "./watch-common.ts";
-import { isWorktree, worktreesOf, wrongWith } from "../worktree.ts";
-import type { OffBranch, Worktree } from "../worktree.ts";
+import { isWorktree, worktreesOf, wrongWith } from "../git/worktree.ts";
+import type { OffBranch, Worktree } from "../git/worktree.ts";
 
 export { answerFrom, goOnFromTodo, mayGoOn, readReply, readStatuses, stopIfCanceled };
 export type { Statuses };

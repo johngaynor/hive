@@ -6,13 +6,13 @@
 import path from "node:path";
 import { afterStarts, breakDown, linked, partsOf, sourceOf } from "./card.ts";
 import type { Slice } from "./card.ts";
-import { readRepo } from "../commands.ts";
-import { keepDesign } from "../design.ts";
+import { readRepo } from "../spec/commands.ts";
+import { keepDesign } from "../spec/design.ts";
 import { isFinished } from "./run.ts";
 import { readRun, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 import type { Issue, IssueName } from "../trackers/tracker.ts";
-import { cardName, worktreesOf } from "../worktree.ts";
+import { cardName, worktreesOf } from "../git/worktree.ts";
 
 /** A run's card once each of its `slices` is a sub-issue of `issue`. `before` are the slices from before it was sent back, as in breakDown. */
 interface Made {

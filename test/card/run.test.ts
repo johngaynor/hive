@@ -4,14 +4,14 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fromOfCase } from "../../src/card/card.ts";
-import { END, readFactory } from "../../src/factory.ts";
+import { END, readFactory } from "../../src/spec/factory.ts";
 import { MOST_TIMES, answerGate, approves, position, runCard } from "../../src/card/run.ts";
 import type { StartCard } from "../../src/card/run.ts";
 import { cardsShown } from "../../src/card/step.ts";
 import type { CardStart, CaseCard, Handoff } from "../../src/card/step.ts";
 import { fileOf, readRun, saveRun } from "../../src/store.ts";
 import type { Run } from "../../src/store.ts";
-import type { Factory, StepServices } from "../../src/factory.ts";
+import type { Factory, StepServices } from "../../src/spec/factory.ts";
 import { KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));

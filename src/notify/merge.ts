@@ -5,14 +5,14 @@
 // a squash with the human's gh sign-in, as the watch merges.
 
 import type { Card } from "../../herdr/mods/hive/cards.ts";
-import { heldBackOf, readAutomerge } from "../commands.ts";
+import { heldBackOf, readAutomerge } from "../spec/commands.ts";
 import type { Event } from "../card/events.ts";
 import { git } from "../git.ts";
-import { mergePull, readPull } from "../github.ts";
-import type { Pull } from "../github.ts";
-import { filesChanged, latestOf } from "../origin.ts";
+import { mergePull, readPull } from "../git/github.ts";
+import type { Pull } from "../git/github.ts";
+import { filesChanged, latestOf } from "../git/origin.ts";
 import { readRun } from "../card/run-file.ts";
-import { isWorktree, wrongWith } from "../worktree.ts";
+import { isWorktree, wrongWith } from "../git/worktree.ts";
 
 /** What a message offers to merge: the pull request, its newest commit when the message was sent, the branch it goes into, the name of the card's issue or else of the card, and the held-back files that it changes. */
 export interface Offer {
