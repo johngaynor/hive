@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
 import { agentIn, agentLeftIn, holdOf, runnerOf } from "./run-file.ts";
 import type { StoppedBy } from "./run-file.ts";
-import { servicesDown } from "../services.ts";
+import { servicesDown } from "../spec/services.ts";
 import { watchOf } from "../watch/watch-file.ts";
 
 /** How long a hive and its agent get to end. Herdr's Watch tab gives a watch as long. */

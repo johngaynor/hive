@@ -7,7 +7,7 @@ import { HIVE } from "../../src/code.ts";
 import { holdOf, lockStart, readRun, saveRun } from "../../src/store.ts";
 import type { StoppedBy } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { cardName, makeWorktree, worktreesOf } from "../../src/worktree.ts";
+import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, newRun, statusAnswer } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "../fake-watch.ts";

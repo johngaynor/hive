@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { holdOf } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { worktreesOf } from "../../src/worktree.ts";
+import { worktreesOf } from "../../src/git/worktree.ts";
 import { NEXT, SLICED, asks, chain, didFor, folderOf, idle, madeOf, slicing, slicingApart } from "../fake-watch.ts";
 
 test("a watch that is stopped partway through the starts leaves the rest of a card's free sub-issues to the next one, and none is started twice", async (t) => {

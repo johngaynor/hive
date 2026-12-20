@@ -6,9 +6,9 @@
 // or in Linear.
 
 import { noteCardEvent } from "../card/events.ts";
-import { END, readFactory } from "../factory.ts";
-import { readPull, turnOffAutoMerge } from "../github.ts";
-import type { Pull } from "../github.ts";
+import { END, readFactory } from "../spec/factory.ts";
+import { readPull, turnOffAutoMerge } from "../git/github.ts";
+import type { Pull } from "../git/github.ts";
 import { keepUnmerged } from "../card/hold.ts";
 import { linesOf, noteDid, stepsLogged } from "../log.ts";
 import { MOST_TIMES, fixedAt, isFinished, position, ranTooOften, sentFor, waitsFor } from "../card/run.ts";
@@ -27,8 +27,8 @@ import { readLook, readSeen, saveLook, saveSeen } from "./watch-file.ts";
 import type { Need, Seen } from "./watch-file.ts";
 import { answerFrom, goOnFromTodo, mayGoOn, readReply, stopIfCanceled } from "./watch-linear.ts";
 import type { Statuses } from "./watch-linear.ts";
-import { cutOffStart, isWorktree, offBranch, wrongWith } from "../worktree.ts";
-import type { OffBranch, Worktree } from "../worktree.ts";
+import { cutOffStart, isWorktree, offBranch, wrongWith } from "../git/worktree.ts";
+import type { OffBranch, Worktree } from "../git/worktree.ts";
 
 export { look, machinesNow, noteMachines, stopOf, tellPanel };
 

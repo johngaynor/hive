@@ -45,7 +45,7 @@ const MOST_LANES = 3;
  */
 
 /**
- * The flowchart of `graph`, as graphOf in src/factory.ts gives it, where an
+ * The flowchart of `graph`, as graphOf in src/spec/factory.ts gives it, where an
  * edge's `to` is "end" for the end. A back edge is one to a step already on the
  * path, found by a walk from the starts in their order, each step's edges in
  * theirs. When a step has one to itself, or the back edges would need more than

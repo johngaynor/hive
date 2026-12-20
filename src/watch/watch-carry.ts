@@ -7,8 +7,8 @@ import { setTimeout } from "node:timers/promises";
 import { howStand, makeSlices, startFree } from "../card/breakdown.ts";
 import type { Slice } from "../card/card.ts";
 import { startCarrying } from "../card/detach.ts";
-import { END, readFactory } from "../factory.ts";
-import type { Factory } from "../factory.ts";
+import { END, readFactory } from "../spec/factory.ts";
+import type { Factory } from "../spec/factory.ts";
 import { noteDid } from "../log.ts";
 import { isFinished, position, waitsFor } from "../card/run.ts";
 import { carriedIn, handRun, holdOf, lockRun, readRun } from "../card/run-file.ts";
@@ -17,7 +17,7 @@ import { isSeenTo } from "../card/step.ts";
 import type { Watch } from "./watch.ts";
 import { firstLine, isStopped, issueOf, nameOf } from "./watch-common.ts";
 import { startIssue } from "./watch-starts.ts";
-import { dropWorktree, wrongWith } from "../worktree.ts";
+import { dropWorktree, wrongWith } from "../git/worktree.ts";
 
 export { carryOn, pickUp };
 

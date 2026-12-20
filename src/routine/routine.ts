@@ -8,14 +8,14 @@ import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { TESTS, runSession } from "../agent/claude.ts";
-import { readRepo } from "../commands.ts";
-import type { Settings } from "../commands.ts";
+import { readRepo } from "../spec/commands.ts";
+import type { Settings } from "../spec/commands.ts";
 import { REPORT, REPORTS, noteBegan, noteCutShort, noteEnded } from "./ended.ts";
 import { HiveError } from "../error.ts";
 import { firstLine, noteEvent } from "../card/events.ts";
-import { readRoutine } from "../factory.ts";
-import type { Routine, Step } from "../factory.ts";
-import { hasOrigin, latestOf } from "../origin.ts";
+import { readRoutine } from "../spec/factory.ts";
+import type { Routine, Step } from "../spec/factory.ts";
+import { hasOrigin, latestOf } from "../git/origin.ts";
 import { RUNS_FOLDER, RUNS_LIST, count, lineOf, outputOf, readRuns } from "../tests/runs.ts";
 import type { Ended } from "../tests/runs.ts";
 import { CARD_TITLE, MOST_TITLE, routinePrompt } from "../card/step.ts";
@@ -24,7 +24,7 @@ import { writeOwn } from "../files.ts";
 import { ignoreFolder, sharedFile } from "../git.ts";
 import { lockRoutine, noteRoutine, routineIn } from "./routine-note.ts";
 import { testersIn } from "../tests/tests-report.ts";
-import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "../worktree.ts";
+import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "../git/worktree.ts";
 
 const ROUTINES = path.join(import.meta.dirname, "../../routines");
 

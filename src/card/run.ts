@@ -4,20 +4,20 @@
 import path from "node:path";
 import { askOnIssue, blockOnIssues, evenCase, fromOfCase, putInIssue } from "./card.ts";
 import type { NewIssue, Slice } from "./card.ts";
-import { readRepo } from "../commands.ts";
+import { readRepo } from "../spec/commands.ts";
 import { HiveError } from "../error.ts";
 import { firstLine, newPull, noteCardEvent } from "./events.ts";
-import { END } from "../factory.ts";
-import type { Factory, Gate, Step } from "../factory.ts";
+import { END } from "../spec/factory.ts";
+import type { Factory, Gate, Step } from "../spec/factory.ts";
 import { logStep } from "../log.ts";
-import { servicesDown } from "../services.ts";
+import { servicesDown } from "../spec/services.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Note } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { holdOf, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
-import { worktreesOf, wrongWith } from "../worktree.ts";
+import { worktreesOf, wrongWith } from "../git/worktree.ts";
 
 /** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, it keeps going round, or the human stopped it between two steps. */
 export type Stop = "end" | "sliced" | "failed" | "gate" | "looping" | "stopped";

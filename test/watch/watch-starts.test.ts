@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { git, holdOf, readRun, saveRun } from "../../src/store.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { cardName, makeWorktree } from "../../src/worktree.ts";
+import { cardName, makeWorktree } from "../../src/git/worktree.ts";
 import { ME, SOMEONE, didOf, ghPull, newRun } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, NEXT, ORDERS, chain, didFor, folderOf, idle, mergedOf, opened } from "../fake-watch.ts";

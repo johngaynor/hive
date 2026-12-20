@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { HiveError } from "../src/error.ts";
 import { agentLeftIn, agentNote, git, isLocked, lockRun, lockTests, lockWatch, watchOf } from "../src/store.ts";
-import { makeWorktree } from "../src/worktree.ts";
+import { makeWorktree } from "../src/git/worktree.ts";
 import { breakPs, clonedRepo, setEnv, until } from "./fake-claude.ts";
 
 test("only one hive at a time has a card's run, and one that was stopped doesn't keep it", (t) => {

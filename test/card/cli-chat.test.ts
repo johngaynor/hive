@@ -10,7 +10,7 @@ import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
 import { startWith } from "../../herdr/mods/hive/starting.js";
 import { git, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/store.ts";
 import type { Run } from "../../src/store.ts";
-import { makeWorktree } from "../../src/worktree.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, modeOf, newRun, ownSpaceFolder, setEnv, until } from "../fake-claude.ts";
 import { FACTORY, asks, hive, twoSlices, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";

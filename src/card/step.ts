@@ -6,16 +6,16 @@ import path from "node:path";
 import { linked, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
-import { COMMANDS_FILE, readRepo } from "../commands.ts";
-import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, repoDesignPrompt, splitDesignLinks } from "../design.ts";
-import { END } from "../factory.ts";
-import type { Agent, Factory, Step } from "../factory.ts";
-import { hasOrigin, latestOf, readLinkedAt } from "../origin.ts";
+import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
+import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
+import { END } from "../spec/factory.ts";
+import type { Agent, Factory, Step } from "../spec/factory.ts";
+import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git.ts";
 import type { Run, Told } from "./run-types.ts";
-import { servicesFor, servicesPrompt, takeSlot, wantedServices } from "../services.ts";
-import { otherReposOf, spaceGuidance } from "../space.ts";
-import type { OtherRepo, SpaceGuidance } from "../space.ts";
+import { servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
+import { otherReposOf, spaceGuidance } from "../spec/space.ts";
+import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 
 /** How a step ended. */

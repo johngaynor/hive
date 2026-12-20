@@ -1,0 +1,444 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+
+const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+const READING = says({ cpu: 63, memory: 81, pressure: "warning" });
+const WIFI = says({ rate: 866, signal: -52 });
+
+/** What Herdr is asked to do for each choice: the Vibe blocks, with Agents and the chat in the middle, hidden or shown, and the Work block the other way round. Work then shows the terminals, and Vibe leaves the view that shows as it is. */
+const RUNS = (choice: "vibe" | "work") => {
+  const [vibe, work] = choice === "work" ? ["layout.hide", "layout.show"] : ["layout.show", "layout.hide"];
+  const terminals = choice === "work" ? [["layout.select", { stack: "right-body", child: "work" }]] : [];
+  return [...["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
+};
+/** Those of the bar's block, which bar.test.ts checks, are left out. */
+const layoutRuns = () => world.runs.filter(([what, asked]: [string, { id?: string }]) => (what === "layout.hide" || what === "layout.show" || what === "layout.select") && asked?.id !== "hive-bar");
+const selects = () => world.runs.filter(([what]: [string]) => what === "layout.select");
+const stack = (active: string) => ({ id: "right-body", active, children: [] });
+
+test("in Work, the row of tabs has one tab, Terminal, which looks as a selected tab does in Vibe, and the gear that opens the settings; in Vibe, it has all of today's tabs and icons", async () => {
+  await start("vibe");
+  world.layout = stack("dashboard");
+  const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+  const draw = () => drawn(new ViewsHead().draw(THEME));
+  const named = (ids: Map<string, any>) => [...ids.keys()].filter((id) => typeof id === "string");
+  const vibe = draw().ids;
+  assert.deepEqual(named(vibe), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(lit(vibe), ["view-layout-vibe"]);
+
+  world.kept["hive-layout"] = "work";
+  world.layout = stack("work");
+  const { ids, texts } = draw();
+  assert.deepEqual(named(ids), ["view-terminal", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-settings"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Terminal", "Vibe", "Work", "V2"]);
+  assert.deepEqual(lit(ids), ["view-layout-work"]);
+  assert.deepEqual(BUTTONS.map((id) => ids.get(id).tip), ["Vibe", "Work", "V2"]);
+  const look = (tab: any) => [tab.color, tab.edge];
+  assert.deepEqual(look(ids.get("view-terminal")), look(vibe.get("view-dashboard")), "as the Dashboard's tab while it shows");
+  assert.deepEqual(look(ids.get("view-terminal")), ["foreground", "foreground"]);
+  assert.equal(ids.get("view-settings").tip, "Settings");
+  assert.equal(ids.get("view-settings").click, vibe.get("view-settings").click, "the gear opens the settings, as in Vibe");
+  world.runs = [];
+  ids.get("view-terminal").click();
+  assert.deepEqual(selects(), [], "the terminals show already");
+});
+
+/** The layout buttons of a row, one for each layout. */
+const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2"];
+
+/** The layout buttons of a row that are lit, each checked to look as a lit icon does, or as one that isn't. */
+function lit(ids: Map<string, any>) {
+  return BUTTONS.filter((id) => {
+    const button = ids.get(id);
+    const isLit = "fill" in button;
+    assert.deepEqual([button.color, isLit && button.fill], isLit ? ["foreground", "selected"] : ["muted", false]);
+    return isLit;
+  });
+}
+
+/** Each row is the layout whose button in the row of tabs is clicked, from the other one. */
+for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
+  test(`a click on ${choice} in the row of tabs keeps it for this computer, hides and shows the sidebar's blocks at once, and lights it`, async () => {
+    await start(from);
+    world.layout = stack(from === "work" ? "work" : "dashboard");
+    const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+    const ids = () => drawn(new ViewsHead().draw(THEME)).ids;
+    assert.deepEqual(lit(ids()), [`view-layout-${from}`]);
+    ids().get(`view-layout-${choice}`).click({}, context());
+    assert.equal(world.kept["hive-layout"], choice);
+    assert.deepEqual(layoutRuns(), RUNS(choice));
+    assert.deepEqual(lit(ids()), [`view-layout-${choice}`]);
+
+    world.runs = [];
+    ids().get(`view-layout-${choice}`).click({}, context());
+    assert.deepEqual(layoutRuns(), [], "a click on the one that is on asks Herdr for nothing");
+  });
+}
+
+/** Each row is the layout of hive on, from which V2 is clicked. */
+for (const from of ["vibe", "work"] as const) {
+  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, and keeps ${from} for the way back`, async () => {
+    await start(from);
+    world.layout = stack(from === "work" ? "work" : "dashboard");
+    const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+    await drawn(new ViewsHead().draw(THEME)).ids.get("view-layout-v2").click({}, context());
+    assert.deepEqual(world.runs, [["layout.switch", { name: "hive-v2" }]]);
+    assert.equal(world.kept["hive-layout"], from);
+  });
+}
+
+/** Each row is something that would show another view than the terminals, which Work keeps from doing so. */
+const SWITCHES: [what: string, does: () => Promise<void>][] = [
+  ["a click on the word hive", async () => (await import("../../herdr/mods/hive/pixel.js")).togglePixel()],
+  ["openDashboard", async () => (await import("../../herdr/mods/hive/dashboard.js")).openDashboard("/code/x")],
+  ["the Tests icon's view", async () => (await import("../../herdr/mods/hive/views.js")).show("runs")],
+];
+for (const [what, does] of SWITCHES) {
+  test(`in Work, ${what} leaves the terminals showing`, async () => {
+    await start("work");
+    world.layout = stack("work");
+    await does();
+    assert.deepEqual(selects(), []);
+  });
+}
+
+/** A fresh world in which the layout kept is `kept`, or none. */
+async function start(kept?: string) {
+  newWorld(kept === undefined ? {} : { kept: { "hive-layout": kept } });
+  fakeHerdr();
+  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own.
+}
+
+/** Each row is what Herdr kept over a restart, and the choice that is then on. */
+for (const [kept, on] of [[undefined, "vibe"], ["vibe", "vibe"], ["work", "work"]] as const) {
+  test(`as Herdr starts with ${kept ?? "no layout"} kept, the word's view applies ${on}, and the row of tabs lights it`, async () => {
+    await start(kept);
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    (new Hive() as any).init({}, context());
+    assert.deepEqual(layoutRuns(), RUNS(on));
+    world.layout = stack(on === "work" ? "work" : "dashboard");
+    const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+    assert.deepEqual(lit(drawn(new ViewsHead().draw(THEME)).ids), [`view-layout-${on}`]);
+  });
+}
+
+/** The scripts that the panel has asked to run, by their file's name. */
+const scripts = () => world.asked.map(([, [file]]: [string, string[]]) => path.basename(file!));
+const tickAll = (cx: any) => cx.timers.forEach(({ tick }: any) => tick(context()));
+
+test("in Work, the sections it hides read nothing, and the Work block reads tests.ts, this computer and its Wi-Fi, once a tick and only while the window can be seen; in Vibe, the Work block reads nothing", async () => {
+  await start("work");
+  // TypeScript takes these for tests.ts and limits.ts, which are beside them.
+  const { TestsSection }: any = await import("../../herdr/mods/hive/tests.js");
+  const { LimitsSection }: any = await import("../../herdr/mods/hive/limits.js");
+  const { MachinesGrid } = await import("../../herdr/mods/hive/grid.js");
+  const { WorkSection } = await import("../../herdr/mods/hive/work.js");
+  const hidden = [TestsSection, LimitsSection, MachinesGrid].map((Section: any) => {
+    const cx = context();
+    new Section(cx);
+    return cx;
+  });
+  hidden.forEach(tickAll);
+  assert.deepEqual(scripts(), [], "no tests.ts, macs.ts, limits.ts or reading.ts");
+
+  const cx = context();
+  new WorkSection(cx);
+  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts"]);
+  tickAll(cx);
+  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts"], "not while those still run");
+  world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i]));
+  await new Promise(setImmediate);
+  tickAll(cx);
+  hidden.forEach(tickAll);
+  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts", "tests.ts", "reading.ts", "wifi.ts"]);
+
+  world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i % 3]));
+  await new Promise(setImmediate);
+  world.asked = [];
+  world.visible = false;
+  tickAll(cx);
+  assert.deepEqual(scripts(), [], "nothing while the window can't be seen");
+
+  await start("vibe");
+  const vibe = context();
+  new WorkSection(vibe);
+  tickAll(vibe);
+  assert.deepEqual(scripts(), [], "no wifi.ts, nor anything else");
+});
+
+/** Each row is how reads are paused, and how they start again. */
+const PAUSES: [what: string, pause: () => void, resume: () => void][] = [
+  ["the window can't be seen", () => (world.visible = false), () => (world.visible = true)],
+  ["the layout is Vibe", () => (world.kept["hive-layout"] = "vibe"), () => (world.kept["hive-layout"] = "work")],
+];
+for (const [what, pause, resume] of PAUSES) {
+  test(`after a pause in reading while ${what}, neither cell shows what it read before as the figure now`, async () => {
+    await start("work");
+    const { WorkSection } = await import("../../herdr/mods/hive/work.js");
+    const cx = context();
+    const work: any = new WorkSection(cx);
+    const answerAll = async () => {
+      world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i % 3]));
+      await new Promise(setImmediate);
+    };
+    const shown = () => {
+      const { ids } = drawn(work.draw(THEME, false, 320));
+      return { mac: drawn(ids.get("machine-0")).texts.map(({ text }) => text).includes("63%"), wifi: drawn(ids.get("wifi")).texts.map(({ text }) => text) };
+    };
+    await answerAll();
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "Click to test speed", "Link with the router"] });
+
+    pause();
+    tickAll(cx);
+    resume();
+    assert.deepEqual(shown(), { mac: false, wifi: ["Wi-Fi", "–", "–", "Click to test speed", "Reading"] }, "until the next read ends");
+    tickAll(cx);
+    await answerAll();
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "Click to test speed", "Link with the router"] });
+  });
+}
+
+const FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: macOS didn't say the Wi-Fi signal\n    at wifiOf\n" };
+/** Each row is what wifi.ts answers, read after read, and what the Wi-Fi cell then says, from the top. */
+const WIFI_STATES: [what: string, answers: object[], texts: string[]][] = [
+  ["while the first read runs", [], ["Wi-Fi", "–", "–", "Click to test speed", "Reading"]],
+  ["connected", [WIFI], ["Wi-Fi", "866 Mbps", "-52 dBm", "Click to test speed", "Link with the router"]],
+  ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], ["Wi-Fi", "–", "–", "Click to test speed", "Wi-Fi is off"]],
+  ["with no Wi-Fi interface", [says({ none: true })], ["Wi-Fi", "–", "–", "Click to test speed", "No Wi-Fi interface"]],
+  ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], ["Wi-Fi", "–", "–", "Click to test speed", "Wi-Fi is on, but joined to no network"]],
+  ["when a read fails, after it was connected", [WIFI, FAILS], ["Wi-Fi", "–", "–", "Click to test speed", "macOS didn't say the Wi-Fi signal"]],
+  ["when a read fails without a word", [{ code: 3, stdout: "", stderr: "" }], ["Wi-Fi", "–", "–", "Click to test speed", "node ended with 3"]],
+];
+for (const [what, answers, texts] of WIFI_STATES) {
+  test(`the Wi-Fi cell ${what} says so, with no old figure`, async () => {
+    await start("work");
+    const { WorkSection } = await import("../../herdr/mods/hive/work.js");
+    const cx = context();
+    const work: any = new WorkSection(cx);
+    for (const answer of answers) {
+      const at = world.asked.findLastIndex(([, [file]]: [string, string[]]) => path.basename(file!) === "wifi.ts");
+      world.reads[at](answer);
+      await new Promise(setImmediate);
+      tickAll(cx);
+    }
+    const cell = drawn(work.draw(THEME, false, 320)).ids.get("wifi");
+    assert.deepEqual(drawn(cell).texts.map(({ text }) => text), texts);
+    assert.equal(cell.tip, texts.at(-1));
+  });
+}
+
+/** The indexes in `world.asked` of each measured test that was asked for. */
+const testsAsked = () => world.asked.flatMap(([, args]: [string, string[]], i: number) => (path.basename(args[0]!) === "wifi.ts" && args.includes("--test") ? [i] : []));
+/** The Work block in Work, with every first read answered, and the texts of its Wi-Fi cell. */
+async function testable() {
+  await start("work");
+  const { WorkSection } = await import("../../herdr/mods/hive/work.js");
+  const cx = context();
+  const work: any = new WorkSection(cx);
+  world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i]));
+  await new Promise(setImmediate);
+  const cell = () => drawn(work.draw(THEME, false, 320)).ids.get("wifi");
+  const texts = () => drawn(cell()).texts.map(({ text }) => text);
+  const click = () => cell().click({}, context());
+  /** Ends the last measured test asked for with `answer`. */
+  const answer = async (answer: object) => {
+    world.reads[testsAsked().at(-1)!](answer);
+    await new Promise(setImmediate);
+  };
+  return { cx, cell, texts, click, answer };
+}
+const TESTED = says({ down: 212.4, up: 48.1 });
+
+/** Each row is how long after the test the cell is drawn, and how old it says the test is. */
+const AGES: [after: number, said: string][] = [[0, "just now"], [59_000, "just now"], [90_000, "1m ago"], [3 * 3600_000, "3h ago"]];
+for (const [after, said] of AGES) {
+  test(`a click on the Wi-Fi cell runs one measured test, and the cell then shows the download and upload, and ${said} ${after / 1000}s after it, beside the link and signal, which still update`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
+    const { cx, texts, click, answer } = await testable();
+    click();
+    assert.equal(testsAsked().length, 1);
+    await answer(TESTED);
+    t.mock.timers.setTime(1_000_000_000_000 + after);
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", `↓212 ↑48 Mbps · ${said}`, "Link with the router"]);
+    tickAll(cx);
+    const at = world.asked.findLastIndex(([, args]: [string, string[]]) => path.basename(args[0]!) === "wifi.ts" && !args.includes("--test"));
+    world.reads[at](says({ rate: 144, signal: -71 }));
+    await new Promise(setImmediate);
+    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", "-71 dBm", `↓212 ↑48 Mbps · ${said}`, "Link with the router"]);
+    assert.equal(testsAsked().length, 1, "a read asks for no test");
+  });
+}
+
+test("while a test runs, the Wi-Fi cell says that it is testing, and another click starts no second test", async () => {
+  const { texts, click, answer } = await testable();
+  click();
+  click();
+  assert.equal(testsAsked().length, 1);
+  assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit of 90 seconds, which says why");
+  assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "Testing…", "Link with the router"]);
+  await answer(TESTED);
+  click();
+  assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
+});
+
+test("no timer, start or redraw asks for a measured test: only a click does", async () => {
+  const { cx, texts } = await testable();
+  for (let i = 0; i < 50; i++) {
+    tickAll(cx);
+    world.reads.forEach((answer: any, at: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][at % 3]));
+    await new Promise(setImmediate);
+    texts();
+  }
+  assert.ok(world.asked.length > 3, "it went on reading");
+  assert.deepEqual(testsAsked(), []);
+});
+
+/** Each row is how a later test ends, and what the cell then says in place of the earlier figures. */
+const FAILED_TESTS: [what: string, answer: object, why: string][] = [
+  ["gives no figures", says({ problem: "networkQuality gave no figures" }), "networkQuality gave no figures"],
+  ["fails", { code: 1, stdout: "", stderr: "file:///wifi.ts:80\nError: networkQuality gave no answer in 90 seconds\n" }, "networkQuality gave no answer in 90 seconds"],
+  ["fails without a word", { code: 3, stdout: "", stderr: "" }, "node ended with 3"],
+];
+for (const [what, failed, why] of FAILED_TESTS) {
+  test(`when a later test ${what}, the Wi-Fi cell says why, in red, and drops the earlier test's figures`, async () => {
+    const { cell, texts, click, answer } = await testable();
+    click();
+    await answer(TESTED);
+    click();
+    await answer(failed);
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", why, "Link with the router"]);
+    const line = drawn(cell()).ids.get("wifi-test");
+    assert.equal(line.color, "ansi1");
+    assert.equal(line.tip, why);
+  });
+}
+
+test("the Work block has the grid's cell for this Mac at the bottom left, with the Wi-Fi cell beside it, and is as high as that cell", async () => {
+  await start("vibe");
+  const { MachinesGrid } = await import("../../herdr/mods/hive/grid.js");
+  const { WorkSection, workHeight } = await import("../../herdr/mods/hive/work.js");
+  const grid: any = new MachinesGrid(context());
+  world.reads.shift()(READING);
+  world.asked = [];
+  await new Promise(setImmediate);
+
+  world.kept["hive-layout"] = "work";
+  const work: any = new WorkSection(context());
+  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts"]);
+  world.kept["hive-seen"] = { cards: [] };
+  const row = { name: "you@studio", state: "busy", text: "a-card · build", more: null, since: Date.now() - 120_000, tests: null, id: "LAB-1" };
+  world.reads[0](says({ name: "you@studio", dispatcher: false, waiting: 0, rows: [row] }));
+  world.reads[1](READING);
+  await new Promise(setImmediate);
+
+  /** The first cell, with every text and its colour, every fill, and its tooltip. */
+  const cell = (tree: unknown) => {
+    const { ids } = drawn(tree);
+    const first = ids.get("machine-0");
+    const { texts, fills } = drawn(first);
+    return { texts, fills, tip: first.tip, more: ids.has("machine-1") };
+  };
+  for (const [narrow, width] of [[false, 320], [true, 44]] as const) {
+    const mine = cell(work.draw(THEME, narrow, width));
+    assert.deepEqual(mine, cell(grid.draw(THEME, narrow, width)));
+    assert.equal(mine.more, false, "no other machine beside it");
+  }
+  assert.deepEqual(cell(work.draw(THEME, false, 320)).texts.map(({ text }) => text), ["studio", "63%", "81%"]);
+  assert.equal(cell(work.draw(THEME, false, 320)).tip, "LAB-1 · 2m");
+
+  const resized = () => world.runs.filter(([what, { id }]: [string, { id: string }]) => what === "layout.resize" && id === "hive-work").map(([, { px }]: [string, { px: number }]) => px);
+  assert.deepEqual(resized(), [158, 44, 158]);
+
+  /** The ids of the cells in the row that holds this Mac's. */
+  const rowOf = (tree: unknown) => {
+    const find = (node: any): any => ((node?.kids ?? []).some((kid: any) => kid?.elementId === "machine-0") ? node : (node?.kids ?? []).map(find).find(Boolean));
+    return find(tree).kids.map((kid: any) => kid.elementId);
+  };
+  assert.deepEqual(rowOf(work.draw(THEME, false, 320)), ["machine-0", "wifi"], "the Wi-Fi cell is beside it");
+  assert.deepEqual(resized(), [158, 44, 158], "and leaves the block as high as one cell");
+  assert.deepEqual(rowOf(work.draw(THEME, true, 44)), ["machine-0"], "a narrow sidebar has this Mac's row alone");
+  assert.equal(drawn(work.draw(THEME, true, 44)).ids.has("wifi"), false);
+  const find = (node: any): any => (node.id === "hive-work" ? node : (node.children ?? []).map(find).find(Boolean));
+  const block = find(JSON.parse(readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive.json"), "utf8")));
+  assert.deepEqual([block.size.px, block.hidden, block.content], [workHeight(320, false), true, { mod: "hive", props: { part: "work" } }]);
+});
+
+// The spaces that have had their turn are kept while the panel's modules are, so
+// that is across the tests of this file too: each test has spaces of its own.
+
+/** What Herdr was asked to do for the Terminal tab: open it, and split its panes. */
+const terminalRuns = () => world.runs.filter(([what]: [string]) => what === "tab.new" || what === "pane.split");
+/** Herdr's answers: the first pane of a new tab is p1, the pane split to the right of it is p2, and those split below are p3. */
+const PANES = (what: string, { direction }: { direction?: string }) => (what === "tab.new" ? "p1" : direction === "right" ? "p2" : "p3");
+/** What opens the Terminal tab in `space`, in `folder`. */
+const FOUR = (space: string, folder: string) => [
+  ["tab.new", { name: "Terminal", space, folder }],
+  ["pane.split", { pane: "p1", direction: "right" }],
+  ["pane.split", { pane: "p1", direction: "down" }],
+  ["pane.split", { pane: "p2", direction: "down" }],
+];
+const settle = () => new Promise(setImmediate);
+
+/** Starts the panel in `layout`, with `spaces`, of which the first is the active one, and Herdr's answers. */
+async function panel(layout: string, spaces: object[]) {
+  await start(layout);
+  world.answer = PANES;
+  world.spaces = spaces.map((space, i) => ({ name: "api", tabs: [], active: i === 0, ...space }));
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const hive: any = new Hive();
+  const cx = context();
+  hive.init({}, cx);
+  await settle();
+  return { hive, cx };
+}
+
+/** Each row is a space that Work shows, and the folder its Terminal tab opens in. */
+for (const [what, space, folder] of [
+  ["on this computer", { id: "here", folder: "/code/api" }, "/code/api"],
+  ["on another computer", { id: "away", folder: "/code/api", machine: "mini" }, "/code/api"],
+  ["with no folder", { id: "nowhere" }, "/home"],
+] as const) {
+  test(`Work opens a tab named Terminal in a space ${what}, in ${folder}, split two by two into four plain shells`, async () => {
+    await panel("work", [space]);
+    assert.deepEqual(terminalRuns(), FOUR(space.id, folder));
+  });
+}
+
+test("the Terminal tab is opened once for a space while Herdr runs: not again after going to another space and back, from Work to Vibe and back, or after its tab is closed", async () => {
+  const { hive, cx } = await panel("work", [{ id: "first", folder: "/code/api" }, { id: "second", folder: "/code/web" }]);
+  const { setLayout } = await import("../../herdr/mods/hive/layout.js");
+  const goTo = async (id: string) => {
+    for (const space of world.spaces) space.active = space.id === id;
+    hive.look(cx);
+    await settle();
+  };
+  world.spaces[0].tabs = [{ id: "t1", name: "Terminal", active: true }];
+  await goTo("second");
+  await goTo("first");
+  setLayout("vibe");
+  setLayout("work");
+  await settle();
+  world.spaces[0].tabs = []; // You closed the tab.
+  await goTo("first");
+  tickAll(cx);
+  await settle();
+  assert.deepEqual(terminalRuns(), [...FOUR("first", "/code/api"), ...FOUR("second", "/code/web")]);
+});
+
+/** Each row is how Herdr starts, with nothing then opened. */
+for (const [what, layout, tabs] of [
+  ["in Vibe", "vibe", []],
+  ["in Work, in a space that has a tab named Terminal already", "work", [{ id: "t1", name: "Terminal", active: true }]],
+] as const) {
+  test(`${what}, no Terminal tab is opened`, async () => {
+    const { hive, cx } = await panel(layout, [{ id: `none-${layout}`, folder: "/code/api", tabs }]);
+    hive.look(cx);
+    tickAll(cx);
+    if (layout === "vibe") (await import("../../herdr/mods/hive/layout.js")).setLayout("vibe");
+    await settle();
+    assert.deepEqual(terminalRuns(), []);
+  });
+}

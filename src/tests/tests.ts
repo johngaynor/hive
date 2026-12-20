@@ -19,7 +19,7 @@ import { HIVE } from "../code.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { readFactory } from "../factory.ts";
+import { readFactory } from "../spec/factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { keylessEnv } from "../agent/keys.ts";
@@ -37,7 +37,7 @@ import { fileOf, git } from "../git.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
-import { SERVICES_FILE, servicesEnv } from "../services.ts";
+import { SERVICES_FILE, servicesEnv } from "../spec/services.ts";
 import { countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;

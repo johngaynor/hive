@@ -1,0 +1,311 @@
+// Gives a card a worktree and a branch of its own, so that it touches nothing
+// in the checkout it was started from, and other cards can run beside it.
+// Takes them away again once the card has merged, and keeps the checkout's own
+// copy of the default branch up to date with what merges. Also makes and
+// removes the checkout of a routine, which has no branch.
+
+import { execFile } from "node:child_process";
+import { existsSync, rmSync, rmdirSync } from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { readRepo } from "../spec/commands.ts";
+import { copyDesigns, copyKeptDesign } from "../spec/design.ts";
+import { HiveError, saidBy } from "../error.ts";
+import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
+import type { Latest } from "./origin.ts";
+import { git, works } from "../git.ts";
+import { isStarting, readRun } from "../card/run-file.ts";
+
+export interface Worktree {
+  /** Its folder, as an absolute path. */
+  folder: string;
+  branch: string;
+}
+
+/** A worktree that is on no branch, as while a rebase or a bisect in it is stopped partway. */
+export interface OffBranch {
+  folder: string;
+  branch: null;
+}
+
+/** What each card's branch starts with, which tells the branches hive made from any others. */
+const CARD_BRANCH = "card/";
+
+/** The longest name a card gets, so that its folder and branch stay easy to read and type. */
+const LONGEST_NAME = 50;
+
+/** What a card's folder and branch are called, from its first line: `Add a --json flag` gives `add-a-json-flag`. */
+export function cardName(card: string): string {
+  const words = card.trim().split("\n")[0]!.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
+  const name = words.replace(/[^a-z0-9]+/g, "-").replace(/^-/, "");
+  return name.slice(0, LONGEST_NAME).replace(/-$/, "") || "card";
+}
+
+/** Makes the card's worktree beside the repo that `checkout` is of, from the latest of origin's default branch. */
+export function makeWorktree(checkout: string, card: string): Worktree {
+  const name = cardName(card);
+  const branch = CARD_BRANCH + name;
+  const { repo, worktrees } = worktreesOf(checkout);
+  const folder = path.join(besides(repo), name);
+
+  const before = worktrees.find((worktree) => worktree.folder === folder);
+  const cut = before === undefined ? null : cutOff(repo, before);
+  if (cut !== null) throw new HiveError(`This card has a worktree already, ${folder}, but ${cut.text}:\n${cut.clear.map((line) => `  ${line}`).join("\n")}`);
+  const reword = "If this card was started before, carry it on from its own folder. If it is another card, start it in other words.";
+  if (hasBranch(checkout, branch)) throw new HiveError(`There is a branch ${branch} already. ${reword}`);
+  if (existsSync(folder)) throw new HiveError(`There is a folder ${folder} already. ${reword}`);
+  if (!hasOrigin(checkout)) {
+    throw new HiveError("A card starts from the default branch of the repo's origin, and this repo has no remote called origin.");
+  }
+
+  attempt("Couldn't fetch from origin", () => fetch(checkout)); // The agents compare their work with origin's branches as they are here.
+  const latest = latestOf(checkout);
+  const { design } = readRepo(checkout, latest); // No step could start with what hive can't take, so nothing is made then.
+
+  // The branch is made first, on its own: once that works, the branch and the folder are this card's to clear away.
+  attempt(`Couldn't make the branch ${branch}`, () => git(checkout, "branch", "--no-track", branch, latest.commit));
+  attempt(`Couldn't make a worktree at ${folder}`, () => {
+    try {
+      git(checkout, "worktree", "add", "--quiet", folder, branch);
+      copyDesigns(folder, design); // So that the repo's designs are there before the first step looks.
+      copyKeptDesign(folder, card); // And those of the card that this one is a part of.
+    } catch (error) {
+      const clear = [
+        () => git(checkout, "worktree", "remove", "--force", folder),
+        () => git(checkout, "branch", "--quiet", "-D", branch),
+        () => rmdirSync(path.dirname(folder)), // Unless it holds other cards.
+      ];
+      for (const remove of clear) {
+        try {
+          remove();
+        } catch {
+          // It may never have been made. Each of the others is still to go, and why git failed first is what there is to say.
+        }
+      }
+      throw error;
+    }
+  });
+  return { folder, branch };
+}
+
+/** How often a fetch is tried while others keep getting there first. */
+const MOST_FETCHES = 5;
+
+function fetch(checkout: string, tries = MOST_FETCHES): void {
+  try {
+    git(checkout, "fetch", "--quiet", "origin");
+  } catch (error) {
+    if (tries === 1 || !wasOvertaken(error)) throw error;
+    fetch(checkout, tries - 1);
+  }
+}
+
+/** Whether a fetch failed only since another one moved the same branch meanwhile, such as that of a card started at the same time. Tried again, it finds the branch moved. */
+function wasOvertaken(error: unknown): boolean {
+  return saidBy(error).includes("cannot lock ref");
+}
+
+/** The folder that holds the worktrees of the repo's cards. */
+export function besides(repo: string): string {
+  return `${repo}-worktrees`;
+}
+
+function hasBranch(checkout: string, branch: string): boolean {
+  return works(checkout, "show-ref", "--verify", `refs/heads/${branch}`);
+}
+
+/** What to say of a card whose worktree, in `folder`, is on no branch. */
+export function offBranch(folder: string): string {
+  const own = CARD_BRANCH + path.basename(folder);
+  return `its worktree is on no branch, and needs to go back to ${hasBranch(folder, own) ? own : "its own"}`;
+}
+
+/** What to say of a card whose start was cut off, and the commands that clear it away. */
+export interface CutOff {
+  text: string;
+  clear: string[];
+}
+
+/** That of the card in a worktree with no run, or null when hive didn't make the worktree, or the card is being started right now. */
+export function cutOffStart(repo: string, worktree: Worktree | OffBranch): CutOff | null {
+  // This comes before cutOff looks for the run, since a hive saves that before it lets go of the start.
+  return isStarting(repo, path.basename(worktree.folder)) ? null : cutOff(repo, worktree);
+}
+
+/** As cutOffStart, also when the card is being started. */
+function cutOff(repo: string, { folder, branch }: Worktree | OffBranch): CutOff | null {
+  const own = CARD_BRANCH + path.basename(folder);
+  const isOurs = path.dirname(folder) === besides(repo) && (branch === own || (branch === null && hasBranch(repo, own)));
+  if (!isOurs || readRun(folder) !== null) return null;
+  const loses = workIn(folder, own);
+  return {
+    text: `its start was cut off, and it has no run. Clear it away to start the card again${loses === "" ? "" : `, but that loses its ${loses}`}`,
+    // Forced twice, as git takes a worktree that it was stopped in the middle of making for a locked one.
+    clear: [`cd "${repo}"`, `git worktree remove --force --force "${folder}"`, `git branch -D ${own}`],
+  };
+}
+
+/** The work in a worktree that would go with it and its branch, or nothing when there is none. */
+function workIn(folder: string, branch: string): string {
+  try {
+    const changes = git(folder, "--no-optional-locks", "status", "--porcelain") !== "";
+    const commits = git(folder, "rev-list", "--max-count=1", "HEAD", `refs/heads/${branch}`, "--not", "--remotes=origin") !== "";
+    return [...(changes ? ["changes that aren't committed"] : []), ...(commits ? ["commits that aren't on origin"] : [])].join(" and ");
+  } catch {
+    return "work, if it has any"; // Git was stopped so early that it can't tell.
+  }
+}
+
+/** The main folder of the repo that `checkout` is of, and each worktree made from it. */
+export function worktreesOf(checkout: string): { repo: string; worktrees: (Worktree | OffBranch)[] } {
+  // Git lists the main folder first, whichever of the repo's worktrees this is.
+  const [main, ...others] = git(checkout, "worktree", "list", "--porcelain").split("\n\n");
+  const line = (worktree: string, name: string) => worktree.split("\n").find((text) => text.startsWith(`${name} `))?.slice(name.length + 1);
+  const worktrees = others.flatMap((worktree) => {
+    const [folder, branch] = [line(worktree, "worktree")!, line(worktree, "branch")?.replace("refs/heads/", "") ?? null];
+    return isWorktree(folder) ? [{ folder, branch }] : [];
+  });
+  return { repo: line(main!, "worktree")!, worktrees };
+}
+
+/** Whether the worktree is still there. Git lists one that was deleted too, and something may have made its folder again since, such as a dev server. */
+export function isWorktree(folder: string): boolean {
+  return existsSync(path.join(folder, ".git"));
+}
+
+/**
+ * Removes a card's worktree and its branch, here and on origin, once its pull
+ * request has merged with `commit` as its newest. When that would lose work,
+ * it removes nothing and gives back why.
+ */
+export function removeWorktree({ folder, branch }: Worktree, commit: string): string | null {
+  const { repo } = worktreesOf(folder);
+  if (git(folder, "status", "--porcelain") !== "") return "it has changes that aren't committed";
+  // The pull request may have gone on from here on GitHub, so its newest commit may have to be fetched.
+  const merged = () => works(folder, "merge-base", "--is-ancestor", "HEAD", commit);
+  if (!merged() && !(works(folder, "fetch", "--quiet", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
+  const ours = branch.startsWith(CARD_BRANCH);
+  try {
+    // The branch on origin goes first, since a card whose worktree is gone isn't looked at again. GitHub may have deleted it already.
+    const there = ours ? git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split("\t")[0]! : "";
+    if (there !== "" && there !== commit) return "its branch on GitHub has changed since the merge";
+    // The lease has origin refuse when someone pushes meanwhile. No code is pushed, so the repo's pre-push hook has nothing to check.
+    if (there !== "") git(repo, "push", "--quiet", "--no-verify", `--force-with-lease=refs/heads/${branch}:${commit}`, "origin", `:refs/heads/${branch}`);
+    git(repo, "worktree", "remove", folder);
+    git(repo, "branch", "--quiet", "-D", branch); // GitHub has its commits. After a squash, -d would refuse.
+    if (ours) git(repo, "update-ref", "-d", `refs/remotes/origin/${branch}`); // Git keeps this one when GitHub deleted the branch.
+    return null;
+  } catch (error) {
+    return `git can't remove it: ${saidBy(error)}`;
+  }
+}
+
+/**
+ * Removes the worktree of a card that nothing was built in, and its branch.
+ * Origin never got that, so a branch of the same name there isn't this card's.
+ * When this would lose work, it removes nothing and gives back why.
+ */
+export function dropWorktree(folder: string): string | null {
+  const { repo } = worktreesOf(folder);
+  let main: Latest;
+  try {
+    main = latestOf(repo);
+  } catch (error) {
+    return wrongWith(error);
+  }
+  const branch = CARD_BRANCH + path.basename(folder);
+  const tip = git(repo, "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`);
+  if (git(folder, "status", "--porcelain") !== "") return "it has changes that aren't committed";
+  // The worktree may have gone off its branch, so what each is at has to be there.
+  for (const commit of tip === "" ? ["HEAD"] : ["HEAD", tip]) {
+    if (!works(folder, "merge-base", "--is-ancestor", commit, main.commit)) return `it has commits that aren't on ${main.branch}`;
+  }
+  try {
+    git(repo, "worktree", "remove", folder);
+    if (tip !== "") git(repo, "branch", "--quiet", "-D", branch);
+    return null;
+  } catch (error) {
+    return `git can't remove it: ${saidBy(error)}`;
+  }
+}
+
+/** The folder for a checkout called `name` that is thrown away after use, beside the worktrees of the repo's cards. */
+export function throwawayOf(checkout: string, name: string): string {
+  return path.join(besides(worktreesOf(checkout).repo), name);
+}
+
+/** Makes a worktree in `folder` at `commit`, on no branch. What a failure leaves of it is for removeThrowaway too. */
+export function makeThrowaway(checkout: string, folder: string, commit: string): void {
+  attempt(`Couldn't make a worktree at ${folder}`, () => git(checkout, "worktree", "add", "--quiet", "--detach", folder, commit));
+}
+
+/** How often a git that a signal ended is run again, as by a Ctrl-C while the worktree goes. */
+const MOST_REMOVALS = 5;
+
+/** Removes the worktree in `folder` with all that is in it, however far the making of it got. Gives back why when it can't. */
+export function removeThrowaway(checkout: string, folder: string, tries = MOST_REMOVALS): string | null {
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3 }); // Not by git, which a signal could end halfway.
+    const isListed = git(checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${folder}`);
+    // Forced twice, as git takes a worktree that it was stopped in the middle of making for a locked one.
+    if (isListed) git(checkout, "worktree", "remove", "--force", "--force", folder);
+  } catch (error) {
+    if (tries > 1 && (error as { signal?: string | null }).signal) return removeThrowaway(checkout, folder, tries - 1);
+    return saidBy(error);
+  }
+  try {
+    rmdirSync(path.dirname(folder));
+  } catch {
+    // It holds the repo's cards, or was never made.
+  }
+  return null;
+}
+
+/**
+ * Brings the default branch in the repo's main folder up to date with
+ * origin's, as a pull would. Gives back its name when that moved it. When it
+ * can't be done by going straight forward, with no work there touched, it
+ * changes nothing and says why.
+ */
+export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Promise<string | null> {
+  const latest = askOrigin(repo);
+  const { branch, commit } = latest;
+  const own = `refs/heads/${branch}`;
+  try {
+    // A connection that was cut, as when the computer slept, could otherwise keep the watch waiting for good.
+    await promisify(execFile)("git", ["fetch", "--quiet", "origin", branch], { cwd: repo, timeout: 60_000 });
+  } catch (error) {
+    if (tries > 1 && wasOvertaken(error)) return pullDefaultBranch(repo, tries - 1);
+    throw new HiveError(`Couldn't fetch from origin: ${saidBy(error)}`);
+  }
+  bringIn(repo, latest); // The fetch has it, unless the branch was moved back meanwhile.
+  if (works(repo, "merge-base", "--is-ancestor", commit, own)) return null;
+
+  const behind = (why: string) => new HiveError(`${branch} isn't up to date, since ${why}`);
+  const on = git(repo, "branch", "--show-current");
+  if (on !== branch) throw behind(`the checkout is on ${on || "no branch"}`);
+  if (!works(repo, "merge-base", "--is-ancestor", own, commit)) throw behind("it has commits that aren't on GitHub");
+  const before = git(repo, "rev-parse", own); // Only here, since the repo may have no such branch while it is on another.
+  try {
+    // Left to itself, git overwrites an ignored file that is in the way, such as a .env, and may stash edits and fail to put them back.
+    git(repo, "merge", "--ff-only", "--quiet", "--no-overwrite-ignore", "--no-autostash", commit);
+  } catch (error) {
+    throw behind(`git can't pull it: ${saidBy(error)}`);
+  }
+  // A Ctrl-C that ends the git above makes it seem that there was something to bring in.
+  return git(repo, "rev-parse", own) === before ? null : branch;
+}
+
+/** Runs git commands that may fail for reasons only git knows, and passes on what git said. */
+function attempt(failure: string, run: () => void): void {
+  try {
+    run();
+  } catch (error) {
+    throw new HiveError(`${failure}: ${saidBy(error)}`);
+  }
+}
+
+/** What to tell the human of an error. A HiveError says all that they need. Anything else is a fault in hive. */
+export function wrongWith(error: unknown): string {
+  return error instanceof HiveError ? error.message : `hive itself went wrong: ${saidBy(error).split("\n")[0]}`;
+}

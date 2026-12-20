@@ -8,7 +8,7 @@ import path from "node:path";
 import { appendLine, linesIn, readLines } from "../log.ts";
 import { isOwnName, ownName } from "./reach.ts";
 import { hiveFolder } from "../files.ts";
-import { worktreesOf } from "../worktree.ts";
+import { worktreesOf } from "../git/worktree.ts";
 
 /** One run of the tests that ended by itself. */
 export interface Use {

@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { TestContext } from "node:test";
+import { PAIRED, TEST_MESSAGE } from "../../src/notify/run.ts";
+import { CLI, LIMIT, otherComputer, test, until } from "../dispatching.ts";
+import { fakeKeychain } from "../fake-claude.ts";
+import { TOKEN, fakeTelegram } from "../fake-telegram.ts";
+import type { Fails, FakeTelegram } from "../fake-telegram.ts";
+
+/** A computer of its own, with no token but what the fake gives, and the fake. */
+function computer(t: TestContext, options: Parameters<typeof fakeTelegram>[1] = {}) {
+  const { home, env } = otherComputer(t);
+  const telegram = fakeTelegram(t, options);
+  const all = { ...env, HIVE_TELEGRAM_TOKEN: undefined, NODE_OPTIONS: undefined, ...telegram.env };
+  const hive = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd: home, env: all, encoding: "utf8", timeout: LIMIT });
+  const file = (name: string) => path.join(home, ".hive/notifier", name);
+  const saved = (name: string) => (existsSync(file(name)) ? readFileSync(file(name), "utf8").trim() : null);
+  return { home, env: all, telegram, hive, saved, file };
+}
+
+/** Starts hive notifier, and waits until it reads the updates. */
+async function startNotifier(t: TestContext, { home, env }: { home: string; env: NodeJS.ProcessEnv }) {
+  const running = spawn(process.execPath, [CLI, "notifier"], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  const ended = once(running, "close").then(([code]) => code as number | null);
+  t.after(() => void running.kill("SIGKILL"));
+  await until("the notifier reads the updates", () => said.includes("Ctrl-C") || running.exitCode !== null);
+  assert.equal(running.exitCode, null, said);
+  return { running, said: () => said, ended, stop: async () => (running.kill("SIGTERM"), await ended) };
+}
+
+test("a second hive notifier on the same computer refuses, and the first goes on until it is stopped", async (t) => {
+  const mac = computer(t);
+  const first = await startNotifier(t, mac);
+  assert.match(first.said(), /^Reading what is sent to the bot @hive_test_bot\. /);
+  const second = mac.hive("notifier");
+  assert.deepEqual([second.status, second.stdout, second.stderr], [1, "", "A notifier is running already on this computer, and only one can read the bot's updates. To run it here instead, stop that one first.\n"]);
+  assert.equal(first.running.exitCode, null);
+  assert.equal(await first.stop(), 130);
+  assert.ok(!existsSync(mac.file("lock")));
+});
+
+const SAVE = 'security add-generic-password -U -s hive-telegram -a "$USER" -w';
+
+for (const args of [[], ["pair"], ["unpair"], ["test"]]) {
+  test(`${["hive notifier", ...args].join(" ")} with no token in its variable or the keychain says how to save one`, async (t) => {
+    const mac = computer(t, { token: null });
+    const { status, stdout, stderr } = mac.hive("notifier", ...args);
+    assert.deepEqual([status, stdout], [1, ""]);
+    assert.ok(stderr.startsWith("HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, in an item called hive-telegram."), stderr);
+    assert.ok(stderr.endsWith(`\n  ${SAVE}\n`), stderr);
+    assert.deepEqual(mac.telegram.asked(), []);
+    assert.equal(mac.saved("code"), null);
+  });
+}
+
+test("with no token in its variable, hive notifier test takes the one in the keychain item hive-telegram", async (t) => {
+  const asked = fakeKeychain(t, { "hive-telegram": "987:from-the-keychain" });
+  const mac = computer(t, { token: null });
+  mkdirSync(path.dirname(mac.file("chat")), { recursive: true });
+  writeFileSync(mac.file("chat"), "111\n");
+  const { status, stderr } = mac.hive("notifier", "test");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.deepEqual(asked(), ["find-generic-password -s hive-telegram -w"]);
+  assert.deepEqual(mac.telegram.asked().map(({ token, method }) => [token, method]), [["987:from-the-keychain", "sendMessage"]]);
+});
+
+const [A, B] = [111, 222];
+
+/** One thing that is done while the notifier runs: hive notifier pair, which is to refuse with `refused`, hive notifier unpair, or a chat that sends the bot what `text` gives of the codes made so far. */
+type Step = ["pair"] | ["pair refused"] | ["unpair"] | ["send", number, (codes: string[]) => string];
+const last = (codes: string[]) => codes.at(-1)!;
+const paired = (chat: number) => `Paired with chat ${chat}.`;
+const ignored = (chat: number) => `Ignored an update from chat ${chat}, which isn't paired.`;
+
+/** Each row is what is done, the chat that is paired then, the messages that the bot sent, and the notifier's lines about chats. */
+const PAIRINGS: [what: string, steps: Step[], chat: number | null, sent: [number, string][], lines: string[]][] = [
+  ["the right code pairs its chat", [["pair"], ["send", A, last]], A, [[A, PAIRED]], [paired(A)]],
+  ["/start with the code pairs its chat", [["pair"], ["send", A, (codes) => `/start ${last(codes)}`]], A, [[A, PAIRED]], [paired(A)]],
+  ["a wrong code pairs nothing and gets no answer", [["pair"], ["send", A, () => "WRONGCOD"]], null, [], [ignored(A)]],
+  ["a second chat that sends the same code after pairing gets no answer", [["pair"], ["send", A, last], ["send", B, last]], A, [[A, PAIRED]], [paired(A), ignored(B)]],
+  ["a stranger after pairing gets no answer, and only its chat is noted", [["pair"], ["send", A, last], ["send", B, () => "my secret words"]], A, [[A, PAIRED]], [paired(A), ignored(B)]],
+  ["unpair forgets the chat, the old code is spent, and a new code pairs another", [["pair"], ["send", A, last], ["unpair"], ["pair"], ["send", A, (codes) => codes[0]!], ["send", B, last]], B, [[A, PAIRED], [B, PAIRED]], [paired(A), ignored(A), paired(B)]],
+  ["pair refuses while a chat is paired", [["pair"], ["send", A, last], ["pair refused"], ["send", B, last]], A, [[A, PAIRED]], [paired(A), ignored(B)]],
+];
+
+for (const [what, steps, chat, sent, lines] of PAIRINGS) {
+  test(`pairing: ${what}`, async (t) => {
+    const mac = computer(t);
+    const notifier = await startNotifier(t, mac);
+    const codes: string[] = [];
+    const texts: string[] = [];
+    for (const step of steps) {
+      if (step[0] === "pair") {
+        const { status, stdout, stderr } = mac.hive("notifier", "pair");
+        assert.deepEqual([status, stderr], [0, ""]);
+        const [, code] = /^Send this code to the bot in Telegram, from the chat that is to be paired:\n {2}(\S+)\n/.exec(stdout) ?? [];
+        assert.match(code ?? "", /^[A-Z0-9]{8}$/, stdout);
+        assert.ok(!stdout.includes("No notifier runs"), stdout);
+        assert.notEqual(code, codes.at(-1));
+        codes.push(code!);
+        assert.equal(mac.saved("code"), code);
+        assert.equal(statSync(mac.file("code")).mode & 0o777, 0o600);
+      } else if (step[0] === "pair refused") {
+        const { status, stdout, stderr } = mac.hive("notifier", "pair");
+        assert.deepEqual([status, stdout], [1, ""]);
+        assert.ok(stderr.startsWith(`The chat ${A} is paired already, and only one can be. To pair another, unpair that one first:`), stderr);
+      } else if (step[0] === "unpair") {
+        const { status, stdout, stderr } = mac.hive("notifier", "unpair");
+        assert.deepEqual([status, stderr], [0, ""]);
+        assert.ok(stdout.startsWith("The chat "), stdout);
+        assert.equal(mac.saved("chat"), null);
+      } else {
+        const text = step[2](codes);
+        texts.push(text);
+        mac.telegram.send(step[1], text);
+        const offset = String(100 + mac.telegram.count());
+        await until("the notifier has taken the update", () => mac.saved("offset") === offset);
+      }
+    }
+    assert.equal(mac.saved("chat"), chat === null ? null : String(chat));
+    assert.deepEqual(mac.telegram.asked().filter(({ method }) => method === "sendMessage").map(({ body }) => [body.chat_id, body.text]), sent);
+    assert.deepEqual(notifier.said().split("\n").filter((line) => /^(Paired|Ignored)/.test(line)), lines);
+    for (const text of texts) assert.ok(!notifier.said().includes(text), `${text} is not in what the notifier said`);
+    assert.equal(await notifier.stop(), 130);
+  });
+}
+
+/** Each row is whether a chat is paired, how hive notifier test ends, what it says, and the messages that the bot sent. */
+const TESTS: [what: string, chat: string | null, status: number, says: (output: { stdout: string; stderr: string }) => boolean, sent: [number, string][]][] = [
+  ["sends the test message to the chat that is paired, with no notifier running", "111", 0, ({ stdout, stderr }) => stdout === "The test message was sent to the chat 111.\n" && stderr === "", [[A, TEST_MESSAGE]]],
+  ["says to pair first when no chat is paired, and sends nothing", null, 1, ({ stdout, stderr }) => stdout === "" && stderr.startsWith("No chat is paired, so there is none to send a test message to. Pair one first:"), []],
+];
+for (const [what, chat, status, says, sent] of TESTS) {
+  test(`hive notifier test ${what}`, async (t) => {
+    const mac = computer(t);
+    if (chat !== null) {
+      mkdirSync(path.dirname(mac.file("chat")), { recursive: true });
+      writeFileSync(mac.file("chat"), `${chat}\n`);
+    }
+    const done = mac.hive("notifier", "test");
+    assert.equal(done.status, status, done.stderr);
+    assert.ok(says(done), JSON.stringify(done));
+    assert.deepEqual(mac.telegram.asked().map(({ method, body }) => [method, body.chat_id, body.text]), sent.map(([chat, text]) => ["sendMessage", chat, text]));
+  });
+}
+
+/** All that is in the files in `folder`, and in those of its folders. */
+function allIn(folder: string): string {
+  if (!existsSync(folder)) return "";
+  return readdirSync(folder, { recursive: true, encoding: "utf8" }).map((name) => path.join(folder, name)).filter((file) => statSync(file).isFile()).map((file) => readFileSync(file, "utf8")).join("\n");
+}
+
+const LEAKS: [fails: Fails, args: string[]][] = [
+  ["throws", ["test"]],
+  ["refuses", ["test"]],
+  ["throws", []],
+  ["refuses", []],
+];
+for (const [fails, args] of LEAKS) {
+  test(`when Telegram ${fails === "throws" ? "can't be reached" : "refuses"} with an error that quotes its URL, ${["hive notifier", ...args].join(" ")} says so without the token`, async (t) => {
+    const mac = computer(t, { fails });
+    mkdirSync(path.dirname(mac.file("chat")), { recursive: true });
+    writeFileSync(mac.file("chat"), "111\n");
+    const { status, stdout, stderr } = mac.hive("notifier", ...args);
+    assert.equal(status, 1, stderr);
+    assert.match(stderr, fails === "throws" ? /^Telegram couldn't be reached for / : /^Telegram refused the bot's token: Unauthorized: https:\/\/api\.telegram\.org\/bot<the token>\//);
+    const secret = TOKEN.split(":")[1]!;
+    for (const [where, text] of [["stdout", stdout], ["stderr", stderr], ["~/.hive", allIn(path.join(mac.home, ".hive"))]]) assert.ok(!text!.includes(secret), `the token is in ${where}: ${text}`);
+  });
+}
