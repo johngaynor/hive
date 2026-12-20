@@ -42,7 +42,7 @@ import { lockWatch, watchOf } from "./watch/watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./card/start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./spec/space.ts";
 import type { SpaceListing } from "./spec/space.ts";
-import { changeRepo, newSpace, removeSpace, renameSpace, setFactory } from "./spec/space-edit.ts";
+import { changeRepo, newSpace, removeSpace, renameSpace, setDesign, setFactory } from "./spec/space-edit.ts";
 import type { SpaceChange, SpaceRemoval } from "./spec/space-edit.ts";
 import type { CardStart, Handoff } from "./card/step.ts";
 import { hearInterrupt } from "./card/stop.ts";
@@ -72,6 +72,11 @@ const USAGE = `Usage:
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
                               Each check is made first, and a refusal writes nothing. --dry-run and --json as above
+  hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
+  hive space design <space> <system|prototypes> --remove [--dry-run] [--json]
+                              Set the link of that design under design in the space's hive.yaml, one https://claude.ai/ link with
+                              artifact in its path, or with --remove take it out. The file's comments and other keys stay as they were,
+                              and cards under way keep their copy. Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space repo <space> <main folder> [--dry-run] [--json]
   hive space repo <space> --remove [--dry-run] [--json]
                               Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
@@ -157,6 +162,7 @@ try {
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
   else if (command === "space" && args[0] === "factory") spaceFactory(args.slice(1));
+  else if (command === "space" && args[0] === "design") spaceDesign(args.slice(1));
   else if (command === "space" && args[0] === "repo") spaceRepo(args.slice(1));
   else if (command === "space" && args[0] === "rename") await spaceRename(args.slice(1));
   else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
@@ -302,6 +308,25 @@ function spaceFactory(rest: string[]): void {
   sayChange(values.json === true, () => setFactory({ space: positionals[0]!, factory: positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
     written ? `Set the factory of the space ${space} in ${folder}:` : `The factory of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`,
   );
+}
+
+/** hive space design, with what follows `design`: sets the link of a design that the space's hive.yaml names, or with --remove takes it out, and says what it wrote, as spaceFactory does. A set of arguments that it can't take is the usage, with exit 2. */
+function spaceDesign(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  const remove = values.remove === true;
+  if (positionals.length !== (remove ? 2 : 3)) return fail(USAGE, 2);
+  const [name, kind] = [positionals[0]!, positionals[1]!];
+  sayChange(values.json === true, () => setDesign({ space: name, kind, link: remove ? null : positionals[2]!, dryRun: values["dry-run"] === true }), ({ space, folder, written, hiveYaml }) => {
+    if (remove && hiveYaml.removed.length === 0) return `Nothing to take out of the space ${space} in ${folder}:`;
+    if (remove) return written ? `Took the ${kind} design out of the space ${space} in ${folder}:` : `The ${kind} design of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
+    return written ? `Set the ${kind} design of the space ${space} in ${folder}:` : `The ${kind} design of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`;
+  });
 }
 
 /** Says what `change` did, under the header that `header` gives it, or with `json` all of it for a program. A refusal with `json` is { refused } on stdout, with exit 1, and without it is thrown. */
