@@ -5,7 +5,9 @@
 // off doesn't keep it from Stop, since only those who use Telegram need one: the
 // Services tab starts it on its own then. Folded, it is only
 // the three icons, one above the other. switch.js draws the icons and the button,
-// and watching.js has what the icons say and how high this is.
+// and watching.js has what the icons say and how high this is. ServicesSwitch
+// has what the button does, and the bar's Services widget, which bar.js draws,
+// has one of its own at Regular, which does the same.
 //
 // main.js reads them along with the cards. The section goes only by its own
 // button. The Services tab goes by what was pressed here too, since
@@ -65,28 +67,34 @@ function services() {
   ];
 }
 
-export class ServicesSection {
+/**
+ * The one button for all three services, as the sidebar's Services section has
+ * it, and the bar's Services widget at Regular, each with one of its own: what
+ * it starts and stops, and what is on its way up or out after its clicks.
+ */
+export class ServicesSwitch {
   starting = new Map(); // What Start has just started, with a number for that Start, so that only its own timer ends it.
   stopping = new Set(); // What Stop has interrupted, each by its keyOf, until it has ended.
   starts = 0;
-  height = null; // What the layout was last asked for, so that the first draw always asks.
 
-  draw(t, narrow) {
-    this.fit(narrow);
-    const both = services().map((service) => {
+  /** The services, as services() has them, each with the tab it runs in, and whether a click here has it on its way up or out. */
+  marked() {
+    return services().map((service) => {
       const { at, of } = service;
       const running = at?.running;
       return { ...service, at: at && { ...at, tab: running && tabOf(running.pid), starting: !running && this.starting.has(of), stopping: !!running && this.stopping.has(keyOf(running)) } };
     });
-    return section(t, narrow, both, { Start: (these, cx) => this.start(these, cx), Stop: (these, cx) => this.stop(these, cx) });
   }
 
-  /** Herdr is asked to resize the section's block when the sidebar is folded or unfolded. */
-  fit(narrow) {
-    const height = heightOf(narrow);
-    if (height === this.height) return;
-    this.height = height;
-    if (!checking()) run("layout.resize", { id: "hive-services", px: height });
+  /** What the button's clicks do, by its word. */
+  clicks() {
+    return { Start: (these, cx) => this.start(these, cx), Stop: (these, cx) => this.stop(these, cx) };
+  }
+
+  /** The button for `all`, as marked() gives them: its word, the services a click is for, whether it can be pressed, its tip, and what a click does. */
+  button(all = this.marked()) {
+    const { label, these, can } = buttonOf(all);
+    return { label, can, tip: tipFor(label, these), click: (cx) => this.clicks()[label](these, cx) };
   }
 
   start(these, cx) {
@@ -120,6 +128,24 @@ export class ServicesSection {
   }
 }
 
+export class ServicesSection {
+  switch = new ServicesSwitch();
+  height = null; // What the layout was last asked for, so that the first draw always asks.
+
+  draw(t, narrow) {
+    this.fit(narrow);
+    return section(t, narrow, this.switch.marked(), this.switch.clicks());
+  }
+
+  /** Herdr is asked to resize the section's block when the sidebar is folded or unfolded. */
+  fit(narrow) {
+    const height = heightOf(narrow);
+    if (height === this.height) return;
+    this.height = height;
+    if (!checking()) run("layout.resize", { id: "hive-services", px: height });
+  }
+}
+
 /** What the button says and which services a click is for, of those that it starts and stops. It is Stop only when one of them runs and all that can be started does, but for those that are optional. It can be pressed when there is something to do, and nothing is on its way up or out. */
 function buttonOf(all) {
   const both = all.filter(({ words }) => words.command !== undefined);
@@ -129,6 +155,7 @@ function buttonOf(all) {
   return { label, these, can: these.length > 0 && !both.some(({ at }) => at?.starting || at?.stopping) };
 }
 
+/** What hovering the button says it does. */
 function tipFor(label, these) {
   const named = these.map(({ words }) => words.command);
   const commands = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named.join("");
