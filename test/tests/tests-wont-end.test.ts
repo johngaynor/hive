@@ -1,3 +1,4 @@
+// Starts hive: test
 // Every test that has hive end a run here as overdue is in this file, so that no
 // two of them run at once. All test files share one process group, and hive takes
 // a process in it whose parent has ended for one of the run's own. So such a run

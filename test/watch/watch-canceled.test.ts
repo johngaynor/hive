@@ -1,3 +1,4 @@
+// Starts hive: run, carry-on
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";

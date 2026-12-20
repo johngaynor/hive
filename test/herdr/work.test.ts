@@ -256,33 +256,35 @@ async function testable(wifi = WIFI) {
   };
   return { cx, cell, texts, click, answer };
 }
-const TESTED = says({ down: 212.4, up: 48.1 });
+const TESTED = says({ down: 975.66, up: 31.36, idle: 33.17, loaded: 103.5 });
 
 /** Each row is how long after the test the cell is drawn, and how old it says the test is. */
 const AGES: [after: number, said: string][] = [[0, "just now"], [59_000, "just now"], [90_000, "1m ago"], [3 * 3600_000, "3h ago"]];
 for (const [after, said] of AGES) {
-  test(`a click on the Wi-Fi cell runs one measured test, and the cell then shows the download and upload, and ${said} ${after / 1000}s after it, beside the link and signal, which still update`, async (t) => {
+  test(`a click on the Wi-Fi cell runs one measured test, and the cell then shows the download and upload, the idle and loaded latency, and ${said} ${after / 1000}s after it, with the whole line in its tooltip, beside the link and signal, which still update`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
-    const { cx, texts, click, answer } = await testable();
+    const { cx, cell, texts, click, answer } = await testable();
     click();
     assert.equal(testsAsked().length, 1);
     await answer(TESTED);
     t.mock.timers.setTime(1_000_000_000_000 + after);
-    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", `↓212 ↑48 Mbps · ${said}`, "Link with the router"]);
+    const line = `↓976 ↑31 Mbps · 33 ms idle · 104 ms loaded · ${said}`;
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", line, "Link with the router"]);
+    assert.equal(drawn(cell()).ids.get("wifi-test").tip, line, "the line is cut short in the cell, so its tooltip has all of it");
     tickAll(cx);
     const at = world.asked.findLastIndex(([, args]: [string, string[]]) => path.basename(args[0]!) === "wifi.ts" && !args.includes("--test"));
     world.reads[at](says({ rate: 144, signal: -71 }));
     await new Promise(setImmediate);
-    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", "-71 dBm", "–", "in use", `↓212 ↑48 Mbps · ${said}`, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", "-71 dBm", "–", "in use", line, "Link with the router"]);
     assert.equal(testsAsked().length, 1, "a read asks for no test");
   });
 }
 
-test("on Ethernet, a click on the cell runs one measured test, and the cell then shows the download and upload under Ethernet's rate", async () => {
+test("on Ethernet, a click on the cell runs one measured test, and the cell then shows the download and upload under Ethernet's rate, and no latency when the test gave none", async () => {
   const { texts, click, answer } = await testable(ETHERNET);
   click();
   assert.equal(testsAsked().length, 1);
-  await answer(TESTED);
+  await answer(says({ down: 212.4, up: 48.1 }));
   assert.deepEqual(texts(), ["Ethernet", "2500 Mbps", "–", "in use", "↓212 ↑48 Mbps · just now", "Wired link with the router"]);
 });
 

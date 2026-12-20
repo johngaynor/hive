@@ -1,3 +1,4 @@
+// Starts hive: run, resume
 import assert from "node:assert/strict";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";

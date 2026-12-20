@@ -58,7 +58,7 @@ const WIFI_SAMPLES = {
 /** Each state of the measured test, which `herdr-app check` draws in a connected Wi-Fi cell. `ago` is how long before the draw it ended. */
 const TEST_SAMPLES = {
   testing: { speed: null, busy: true },
-  tested: { speed: { down: 212.4, up: 48.1, ago: 120_000 }, busy: false },
+  tested: { speed: { down: 975.66, up: 31.36, idle: 33.17, loaded: 103.5, ago: 120_000 }, busy: false },
   failed: { speed: { problem: "networkQuality gave no answer in 90 seconds" }, busy: false },
 };
 /** Each state of the traffic in use, in Mbps, which `herdr-app check` draws in a cell on Ethernet: some, with no test; none yet; and an upload near the last test's, which is orange. */
@@ -169,7 +169,7 @@ export function samples(t) {
     const at = row === null ? null : { ...row, since: row.since === null ? null : Date.now() + row.since * 60_000 };
     const width = narrow ? 44 : 320;
     const cell = cellOf(at, { history, now }, at?.state === "busy" ? 1 : 0, problem, row?.name ?? HERE);
-    const ended = speed !== null && "ago" in speed ? { down: speed.down, up: speed.up, at: Date.now() - speed.ago } : speed;
+    const ended = speed !== null && "ago" in speed ? { down: speed.down, up: speed.up, idle: speed.idle, loaded: speed.loaded, at: Date.now() - speed.ago } : speed;
     const tested = { line: speedText(ended, busy), traffic: trafficText(traffic, measured), test() {} };
     return div().id(`work-sample-${id}`).w(width).h(workHeight(width, narrow)).flex_none().child(block(t, narrow, cell, width, wifi, tested));
   };

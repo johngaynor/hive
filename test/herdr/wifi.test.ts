@@ -96,7 +96,16 @@ for (const [what, stdout, bytes] of COUNTERS) {
 
 // Each row is what `networkQuality -c` prints, and what the test gave.
 const TESTS: [what: string, json: string, speed: Speed][] = [
-  ["a good result", JSON.stringify({ dl_throughput: 212_400_000, ul_throughput: 48_100_000, responsiveness: 1200 }), { down: 212.4, up: 48.1 }],
+  ["a good result", JSON.stringify({ dl_throughput: 212_400_000, ul_throughput: 48_100_000, responsiveness: 1200 }), { down: 212.4, up: 48.1, loaded: 50 }],
+  // What macOS 27.2.1 printed, cut to the fields that matter, with its own spacing.
+  [
+    "as macOS prints it, with the idle latency and the responsiveness in RPM",
+    '{\n  "base_rtt" : 33.171375274658203,\n  "cli_options" : [\n    "-c"\n  ],\n  "dl_throughput" : 975656256,\n  "interface_name" : "en12",\n  "responsiveness" : 579.489501953125,\n  "test_endpoint" : "uschi5-edge-fx-018.aaplimg.com",\n  "ul_throughput" : 31362428\n}\n',
+    { down: 975.656256, up: 31.362428, idle: 33.171375274658203, loaded: 60000 / 579.489501953125 },
+  ],
+  ["with no idle latency", JSON.stringify({ dl_throughput: 212_400_000, ul_throughput: 48_100_000, responsiveness: 600 }), { down: 212.4, up: 48.1, loaded: 100 }],
+  ["with a responsiveness of nothing", JSON.stringify({ base_rtt: 18.4, dl_throughput: 212_400_000, ul_throughput: 48_100_000, responsiveness: 0 }), { down: 212.4, up: 48.1, idle: 18.4 }],
+  ["with latencies that aren't numbers", JSON.stringify({ base_rtt: "18", dl_throughput: 212_400_000, ul_throughput: 48_100_000, responsiveness: null }), { down: 212.4, up: 48.1 }],
   ["with no figures", JSON.stringify({ responsiveness: 1200 }), { problem: "networkQuality gave no figures" }],
   ["with figures of nothing", JSON.stringify({ dl_throughput: 0, ul_throughput: 48_100_000 }), { problem: "networkQuality gave no figures" }],
   ["garbled", "{ not json", { problem: "networkQuality didn't say how the test went" }],

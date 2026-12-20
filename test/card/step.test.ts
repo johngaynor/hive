@@ -1,3 +1,4 @@
+// Starts hive: none
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -1068,24 +1069,79 @@ for (const step of ["plan", "build", "review", "pr"]) {
   }
 }
 
-/** Each row is whether the repo's prototypes doc is saved, and a card that links an artboard of it, and may link a design of its own as well. */
-const PROTOTYPE_ARTBOARDS: [what: string, saved: boolean, card: string][] = [
-  ["saved", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A.`],
-  ["not saved", false, `Build the tab\n\nSee [the artboard](<${PROTOTYPES}#artboard-A>).`],
-  ["saved, beside a design of its own", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A, and the icon at ${ARTBOARD}.`],
+/** Saves `text` as the file of the design of that kind in `folder`, with a record that says it was saved from `link`, beside what the record says of the others, as a chat would. */
+function saveDesign(folder: string, kind: string, link: string, text: string): void {
+  mkdirSync(path.join(folder, kind, "project"), { recursive: true });
+  writeFileSync(path.join(folder, kind, "project/A.dc.html"), text);
+  const record = path.join(folder, "saved.json");
+  const before = existsSync(record) ? (JSON.parse(readFileSync(record, "utf8")) as object) : {};
+  writeFileSync(record, JSON.stringify({ ...before, [kind]: { link, at: "2026-12-19T16:46:18.000Z" } }));
+}
+
+const OLD_SYSTEM = "https://claude.ai/design/p/abc/artifact/old-system";
+
+/** Each row is what the repo's hive.yaml names, what the hive.yaml of its space names, each saved in its own folder with its own text, and, for each kind, whose design the agent is told and gets a copy of. */
+const SPACE_DESIGNS: [what: string, repo: string, space: string, got: Record<string, "repo" | "space" | null>, opens: string][] = [
+  ["the space names both", "commands: []\n", WITH_SYSTEM, { system: "space", prototypes: "space" }, "This repo's space names designs"],
+  ["the space names a system design that the repo names another link for", `design:\n  system: ${OLD_SYSTEM}\n`, `design:\n  system: ${SYSTEM}\n`, { system: "space", prototypes: null }, "This repo's space names designs"],
+  ["the space names prototypes and the repo names system", `design:\n  system: ${SYSTEM}\n`, ONLY_PROTOTYPES, { system: "repo", prototypes: "space" }, "This repo and its space name designs"],
 ];
 
 for (const step of ["plan", "build", "review", "pr"]) {
-  for (const [what, saved, card] of PROTOTYPE_ARTBOARDS) {
+  for (const [what, repoYaml, spaceYaml, got, opens] of SPACE_DESIGNS) {
+    test(`the agent of ${step} is told of and gets a copy of the space's designs over the repo's, when ${what}`, async (t) => {
+      const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
+      const space = inSpace(t, checkout, { file: `factory: default\n${spaceYaml}` });
+      commitToOrigin("hive.yaml", repoYaml);
+      const folder = path.join(path.dirname(checkout), "card");
+      git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+      const links: Record<string, string> = { system: SYSTEM, prototypes: PROTOTYPES };
+      // Each folder has a saved copy of each kind, so that only which one is named decides which is copied.
+      for (const kind of ["system", "prototypes"]) {
+        saveDesign(path.join(space, "design"), kind, links[kind]!, `<html>space ${kind}</html>`);
+        saveDesign(path.join(checkout, ".git/hive-design"), kind, repoYaml.includes(OLD_SYSTEM) && kind === "system" ? OLD_SYSTEM : links[kind]!, `<html>repo ${kind}</html>`);
+      }
+      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+      await runStep(factory, factory.steps[step]!, newRun("Add a tab", folder));
+      const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+      assert.ok(prompt.includes(opens), `it says who names them: ${opens}`);
+      const told = prompt.slice(prompt.indexOf(opens)).split("\n\n")[0]!;
+      assert.ok(!prompt.includes(OLD_SYSTEM), "the link that the space's overrides is told nowhere");
+      for (const [kind, whose] of Object.entries(got)) {
+        const copy = path.join(folder, ".hive-design", kind, "project/A.dc.html");
+        assert.equal(existsSync(copy) && readFileSync(copy, "utf8"), whose !== null && `<html>${whose} ${kind}</html>`, `the ${kind} copy comes from the ${whose}'s folder`);
+        assert.equal(told.includes(links[kind]!), whose !== null, `${kind}'s link is told`);
+        const name = kind === "system" ? "design system" : "prototypes doc";
+        if (whose !== null) assert.ok(told.includes(`${whose === "space" ? "The space's" : "Its"} ${name}, \`${links[kind]}\`, is saved in \`.hive-design/${kind}/\``), `it says whose ${kind} it is: ${told}`);
+      }
+      if (step === "review" && got.system !== null) assert.match(prompt, /against the repo's design system, in `\.hive-design\/system\/`/);
+      assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+    });
+  }
+}
+
+/** Each row is whether the prototypes doc is saved, a card that links an artboard of it, and may link a design of its own as well, and whether the doc is named by the hive.yaml of the repo's space, and saved in its folder, in place of the repo's own. */
+const PROTOTYPE_ARTBOARDS: [what: string, saved: boolean, card: string, bySpace?: true][] = [
+  ["saved", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A.`],
+  ["not saved", false, `Build the tab\n\nSee [the artboard](<${PROTOTYPES}#artboard-A>).`],
+  ["saved, beside a design of its own", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A, and the icon at ${ARTBOARD}.`],
+  ["named by the space over another of the repo's, and saved in the space's folder", true, `Build the tab\n\nThe design is at ${PROTOTYPES}#artboard-A.`, true],
+];
+
+for (const step of ["plan", "build", "review", "pr"]) {
+  for (const [what, saved, card, bySpace] of PROTOTYPE_ARTBOARDS) {
     test(`the agent of ${step} is told the file of an artboard of the repo's prototypes doc that the card links, ${what}`, async (t) => {
-      const { checkout, commitToOrigin } = clonedRepo(t);
-      commitToOrigin("hive.yaml", `design:\n  prototypes: ${PROTOTYPES}\n`);
+      const { checkout, commitToOrigin } = clonedRepo(t, { space: bySpace === undefined });
+      const space = bySpace === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${ONLY_PROTOTYPES}` });
+      // Where the space names it, the repo names another doc, whose link the card's doesn't match.
+      commitToOrigin("hive.yaml", `design:\n  prototypes: ${space === null ? PROTOTYPES : "https://claude.ai/design/p/abc/artifact/old-prototypes"}\n`);
       const folder = path.join(path.dirname(checkout), "card");
       git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
       if (saved) {
-        mkdirSync(path.join(checkout, ".git/hive-design/prototypes/project"), { recursive: true });
-        writeFileSync(path.join(checkout, ".git/hive-design/prototypes/project/A.dc.html"), "<html>A</html>");
-        writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), JSON.stringify({ prototypes: { link: PROTOTYPES, at: "2026-12-19T16:46:18.000Z" } }));
+        const designs = space === null ? path.join(checkout, ".git/hive-design") : path.join(space, "design");
+        mkdirSync(path.join(designs, "prototypes/project"), { recursive: true });
+        writeFileSync(path.join(designs, "prototypes/project/A.dc.html"), "<html>A</html>");
+        writeFileSync(path.join(designs, "saved.json"), JSON.stringify({ prototypes: { link: PROTOTYPES, at: "2026-12-19T16:46:18.000Z" } }));
       }
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps[step]!, newRun(card, folder));

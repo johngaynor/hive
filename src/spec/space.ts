@@ -4,7 +4,9 @@
 // main folder of each, and its hive.yaml names the factory. A bare name is looked
 // up first among the space's own factories, the folders in its factories/, and
 // only then among those that hive ships, so the space's wins. hive:<name> is
-// looked up only among hive's, and space:<name> only among the space's. It is outside
+// looked up only among hive's, and space:<name> only among the space's. The
+// hive.yaml may also name designs on claude.ai for all of its repos' cards,
+// whose files a chat saves into the space's design/. The space is outside
 // every worktree, so no card's agent has it in its checkout, and it is read
 // again each time. A space's folder is also the place to run hive from: when the
 // space has one repo, hive there acts on that repo. A CLAUDE.md in the space's
@@ -16,6 +18,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { HiveError } from "../error.ts";
+import { parseDesigns } from "./design.ts";
+import type { Designs } from "./design.ts";
 import { FactoryError, graphOf, readFactory } from "./factory.ts";
 import type { FactoryGraph } from "./factory.ts";
 import { checkoutOf } from "../git.ts";
@@ -283,7 +287,25 @@ function ifThere<T>(read: () => T): T | null {
   }
 }
 
-/** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its other keys are no concern of hive's yet. */
+/** The designs on claude.ai that the hive.yaml of the space in `space` names under `design`, for all of the cards of its repos, by the same rules as a repo's. None when it isn't there, or names none. It throws a HiveError that names the file and says what is wrong when it isn't YAML or its `design` can't be taken. It is read each time, so a change to it counts for the next card or step. */
+export function spaceDesigns(space: string): Designs {
+  const file = path.join(space, "hive.yaml");
+  const text = ifThere(() => readFileSync(file, "utf8"));
+  if (text === null) return {};
+  const unusable = (problems: string[]) => new HiveError(`${file} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}\nPut it right there. hive reads it again each time.`);
+  let data: unknown;
+  try {
+    data = parse(text);
+  } catch (error) {
+    throw unusable([`it isn't YAML: ${(error as Error).message.split("\n")[0]}`]);
+  }
+  const problems: string[] = [];
+  const designs = parseDesigns((Object(data) as Record<string, unknown>).design, problems);
+  if (problems.length > 0) throw unusable(problems);
+  return designs;
+}
+
+/** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its designs are read by spaceDesigns, and its other keys are no concern of hive's yet. */
 function factoryIn(space: string): ResolvedFactory {
   const file = path.join(space, "hive.yaml");
   const unusable = (why: string) => new HiveError(`${file} ${why}. It has to name the factory that the cards of the space's repos go through, in a line such as:\n  factory: <factory>\n${listed(space)}`);
