@@ -14,8 +14,8 @@ export interface Tracker {
   read(link: URL): Promise<Issue> | null;
   /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. */
   readNamed(name: string): Promise<Issue> | null;
-  /** Makes a sub-issue of `parent`. */
-  addSubIssue(parent: Issue, title: string, text: string): Promise<IssueName>;
+  /** Makes a sub-issue of `parent`. Where the tracker reads a space's label, it gets `space`, such as `Space/hive`, when there is one. */
+  addSubIssue(parent: Issue, title: string, text: string, space: string | null): Promise<IssueName>;
   /** Whether `name` can be what a repo calls one of its places, such as the key of a team. It asks no one whether there is such a place. */
   isPlace(name: string): boolean;
   /** Makes an issue that is part of no other in the place that isPlace takes as `place`. It gets the label `label`, such as `Flow/research`, when there is one, and `labelled` says whether there was. Where the tracker reads a space's label, it also gets `space`, such as `Space/hive`, when there is one, which `labelled` says nothing of. */

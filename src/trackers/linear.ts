@@ -61,8 +61,8 @@ const DEPENDENTS = `query ($id: String!, $after: String) {
 }
 ${NAME}`;
 /** Makes a sub-issue in the status `state`, or in the team's default one when that isn't given. */
-const ADD = `mutation ($home: String!, $parent: String!, $state: String, $title: String!, $text: String!) {
-  issueCreate(input: { teamId: $home, parentId: $parent, stateId: $state, title: $title, description: $text }) { issue { id identifier title url trashed state { type } } }
+const ADD = `mutation ($home: String!, $parent: String!, $state: String, $title: String!, $text: String!, $labels: [String!]!) {
+  issueCreate(input: { teamId: $home, parentId: $parent, stateId: $state, title: $title, description: $text, labelIds: $labels }) { issue { id identifier title url trashed state { type } } }
 }`;
 /** Makes an issue that is part of no other, in the status `state` as ADD does. */
 const ADD_ALONE = `mutation ($home: String!, $state: String, $title: String!, $text: String!, $labels: [String!]!) {
@@ -119,11 +119,12 @@ export const linear: Tracker = {
       throw error instanceof HiveError ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
     });
   },
-  /** It is made in the team's to do, so that the board shows it as about to start. */
-  async addSubIssue({ id, home }, title, text) {
+  /** It is made in the team's to do, so that the board shows it as about to start, with the label of the repo's space when the team has one, as addIssue gives it. */
+  async addSubIssue({ id, home }, title, text, space) {
     const what = `make the sub-issue ${title}`;
     const state = (await firstState(home, "unstarted", what))?.id;
-    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD, { home, parent: id, state, title, text });
+    const labels = space === null ? [] : await labelsOf(home, space);
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD, { home, parent: id, state, title, text, labels });
     return nameOf(issueCreate.issue);
   },
   /** A team's key, such as LAB. */
