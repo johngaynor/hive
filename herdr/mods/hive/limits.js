@@ -18,10 +18,10 @@
 // as the settings do after a save, so that what either read last shows at once.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, run, window } from "herdr";
+import { checking, run, window } from "herdr";
 import { isWork } from "./layout.js";
 import { agentsAccount, billing, keyItem, missing, missingKey, money, pickedKey, readable, runSpend, spendLine, tellAccount, tellApiKey, tellBilling } from "./settings.js";
-import { noteOf, row, shown, spend, tellSpend, tellUsage } from "./usage.js";
+import { noteOf, readLimits, row, shown, spend, tellSpend, tellUsage } from "./usage.js";
 
 const MINUTE = 60_000;
 const READ_MS = 2 * MINUTE;
@@ -142,9 +142,7 @@ export class LimitsSection {
       let chosen = null;
       let apiKey = null;
       try {
-        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/limits.ts`]);
-        if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
-        ({ billing: mode, account: chosen, apiKey = null, accounts: this.accounts } = JSON.parse(stdout));
+        ({ billing: mode, account: chosen, apiKey = null, accounts: this.accounts } = await readLimits());
       } catch (error) {
         this.accounts = [{ name: null, limits: null, problem: error.message }]; // Old figures would pass for the ones now.
       }

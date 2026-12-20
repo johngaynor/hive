@@ -79,7 +79,7 @@ const SECTIONS = {
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(props() ?? {}),
   settings: (cx) => new Settings(cx, props() ?? {}),
-  bar: () => new BarSection(),
+  bar: (cx) => new BarSection(cx),
 };
 
 /** Where the repo may be, the likeliest first. */
