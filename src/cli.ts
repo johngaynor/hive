@@ -40,8 +40,8 @@ import { lockWatch, watchOf } from "./watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceLabel, spaceOf, whoseFactory } from "./space.ts";
 import type { SpaceListing } from "./space.ts";
-import { newSpace } from "./space-edit.ts";
-import type { SpaceChange } from "./space-edit.ts";
+import { newSpace, removeSpace } from "./space-edit.ts";
+import type { SpaceChange, SpaceRemoval } from "./space-edit.ts";
 import type { CardStart, Handoff } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { keepWatch, newWatch } from "./watch.ts";
@@ -66,7 +66,11 @@ const USAGE = `Usage:
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing. With --json, for a program
-  hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
+  hive space remove <space> [--dry-run] [--json]
+                              Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
+                              It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
+                              With --dry-run, say what would be removed and remove nothing. With --json, for a program
+  hive run <card>            Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
   hive answer <text>          In a card's worktree, answer what its run asks you,
@@ -136,6 +140,7 @@ try {
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
+  else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
@@ -251,6 +256,38 @@ function spaceNew(rest: string[]): void {
     return;
   }
   say(json ? JSON.stringify(change, null, 2) : spaceChangeText(change));
+}
+
+/** hive space remove, with what follows `remove`: removes the space, and says what it removed, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
+function spaceRemove(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  if (positionals.length !== 1) return fail(USAGE, 2);
+  const json = values.json === true;
+  let removal: SpaceRemoval;
+  try {
+    removal = removeSpace({ name: positionals[0]!, dryRun: values["dry-run"] === true });
+  } catch (error) {
+    if (!json || !(error instanceof HiveError)) throw error;
+    say(JSON.stringify({ refused: error.message }, null, 2));
+    process.exitCode = 1;
+    return;
+  }
+  say(json ? JSON.stringify(removal, null, 2) : spaceRemovalText(removal));
+}
+
+/** What hive space remove removed, or would remove, for a person. */
+function spaceRemovalText({ space, folder, removed, links, factories, untouched }: SpaceRemoval): string {
+  const lines = [removed ? `Removed the space ${space} from ${folder}:` : `The space ${space} would be removed from ${folder}, but --dry-run deletes nothing:`];
+  for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
+  for (const name of factories) lines.push(`  factories/${name}, deleted`);
+  if (untouched.length > 0) lines.push("Left as it is:", ...untouched.map((note) => `  ${note}`));
+  return lines.join("\n");
 }
 
 /** What a hive space command changed, or would change, for a person. */

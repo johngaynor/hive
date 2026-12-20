@@ -5,14 +5,17 @@
 // links made and removed, and what it left alone that the person may expect it
 // to have changed. With dryRun, it checks the same and writes nothing.
 
-import { lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseDocument } from "yaml";
 import { HiveError } from "./error.ts";
 import { FactoryError, readFactory } from "./factory.ts";
 import { checkoutOf } from "./git.ts";
-import { listed, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { readRun } from "./run-file.ts";
+import { listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { watchOf } from "./watch-file.ts";
 import { worktreesOf } from "./worktree.ts";
 
 /** What a hive space command changed, or would change with dryRun. */
@@ -85,6 +88,101 @@ export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: 
     rmSync(making, { recursive: true, force: true });
   }
   return change;
+}
+
+/** What hive space remove removed, or would remove with dryRun. */
+export interface SpaceRemoval {
+  /** The space's name. */
+  space: string;
+  /** The space's folder. */
+  folder: string;
+  /** Whether it was removed, which it isn't with dryRun. */
+  removed: boolean;
+  /** The links in the space's repos, each by its path in the space, and where it led. Only the links went, and never what they led to. */
+  links: { removed: { link: string; to: string }[] };
+  /** The names of the space's own factories, which went with it. */
+  factories: string[];
+  /** What it left as it was, that the person may expect it to have changed. */
+  untouched: string[];
+}
+
+/** Deletes the space `name` in ~/.hive/spaces: its folder, the links in its repos and its own factories, and never a repo that a link leads to. It refuses a space that isn't there, one whose repos holds anything but links, and one whose own factory a card under way in its repo goes through. */
+export function removeSpace({ name, dryRun = false }: { name: string; dryRun?: boolean }): SpaceRemoval {
+  const all = path.join(homedir(), ".hive/spaces");
+  const folder = path.join(all, name);
+  const refuse = (why: string) => new HiveError(`The space ${name === "" ? "with no name" : name} can't be removed, since ${why}`);
+  if (name === "") throw refuse("a space needs a name.");
+  if (name.includes("/") || name.includes("\0")) throw refuse(`a space's name is the name of one folder in ${all}, with no /.`);
+  if (name.startsWith(".")) throw refuse(`hive skips the folders in ${all} whose names start with a dot, so no space's name does.`);
+  const kind = lstatIn(folder);
+  if (kind === null) throw refuse(`there is no space ${folder}.`);
+  if (!kind.isDirectory()) throw refuse(`${folder} is no folder, so it is no space.`);
+
+  // Each entry is looked at before anything goes, so that nothing but a link is ever deleted from repos.
+  const repos = path.join(folder, "repos");
+  const entries = lstatIn(repos)?.isDirectory() ? readdirSync(repos).sort() : [];
+  const notLinks = entries.filter((entry) => !lstatSync(path.join(repos, entry)).isSymbolicLink()).map((entry) => `  ${path.join(repos, entry)}`);
+  if (notLinks.length > 0) throw refuse(`what is in its repos has to be links to repos, and this is no link, which hive doesn't delete:\n${notLinks.join("\n")}\nMove it out of the space first.`);
+  const links = entries.map((entry) => {
+    const to = readlinkSync(path.join(repos, entry));
+    let repo: string | null = null;
+    try {
+      const real = realpathSync.native(path.join(repos, entry));
+      if (checkoutOf(real) !== null) repo = worktreesOf(real).repo;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; // A link that leads nowhere is removed all the same.
+    }
+    return { link: path.join("repos", entry), to, repo };
+  });
+
+  const underWay = links.flatMap(({ repo }) => (repo === null ? [] : underWayThrough(repo, folder)));
+  if (underWay.length > 0) {
+    throw refuse(`each of these cards is under way through the space's own factories, which would go with it:\n${underWay.map((one) => `  ${one}`).join("\n")}\nFinish each card first, or stop it with hive stop in its worktree.`);
+  }
+
+  const untouched: string[] = [];
+  for (const { link, to, repo } of links) {
+    if (repo === null) continue;
+    untouched.push(`${to}, which ${link} led to, is still there, as it was.`);
+    if (watchOf(repo) !== null) untouched.push(`A hive watch runs for ${repo}, and starts no card until the repo is in a space again.`);
+  }
+  untouched.push(`The label Space/${name} is left in Linear, on the issues that have it.`);
+  const removal: SpaceRemoval = { space: name, folder, removed: !dryRun, links: { removed: links.map(({ link, to }) => ({ link, to })) }, factories: ownFactories(folder), untouched };
+  if (dryRun) return removal;
+
+  // Taken out of the listings first, under a name that every listing skips, so that no half-removed space is ever seen. rmSync removes a link and never follows it.
+  const removing = path.join(all, `.${name}.removing-${process.pid}`);
+  renameSync(folder, removing);
+  rmSync(removing, { recursive: true, force: true });
+  return removal;
+}
+
+/** The worktree of each card of `repo` that is under way through one of the own factories of the space in `space`. */
+export function underWayThrough(repo: string, space: string): string[] {
+  const own = [space, ifReal(space)].map((one) => path.join(one, "factories") + path.sep);
+  return worktreesOf(repo).worktrees.filter(({ folder }) => {
+    const run = readRun(folder);
+    return run !== null && own.some((factories) => path.resolve(run.factory).startsWith(factories));
+  }).map(({ folder }) => folder);
+}
+
+/** The real path of `folder`, or `folder` as it is when it can't be had. */
+function ifReal(folder: string): string {
+  try {
+    return realpathSync.native(folder);
+  } catch {
+    return folder;
+  }
+}
+
+/** What lstat says of `file`, or null when there is nothing there. */
+function lstatIn(file: string): Stats | null {
+  try {
+    return lstatSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /** The lines of `before` that aren't in `after`, and those of `after` that aren't in `before`, each as often as it is more in the one than in the other, in the order of its file. */

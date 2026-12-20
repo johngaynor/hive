@@ -162,7 +162,7 @@ function factories(): string[] {
 }
 
 /** The names of the space's own factories, the folders in its factories/ but those whose names start with a dot. None when it has no factories/. */
-function ownFactories(space: string): string[] {
+export function ownFactories(space: string): string[] {
   const folder = path.join(space, "factories");
   return (ifThere(() => readdirSync(folder)) ?? [])
     .filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(folder, name)).isDirectory()) === true)
