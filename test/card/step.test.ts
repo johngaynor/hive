@@ -19,6 +19,9 @@ import type { OriginDoes } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
 
+/** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
+const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
+
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
 const MAIN_TOOLS = [
   "Bash(git branch --show-current),Bash(hive test:*)",
@@ -92,7 +95,8 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
-  assert.deepEqual(Object.keys(settings).sort(), ["hooks", "sandbox"], "it has only the sandbox and the guard");
+  assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions", "sandbox"], "it has only the sandbox, the guard and the rules that keep the keys from the file tools");
+  assert.deepEqual(settings.permissions, { deny: SECRETS });
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), [undefined]);
 });
 
@@ -145,7 +149,7 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), ["Bash(hive test)", undefined], "the tests have no time limit, and the guard sees every command");
   assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /no-limit\.ts" background$/, "it can start several runs at once");
-  assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"] });
+  assert.deepEqual(settings.permissions, { deny: ["Read(secrets)", ...SECRETS] }, "the repo's rules, and none of the keys");
   assert.equal(hadKey, false);
   assert.ok(prompt.includes("Indent with three spaces."));
   for (const text of [HOUR, /When tests failed in a run, wherever it ran, those come last in what it printed, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./]) assert.match(prompt, text);
@@ -348,7 +352,7 @@ for (const step of ["build", "research", "review"]) {
 
     const { permissions, sandbox } = settingsIn(args);
     const shielded = SHIELDED_IN(web);
-    assert.deepEqual(permissions, { deny: ["Read(secrets)", `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
+    assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
     assert.deepEqual(sandbox.filesystem.denyRead, ["~/.hive", "~/.ssh", "~/.config/gh", "~/secrets", ...shielded], "commands can't read its keys");
     assert.deepEqual(sandbox.filesystem.denyWrite.slice(-2), ["./build", web], "commands can write nothing in it");
 
@@ -416,7 +420,7 @@ for (const [what, set, routine] of NO_OTHERS) {
       args = claude.calls()[0]!.args;
     }
     const settings = settingsIn(args);
-    assert.equal(settings.permissions, undefined);
+    assert.deepEqual(settings.permissions, { deny: SECRETS }, "the file tools can't read the keys, with no rules of the repo's");
     assert.deepEqual(settings.sandbox.filesystem.denyRead, ["~/.hive", "~/.ssh", "~/.config/gh"]);
     assert.ok(!args.some((arg) => arg.includes(unread)), "nothing names the other folder");
     const prompt = toldAsAllowed(args);
@@ -686,7 +690,7 @@ for (const [step, own] of HOOKS) {
     assert.deepEqual(settings.hooks.SessionStart, real.hooks.SessionStart);
     assert.deepEqual(settings.hooks.PreToolUse.slice(0, 1), real.hooks.PreToolUse);
     assert.deepEqual(settings.hooks.PreToolUse.slice(1).map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), own);
-    assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"], ask: ["WebSearch"] });
+    assert.deepEqual(settings.permissions, { deny: ["Read(secrets)", ...SECRETS], ask: ["WebSearch"] });
   });
 }
 
