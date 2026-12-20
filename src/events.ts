@@ -13,7 +13,7 @@ import { readLines } from "./log.ts";
 import { hiveFolder, save, writeOwn } from "./files.ts";
 import { lock } from "./lock.ts";
 import type { Run } from "./run-types.ts";
-import { readSeen } from "./watch-file.ts";
+import { readSeen } from "./watch/watch-file.ts";
 import { worktreesOf, wrongWith } from "./worktree.ts";
 
 /** Each moment that an event is written at. */

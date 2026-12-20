@@ -14,7 +14,7 @@ import { HiveError } from "./error.ts";
 import { FactoryError, readFactory } from "./factory.ts";
 import { checkoutOf } from "./git.ts";
 import { listed, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
-import { watchOf } from "./watch-file.ts";
+import { watchOf } from "./watch/watch-file.ts";
 import { worktreesOf } from "./worktree.ts";
 
 /** What a hive space command changed, or would change with dryRun. */

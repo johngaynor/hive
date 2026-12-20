@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { startTest, uses } from "./dispatching.ts";
 import type { Started } from "./dispatching.ts";
 import { commands, fakeGh, setEnv, until } from "./fake-claude.ts";

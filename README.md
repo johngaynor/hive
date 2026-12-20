@@ -916,7 +916,7 @@ To run only some of the tests, name their areas, as a card's agent does. With no
 hive test tests step
 ```
 
-hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a file in `test/`, so this runs `test/tests.test.ts` and `test/step.test.ts`. An area with no such file fails the run there, with a line that names it, before any test runs.
+hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a path under `test/`, either a folder or a file without `.test.ts`. So this runs `test/tests.test.ts` and `test/step.test.ts`, `hive test watch` runs every test file under `test/watch/`, and `hive test watch/watch-main` runs only `test/watch/watch-main.test.ts`. An area with no such folder and no such file fails the run there, with a line that names both, before any test runs.
 
 That is so wherever hive runs the tests: in the checkout, through [the dispatcher](#taking-turns-with-the-tests), and on [other machines](#running-the-tests-on-other-machines).
 

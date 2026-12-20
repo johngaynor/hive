@@ -20,7 +20,7 @@ import { MOST_TIMES } from "../src/run.ts";
 import { keepRun } from "../src/runs.ts";
 import type { Handoff } from "../src/step.ts";
 import { agentNote, fileOf, git, lock, lockRoutine, lockRun, lockTests, lockWatch, noteRoutine, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../src/worktree.ts";
 import { all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
