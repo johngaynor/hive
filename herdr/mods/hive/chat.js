@@ -69,11 +69,12 @@ async function aboutFolder(folder) {
  * Starts a chat in `folder`, told of the hive space whose folder that is, and
  * picks it in the Chat section of the Herdr space whose folder is `labelFolder`.
  * It is labelled with that one, since a chat shows only in the Chat section of
- * the folder of its label. Throws when it can't start one.
+ * the folder of its label. `first`, if any, is its first message, just as it
+ * is given. Throws when it can't start one.
  */
-export async function startChat(labelFolder, folder) {
+export async function startChat(labelFolder, folder, first) {
   const about = await aboutFolder(folder);
-  const claude = claudeWith(`${appHome()}/mods/hive/chat.md`, about);
+  const claude = claudeWith(`${appHome()}/mods/hive/chat.md`, about, first);
   const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${labelFolder}`, "--", ...claude]);
   if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
   const chat = JSON.parse(stdout);

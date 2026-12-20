@@ -10,7 +10,8 @@
 // wifi.ts its Wi-Fi every five, which sends nothing over the network. While
 // Work is on, this also reads tests.ts, as the Tests section does in Vibe, so
 // that the cell's light, the pixel hive and the Machines tab keep how the
-// machines stand. In Vibe it reads nothing.
+// machines stand. In Vibe it reads nothing. While the bar along the bottom
+// shows Machines, what it reads of this computer is shared for that.
 //
 // A click on the Wi-Fi cell, and nothing else, runs one measured test of
 // download and upload, which uses data. The cell then shows what it measured
@@ -23,7 +24,8 @@ import { ink, square } from "./grid.js";
 import { isWork } from "./layout.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
-import { here, hereName, light, machines, readTests } from "./tests.js";
+import { here, hereName, light, machines, readTests, tellHereReadings } from "./tests.js";
+import { showsMachines } from "./bar.js";
 
 const READ_MS = 2000;
 const WIFI_MS = 5000;
@@ -110,6 +112,7 @@ export class WorkSection {
         this.now = null; // An old figure would pass for the one now.
         this.problem = error.message;
       }
+      if (showsMachines()) tellHereReadings({ history: this.history, now: this.now, problem: this.problem }); // For the bar's Machines widget.
       this.busy = false;
       cx.notify();
     });

@@ -411,7 +411,7 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
     "a space can't be used",
     null,
     says({ spaces: [space("acme", { uses: undefined, problem: "/spaces/acme/hive.yaml isn't there", factories: [factory("default", "hive")] }), space("good")] }),
-    ["acme", "/spaces/acme", "Change…", "/spaces/acme/hive.yaml isn't there", "default", "hive's", ...plain("good"), CLICK],
+    ["acme", "/spaces/acme", "Fix in chat", "/spaces/acme/hive.yaml isn't there", "default", "hive's", ...plain("good"), CLICK],
     ["/spaces/acme/hive.yaml isn't there"],
   ],
   [
@@ -444,6 +444,10 @@ for (const [what, label, said, texts, red] of FACTORIES) {
     await Promise.all(cx.spawned);
     const shown = draw();
     assert.deepEqual(shown.map(({ text }) => text), texts);
+    if (texts.includes("Fix in chat")) {
+      const ids = drawn(view.draw(THEME, false, 800, 600, context())).ids;
+      assert.ok(ids.has("factories-acme-fix") && !ids.has("factories-acme-change"), "a space that can start no card has Fix in chat in place of Change…");
+    }
     assert.deepEqual(shown.filter(({ color }) => color === "ansi1").map(({ text }) => text), red);
   });
 }
@@ -516,15 +520,25 @@ const HERDR_FOLDER = "/code/shop";
 const herdrSpace = (more: object = {}) => ({ id: "s1", name: "shop", active: true, folder: HERDR_FOLDER, tabs: [{ id: "t1", active: true }], ...more });
 const CHANGE = "Claude Code in this space's folder, to change it with hive space";
 
-/** Each row is the Herdr space, the hive space whose Change… is clicked, and what the button says when pointed at, which is CHANGE when a click starts a chat. */
-const CHANGES: [what: string, herdr: object, name: string, tip: string][] = [
-  ["the current space", herdrSpace(), "acme", CHANGE],
-  ["another space", herdrSpace(), "other", CHANGE],
-  ["any space, with the Herdr space on another computer", herdrSpace({ machine: "you@mini-1" }), "other", "Chats run only on this computer, and this space is on another one."],
-  ["any space, with no Herdr space open", herdrSpace({ active: false }), "other", "Open a space to chat in it."],
+const FIX = "Claude Code in this space's folder, told why no card of it starts, to fix it with hive space";
+/** Why no card of the space other starts, in hive's words, with what a shell would change if it read it as part of a command. */
+const REASON = `The space other has no repo: "/spaces/other/repos" is empty. Add one with \`hive space repo other <folder>\`, not $(ln -s).`;
+/** As CLICKED, with other a space that can start no card. */
+const BROKEN = says({ spaces: [space("acme"), space("other", { uses: undefined, problem: REASON, factories: [factory("default", "hive")] })] });
+
+/** Each row is the Herdr space, the hive space whose button is clicked, which button that is, what it says when pointed at, which is CHANGE or FIX when a click starts a chat, and what was read of the spaces. */
+const CHANGES: [what: string, herdr: object, name: string, button: "change" | "fix", tip: string, said: object][] = [
+  ["Change… of the current space", herdrSpace(), "acme", "change", CHANGE, CLICKED()],
+  ["Change… of another space", herdrSpace(), "other", "change", CHANGE, CLICKED()],
+  ["Change… of any space, with the Herdr space on another computer", herdrSpace({ machine: "you@mini-1" }), "other", "change", "Chats run only on this computer, and this space is on another one.", CLICKED()],
+  ["Change… of any space, with no Herdr space open", herdrSpace({ active: false }), "other", "change", "Open a space to chat in it.", CLICKED()],
+  ["Fix in chat of a space that can start no card", herdrSpace(), "other", "fix", FIX, BROKEN],
+  ["Fix in chat of any space, with the Herdr space on another computer", herdrSpace({ machine: "you@mini-1" }), "other", "fix", "Chats run only on this computer, and this space is on another one.", BROKEN],
+  ["Fix in chat of any space, with no Herdr space open", herdrSpace({ active: false }), "other", "fix", "Open a space to chat in it.", BROKEN],
 ];
-for (const [what, herdr, name, tip] of CHANGES) {
-  test(`a click on Change… of ${what} in the Factories tab ${tip === CHANGE ? "starts a chat in its folder, in the Chat section of the Herdr space you are in" : "is dimmed and starts nothing"}`, async () => {
+for (const [what, herdr, name, kind, tip, said] of CHANGES) {
+  const starts = tip === CHANGE || tip === FIX;
+  test(`a click on ${what} in the Factories tab ${starts ? "starts a chat in its folder, in the Chat section of the Herdr space you are in" : "is dimmed and starts nothing"}`, async () => {
     fakeHerdr();
     newWorld({ layout: stack("factories"), spaces: [herdr], kept: { "hive-seen": { label: "Space/acme" } } });
     const { FactoriesView }: any = await import("../herdr/mods/hive/factories.js");
@@ -532,12 +546,12 @@ for (const [what, herdr, name, tip] of CHANGES) {
     const see = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx)).ids;
     const cx = context();
     see(cx);
-    world.reads.shift()(CLICKED());
+    world.reads.shift()(said);
     await Promise.all(cx.spawned);
-    const button = see().get(`factories-${name}-change`);
+    const button = see().get(`factories-${name}-${kind}`);
     assert.equal(button.tip, tip);
     const read = ["node", ["/home/herdr/mods/hive/factories.ts"]];
-    if (tip !== CHANGE) {
+    if (!starts) {
       assert.equal(button.color, "dim");
       const press = context();
       button.click({}, press);
@@ -550,7 +564,7 @@ for (const [what, herdr, name, tip] of CHANGES) {
     const press = context();
     button.click({}, press);
     press.open = false;
-    see().get(`factories-${name}-change`).click({}, context());
+    see().get(`factories-${name}-${kind}`).click({}, context());
     assert.deepEqual(world.asked, [read, ["node", ["/home/herdr/mods/hive/cards.ts", `/spaces/${name}`], { timeout: 10_000 }]], "a second click while it starts reads nothing more");
     world.reads.shift()({ code: 0, stdout: JSON.stringify({ repo: null, label: null, cards: [], watch: null, start: null, space: `/spaces/${name}`, noRepo: null }), stderr: "" });
     await Promise.all(press.spawned);
@@ -558,6 +572,7 @@ for (const [what, herdr, name, tip] of CHANGES) {
     assert.equal(world.hcs.length, 1);
     const [args] = world.hcs[0];
     assert.deepEqual(args.slice(0, 8), ["run", "--bg", "--json", "--no-parent", "--cwd", `/spaces/${name}`, "--label", `hive.chat=${HERDR_FOLDER}`]);
+    assert.equal(args.at(-1), kind === "fix" ? REASON : "", kind === "fix" ? "its first message is the reason, just as the group shows it" : "Change… gives no first message");
     assert.deepEqual(world.kept["hive-chats"], { [HERDR_FOLDER]: "t1" });
     assert.deepEqual(world.written, [], "the tab writes nothing");
     assert.ok(!drawn(view.draw(THEME, false, 800, 600, context())).texts.some(({ text }) => text.startsWith("Couldn't start a chat")));
