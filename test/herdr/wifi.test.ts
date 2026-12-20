@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { COMMAND, IFCONFIG, ROUTE_COMMAND, TEST_COMMAND, ethernetOf, routeOf, speedOf, wifiOf } from "../../herdr/mods/hive/wifi.ts";
-import type { Speed, Wifi } from "../../herdr/mods/hive/wifi.ts";
+import { COMMAND, IFCONFIG, PING_COMMAND, ROUTE_COMMAND, TEST_COMMAND, ethernetOf, pingOf, routeOf, speedOf, wifiOf } from "../../herdr/mods/hive/wifi.ts";
+import type { Latency, Speed, Wifi } from "../../herdr/mods/hive/wifi.ts";
 
 /** What system_profiler prints for these interfaces. */
 const profiler = (...interfaces: object[]) => JSON.stringify({ SPAirPortDataType: [{ spairport_airport_interfaces: interfaces }] });
@@ -81,17 +81,45 @@ for (const [what, json, speed] of TESTS) {
   });
 }
 
-test("the read runs only route, ifconfig and system_profiler, which send nothing over the network; networkQuality runs only with --test, which wifi-reads.js asks for in one place, for Work's cell and the bar alike", () => {
+/** What `ping -c 3 1.1.1.1` prints, with these replies, after this many were sent, and its summary, or none. */
+const ping = (replies: number[], summary: string | null, sent = 3) => [
+  "PING 1.1.1.1 (1.1.1.1): 56 data bytes",
+  ...replies.map((ms, i) => `64 bytes from 1.1.1.1: icmp_seq=${i} ttl=51 time=${ms} ms`),
+  "",
+  "--- 1.1.1.1 ping statistics ---",
+  `${sent} packets transmitted, ${replies.length} packets received, ${(((sent - replies.length) / sent) * 100).toFixed(1)}% packet loss`,
+  ...(summary === null ? [] : [summary]),
+  "",
+].join("\n");
+// Each row is what ping prints, on stdout and stderr together, and the latency that is.
+const PINGS: [what: string, output: string, latency: Latency][] = [
+  ["every reply", ping([21.022, 17.229, 17.591], "round-trip min/avg/max/stddev = 17.229/18.614/21.022/1.709 ms"), { ms: 18.614, lost: 0 }],
+  ["1 reply of 3", ping([42.5], "round-trip min/avg/max/stddev = 42.500/42.500/42.500/0.000 ms"), { ms: 42.5, lost: 66.7 }],
+  ["no reply, which ends with 2", ping([], null), { ms: null, lost: 100 }],
+  ["no route", `PING 1.1.1.1 (1.1.1.1): 56 data bytes\n\nping: sendto: No route to host\nRequest timeout for icmp_seq 0\n`, { ms: null, lost: 100 }],
+  ["nothing", "", { ms: null, lost: 100 }],
+];
+for (const [what, output, latency] of PINGS) {
+  test(`the latency to the internet as ping says it, with ${what}`, () => {
+    assert.deepEqual(pingOf(output), latency);
+  });
+}
+
+test("the read runs only route, ifconfig and system_profiler, which send nothing over the network; ping runs only with --latency and networkQuality only with --test, which wifi-reads.js asks for each in one place, for Work's cell and the bar alike", () => {
   assert.deepEqual(ROUTE_COMMAND, ["/sbin/route", ["-n", "get", "default"]]);
   assert.equal(IFCONFIG, "/sbin/ifconfig");
   assert.deepEqual(COMMAND, ["/usr/sbin/system_profiler", ["SPAirPortDataType", "-json"]]);
   const wifi = readFileSync(path.join(import.meta.dirname, "../../herdr/mods/hive/wifi.ts"), "utf8");
-  assert.deepEqual([...wifi.matchAll(/await run\((\w+)/g)].map(([, file]) => file), ["route", "IFCONFIG", "file", "file"], "the read's three, and the test's one");
+  assert.deepEqual([...wifi.matchAll(/await run\((\w+)/g)].map(([, file]) => file), ["route", "IFCONFIG", "file", "file", "file"], "the read's three, the ping's one, and the test's one");
+  assert.deepEqual(PING_COMMAND, ["/sbin/ping", ["-c", "3", "-t", "4", "1.1.1.1"]]);
   assert.deepEqual(TEST_COMMAND, ["/usr/bin/networkQuality", ["-c"]]);
   const source = (name: string) => readFileSync(path.join(import.meta.dirname, `../../herdr/mods/hive/${name}`), "utf8");
-  assert.equal(source("wifi-reads.js").match(/--test/g)?.length, 1);
-  for (const name of ["wifi-reads.js", "work.js", "bar.js"]) assert.doesNotMatch(source(name), /\/usr\/bin\/networkQuality|"networkQuality"/, `${name} runs it only through wifi.ts`);
-  for (const name of ["work.js", "bar.js"]) assert.doesNotMatch(source(name), /--test/, `${name} asks for a test only through wifi-reads.js`);
+  for (const flag of ["--test", "--latency"]) assert.equal(source("wifi-reads.js").match(new RegExp(flag, "g"))?.length, 1, flag);
+  for (const name of ["wifi-reads.js", "work.js", "bar.js"]) {
+    assert.doesNotMatch(source(name), /\/usr\/bin\/networkQuality|"networkQuality"/, `${name} runs it only through wifi.ts`);
+    assert.doesNotMatch(source(name), /\/sbin\/ping|"ping"|1\.1\.1\.1/, `${name} pings only through wifi.ts`);
+  }
+  for (const name of ["work.js", "bar.js"]) assert.doesNotMatch(source(name), /--test|--latency/, `${name} asks for a test or a ping only through wifi-reads.js`);
 });
 
 test("this Mac tells how its Wi-Fi stands, as JSON, on a Mac", { skip: process.platform !== "darwin" && "it reads macOS's own tools" }, () => {

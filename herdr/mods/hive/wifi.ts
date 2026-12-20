@@ -7,6 +7,12 @@
 // data, also on a tethered connection. Run as a script, it prints that as JSON.
 // An error ends it with one line that says why.
 //
+// Run with --latency, it pings 1.1.1.1 three times and prints the average
+// round-trip in ms and the share of packets lost, or that no ping came back.
+// That sends a few hundred bytes over the network each time, and is the one
+// read that sends anything: wifi-reads.js asks for it every 5 seconds while the
+// widget or the cell shows.
+//
 // Run with --test, and only then, it runs one measured test of download and
 // upload with macOS's networkQuality, which does use data, and prints what it
 // measured. Only a click on the Wi-Fi cell asks for that.
@@ -87,6 +93,35 @@ export async function readWifi(): Promise<Wifi> {
   return wifiOf((await run(file, args)).stdout);
 }
 
+/** The average round-trip to the internet in ms, with the share of packets lost in %, or that no ping came back, with all of them lost. */
+export type Latency = { ms: number; lost: number } | { ms: null; lost: 100 };
+
+/** The command that the latency's read runs, which sends a few hundred bytes: 3 pings, and no more than 4 seconds. */
+export const PING_COMMAND: [file: string, args: string[]] = ["/sbin/ping", ["-c", "3", "-t", "4", "1.1.1.1"]];
+/** How long the latency's read may take, beyond the 4 seconds that ping gives itself. */
+const PING_MS = 10_000;
+
+/** Reads what ping prints, on stdout and stderr together. With no `round-trip` line, as with no reply or no route, no ping came back. */
+export function pingOf(output: string): Latency {
+  const average = /^round-trip [^=]*=\s*[\d.]+\/([\d.]+)\//m.exec(output)?.[1];
+  if (average === undefined) return { ms: null, lost: 100 };
+  const lost = /([\d.]+)% packet loss/.exec(output)?.[1];
+  return { ms: Number(average), lost: lost === undefined ? 0 : Number(lost) };
+}
+
+/** Pings the internet, which sends a few hundred bytes. ping's own ends, with no reply or no route, are no answer. It throws an Error only when ping can't run or takes too long. */
+export async function readLatency(): Promise<Latency> {
+  const [file, args] = PING_COMMAND;
+  try {
+    const { stdout, stderr } = await run(file, args, { timeout: PING_MS });
+    return pingOf(`${stdout}\n${stderr}`);
+  } catch (error: any) {
+    if (error?.killed) throw new Error(`ping gave no answer in ${PING_MS / 1000} seconds`);
+    if (typeof error?.code === "number") return pingOf(`${error.stdout ?? ""}\n${error.stderr ?? ""}`); // ping ran, and ended with 2 or another code of its own.
+    throw error;
+  }
+}
+
 /** What a measured test gave, in Mbps, or why it gave nothing. */
 export type Speed = { down: number; up: number } | { problem: string };
 
@@ -121,7 +156,8 @@ export async function testSpeed(): Promise<Speed> {
 
 if (import.meta.main) {
   try {
-    console.log(JSON.stringify(process.argv.includes("--test") ? await testSpeed() : await readWifi()));
+    const read = process.argv.includes("--test") ? testSpeed : process.argv.includes("--latency") ? readLatency : readWifi;
+    console.log(JSON.stringify(await read()));
   } catch (error) {
     // One line, which work.js shows as why.
     console.error(`Error: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}`);

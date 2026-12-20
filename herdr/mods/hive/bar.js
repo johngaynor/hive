@@ -34,16 +34,21 @@
 // other machines in Work, where nothing else asks them.
 //
 // Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
-// only while the bar shows the widget and the window can be seen. At Thin it is
-// the Wi-Fi icon and the rate of the link with the router. At Regular the icon is
-// bigger, beside the rate with the signal under it, and what a click does: one
+// only while the bar shows the widget and the window can be seen. Each time it
+// also reads the latency to the internet with a ping, which sends a few hundred
+// bytes per read: nothing else that the widget reads sends anything. At Thin it
+// is the Wi-Fi icon, "Wi-Fi" and the latency, such as "Wi-Fi · 18 ms". At
+// Regular the icon is bigger, beside the rate and the latency, such as
+// "866 Mbps · 18 ms", with the signal under it, and what a click does: one
 // measured test of download and upload, which uses data, so that no timer or draw
 // asks for one. The line then says what the test measured and how long ago, or
-// why it measured nothing. With no rate, it says why in the rate's place, as
-// Work's cell does. When the Mac's traffic goes over Ethernet, the widget shows
-// that link in place of the Wi-Fi, with the Ethernet icon: "Ethernet" and the
-// link's rate at Thin, and at Regular the rate with "Ethernet" under it in the
-// signal's place.
+// why it measured nothing. The latency is orange when it is far above its usual,
+// and red, with what was lost written beside it, when packets were lost, or
+// "no answer" when none came back. With no rate, it says why in place of the
+// link and its latency, as Work's cell does. When the Mac's traffic goes over
+// Ethernet, the widget shows that link in place of the Wi-Fi, with the Ethernet
+// icon: "Ethernet" and the latency at Thin, and at Regular "Ethernet" under the
+// rate and the latency, in the signal's place.
 //
 // At the right end, after a gap, is Usage: how much of the Claude 5-hour and
 // weekly limits is used, of the account that the sidebar's Usage section shows,
@@ -67,7 +72,7 @@ import { ServicesSwitch } from "./services.js";
 import { askMacs, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { noteOf, picked, readLimits, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
-import { WifiReads, linkedOf, speedText, wifiText } from "./wifi-reads.js";
+import { WifiReads, latencyText, linkedOf, speedText, wifiText } from "./wifi-reads.js";
 
 /** How often the bar reads this computer, and asks the others, when no section does: as the grid and the Tests section do. */
 const HERE_MS = 2000;
@@ -89,7 +94,7 @@ const IDLE = "click to test";
 export const WIDGETS = {
   services: { name: "Services", says: "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button." },
   machines: { name: "Machines", says: "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait." },
-  wifi: { name: "Wi-Fi", says: "The rate of this Mac's link with its router, or \"Ethernet\" and that link's rate while the Mac is on Ethernet. Regular adds the signal, and a click runs a measured test." },
+  wifi: { name: "Wi-Fi", says: "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from a ping that sends a few hundred bytes every 5 seconds. Nothing else it reads sends any. Regular adds the link's rate and the signal, and a click runs a measured test." },
   usage: { name: "Usage", says: "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again." },
 };
 /** How often the bar reads the limits while it is the one that does, as the Usage section does. */
@@ -190,9 +195,12 @@ export class BarSection {
     return barOn() && !widgetsOff().includes("wifi") && window()?.visible !== false;
   }
 
+  /** The link in use, and the latency to the internet, which alone sends anything. */
   readWifi(cx) {
-    if (this.showsWifi()) this.wifi.read(cx);
-    else this.wifi.clear(); // Reading, as before the first, so that no old figure passes for the one now.
+    if (this.showsWifi()) {
+      this.wifi.read(cx);
+      this.wifi.readLatency(cx);
+    } else this.wifi.clear(); // Reading, as before the first, so that no old figure passes for the one now.
   }
 
   /** Reads the limits when the bar is the one to: on the timer, or else at once when that has just become its job, as when Work hides the Usage section, or the bar or its Usage is switched on. */
@@ -268,7 +276,7 @@ export class BarSection {
     const size = barSize();
     const now = Date.now();
     const off = widgetsOff();
-    const wifi = { wifi: this.wifi.wifi, line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), test: (cx) => this.wifi.test(cx) };
+    const wifi = { wifi: this.wifi.wifi, latency: latencyText(this.wifi.latency, this.wifi.history), line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), test: (cx) => this.wifi.test(cx) };
     const read = { seen: seen(), usage: shown(usage() ?? [], picked()), button: size === "regular" ? this.switch.button() : null, now, machines: off.includes("machines") ? null : machinesNow(now), wifi };
     return bar(t, read, off, size);
   }
@@ -389,24 +397,30 @@ const onEthernet = (wifi) => wifi !== null && "ethernet" in wifi;
 /** The icon of the link in use: Ethernet's, or else Wi-Fi's. */
 const iconOf = (wifi) => (onEthernet(wifi) ? "mods/hive/ethernet.svg" : "mods/hive/wifi.svg");
 
-/** The widget at Thin: the icon and the rate, with "Ethernet" before it on Ethernet, or why there is none. */
-function wifiThin(t, { wifi: { wifi } }) {
-  const { name, rate, note, problem } = wifiText(wifi);
-  const said = !linkedOf(wifi) ? note : onEthernet(wifi) ? `${name} ${rate}` : rate;
-  return h_flex().id("bar-wifi").flex_none().gap(6).items_center().text_color(t.muted).tooltip(note)
-    .child(svg(iconOf(wifi)).flex_none().size(14))
-    .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(said));
+/** The latency's figure, in the colour of its level, or in `normal` while it is usual. */
+const latencyOf = (t, { text, level }, normal) => div().id("bar-wifi-latency").max_w(240).truncate().text_color(level === "normal" ? normal : ink(t, level)).child(text);
+
+/** The widget at Thin: the icon, "Wi-Fi" or "Ethernet", and the latency, or why there is no link. */
+function wifiThin(t, { wifi: { wifi, latency } }) {
+  const { name, note, problem } = wifiText(wifi);
+  const box = h_flex().id("bar-wifi").flex_none().gap(6).items_center().text_color(t.muted).tooltip(note)
+    .child(svg(iconOf(wifi)).flex_none().size(14));
+  if (!linkedOf(wifi)) return box.child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(note));
+  return box.child(h_flex().flex_none().gap(4).items_center().child(div().flex_none().child(name)).child("·").child(latencyOf(t, latency, t.muted)));
 }
 
-/** The widget at Regular: a bigger icon beside the rate, or why there is none, with the signal under it, or "Ethernet" on Ethernet, and the measured test's line. A click runs one test. */
-function wifiRegular(t, { wifi: { wifi, line, test } }) {
+/** The widget at Regular: a bigger icon beside the rate and the latency, or why there is no link, with the signal under it, or "Ethernet" on Ethernet, and the measured test's line. A click runs one test. */
+function wifiRegular(t, { wifi: { wifi, latency, line, test } }) {
   const { name, rate, signal, note, problem } = wifiText(wifi);
   const linked = linkedOf(wifi);
   const testLine = div().id("bar-wifi-test").max_w(240).truncate().text_color(line.problem ? t.ansi1 : t.muted).child(line.text);
+  const first = linked
+    ? h_flex().flex_none().gap(4).items_center().child(div().flex_none().text_color(t.foreground).child(rate)).child(div().flex_none().text_color(t.muted).child("·")).child(latencyOf(t, latency, t.foreground))
+    : div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(note);
   return h_flex().id("bar-wifi").flex_none().gap(8).items_center().cursor_pointer().tooltip(linked ? line.text : note).on_click((_event, cx) => test(cx))
     .child(svg(iconOf(wifi)).flex_none().size(20).text_color(t.muted))
     .child(v_flex().flex_none().gap(2)
-      .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : linked ? t.foreground : t.muted).child(linked ? rate : note))
+      .child(first)
       .child(h_flex().flex_none().gap(4).items_center().text_color(t.muted)
         .children(linked ? [onEthernet(wifi) ? name : signalOf(signal), "·", testLine] : [testLine])));
 }
@@ -500,11 +514,20 @@ function usageRegular(t, { usage: account }) {
       .when(id === "weekly" && resets !== "", (el) => el.child(div().id("bar-usage-resets").min_w(0).truncate().tooltip(resets).child(resets))))));
 }
 
-/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, and then each of its states and of the measured test is drawn alone. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, with a usual latency, and then each of its states, of the measured test and of the latency is drawn alone. They are few, since the check stops a drawing that takes too long. */
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
 /** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
 const WIFI_SAMPLES = [null, { rate: 866, signal: -52 }, { ethernet: 2500 }, { off: true }, { none: true }, { problem: "Wi-Fi is on, but joined to no network" }, { problem: "macOS didn't say the Wi-Fi signal" }];
+/** Each state of the latency, with the answered latencies before it: usual, which every other sample has, not read yet, high, with loss, with no answer, and failed. */
+const LATENCY_SAMPLES = [
+  { latency: { ms: 18.4, lost: 0 }, history: [17, 19, 18.4] },
+  { latency: null, history: [] },
+  { latency: { ms: 64, lost: 0 }, history: [18, 19, 17, 64] },
+  { latency: { ms: 18.2, lost: 33.3 }, history: [18, 19, 18.2] },
+  { latency: { ms: null, lost: 100 }, history: [18, 19] },
+  { latency: { problem: "ping gave no answer in 10 seconds" }, history: [18, 19] },
+];
 /** Each state of the measured test: none yet, running, ended 2 minutes before the draw, and failed. */
 const TEST_SAMPLES = [
   { speed: null, busy: false },
@@ -541,11 +564,13 @@ const SAMPLES = [
   // Each state of the Wi-Fi at both sizes, and of the measured test at Regular, with the other widgets off.
   ...["thin", "regular"].flatMap((size) => WIFI_SAMPLES.map((wifi) => [{}, ["services", "machines", "usage"], size, null, wifi])),
   ...TEST_SAMPLES.map((test) => [{}, ["services", "machines", "usage"], "regular", null, WIFI_SAMPLES[1], test]),
+  // Each state of the latency but the usual at both sizes, on Ethernet, with the other widgets off.
+  ...["thin", "regular"].flatMap((size) => LATENCY_SAMPLES.slice(1).map((latency) => [{}, ["services", "machines", "usage"], size, null, WIFI_SAMPLES[2], TEST_SAMPLES[0], latency])),
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([{ usage: account, ...read }, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0]], i) => {
-    const asked = { wifi, line: speedText(speed, busy, NOW, IDLE), test() {} };
+  return SAMPLES.map(([{ usage: account, ...read }, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0], { latency, history } = LATENCY_SAMPLES[0]], i) => {
+    const asked = { wifi, latency: latencyText(latency, history), line: speedText(speed, busy, NOW, IDLE), test() {} };
     return div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, { seen: read, usage: account, button, now: NOW, machines: MACHINES, wifi: asked }, off, size));
   });
 }

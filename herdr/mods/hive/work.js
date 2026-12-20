@@ -2,14 +2,19 @@
 // place of the Tests, Services, Usage and Machines sections. It has one cell,
 // for this Mac, at the bottom left: the same that the grid of Machines draws
 // for it, and beside it a Wi-Fi cell of the same size, with the rate of this
-// Mac's link with its router and the signal. When the Mac's traffic goes over
-// Ethernet, the cell is titled Ethernet, with that link's rate and no signal,
-// in place of the Wi-Fi. The block is as high as a cell,
+// Mac's link with its router, the latency to the internet under it, and the
+// signal. The latency is orange when it is far above its usual, and red, with
+// what was lost written beside it, when packets were lost, or "no answer" when
+// none came back. When the Mac's traffic goes over Ethernet, the cell is titled
+// Ethernet, with that link's rate and latency and no signal, in place of the
+// Wi-Fi. The block is as high as a cell,
 // and Herdr is asked to resize it when the sidebar's width changes that. While
 // the sidebar is narrow, it has only this Mac's row.
 //
 // reading.ts reads this computer every two seconds, as the grid does, and
-// wifi.ts its Wi-Fi every five, which sends nothing over the network. While
+// wifi.ts its Wi-Fi every five, which sends nothing over the network, and
+// beside it the latency, with a ping that sends a few hundred bytes per read.
+// Nothing else that the cell reads sends anything. While
 // Work is on, this also reads tests.ts, as the Tests section does in Vibe, so
 // that the cell's light, the pixel hive and the Machines tab keep how the
 // machines stand. In Vibe it reads nothing. While the bar along the bottom
@@ -29,7 +34,7 @@ import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
 import { here, hereName, light, machines, readTests, tellHereReadings } from "./tests.js";
 import { showsMachines } from "./bar.js";
-import { WifiReads, speedText, whyFailed, wifiText } from "./wifi-reads.js";
+import { WifiReads, latencyText, linkedOf, speedText, whyFailed, wifiText } from "./wifi-reads.js";
 
 const READ_MS = 2000;
 const WIFI_MS = 5000;
@@ -51,6 +56,15 @@ const WIFI_SAMPLES = {
   off: { off: true },
   none: { none: true },
   failed: { problem: "macOS didn't say the Wi-Fi signal" },
+};
+/** Each state of the latency, with the answered latencies before it: usual, which every other sample has, and then those that `herdr-app check` draws in an Ethernet cell. */
+const LATENCY_SAMPLES = {
+  usual: { latency: { ms: 18.4, lost: 0 }, history: [17, 19, 18.4] },
+  "latency-reading": { latency: null, history: [] },
+  "latency-high": { latency: { ms: 64, lost: 0 }, history: [18, 19, 17, 64] },
+  "latency-lost": { latency: { ms: 18.2, lost: 33.3 }, history: [18, 19, 18.2] },
+  "latency-no-answer": { latency: { ms: null, lost: 100 }, history: [18, 19] },
+  "latency-failed": { latency: { problem: "ping gave no answer in 10 seconds" }, history: [18, 19] },
 };
 /** Each state of the measured test, which `herdr-app check` draws in a connected Wi-Fi cell. `ago` is how long before the draw it ended. */
 const TEST_SAMPLES = {
@@ -114,10 +128,12 @@ export class WorkSection {
     });
   }
 
-  /** This Mac's Wi-Fi, with system_profiler alone, which costs no data. */
+  /** This Mac's Wi-Fi, which costs no data, and the latency to the internet, which alone sends anything. */
   readWifi(cx) {
-    if (this.reads()) this.wifi.read(cx);
-    else this.wifi.clear(); // Reading, as before the first.
+    if (this.reads()) {
+      this.wifi.read(cx);
+      this.wifi.readLatency(cx);
+    } else this.wifi.clear(); // Reading, as before the first.
   }
 
   /** What the Tests section reads in Vibe. The cell shows what it shares. */
@@ -138,7 +154,7 @@ export class WorkSection {
     const row = machines()[0] ?? (here() === null ? null : { ...here(), name });
     const cell = cellOf(row, { history: this.history, now: this.now }, agents, this.problem, name);
     this.fit(workHeight(width, narrow));
-    const speed = { line: speedText(this.wifi.speed, this.wifi.speedBusy), test: (cx) => this.wifi.test(cx) };
+    const speed = { line: speedText(this.wifi.speed, this.wifi.speedBusy), latency: latencyText(this.wifi.latency, this.wifi.history), test: (cx) => this.wifi.test(cx) };
     return block(t, narrow, cell, width, this.wifi.wifi, speed);
   }
 
@@ -156,12 +172,12 @@ function cellOf(row, gauge, agents, problem, name) {
 }
 
 export function samples(t) {
-  const sample = ({ row, history, now, problem = null }, narrow, id, wifi = WIFI_SAMPLES.connected, { speed, busy } = { speed: null, busy: false }) => {
+  const sample = ({ row, history, now, problem = null }, narrow, id, wifi = WIFI_SAMPLES.connected, { speed, busy } = { speed: null, busy: false }, pinged = LATENCY_SAMPLES.usual) => {
     const at = row === null ? null : { ...row, since: row.since === null ? null : Date.now() + row.since * 60_000 };
     const width = narrow ? 44 : 320;
     const cell = cellOf(at, { history, now }, at?.state === "busy" ? 1 : 0, problem, row?.name ?? HERE);
     const ended = speed !== null && "ago" in speed ? { down: speed.down, up: speed.up, at: Date.now() - speed.ago } : speed;
-    const tested = { line: speedText(ended, busy), test() {} };
+    const tested = { line: speedText(ended, busy), latency: latencyText(pinged.latency, pinged.history), test() {} };
     return div().id(`work-sample-${id}`).w(width).h(workHeight(width, narrow)).flex_none().child(block(t, narrow, cell, width, wifi, tested));
   };
   return [
@@ -169,17 +185,20 @@ export function samples(t) {
     sample(SAMPLES.at(-1), true, "narrow"),
     ...Object.entries(WIFI_SAMPLES).map(([state, wifi]) => sample(SAMPLES[1], false, `wifi-${state}`, wifi)),
     ...Object.entries(TEST_SAMPLES).map(([state, test]) => sample(SAMPLES[1], false, `wifi-${state === "failed" ? "test-failed" : state}`, WIFI_SAMPLES.connected, test)),
+    ...Object.entries(LATENCY_SAMPLES).slice(1).map(([state, pinged]) => sample(SAMPLES[1], false, `wifi-${state}`, WIFI_SAMPLES.ethernet, undefined, pinged)),
   ];
 }
 
-/** This Mac's link in use, Wi-Fi or Ethernet, as high as it is wide, framed as a machine's cell is. Ethernet has no signal line. */
-function wifiCell(t, wifi, side, { line, test }) {
+/** This Mac's link in use, Wi-Fi or Ethernet, as high as it is wide, framed as a machine's cell is, with the latency under the rate while there is a link. Ethernet has no signal line. */
+function wifiCell(t, wifi, side, { line, latency, test }) {
   const { name, rate, signal, note, problem } = wifiText(wifi);
+  const latencyLine = linkedOf(wifi) ? [div().id("wifi-latency").flex_none().truncate().font_family("JetBrains Mono").text_color(latency.level === "normal" ? t.muted : ink(t, latency.level)).tooltip(latency.text).child(latency.text)] : [];
   return v_flex().id("wifi").flex_none().w(side).h(side).p(PAD).gap(6).overflow_hidden().rounded(6).border_1().border_color(t.border).tooltip(note)
     .cursor_pointer().on_click((_event, cx) => test(cx))
     .child(h_flex().flex_none().items_center().child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(name)))
     .child(v_flex().flex_1().min_h(0).justify_center().gap(4)
       .child(div().flex_none().font_family("JetBrains Mono").text_size(16).line_height(1.1).font_semibold().text_color(t.foreground).child(rate))
+      .children(latencyLine)
       .children(signal === "" ? [] : [div().flex_none().font_family("JetBrains Mono").child(signal)]))
     .child(div().id("wifi-test").flex_none().truncate().text_color(line.problem ? t.ansi1 : t.muted).tooltip(line.text).child(line.text))
     .child(div().flex_none().truncate().text_color(problem ? t.ansi1 : t.muted).child(note));
