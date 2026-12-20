@@ -24,7 +24,8 @@ const AWAY_MS = 150;
 const CLOSE_MS = 3000;
 /** How long the read of what a chat is told may take, so that a stuck one can't keep the chat from starting. */
 const ABOUT_MS = 10_000;
-const ELSEWHERE = "Chats run only on this computer, and this space is on another one.";
+export const ELSEWHERE = "Chats run only on this computer, and this space is on another one.";
+export const NO_SPACE = "Open a space to chat in it.";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const CHATS = [
@@ -37,7 +38,7 @@ const CHATS = [
 const closed = new Set();
 
 /** The chats of the space you are in, and the one that shows. */
-function here() {
+export function here() {
   const space = spaces().find((space) => space.active);
   if (space === undefined || space.machine) return { folder: null, away: space !== undefined, chats: [], chat: undefined };
   const folder = space.folder || home();
@@ -64,6 +65,23 @@ async function aboutFolder(folder) {
   }
 }
 
+/**
+ * Starts a chat in `folder`, told of the hive space whose folder that is, and
+ * picks it in the Chat section of the Herdr space whose folder is `labelFolder`.
+ * It is labelled with that one, since a chat shows only in the Chat section of
+ * the folder of its label. `first`, if any, is its first message, just as it
+ * is given. Throws when it can't start one.
+ */
+export async function startChat(labelFolder, folder, first) {
+  const about = await aboutFolder(folder);
+  const claude = claudeWith(`${appHome()}/mods/hive/chat.md`, about, first);
+  const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${labelFolder}`, "--", ...claude]);
+  if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
+  const chat = JSON.parse(stdout);
+  pick(labelFolder, chat);
+  return chat;
+}
+
 /** Starts chats, for the + in the head and the button on the page. */
 class Starter {
   busy = false;
@@ -74,12 +92,8 @@ class Starter {
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {
-      const about = await aboutFolder(folder);
       try {
-        const claude = claudeWith(`${appHome()}/mods/hive/chat.md`, about);
-        const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${folder}`, "--", ...claude]);
-        if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
-        pick(folder, JSON.parse(stdout));
+        await startChat(folder, folder);
         this.problem = null;
       } catch (error) {
         this.problem = `Couldn't start a chat: ${error.message}`;
@@ -224,7 +238,7 @@ function tab(t, chat, shows, on) {
 }
 
 function page(t, { folder, away, chat }, { busy = false, problem = null }, start) {
-  const line = chat !== undefined ? "" : busy ? "Starting…" : away ? ELSEWHERE : folder === null ? "Open a space to chat in it." : problem ?? "No chat in this space yet.";
+  const line = chat !== undefined ? "" : busy ? "Starting…" : away ? ELSEWHERE : folder === null ? NO_SPACE : problem ?? "No chat in this space yet.";
   return v_flex().size_full().items_center().justify_center().gap(10).bg(t.background).text_size(12)
     .child(div().px(16).text_color(line === problem ? t.ansi1 : t.muted).child(line))
     .when(folder !== null && chat === undefined && !busy, (el) => el.child(h_flex().id("chat-start").h(26).px(12).items_center().rounded(6).border_1().border_color(t.input).bg(t.raised)

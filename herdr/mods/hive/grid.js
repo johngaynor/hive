@@ -10,7 +10,9 @@
 // gave. cells.js works out what to draw, and this only draws it. The
 // section is as high as its rows, as the Usage section is: Herdr is asked to
 // resize its block when that changes. In Work, which hides the grid, it reads
-// nothing, and work.js draws this computer's cell as this does.
+// nothing, and work.js draws this computer's cell as this does. While the bar
+// along the bottom shows Machines, what it reads of this computer is shared for
+// that, which bar.js draws.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
@@ -18,7 +20,8 @@ import { GAP, HEAD, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf, headin
 import { isWork } from "./layout.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
-import { here, hereName, light, machines, readings } from "./tests.js";
+import { here, hereName, light, machines, readings, tellHereReadings } from "./tests.js";
+import { showsMachines } from "./bar.js";
 
 const READ_MS = 2000;
 /** The width of a bar in a cell's chart, and the gap between two. */
@@ -85,6 +88,7 @@ export class MachinesGrid {
         this.now = null; // An old figure would pass for the one now.
         this.problem = error.message;
       }
+      if (showsMachines()) tellHereReadings({ history: this.history, now: this.now, problem: this.problem }); // For the bar's Machines widget.
       this.busy = false;
       cx.notify();
     });
@@ -122,7 +126,7 @@ export function samples(t) {
 }
 
 /** Herdr has no name of its own for a warning. The colour of what needs you is the same orange. */
-const fill = (t, level) => ({ normal: t.accent, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
+export const fill = (t, level) => ({ normal: t.accent, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
 export const ink = (t, level) => ({ normal: t.foreground, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
 const faded = (level) => (level === "off" ? 0.5 : 1);
 
