@@ -215,10 +215,10 @@ const UNREAD_SWITCHES = { on: [], busy: true, say: { text: "Reading which events
 /** Accounts as the Usage section shares them, for STATES. The folder of each is called as it is. */
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
 const account = (name, limits, problem = null) => ({ name, folders: [name], limits, problem });
-const ONE = [account("you@example.com", { asOf: Infinity, fiveHour: limit(40, "3pm"), weekly: limit(56, "Mon 6am") })];
+const ONE = [account("you@example.com", { asOf: Infinity, weekly: limit(56, "Mon 6am") })];
 const SEVERAL = [
   ...ONE,
-  account("someone.with.a.long.name@a-long-company-name.example.com", { asOf: Infinity, fiveHour: null, weekly: limit(92, "Dec 21 12:30pm") }),
+  account("someone.with.a.long.name@a-long-company-name.example.com", { asOf: Infinity, weekly: limit(92, "Dec 21 12:30pm") }),
   account("out", null),
   account("broken", null, "Claude Code can't say how much is used: no answer"),
   account(null, null, "claude isn't installed, or isn't on your PATH"),
@@ -1091,7 +1091,7 @@ function tokenStanding(token) {
 function usageRow(t, account, i, on, pickAccount) {
   const { name = null, limits = null, problem = null } = account;
   const note = noteOf({ limits, problem });
-  const figures = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
+  const figures = [row(t, "Weekly", limits?.weekly)];
   const marked = on !== undefined && account === on;
   return v_flex().id(`settings-usage-${i}`).flex_none().gap(2).pl(8).py(2).border_l(2).border_color(marked ? t.foreground : t.border)
     .when(marked, (el) => el.bg(t.selected))
