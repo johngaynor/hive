@@ -419,7 +419,7 @@ gh repo edit --enable-auto-merge --enable-squash-merge
 |---|---|---|
 | What runs the tests | The CI workflows, the `justfile`, and scripts that the tests are run with | A change can skip tests, or have them pass whatever they find |
 | Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
-| What instructs agents | `CLAUDE.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
+| What instructs agents | `CLAUDE.md`, `REVIEW.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
 | What agents may run | The scripts that [`commands`](#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
 | Code that decides who may do what | In hive's own repo, the files in `src/` that decide what agents may do and what merges | A change can take a limit away for all that comes after it |
 
@@ -434,12 +434,15 @@ automerge-except:
   - package-lock.json
   - .npmrc
   - CLAUDE.md
+  - REVIEW.md
   - .claude/
   - .mcp.json
   - db/migrations/
 ```
 
 Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. Capitals make no difference, and neither do letters that a Mac's disk takes for the same, so `.claude/` covers `.Claude/settings.json` too. For this list too, only the file on the default branch on GitHub counts.
+
+**`REVIEW.md` holds the kinds of fault that recur in the repo,** so that one found on one card is graded as a failure on every later card. The default factory's review step reads it from the default branch, with `git show origin/main:REVIEW.md`, never from the card's worktree, so a card's change can't loosen it. A finding of a kind listed under its `## Failures` is graded at least Important, even where it harms nothing yet. Its `## Ignore` lists paths whose files the review reports nothing in, and its `## Don't nitpick` the kinds of finding that it leaves out. Keep `## Failures` to at most 20 lines, one kind of fault on each, with the cards or pull requests it came from, so that the review reads it whole on every card. List it in `automerge-except`, as hive's own `hive.yaml` does, so that a pull request that changes it waits for you, and an agent can't loosen it by itself.
 
 - **Some pull requests wait for you, whether a check is required or not:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed. Where no check is required, it merges none either that GitHub says is blocked, such as by a review that it needs, or behind its base.
 - **So does one with a commit that wasn't reviewed.** hive keeps which commit the card's worktree was at when the review began, where a review is a step of any other agent than the factory's main one, and the last one that was done counts. On top of that commit, only merges of the default branch may follow, by the pr step or by the watch, with just what git makes of them by itself. After anything else, such as a later fix, an edit in such a merge or a conflict settled in it, the watch says `its newest commit wasn't reviewed, so it waits for you to merge it`. A card with no record of a reviewed commit, such as one whose review ran on an older hive, waits for you too. In a factory where the main agent does every step, nothing is reviewed, so this keeps nothing from merging. It takes git 2.38 or newer, and with an older one, a pull request with such a merge waits for you.
