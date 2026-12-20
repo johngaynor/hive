@@ -53,6 +53,35 @@ export function repoOfSpace(folder: string): string | null {
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "${space}/repos/"`);
 }
 
+/** Another repo of a card's space, by the name of its link in the space's repos/, and its main folder. */
+export interface OtherRepo {
+  name: string;
+  folder: string;
+}
+
+/**
+ * The other repos of the space of the repo that `checkout` is of, which the
+ * card's agents may read: each link in the space's repos/ that leads to a git
+ * checkout other than the repo's own main folder, by name. None when the repo is
+ * in no space or in more than one, or when the spaces can't be read, so that a
+ * card under way never fails on it.
+ */
+export function otherReposOf(checkout: string): OtherRepo[] {
+  try {
+    const space = spaceOf(checkout);
+    const own = realpathSync.native(worktreesOf(checkout).repo);
+    const repos = path.join(space, "repos");
+    const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort(); // Such as a stray .DS_Store.
+    return links.flatMap((name) => {
+      const folder = ifThere(() => realpathSync.native(path.join(repos, name)));
+      return folder !== null && folder !== own && checkoutOf(folder) !== null ? [{ name, folder }] : [];
+    });
+  } catch (error) {
+    if (error instanceof HiveError) return [];
+    throw error;
+  }
+}
+
 /** The label in Linear that an issue in Todo needs for the watch to start it in the repo that `checkout` is of, as `Space/<name>` after the folder of the repo's space. It throws as spaceOf does. */
 export function spaceLabel(checkout: string): string {
   return `Space/${path.basename(spaceOf(checkout))}`;

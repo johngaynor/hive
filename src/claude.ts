@@ -40,6 +40,8 @@ export interface SessionSpec {
   services?: boolean | undefined;
   /** The repo's own settings for Claude Code, from its default branch. */
   settings: Settings;
+  /** The main folders of the other repos of the card's space, which it may read, but for what SHIELDED has, and never change. */
+  others?: string[] | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
   /** Told what the agent does while it does it, a short line at a time. */
@@ -244,6 +246,15 @@ export const TESTS = "hive test";
 /** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. */
 const HIDDEN = ["~/.hive", "~/.ssh", "~/.config/gh"];
 
+/** What no agent may read in another repo of the card's space, at any depth: where its keys and sign-ins may be, and its git folder, whose settings can hold a token in a remote's URL. */
+export const SHIELDED = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json", ".git/**"];
+
+/** The paths that SHIELDED gives in the folder of another repo, for the sandbox, at any depth. */
+const shieldedIn = (folder: string) => SHIELDED.map((pattern) => `${folder}/**/${pattern}`);
+
+/** The rules that keep the file tools from changing another repo of the card's space, or reading what SHIELDED has there. An absolute path starts with `//` in a rule. */
+const otherRepoRules = (folder: string) => [`Edit(/${folder}/**)`, ...shieldedIn(folder).map((glob) => `Read(/${glob})`)];
+
 /** The paths in a list of the repo's sandbox settings. */
 const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : []);
 
@@ -254,9 +265,10 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
  * socket, or any other, which would let it start what it likes outside the
  * sandbox. Only the commands that need a sign-in run outside it, and only in
  * the forms that the guard takes. The repo's own settings can only add paths
- * that may not be read or written.
+ * that may not be read or written. The other repos of the card's space can't be
+ * written, and what SHIELDED has in them can't be read.
  */
-function sandboxOf(repo: unknown, { folder, may, push, services }: SessionSpec, { own, shared }: GitFolders): Settings {
+function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
   // A step that may not push (`edit`) has the tests and the gh commands that only read, and no git that needs a sign-in. Its other commands are refused by Claude Code's rules.
   const tests = may === "change" || may === "edit" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
@@ -271,10 +283,11 @@ function sandboxOf(repo: unknown, { folder, may, push, services }: SessionSpec, 
     excludedCommands: [...tests, ...git, ...gh],
     ...(services === true ? { network: { allowLocalBinding: true } } : {}),
     filesystem: {
-      denyRead: [...HIDDEN, ...pathsIn(denyRead)],
+      denyRead: [...HIDDEN, ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
-      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared), ...pathsIn(denyWrite)],
+      // The other repos too, which Claude Code would let commands write as folders that the session may work in.
+      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared), ...pathsIn(denyWrite), ...others],
     },
   };
 }
@@ -325,12 +338,17 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * The settings that a session gets: the repo's own, the sandbox, the guard,
  * and the hook of unlimited for an agent that may run the tests. Of what the
  * repo says on permissions and the sandbox, only what it refuses or asks for is
- * kept. The rest could allow more than hive does.
+ * kept. The rest could allow more than hive does. The other repos of the
+ * card's space are folders that the agent may read, but for what SHIELDED has,
+ * and change nothing in.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
   const { permissions, sandbox, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
-  if (deny !== undefined || ask !== undefined) settings.permissions = { deny, ask };
+  const others = spec.others ?? [];
+  if (others.length > 0) {
+    settings.permissions = { deny: [...(Array.isArray(deny) ? deny : []), ...others.flatMap(otherRepoRules)], ask, additionalDirectories: others };
+  } else if (deny !== undefined || ask !== undefined) settings.permissions = { deny, ask };
   const hooks = Object(settings.hooks) as Settings;
   const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
   const own = spec.may === "read" ? [guard(spec, folders)] : [unlimited(spec.may), guard(spec, folders)];
