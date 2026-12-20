@@ -13,11 +13,14 @@ import { END, readFactory } from "../../src/spec/factory.ts";
 import type { StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
-import { git } from "../../src/store.ts";
+import { git } from "../../src/git.ts";
 import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
+
+/** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
+const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
 const MAIN_TOOLS = [
@@ -92,7 +95,8 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
-  assert.deepEqual(Object.keys(settings).sort(), ["hooks", "sandbox"], "it has only the sandbox and the guard");
+  assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions", "sandbox"], "it has only the sandbox, the guard and the rules that keep the keys from the file tools");
+  assert.deepEqual(settings.permissions, { deny: SECRETS });
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), [undefined]);
 });
 
@@ -145,7 +149,7 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), ["Bash(hive test)", undefined], "the tests have no time limit, and the guard sees every command");
   assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /no-limit\.ts" background$/, "it can start several runs at once");
-  assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"] });
+  assert.deepEqual(settings.permissions, { deny: ["Read(secrets)", ...SECRETS] }, "the repo's rules, and none of the keys");
   assert.equal(hadKey, false);
   assert.ok(prompt.includes("Indent with three spaces."));
   for (const text of [HOUR, /When tests failed in a run, wherever it ran, those come last in what it printed, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./]) assert.match(prompt, text);
@@ -222,7 +226,7 @@ test("the main agent is allowed each git and gh command that its steps tell it t
   assert.deepEqual(own.filter((command) => !allows(rules, command)), []);
   /** The command, as the agent would run it, with something in place of each `<…>`. */
   const filled = (command: string) => {
-    const words: Record<string, string> = { branch: CARD, "default branch": "main", title: "'A title'", url: "https://github.com/acme/api/pull/1", run: "123" };
+    const words: Record<string, string> = { branch: CARD, "default branch": "main", title: "'A title'", run: "123" };
     const done = command.replace(/<([^<>]+)>/g, (_, name: string) => words[name] ?? "x");
     return done.endsWith("<<'EOF'") ? `${done}\nA body\nEOF` : done;
   };
@@ -348,7 +352,7 @@ for (const step of ["build", "research", "review"]) {
 
     const { permissions, sandbox } = settingsIn(args);
     const shielded = SHIELDED_IN(web);
-    assert.deepEqual(permissions, { deny: ["Read(secrets)", `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
+    assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
     assert.deepEqual(sandbox.filesystem.denyRead, ["~/.hive", "~/.ssh", "~/.config/gh", "~/secrets", ...shielded], "commands can't read its keys");
     assert.deepEqual(sandbox.filesystem.denyWrite.slice(-2), ["./build", web], "commands can write nothing in it");
 
@@ -416,7 +420,7 @@ for (const [what, set, routine] of NO_OTHERS) {
       args = claude.calls()[0]!.args;
     }
     const settings = settingsIn(args);
-    assert.equal(settings.permissions, undefined);
+    assert.deepEqual(settings.permissions, { deny: SECRETS }, "the file tools can't read the keys, with no rules of the repo's");
     assert.deepEqual(settings.sandbox.filesystem.denyRead, ["~/.hive", "~/.ssh", "~/.config/gh"]);
     assert.ok(!args.some((arg) => arg.includes(unread)), "nothing names the other folder");
     const prompt = toldAsAllowed(args);
@@ -434,7 +438,11 @@ const GUARDED: [command: string, says: string][] = [
   ["hive test", "nothing"],
   ["hive test step tests", "nothing"],
   ["hive test --changed", "nothing"],
-  ["gh pr view https://github.com/acme/api/pull/1", "nothing"],
+  ["gh pr view", "nothing"],
+  ["gh pr view 12", "nothing"],
+  ["gh pr view '#12'", "nothing"],
+  [`gh pr view ${CARD}`, "nothing"],
+  ["gh issue view 7", "nothing"],
   ["gh run view 123 --log-failed", "nothing"],
   ["gh pr create --base main --title 'A title' --body 'Some text'", "nothing"],
   [`gh pr list --head ${CARD} --json url --jq '.[0].url'`, "nothing"],
@@ -504,6 +512,15 @@ const GUARDED: [command: string, says: string][] = [
   ["gh pr create --body-file - < ~/.hive/name", "refused"],
   ["gh pr create --body-file - <<EOF\n$(cat ~/.hive/name)\nEOF", "refused"],
   ["gh pr view 1 --repo other/repo", "refused"],
+  ["gh pr view https://github.com/acme/api/pull/1", "refused"],
+  ["gh pr edit http://github.com/acme/api/pull/1 --title x", "refused"],
+  ["gh pr edit https://github.com/acme/api/pull/1 --body-file - <<'EOF'\nA body\nEOF", "refused"],
+  ["gh pr diff https://github.com/acme/api/pull/1", "refused"],
+  ["gh pr checks https://github.com/acme/api/pull/1", "refused"],
+  ["gh pr view other:branch", "refused"],
+  ["gh issue view https://github.com/acme/api/issues/1", "refused"],
+  [`gh issue view ${CARD}`, "refused"],
+  ["gh run view https://github.com/acme/api/actions/runs/1", "refused"],
   ["gh api user", "refused"],
   ["gh auth token", "refused"],
   ["GH_TOKEN=x gh pr list", "refused"],
@@ -544,7 +561,7 @@ const BODIES: [command: string, before: string, body: string][] = [
   [`gh pr create --base main --title "It's done" --body-file - <<'EOF'\nIt's $(done), with \`this\` and "that".\n\nEOF`, "gh pr create --base main --title 'It'\\''s done' --body-file ", `It's $(done), with \`this\` and "that".\n`],
   ["gh pr edit --body-file - <<'EOF'\nA body\nEOF", "gh pr edit --body-file ", "A body"],
   ["gh pr edit 12 -F - <<\"EOF\"\nA body\n# of lines\nEOF", "gh pr edit 12 --body-file ", "A body\n# of lines"],
-  ["gh pr edit https://github.com/acme/api/pull/1 --title 'A title' --body-file - <<'EOF'\n# A heading\n\nA line.\nEOF", "gh pr edit https://github.com/acme/api/pull/1 --title 'A title' --body-file ", "# A heading\n\nA line."],
+  ["gh pr edit 12 --title 'A title' --body-file - <<'EOF'\n# A heading\n\nA line.\nEOF", "gh pr edit 12 --title 'A title' --body-file ", "# A heading\n\nA line."],
   ["gh pr create --title 'A title' --body '## Try it\n\nRun it.'", "gh pr create --title 'A title' --body-file ", "## Try it\n\nRun it."],
   ["gh pr edit 12 -b \"# A\nB\"", "gh pr edit 12 --body-file ", "# A\nB"],
 ];
@@ -686,7 +703,7 @@ for (const [step, own] of HOOKS) {
     assert.deepEqual(settings.hooks.SessionStart, real.hooks.SessionStart);
     assert.deepEqual(settings.hooks.PreToolUse.slice(0, 1), real.hooks.PreToolUse);
     assert.deepEqual(settings.hooks.PreToolUse.slice(1).map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), own);
-    assert.deepEqual(settings.permissions, { deny: ["Read(secrets)"], ask: ["WebSearch"] });
+    assert.deepEqual(settings.permissions, { deny: ["Read(secrets)", ...SECRETS], ask: ["WebSearch"] });
   });
 }
 

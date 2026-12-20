@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { git } from "../../src/store.ts";
+import { git } from "../../src/git.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { commitAll, ghPull } from "../fake-claude.ts";
 import { BRANCH, LISTED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, opened, reviewAt, turnOn, watched } from "../fake-watch.ts";

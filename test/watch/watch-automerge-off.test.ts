@@ -1,7 +1,7 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { holdOf, readRun } from "../../src/store.ts";
+import { holdOf, readRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { ghPull } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, LISTED, MERGES_ITSELF, ON, TURN_OFF, URL, commitFiles, idle, opened, reviewAt, turnOn, watched } from "../fake-watch.ts";

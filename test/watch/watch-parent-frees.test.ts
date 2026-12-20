@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { readRun } from "../../src/store.ts";
+import { readRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { didOf } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";

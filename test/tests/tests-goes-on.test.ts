@@ -4,7 +4,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { testsReport } from "../../src/store.ts";
+import { testsReport } from "../../src/tests/tests-report.ts";
 import { RUNS_HERE, startTest } from "../dispatching.ts";
 import { commands, until } from "../fake-claude.ts";
 import { UNTIL_GO, clock } from "../fake-machines.ts";
