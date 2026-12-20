@@ -35,6 +35,8 @@ export interface SessionSpec {
   commands: string[];
   /** The card's branch, the one branch that it may push. It may push none without one. */
   push?: string | undefined;
+  /** Whether the repo's services are up for the step, so that its commands may connect to localhost. */
+  services?: boolean | undefined;
   /** The repo's own settings for Claude Code, from its default branch. */
   settings: Settings;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
@@ -247,11 +249,13 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
 /**
  * Claude Code's sandbox, which each of the agent's commands runs in: it can
  * write only to the folder and git's, can't read where keys are, and can reach
- * no host. Only the commands that need a sign-in run outside it, and only in
+ * no host, but for localhost while the card's services are up. Never the Docker
+ * socket, or any other, which would let it start what it likes outside the
+ * sandbox. Only the commands that need a sign-in run outside it, and only in
  * the forms that the guard takes. The repo's own settings can only add paths
  * that may not be read or written.
  */
-function sandboxOf(repo: unknown, { folder, may, push }: SessionSpec, { own, shared }: GitFolders): Settings {
+function sandboxOf(repo: unknown, { folder, may, push, services }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
   // A step that may not push (`edit`) has the tests and the gh commands that only read, and no git that needs a sign-in. Its other commands are refused by Claude Code's rules.
   const tests = may === "change" || may === "edit" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
@@ -264,6 +268,7 @@ function sandboxOf(repo: unknown, { folder, may, push }: SessionSpec, { own, sha
     autoAllowBashIfSandboxed: false, // It would allow any command in the sandbox, as well as those that hive does.
     allowUnsandboxedCommands: false, // Or the agent could ask to run a command outside it.
     excludedCommands: [...tests, ...git, ...gh],
+    ...(services === true ? { network: { allowLocalBinding: true } } : {}),
     filesystem: {
       denyRead: [...HIDDEN, ...pathsIn(denyRead)],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.

@@ -5,7 +5,7 @@
 // that Docker picks each one and no two cards' ports can clash.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { stringify } from "yaml";
 import { HiveError } from "./error.ts";
@@ -344,7 +344,27 @@ hive has brought these up for this step, in containers of this card's own, on po
 
 ${lines.join("\n")}
 
-The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them.`;
+The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them. Your commands can connect to these at localhost, though to no other host, and \`hive test\` runs the tests on this Mac with the variables in that file.`;
+}
+
+/** A variable of SERVICES_FILE, as servicesFor writes it. */
+const SERVICE_VARIABLE = /^([A-Z0-9_]+_(?:HOST|PORT))=(.*)$/;
+
+/**
+ * The host and port of each service that SERVICES_FILE in `folder` has, as
+ * variables, or none when it isn't there. Only those of the form that
+ * servicesFor writes are taken, since the agent can write the file too, and
+ * shouldn't set PATH and such for the tests through it.
+ */
+export function servicesEnv(folder: string): Record<string, string> {
+  let text: string;
+  try {
+    text = readFileSync(path.join(folder, SERVICES_FILE), "utf8");
+  } catch {
+    return {};
+  }
+  const lines = text.split("\n").map((line) => SERVICE_VARIABLE.exec(line));
+  return Object.fromEntries(lines.filter((found) => found !== null).map(([, name, value]) => [name!, value!]));
 }
 
 /** A service's name as the start of a variable's: in capitals, with anything but letters and digits as _. */

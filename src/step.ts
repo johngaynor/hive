@@ -141,7 +141,8 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
   const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.
-  const servicesUp = servicesPrompt(servicesFor(folder, services, wantedServices(services, step.services)));
+  const up = servicesFor(folder, services, wantedServices(services, step.services));
+  const servicesUp = servicesPrompt(up);
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
   const { id, cost, answer } = await runSession({
@@ -155,6 +156,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     web: step.web,
     commands,
     push,
+    services: up.length > 0,
     settings,
     doing,
   });
