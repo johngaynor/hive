@@ -61,7 +61,7 @@ function lit(ids: Map<string, any>) {
 
 /** Each row is the layout whose button in the row of tabs is clicked, from the other one. */
 for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
-  test(`a click on ${choice} in the row of tabs keeps it for this computer, hides and shows the sidebar's blocks at once, lights it, and the settings mark it`, async () => {
+  test(`a click on ${choice} in the row of tabs keeps it for this computer, hides and shows the sidebar's blocks at once, and lights it`, async () => {
     await start(from);
     world.layout = stack(from === "work" ? "work" : "dashboard");
     const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
@@ -71,7 +71,6 @@ for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
     assert.equal(world.kept["hive-layout"], choice);
     assert.deepEqual(layoutRuns(), RUNS(choice));
     assert.deepEqual(lit(ids()), [`view-layout-${choice}`]);
-    assert.deepEqual((await marked()).filled(), [choice]);
 
     world.runs = [];
     ids().get(`view-layout-${choice}`).click({}, context());
@@ -113,61 +112,16 @@ async function start(kept?: string) {
   (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own.
 }
 
-/** Which of the Layout choices the dialog fills, and the dialog's ids. */
-async function marked() {
-  const { Settings } = await import("../herdr/mods/hive/settings.js");
-  const settings: any = new Settings(context());
-  const ids = () => drawn(settings.draw(THEME)).ids;
-  const filled = () => ["vibe", "work", "v2"].filter((choice) => ids().get(`settings-layout-${choice}`).fill === "selected");
-  return { settings, ids, filled };
-}
-
-test("under hive-v2's stack, the settings mark V2, a click on it does nothing, and a click on Work has Herdr switch to the layout hive and apply Work, as the row's button does", async () => {
-  await start("vibe");
-  world.layout = { id: "right-body", active: "settings", children: ["dashboard", "settings"].map((id) => ({ id, type: "row", children: [] })) };
-  world.answer = (what: string) => {
-    if (what === "layout.switch") world.layout = null; // hive is on.
-  };
-  const { ids, filled } = await marked();
-  assert.deepEqual(filled(), ["v2"]);
-  await ids().get("settings-layout-v2").click({}, context());
-  assert.deepEqual(world.runs, [], "a click on the one that is on does nothing");
-  const click = context();
-  await ids().get("settings-layout-work").click({}, click);
-  assert.deepEqual(world.runs.filter(([what]: [string]) => what === "layout.switch"), [["layout.switch", { name: "hive" }]]);
-  assert.deepEqual(world.runs[0], ["layout.switch", { name: "hive" }], "it switches first");
-  assert.deepEqual(layoutRuns(), RUNS("work"));
-  assert.equal(world.kept["hive-layout"], "work");
-  assert.ok(click.notified > 0, "the settings are drawn again");
-});
-
-/** Each row is the choice clicked, from the other one. */
-for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
-  test(`a click on ${choice} in the settings keeps it for this computer, hides and shows the sidebar's blocks at once, and marks it`, async () => {
-    await start(from);
-    const { ids, filled } = await marked();
-    assert.deepEqual(filled(), [from]);
-    const click = context();
-    ids().get(`settings-layout-${choice}`).click({}, click);
-    assert.equal(world.kept["hive-layout"], choice);
-    assert.deepEqual(layoutRuns(), RUNS(choice));
-    assert.ok(click.notified > 0, "the dialog is drawn again");
-    assert.deepEqual(filled(), [choice]);
-
-    world.runs = [];
-    ids().get(`settings-layout-${choice}`).click({}, context());
-    assert.deepEqual(layoutRuns(), [], "a click on the one that is on does nothing");
-  });
-}
-
 /** Each row is what Herdr kept over a restart, and the choice that is then on. */
 for (const [kept, on] of [[undefined, "vibe"], ["vibe", "vibe"], ["work", "work"]] as const) {
-  test(`as Herdr starts with ${kept ?? "no layout"} kept, the word's view applies ${on}, and the settings mark it`, async () => {
+  test(`as Herdr starts with ${kept ?? "no layout"} kept, the word's view applies ${on}, and the row of tabs lights it`, async () => {
     await start(kept);
     const Hive = (await import("../herdr/mods/hive/main.js")).default;
     (new Hive() as any).init({}, context());
     assert.deepEqual(layoutRuns(), RUNS(on));
-    assert.deepEqual((await marked()).filled(), [on]);
+    world.layout = stack(on === "work" ? "work" : "dashboard");
+    const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
+    assert.deepEqual(lit(drawn(new ViewsHead().draw(THEME)).ids), [`view-layout-${on}`]);
   });
 }
 

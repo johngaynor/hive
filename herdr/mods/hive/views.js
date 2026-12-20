@@ -4,8 +4,7 @@
 // counts what needs doing on all the machines, as machines.js works it out. The Routines tab
 // has no count, since no routine needs anything from you. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe, Work and V2,
-// which switch the layout as the settings' Layout choice does, the one that is on
-// lit. They are in the row of every layout, so that you can always get back.
+// which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
 // At its end are four icons: the report shows the Tests view,
 // which runs.js draws, the next one shows your terminals, the bee shows the pixel hive,
 // and the gear opens the settings, which settings.js draws.
@@ -101,7 +100,7 @@ function head(t, view, waiting, machines, on, bare = false) {
       .child(icon(t, "view-settings", "cog", "Settings", false, bare ? () => show(SETTINGS) : openSettings)));
 }
 
-/** The buttons Vibe, Work and V2, one for each layout, before the icons at the end of the row. The one that is `on` is lit, as an icon is while its view shows, and a click on another switches to it at once, as the settings' Layout choice does. A click on the lit one does nothing. */
+/** The buttons Vibe, Work and V2, one for each layout, before the icons at the end of the row. The one that is `on` is lit, as an icon is while its view shows, and a click on another switches to it at once. A click on the lit one does nothing. */
 function layoutButtons(t, on) {
   return h_flex().flex_none().gap(4).children(Object.entries(CHOICES).map(([name, label]) => {
     const lit = name === on;
