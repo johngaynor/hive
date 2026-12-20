@@ -27,6 +27,10 @@ export const ENDED = "hive: chat ended";
  * between, or is the whole prompt when the file has none. It gets there in the
  * environment too, and never in a command, for the same reason as the file's.
  *
+ * `first`, if any, is the chat's first message, which Claude Code gets as its
+ * last argument, just as it was given. It gets there in the environment too.
+ * With none, claude gets no argument for it, not even an empty one.
+ *
  * HIVE_CHAT tells a hive that the chat runs to have its card outlive the chat,
  * since all that the chat started is killed when it is closed.
  *
@@ -37,7 +41,7 @@ export const ENDED = "hive: chat ended";
  * it ends: Herdr would have the block show some other agent, and as you were
  * typing there, take you to that agent's space.
  */
-export const claudeWith = (prompt, about) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMPT="$1" HIVE_CHAT_ABOUT="$2" "\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
+export const claudeWith = (prompt, about, first) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMPT="$1" HIVE_CHAT_ABOUT="$2" HIVE_CHAT_FIRST="$3" "\${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c '
   if [ -z \\"\\$LINEAR_API_KEY\\" ]; then
     key=\\$(security find-generic-password -s hive-linear -w 2> /dev/null)
     [ -z \\"\\$key\\" ] || export LINEAR_API_KEY=\\"\\$key\\"
@@ -50,13 +54,15 @@ export const claudeWith = (prompt, about) => ["/bin/sh", "-ic", `HIVE_CHAT_PROMP
 
 \\$HIVE_CHAT_ABOUT\\"
   fi
-  unset HIVE_CHAT_PROMPT HIVE_CHAT_ABOUT HIVE_TELEGRAM_TOKEN
+  first=\\$HIVE_CHAT_FIRST
+  unset HIVE_CHAT_PROMPT HIVE_CHAT_ABOUT HIVE_CHAT_FIRST HIVE_TELEGRAM_TOKEN
   export HIVE_CHAT=1
   [ -z \\"\\$prompt\\" ] || set -- \\"--append-system-prompt=\\$prompt\\"
+  [ -z \\"\\$first\\" ] || set -- \\"\\$@\\" \\"\\$first\\"
   exec claude --permission-mode=auto \\"\\$@\\"'"
 while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
 printf '\\033]0;%s\\007' '${ENDED}'
-sleep 1`, "sh", prompt, about ?? ""];
+sleep 1`, "sh", prompt, about ?? "", first ?? ""];
 
 /** The last part of a folder's path, which is its name. */
 const nameOfFolder = (folder) => folder.split("/").filter(Boolean).at(-1) ?? folder;

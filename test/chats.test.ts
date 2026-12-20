@@ -58,8 +58,8 @@ const HOLDS = '[ "$*" = "find-generic-password -s hive-linear -w" ] && echo lin_
 const AWKWARD = `Say "yes" or 'no'.\n\n- It's $HOME, \`hive run\`, $(hive run) and C:\\new * ; exit`;
 const OWN = readFileSync(path.join(import.meta.dirname, "../herdr/mods/hive/chat.md"), "utf8").trimEnd();
 
-/** Each row is a chat that starts: the keys in its environment,what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, what the file with hive's prompt holds, if there is one, and the line about its space that it is given, if any. */
-const STARTS: [what: string, env: Record<string, string>, profile: string, security: string | null, key: string, asked: boolean, prompt: string | null, about?: string][] = [
+/** Each row is a chat that starts: the keys in its environment,what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, what the file with hive's prompt holds, if there is one, the line about its space that it is given, if any, and its first message, if any. */
+const STARTS: [what: string, env: Record<string, string>, profile: string, security: string | null, key: string, asked: boolean, prompt: string | null, about?: string, first?: string][] = [
   ["has the key that the keychain holds", {}, "", HOLDS, "lin_api_keychain", true, null],
   ["keeps a key that is in its environment", { LINEAR_API_KEY: "lin_api_env" }, "", HOLDS, "lin_api_env", false, null],
   ["keeps a key that your shell's profile sets", {}, "export LINEAR_API_KEY=lin_api_profile", HOLDS, "lin_api_profile", false, null],
@@ -70,9 +70,11 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
   ["has no prompt from hive when its file is empty", {}, "", null, "unset", false, ""],
   ["has the line about its space after the file's prompt, just as it was given", {}, "", null, "unset", false, OWN, AWKWARD],
   ["has the line about its space as its whole prompt when the file is empty", {}, "", null, "unset", false, "", AWKWARD],
+  ["has its first message, just as it was given, as Claude Code's first", {}, "", null, "unset", false, null, undefined, AWKWARD],
+  ["has its first message after the prompt and the line about its space", {}, "", null, "unset", false, OWN, AWKWARD, AWKWARD],
   ["has no Telegram token, though its environment and your shell's profile set one", { HIVE_TELEGRAM_TOKEN: "123:from-the-environment" }, "export HIVE_TELEGRAM_TOKEN=123:from-the-profile", null, "unset", false, null],
 ];
-for (const [what, env, profile, security, key, asked, prompt, about] of STARTS) {
+for (const [what, env, profile, security, key, asked, prompt, about, first] of STARTS) {
   test(`a chat ${what}`, async (t) => {
     const home = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(home, { recursive: true }));
@@ -86,7 +88,7 @@ for (const [what, env, profile, security, key, asked, prompt, about] of STARTS) 
     writeFileSync(path.join(home, ".profile"), `PATH='${bin}'\n${profile}\n`);
 
     const file = path.join(home, `Jo's "new" $HOME chat.md`);
-    const [command, ...args] = claudeWith(file, about) as [string, ...string[]];
+    const [command, ...args] = claudeWith(file, about, first) as [string, ...string[]];
     if (prompt !== null) writeFileSync(file, prompt === "" ? "" : `${prompt}\n`); // Only now, since a chat has the file as it is when it starts.
     // Detached, since an interactive sh takes over the terminal that the tests run in.
     const chat = spawn(command, args, { cwd: home, env: { HOME: home, PATH: bin, SHELL: "/bin/sh", ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -96,7 +98,7 @@ for (const [what, env, profile, security, key, asked, prompt, about] of STARTS) 
 
     const whole = [prompt, about].filter(Boolean).join("\n\n");
     const added = whole ? [`--append-system-prompt=${whole}`] : [];
-    assert.deepEqual(readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), [key, "1", "--permission-mode=auto", ...added]);
+    assert.deepEqual(readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), [key, "1", "--permission-mode=auto", ...added, ...(first ? [first] : [])]);
     assert.equal(readFileSync(path.join(home, "telegram"), "utf8"), "unset", "no chat gets the Telegram token");
     assert.equal(existsSync(path.join(home, "asked")), asked);
     assert.ok(output.includes(ENDED));
@@ -145,7 +147,7 @@ for (const [what, ends, about] of PRESSES) {
     assert.equal(world.hcs.length, 1);
     const [args] = world.hcs[0];
     assert.deepEqual(args.slice(0, 8), ["run", "--bg", "--json", "--no-parent", "--cwd", SPACE, "--label", `${LABEL}=${SPACE}`]);
-    assert.deepEqual(args.slice(-3), ["sh", "/home/herdr/mods/hive/chat.md", about]);
+    assert.deepEqual(args.slice(-4), ["sh", "/home/herdr/mods/hive/chat.md", about, ""], "Start a chat gives no first message");
     assert.deepEqual(world.kept["hive-chats"], { [SPACE]: "t1" });
     assert.equal(page.starter.problem, null);
   });
