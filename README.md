@@ -907,7 +907,7 @@ It has about 5,000 characters at most, and cuts a long error short. So when many
 
 **An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. When a machine was lost and the tests started again elsewhere, it has only what the last start printed. An agent's run that passed, and any run of yours, has all that the tests printed.
 
-**A card's agent runs only some areas of the tests while it builds,** and all of them once, as its last run before the commit. When that run fails, it runs the areas of the tests that failed after its fix, and then all of them again. hive tells it to name [areas](#test-areas) to run fewer tests, and never to change how the repo runs them, such as the `test` script. Where hive refuses areas, it runs all the tests each time.
+**A card's agent runs only some areas of the tests while it builds,** with `hive test --changed`, and all of them once, as its last run before the commit. When that run fails, it runs the areas of the tests that failed after its fix, and then all of them again. hive tells it to run `hive test --changed`, or to name [areas](#test-areas), to run fewer tests, and never to change how the repo runs them, such as the `test` script. Where hive refuses areas, it runs all the tests each time.
 
 You can run `hive test` yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
@@ -928,7 +928,7 @@ That is so wherever hive runs the tests: in the checkout, through [the dispatche
 
 A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
 
-**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](#what-an-agent-can-do). An agent that can't tell runs all the tests. hive's own is in [`CLAUDE.md`](CLAUDE.md#which-test-areas-a-change-needs), with the files that need them all.
+**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](#what-an-agent-can-do), or give the repo a `test/changed.yaml`, so that `hive test --changed` picks them, as below. An agent that can't tell runs all the tests. hive's own is in [`CLAUDE.md`](CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
 
 hive refuses areas before it runs anything, and says why, in these cases:
 
