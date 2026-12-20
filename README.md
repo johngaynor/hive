@@ -1431,7 +1431,7 @@ To put another repo in it, make one more link in its `repos`.
 - **A space can bring factories of its own,** each a folder in its `factories/`, such as `~/.hive/spaces/acme/factories/small`, with a `factory.yaml` and the rest of a factory as [hive's own](#the-default-factory) have. Folders whose names start with `.` aren't factories. When the space and hive both have a factory of a bare name, the space's wins, unless `hive:` comes before it. When the space's can't be used, hive says what is wrong with it, as `hive show` does, and that it is the space's. It doesn't use one of its own of the same name in its place. No card's agent can change a space's factory, since the space is outside every worktree.
 - **hive says whose factory it is.** The line that says where a card runs, from `hive run`, `hive do`, the watch or the hand-off of [a step whose card hive started](#where-the-pr-steps-cards-go), ends with it, and so does that of `hive watching` when the watch starts issues from Todo. It is `through the space acme's factory small` for one of the space's own, and `through hive's factory default` for one that hive ships. A factory in any other folder, as `hive run <folder> <card>` can give, is `through the factory in <folder>`.
 - **`hive factories` lists every space and its factories,** from any folder, with no card started. For each folder in `~/.hive/spaces` whose name doesn't start with `.`, by name, it gives the space's name and folder, then the factory that its `hive.yaml` names, in the words above, as in `Uses the space acme's factory default`, or why no card of it starts, in the words that `hive run` would use. Then it lists the space's own factories, each with `which hides hive's factory <name>` where hive ships one of the same name, then those that hive ships. For each factory that can't be used, it lists what is wrong with it, as `hive show` does. A space or factory that can't be used doesn't stop the rest from being listed, and it exits with 0. With no spaces, it says so.
-  - **`hive factories --json` gives the same for a program,** as `{ "spaces": [...] }`. Each space has its `name` and `folder`, `uses` when its `hive.yaml` names a factory that the space or hive has, with what was `written`, the bare `name`, `whose` it is (`space` or `hive`), its `folder` and what hive `called` it, and `problem` when no card of it starts. Each factory in its `factories` has its `name`, `whose`, `folder`, `called`, and `used` for the one that the space uses. One of the space's own that has the name of one of hive's has `hides: true`. One that can be used has its `graph`: its steps in order, each with its agent, whether that is the main one, its model, whether it has the web, may push and gives cards, and its gates; its `starts`, the labelled ones and then the first step; and its `edges`, with each `when`. One that can't has `problems` instead.
+  - **`hive factories --json` gives the same for a program,** as `{ "spaces": [...] }`. Each space has its `name` and `folder`, `uses` when its `hive.yaml` names a factory that the space or hive has, with what was `written`, the bare `name`, `whose` it is (`space` or `hive`), its `folder` and what hive `called` it, and `problem` when no card of it starts. Each factory in its `factories` has its `name`, `whose`, `folder`, `called`, and `used` for the one that the space uses. One of the space's own that has the name of one of hive's has `hides: true`. One that can be used has its `graph`: its steps in order, each with its agent, whether that is the main one, its model, whether it has the web, may push and gives cards, the [`services`](#bringing-up-a-steps-services) that it brings up, as `none`, `data`, `all` or a list of names, and its gates; its `starts`, the labelled ones and then the first step; and its `edges`, with each `when`. One that can't has `problems` instead.
 - **The space gets the label `Space/<name>` in Linear,** after the name of its folder, in the team that a repo's own `hive.yaml` names in `issues`. An issue in Todo needs it for the watch to start it, and the watch makes it, with its group, when the team has none, as [What Todo starts](#what-todo-starts) says.
 - **The file and the space's `factories/` are read each time a card starts,** from your disk, so a change to them counts for the next card. A card that has started stays with its factory's folder, and so do its sub-issues and the issues that it frees.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
@@ -1557,7 +1557,7 @@ design:
 
 ### Local services
 
-A repo can name the local services that its cards need, such as a database, a cache or its app, in [`hive.yaml`](#more-commands-for-the-agents) at its root. It picks each one's recipe from hive's catalog and fills in its specifics. hive owns the rest: the image, the healthcheck, and the host ports, which a repo can never set. For now hive only shows what it would run. It doesn't start anything for a card yet.
+A repo can name the local services that its cards need, such as a database, a cache or its app, in [`hive.yaml`](#more-commands-for-the-agents) at its root. It picks each one's recipe from hive's catalog and fills in its specifics. hive owns the rest: the image, the healthcheck, and the host ports, which a repo can never set. A step of the factory [names which of them it needs](#bringing-up-a-steps-services), and hive brings those up for the card before the step's agent starts.
 
 ```yaml
 services:
@@ -1641,6 +1641,25 @@ It can still change files, run `hive test`, run `git restore` and `git rm`, and 
 - **It matters only for the main agent,** since any other can only read, whatever the key says.
 - **The repo can still allow such a command.** One that [its `hive.yaml` names](#more-commands-for-the-agents), such as a `git push`, runs in every step.
 - **It doesn't hold the tests.** The agent can write a test and run it, and [a test can do anything that you can](#what-an-agent-can-do).
+
+### Bringing up a step's services
+
+A step in `factory.yaml` can name the repo's [local services](#local-services) that it needs, as `x-services`, hive's own key as `x-model` is:
+
+```yaml
+build:
+  worker: foreman
+  x-services: data
+```
+
+It is `none`, the default, `data`, every service whose recipe is `postgres` or `redis`, `all`, or a list of the services' names, such as `[db, web]`. hive refuses a factory where it is anything else, and `hive show` says what each step that has some brings up. [The default factory](#the-default-factory) has `none` at research and plan, `data` at build, and `all` at review and pr, so that the stack stays up between those two.
+
+- **They come up before the step's agent starts.** hive runs `docker compose -p hive-<card> -f - up --wait` with the names, in the card's worktree, with [the Compose file](#local-services) on its stdin. `<card>` is the worktree's folder name, so each card has a Compose project of its own, and each container has the label `hive.worktree` with the worktree's path. A service that one of them `depends_on` comes up too.
+- **The agent is told where they are.** hive asks Docker for the port that it picked for each, and writes `DB_HOST=localhost` and `DB_PORT=55001`, and so on, to `.hive-services.env` at the root of the worktree. Git leaves that file alone, by the worktree's `info/exclude`. The agent's prompt names each service, its recipe and its address, and the file.
+- **A step that can't have them fails before its agent starts.** A list that names a service that `hive.yaml` doesn't fails with which, and a stack that doesn't come up healthy with what Docker said, once hive has brought down what came up.
+- **They stay up while the steps need the same.** The next step that needs the same services leaves them as they are. One that needs others has them brought down first, and one that needs none has them brought down.
+- **They go down when the run stops.** hive runs `docker compose -p hive-<card> down -v`, which takes their data with them, and removes `.hive-services.env`, when the run asks you something, waits at a gate, fails, crashes, ends, is broken down, or is stopped with `hive stop` or Ctrl-C. A hive that was killed leaves them up until the card's next step runs.
+- **No step runs Docker unless it needs a service.** A repo whose `hive.yaml` names none, and a step with `none`, run as they always have.
 
 ### Starting at another step by a label
 

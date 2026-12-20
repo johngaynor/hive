@@ -4,7 +4,13 @@
 // image, the healthcheck, and the host ports, which a repo can never set, so
 // that Docker picks each one and no two cards' ports can clash.
 
+import { spawnSync } from "node:child_process";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { stringify } from "yaml";
+import { HiveError } from "./error.ts";
+import type { StepServices } from "./factory.ts";
+import { ignoreFile } from "./store.ts";
 
 /** The recipes that hive knows how to run. */
 export const RECIPES = ["postgres", "redis", "command"] as const;
@@ -187,6 +193,8 @@ function literalEnv(env: Record<string, string>): Record<string, string> {
 
 /** The Compose file that runs the services, with the command services in `checkout`. Every port is the container's alone, so Docker picks the host's. */
 export function composeFile(services: Services, checkout: string): string {
+  // So that hive can tell which checkout a stack is for, also once the run that brought it up is gone.
+  const labels = { [WORKTREE_LABEL]: literal(checkout) };
   const all = Object.fromEntries(
     Object.entries(services).map(([name, service]) => {
       if (service.recipe !== "command") {
@@ -199,6 +207,7 @@ export function composeFile(services: Services, checkout: string): string {
             ...(Object.keys(env).length === 0 ? {} : { environment: env }),
             ports: [String(recipe.port)],
             healthcheck: { test: [...recipe.test], ...HEALTH },
+            labels: { ...labels }, // A copy each, which the file shows in full, not as an alias of the first.
           },
         ];
       }
@@ -216,9 +225,137 @@ export function composeFile(services: Services, checkout: string): string {
           ports: [String(service.port)],
           ...(service.depends_on.length === 0 ? {} : { depends_on: Object.fromEntries(service.depends_on.map((other) => [other, { condition: "service_healthy" }])) }),
           healthcheck: { test: ["CMD", "node", "-e", check], ...HEALTH, start_period: COMMAND_START },
+          labels: { ...labels },
         },
       ];
     }),
   );
   return stringify({ services: all });
+}
+
+/** The label on each of a card's containers that says which worktree they are for. */
+const WORKTREE_LABEL = "hive.worktree";
+
+/** The file in a card's worktree with the host and port of each service that is up for it, which git leaves alone. */
+export const SERVICES_FILE = ".hive-services.env";
+
+/** A service that is up for a card, and where it is reached from the Mac. */
+export interface ServiceUp {
+  name: string;
+  recipe: Recipe;
+  host: string;
+  port: number;
+}
+
+/** The Compose project of the card in `folder`, named by its worktree's folder, so that no two cards share one. */
+export function projectOf(folder: string): string {
+  return `hive-${path.basename(folder)}`;
+}
+
+/**
+ * The names of the services that a step that wants `wanted` needs, in the
+ * order that hive.yaml has them, with each that one of them depends on. None
+ * when the repo has none. Throws a HiveError when `wanted` names a service that
+ * the repo doesn't have.
+ */
+export function wantedServices(services: Services, wanted: StepServices): string[] {
+  const names = Object.keys(services);
+  if (wanted === "none") return [];
+  if (typeof wanted !== "string") {
+    const missing = wanted.filter((name) => !names.includes(name));
+    if (missing.length > 0) {
+      const has = names.length === 0 ? "names none" : `names only ${names.join(", ")}`;
+      throw new HiveError(`This step needs the service${missing.length === 1 ? "" : "s"} ${missing.join(", ")}, which the repo's hive.yaml doesn't name. It ${has}.`);
+    }
+  }
+  const asked = wanted === "all" ? names : wanted === "data" ? names.filter((name) => isData(services[name]!.recipe)) : wanted;
+  const needed = new Set<string>();
+  const add = (name: string) => {
+    if (needed.has(name)) return;
+    needed.add(name);
+    const service = services[name]!;
+    if (service.recipe === "command") service.depends_on.forEach(add);
+  };
+  asked.forEach(add);
+  return names.filter((name) => needed.has(name));
+}
+
+/** What is up for each worktree that this hive brought services up in. */
+const upIn = new Map<string, { names: string[]; addresses: ServiceUp[] }>();
+
+/**
+ * Has the services called `names` up for the card in `folder`, and only those,
+ * and gives where each is. Those that are up already, as for the step before,
+ * are left as they are. Another set is brought down first, and none brings all
+ * down. Throws a HiveError with Docker's reason when they don't come up healthy,
+ * once it has brought down what came up.
+ */
+export function servicesFor(folder: string, services: Services, names: string[]): ServiceUp[] {
+  const now = upIn.get(folder);
+  if (now !== undefined && now.names.join("\n") === names.join("\n")) return now.addresses;
+  servicesDown(folder);
+  if (names.length === 0) return [];
+  const project = projectOf(folder);
+  const compose = composeFile(services, folder);
+  const failed = (what: string, why: string) => {
+    docker(folder, ["compose", "-p", project, "down", "-v"]);
+    return new HiveError(`The services ${names.join(", ")} ${what}:\n${why}`);
+  };
+  const up = docker(folder, ["compose", "-p", project, "-f", "-", "up", "--wait", ...names], compose);
+  if (!up.ok) throw failed("didn't come up healthy", up.said);
+  const addresses: ServiceUp[] = [];
+  for (const name of names) {
+    const service = services[name]!;
+    const inside = service.recipe === "command" ? service.port : CATALOG[service.recipe].port;
+    const port = docker(folder, ["compose", "-p", project, "-f", "-", "port", name, String(inside)], compose);
+    const published = /:(\d+)\s*$/.exec(port.said);
+    if (!port.ok || published === null) throw failed("came up, but Docker didn't say the port of each", port.said || `It said nothing of ${name}.`);
+    addresses.push({ name, recipe: service.recipe, host: "localhost", port: Number(published[1]) });
+  }
+  ignoreFile(folder, SERVICES_FILE); // With it showing as a change, a merged card's worktree couldn't be removed.
+  writeFileSync(path.join(folder, SERVICES_FILE), addresses.map(({ name, host, port }) => `${envName(name)}_HOST=${host}\n${envName(name)}_PORT=${port}\n`).join(""));
+  upIn.set(folder, { names, addresses });
+  return addresses;
+}
+
+/**
+ * Brings down the services that are up for the card in `folder`, with their
+ * volumes, and removes the file that says where they are. It runs no Docker
+ * when none are, which that file shows, also of a hive that has ended since.
+ * It never throws, and keeps the file when Docker fails, so that a later try
+ * still knows to bring them down.
+ */
+export function servicesDown(folder: string): void {
+  const file = path.join(folder, SERVICES_FILE);
+  if (!upIn.has(folder) && !existsSync(file)) return;
+  if (!docker(folder, ["compose", "-p", projectOf(folder), "down", "-v"]).ok) return;
+  upIn.delete(folder);
+  rmSync(file, { force: true });
+}
+
+/** The services that are up, for the agent: where each is, and the file that has the same. */
+export function servicesPrompt(addresses: ServiceUp[]): string {
+  if (addresses.length === 0) return "";
+  const lines = addresses.map(({ name, recipe, host, port }) => `- ${name} (${recipe}) at ${host}:${port}`);
+  const [first] = addresses;
+  return `# The repo's services
+
+hive has brought these up for this step, in containers of this card's own, on ports that Docker picked:
+
+${lines.join("\n")}
+
+The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them.`;
+}
+
+/** A service's name as the start of a variable's: in capitals, with anything but letters and digits as _. */
+function envName(name: string): string {
+  return name.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+}
+
+/** Runs docker in `folder`, with `input` on its stdin, and gives whether it worked and what it said: its output, or else its error. It never throws. */
+function docker(folder: string, args: string[], input?: string): { ok: boolean; said: string } {
+  const run = spawnSync("docker", args, { cwd: folder, input, encoding: "utf8" });
+  if (run.error !== undefined) return { ok: false, said: `docker couldn't be run: ${run.error.message}` };
+  const ok = run.status === 0;
+  return { ok, said: (ok ? run.stdout : run.stderr || run.stdout).trim() };
 }

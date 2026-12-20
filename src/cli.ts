@@ -32,7 +32,7 @@ import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./run.ts";
 import type { Stop } from "./run.ts";
-import { RECIPES, composeFile, serviceLines } from "./services.ts";
+import { RECIPES, composeFile, serviceLines, servicesDown } from "./services.ts";
 import { carriedIn, checkoutOf, holdOf, lockWatch, readRun, saveEnding, saveRun, watchOf } from "./store.ts";
 import type { Run } from "./store.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./start.ts";
@@ -189,6 +189,7 @@ function show(factory: Factory): string {
     if (step.model !== "") lines.push(`  runs on ${step.model}`);
     if (step.web) lines.push("  can search the web and read pages");
     if (!step.push) lines.push("  may not commit, push or open a pull request");
+    if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
     for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}`);
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
@@ -840,6 +841,7 @@ async function runSteps(factory: Factory, run: Run): Promise<Stop> {
     const { next, slices } = position(factory, run);
     const before = slices === undefined ? `${next} was done. To run it again` : "its sub-issues were made. To go on with it";
     complain(`\nStopped before ${before}, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
+    servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.
     process.exit(130);
   };
   process.once("SIGINT", interrupted);
