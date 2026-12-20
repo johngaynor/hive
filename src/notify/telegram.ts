@@ -3,7 +3,8 @@
 // and what Telegram says has the token taken out.
 
 import { HiveError } from "../error.ts";
-import type { Notifier, Update } from "./notifier.ts";
+import { Refused } from "./notifier.ts";
+import type { Button, Notifier, Update } from "./notifier.ts";
 
 const API = "https://api.telegram.org";
 
@@ -23,22 +24,59 @@ export const telegram: Notifier = {
     return username === undefined ? "bot" : `@${username}`;
   },
 
-  async send(token, chat, text) {
-    await ask(token, "sendMessage", { chat_id: /^-?\d+$/.test(chat) ? Number(chat) : chat, text });
+  async send(token, chat, text, { silent = false, buttons = [] } = {}) {
+    const sent = (await ask(token, "sendMessage", {
+      chat_id: chatId(chat),
+      text,
+      link_preview_options: { is_disabled: true },
+      ...(silent && { disable_notification: true }),
+      ...(buttons.length > 0 && { reply_markup: keyboard(buttons) }),
+    })) as { message_id?: number } | undefined;
+    return sent?.message_id ?? 0;
+  },
+
+  async edit(token, chat, message, text, buttons = []) {
+    await ask(token, "editMessageText", { chat_id: chatId(chat), message_id: message, text, link_preview_options: { is_disabled: true }, reply_markup: keyboard(buttons) });
+  },
+
+  async answerPress(token, id) {
+    await ask(token, "answerCallbackQuery", { callback_query_id: id });
   },
 
   async updates(token, offset, signal) {
-    const result = await ask(token, "getUpdates", { offset, timeout: WAIT, allowed_updates: ["message"] }, signal);
+    const result = await ask(token, "getUpdates", { offset, timeout: WAIT, allowed_updates: ["message", "callback_query"] }, signal);
     if (!Array.isArray(result)) return [];
-    return (result as { update_id: number; message?: { chat?: { id?: number | string }; text?: string } }[]).map(({ update_id, message }) => ({
-      id: update_id,
-      chat: message?.chat?.id === undefined ? null : String(message.chat.id),
-      text: message?.text ?? "",
-    })) satisfies Update[];
+    return (result as Told[]).map(({ update_id, message, callback_query }) => {
+      if (callback_query !== undefined) {
+        const { id, data, message: under } = callback_query;
+        return { id: update_id, chat: idOf(under?.chat?.id), text: "", replyTo: null, press: { id: String(id), data: data ?? "", message: under?.message_id ?? null } };
+      }
+      return { id: update_id, chat: idOf(message?.chat?.id), text: message?.text ?? "", replyTo: message?.reply_to_message?.message_id ?? null, press: null };
+    }) satisfies Update[];
   },
 };
 
-/** Asks Telegram for `method` with `params`, and gives back its result. Throws a HiveError that holds neither the token nor the URL, or the abort when `signal` came. */
+/** What Telegram tells of an update, as far as hive reads it. */
+interface Told {
+  update_id: number;
+  message?: Message & { text?: string; reply_to_message?: Message };
+  callback_query?: { id: string | number; data?: string; message?: Message };
+}
+
+interface Message {
+  message_id?: number;
+  chat?: { id?: number | string };
+}
+
+const idOf = (id: number | string | undefined): string | null => (id === undefined ? null : String(id));
+const chatId = (chat: string): number | string => (/^-?\d+$/.test(chat) ? Number(chat) : chat);
+
+/** The buttons as Telegram has them under a message. */
+function keyboard(buttons: Button[][]): { inline_keyboard: object[][] } {
+  return { inline_keyboard: buttons.filter((row) => row.length > 0).map((row) => row.map((button) => ("url" in button ? { text: button.text, url: button.url } : { text: button.text, callback_data: button.data }))) };
+}
+
+/** Asks Telegram for `method` with `params`, and gives back its result. Throws a HiveError that holds neither the token nor the URL, a Refused one when asking again won't help, or the abort when `signal` came. */
 async function ask(token: string, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
   const hidden = (text: string) => text.replaceAll(token, "<the token>");
   let status: number;
@@ -66,5 +104,7 @@ async function ask(token: string, method: string, params: object, signal?: Abort
   if (answer.ok === true) return answer.result;
   const why = typeof answer.description === "string" ? hidden(answer.description) : `HTTP ${status}`;
   if (status === 401) throw new HiveError(`Telegram refused the bot's token: ${why}. Make a new one with @BotFather, and save it in place of the old one.`);
+  // Too many asks, or trouble at Telegram's end, may pass. Anything else is about what was asked.
+  if (status >= 400 && status < 500 && status !== 429) throw new Refused(`Telegram couldn't do ${method}: ${why}`);
   throw new HiveError(`Telegram couldn't do ${method}: ${why}`);
 }

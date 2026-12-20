@@ -17,40 +17,50 @@ export interface Asked {
   body: Record<string, unknown>;
 }
 
-/** How each ask fails: fetch throws an error that quotes the URL, or Telegram refuses with a description that quotes it. */
-export type Fails = "throws" | "refuses" | null;
+/** How each ask fails: fetch throws an error that quotes the URL, Telegram refuses the token with a description that quotes it, or it rejects what it was asked. */
+export type Fails = "throws" | "refuses" | "rejects" | null;
 
 export interface FakeTelegram {
   /** What a hive is to have in its environment to ask the fake. It has the token too, unless the fake was given none. */
   env: Record<string, string>;
   /** Has a chat send the bot `text`, as the next update. */
   send: (chat: number, text: string) => void;
+  /** Has a chat reply `text` to the message `message`, as the next update. */
+  reply: (chat: number, message: number, text: string) => void;
+  /** Has a chat press the button with `data` under the message `message`, as the next update. */
+  press: (chat: number, message: number, data: string) => void;
   /** All that the fake was asked so far, but for getUpdates. */
   asked: () => Asked[];
   /** How many updates there are. */
   count: () => number;
+  /** Has each ask from now on fail so, or none with null. */
+  fail: (fails: Fails) => void;
 }
 
-/** Makes the fake. `token` is what goes in HIVE_TELEGRAM_TOKEN, or null for none. */
+/** Makes the fake. `token` is what goes in HIVE_TELEGRAM_TOKEN, or null for none. A message that it was asked to send has the id that is its number among those, from 1. */
 export function fakeTelegram(t: TestContext, { token = TOKEN as string | null, fails = null as Fails } = {}): FakeTelegram {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-telegram-")));
   t.after(() => rmSync(folder, { recursive: true }));
-  const [log, updates, module] = [path.join(folder, "asked.jsonl"), path.join(folder, "updates.jsonl"), path.join(folder, "telegram.mjs")];
+  const [log, updates, failing, module] = [path.join(folder, "asked.jsonl"), path.join(folder, "updates.jsonl"), path.join(folder, "fails"), path.join(folder, "telegram.mjs")];
   writeFileSync(updates, "");
+  writeFileSync(failing, fails ?? "");
   writeFileSync(
     module,
-    `import { appendFileSync, readFileSync } from "node:fs";
+    `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
-const [log, updates, fails] = ${JSON.stringify([log, updates, fails])};
+const [log, updates, failing] = ${JSON.stringify([log, updates, failing])};
 const read = () => readFileSync(updates, "utf8").split("\\n").filter(Boolean).map((line) => JSON.parse(line));
+const sent = () => (existsSync(log) ? readFileSync(log, "utf8").split("\\n").filter((line) => line.includes('"method":"sendMessage"')).length : 0);
 globalThis.fetch = async (url, { body, signal }) => {
   const [, token, method] = /^https:\\/\\/api\\.telegram\\.org\\/bot([^/]+)\\/(\\w+)$/.exec(String(url));
   const asked = JSON.parse(body);
+  const fails = readFileSync(failing, "utf8");
   if (fails === "throws") throw new TypeError("fetch failed for " + url, { cause: new Error("getaddrinfo ENOTFOUND " + url) });
   if (fails === "refuses") return new Response(JSON.stringify({ ok: false, error_code: 401, description: "Unauthorized: " + url }), { status: 401 });
+  if (fails === "rejects" && method !== "getUpdates") return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }), { status: 400 });
   if (method !== "getUpdates") {
     appendFileSync(log, JSON.stringify({ token, method, body: asked }) + "\\n");
-    return Response.json({ ok: true, result: method === "getMe" ? { id: 1, is_bot: true, username: "hive_test_bot" } : { message_id: 1 } });
+    return Response.json({ ok: true, result: method === "getMe" ? { id: 1, is_bot: true, username: "hive_test_bot" } : method === "sendMessage" ? { message_id: sent() } : true });
   }
   for (let tries = 0; tries < 40; tries++) {
     if (signal?.aborted) throw new DOMException("This operation was aborted", "AbortError");
@@ -63,10 +73,15 @@ globalThis.fetch = async (url, { body, signal }) => {
 `,
   );
   let next = 100;
+  const add = (update: object) => appendFileSync(updates, `${JSON.stringify({ update_id: next++, ...update })}\n`);
+  const message = (chat: number, more: object = {}) => ({ message_id: 1000 + next, chat: { id: chat, type: "private" }, ...more });
   return {
     env: { NODE_OPTIONS: `--import=${pathToFileURL(module)}`, ...(token === null ? {} : { HIVE_TELEGRAM_TOKEN: token }) },
-    send: (chat, text) => appendFileSync(updates, `${JSON.stringify({ update_id: next++, message: { message_id: next, chat: { id: chat, type: "private" }, text } })}\n`),
+    send: (chat, text) => add({ message: message(chat, { text }) }),
+    reply: (chat, to, text) => add({ message: message(chat, { text, reply_to_message: message(chat, { message_id: to }) }) }),
+    press: (chat, to, data) => add({ callback_query: { id: `press-${next}`, from: { id: chat }, message: message(chat, { message_id: to }), data } }),
     asked: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Asked) : []),
     count: () => next - 100,
+    fail: (fails) => writeFileSync(failing, fails ?? ""),
   };
 }

@@ -1,6 +1,6 @@
 // Tells when the checkout that a hive runs from has come to a commit with other
 // code than that hive has loaded, and starts it again with the new code. The
-// watch, the dispatcher and hive web, which run for long, all do so.
+// watch, the dispatcher and the notifier, which run for long, all do so.
 
 import { execFile } from "node:child_process";
 import path from "node:path";
@@ -20,7 +20,7 @@ export const HIVE = path.join(import.meta.dirname, "..");
 /** What a hive loads once, as it starts. It reads the rest, such as a factory, each time that it needs it. */
 const LOADED = ["src", "schemas"];
 
-/** How long the dispatcher and hive web wait between two looks at their code, in milliseconds. */
+/** How long the dispatcher and the notifier wait between two looks at their code, in milliseconds. */
 const LOOK = 2000;
 
 /** The code of the hive in `folder`, as its checkout has it now. It throws when git can't say. */

@@ -15,11 +15,24 @@ export interface Notifier {
   item: string;
   /** Checks that the service takes the token, and gives back what the bot is called there. Throws a HiveError that says why when it doesn't. */
   check(token: string): Promise<string>;
-  /** Sends `text` to the chat `chat`. Throws a HiveError that says why when it can't. */
-  send(token: string, chat: string, text: string): Promise<void>;
+  /** Sends `text` to the chat `chat`, and gives back the id of the message there. Throws a HiveError that says why when it can't, a Refused one when trying again won't help. */
+  send(token: string, chat: string, text: string, options?: Sending): Promise<number>;
+  /** Puts `text` and `buttons` in place of what the message `message` in `chat` had. Throws as send does. */
+  edit(token: string, chat: string, message: number, text: string, buttons?: Button[][]): Promise<void>;
+  /** Tells the service that the press `id` was taken, so that the button stops waiting. Throws as send does. */
+  answerPress(token: string, id: string): Promise<void>;
   /** Waits for the updates from `offset` on, until there is one or the service ends the wait, or `signal` comes, and gives them back. Throws a HiveError that says why when they can't be read. */
   updates(token: string, offset: number, signal: AbortSignal): Promise<Update[]>;
 }
+
+/** How a message is sent: with no sound, and with buttons under it, in rows. */
+export interface Sending {
+  silent?: boolean;
+  buttons?: Button[][];
+}
+
+/** A button under a message: one that the bot is told of when it is pressed, with `data`, or one that opens `url`. */
+export type Button = { text: string; data: string } | { text: string; url: string };
 
 /** What someone sent the bot. */
 export interface Update {
@@ -29,7 +42,14 @@ export interface Update {
   chat: string | null;
   /** What it says, which is empty when it has no text. Never to be logged, since anyone can send the bot anything. */
   text: string;
+  /** The id of the message that it replies to, or null when it is no reply. */
+  replyTo: number | null;
+  /** The button that was pressed, or null when it is no press: the press's own id, what the button holds, and the message that the button is under. */
+  press: { id: string; data: string; message: number | null } | null;
 }
+
+/** A refusal that won't change when the same is asked again, such as of a message that the service can't take. */
+export class Refused extends HiveError {}
 
 /** How long the keychain has to answer, in milliseconds. */
 const PATIENCE = 30_000;

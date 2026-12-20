@@ -1,0 +1,164 @@
+// What the notifier tells the paired chat of an event, with the buttons that do
+// what the Dashboard's do, and what it does when one is pressed or a message is
+// replied to. How a card stands is read as the Dashboard reads it, so that a
+// button does here only what it would do there, and only while the card still
+// stands as it did when the message was sent.
+
+import { execFile } from "node:child_process";
+import type { Card } from "../../herdr/mods/hive/cards.ts";
+import type { Event, EventName } from "../events.ts";
+import { readRun } from "../run-file.ts";
+import { NOTIFIERS } from "./index.ts";
+import type { Button, Sending } from "./notifier.ts";
+
+/** The events that the human is pinged for, with sound. The others come with none. */
+export const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you"];
+
+/** What a button does, by the letter that its data ends with. */
+const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop" } as const;
+export type Letter = keyof typeof ACTIONS;
+
+/** What tells whether the card still stands as it did when its message was sent: the keys of the Dashboard's ways to go on with it, or to stop it. */
+export interface Keys {
+  /** Of the question or the gate that it waits at. */
+  asks?: string;
+  /** Of the stop that `hive answer` tells what to do differently. */
+  answer?: string;
+  /** Of the stop that `hive resume` goes on from. */
+  resume?: string;
+  /** Of the card while it is running. */
+  stop?: string;
+}
+
+/** A message that the notifier sent of an event, as it keeps it. */
+export interface Sent {
+  /** Its own number, which its buttons hold. */
+  n: number;
+  /** The chat it went to, and its id there. */
+  chat: string;
+  message: number;
+  /** When it was sent, in milliseconds since 1970. */
+  at: number;
+  /** What it said, and its links, which stay under it once it has been acted on. */
+  text: string;
+  links: Button[];
+  /** The card's worktree, or null when the event is of no card. */
+  worktree: string | null;
+  keys: Keys;
+}
+
+/** How the card in `worktree` stands now, as the Dashboard reads it, or null when there is none there or it can't be read. The Dashboard's code is loaded only then, so that a hive with no panel beside it runs as ever until an event of a card comes. */
+export async function standOf(worktree: string): Promise<Card | null> {
+  try {
+    const { cardsOf } = await import("../../herdr/mods/hive/cards.ts");
+    return cardsOf([worktree]).cards.find(({ folder }) => folder === worktree) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** What is sent of `event`, given how its card stands now, as the message with number `n`: its text, how it is sent, its links, and its keys. */
+export function messageOf(event: Event, card: Card | null, n: number): { text: string; sending: Sending; links: Button[]; keys: Keys } {
+  const head = event.card !== undefined ? `${event.card}: ${event.title ?? ""}`.trim() : event.routine !== undefined ? `Routine ${event.routine}` : event.repo.split("/").at(-1)!;
+  const text = `${head}\n${event.summary}`;
+  const links: Button[] = [
+    ...(event.pull === undefined ? [] : [{ text: "Open PR", url: event.pull }]),
+    ...(event.issue === undefined ? [] : [{ text: /^https:\/\/linear\.app\//.test(event.issue) ? "Open in Linear" : "Open issue", url: event.issue }]),
+  ];
+  const keys: Keys = {};
+  const actions: Letter[] = [];
+  if (card !== null) {
+    if (event.event === "needs-human" && card.asks !== null) {
+      keys.asks = card.asks.key;
+      if (card.status === "Asking" && event.recommends === true) actions.push("y");
+      if (card.status === "Approve?") actions.push("a");
+    }
+    if (event.event === "failed" && card.answer !== null) keys.answer = card.answer.key;
+    if (card.resume !== null) {
+      keys.resume = card.resume.key;
+      actions.push("r");
+    }
+    const stop = stopKeyOf(card);
+    if (stop !== null) {
+      keys.stop = stop;
+      actions.push("s");
+    }
+  }
+  const buttons = [actions.map((letter) => ({ text: ACTIONS[letter], data: `${n}:${letter}` })), links];
+  return { text, sending: { silent: !PINGS.includes(event.event), buttons }, links, keys };
+}
+
+/** What a press's data asks of which message, or null when it is no such data. */
+export function pressOf(data: string): { n: number; letter: Letter } | null {
+  const [, n, letter] = /^(\d+):([yars])$/.exec(data) ?? [];
+  return n === undefined ? null : { n: Number(n), letter: letter as Letter };
+}
+
+/** What the human asked of a message: a button, or a reply with its text. */
+export type Asked = { letter: Letter } | { reply: string };
+
+/** The command that does what was asked of `sent`, in the card's worktree, and how it is shown, or why it isn't run, as the card stands now. */
+export function wayOf(sent: Sent, asked: Asked, card: Card | null): { command: string[]; shown: string } | { not: string } {
+  if (sent.worktree === null) return { not: "Not sent: this message is of no card." };
+  if (card === null) return { not: "Not sent: the card is no longer there." };
+  const stands = `${card.status}${card.text === "" ? "" : `: ${card.text}`}`;
+  const now = ` It is now ${stands}${/[.?!]$/.test(stands) ? "" : "."}`;
+  const stale = (why: string) => ({ not: `Not sent: ${why}.${now}` });
+  const way = (command: string[], shown: string) => ({ command, shown });
+  const answers = (answer: string) => `hive answer ${/^\w+$/.test(answer) ? answer : JSON.stringify(answer)}`;
+  if ("reply" in asked) {
+    if (sent.keys.asks !== undefined) return card.asks?.key === sent.keys.asks ? way([...card.asks.command, asked.reply], answers(asked.reply)) : stale("this was already answered");
+    if (sent.keys.answer !== undefined) return card.answer?.key === sent.keys.answer ? way([...card.answer.command, asked.reply], answers(asked.reply)) : stale("the card is no longer stuck where it was");
+    return { not: "Not sent: a reply to this message answers nothing." };
+  }
+  switch (asked.letter) {
+    case "y":
+    case "a": {
+      const status = asked.letter === "y" ? "Asking" : "Approve?";
+      const answer = asked.letter === "y" ? "yes" : "approve";
+      return sent.keys.asks !== undefined && card.status === status && card.asks?.key === sent.keys.asks ? way([...card.asks.command, answer], answers(answer)) : stale("this was already answered");
+    }
+    case "r":
+      return sent.keys.resume !== undefined && card.resume?.key === sent.keys.resume ? way(card.resume.command, "hive resume") : stale("the card is no longer stuck where it was");
+    case "s":
+      return sent.keys.stop !== undefined && card.stop !== null && stopKeyOf(card) === sent.keys.stop ? way(card.stop.command, "hive stop") : stale("the card is no longer working where it was");
+  }
+}
+
+/**
+ * What tells this working of the card from a later one, or null when it isn't
+ * working. The Dashboard's key of a working card is its worktree alone, since
+ * its button is always of the card as it stands now. A message stays, so its
+ * key has the run's start and how many hand-offs it has too: a Stop sent as the
+ * card started doesn't stop it once a step has handed off, or it runs again.
+ */
+function stopKeyOf(card: Card): string | null {
+  if (card.stop === null) return null;
+  try {
+    const run = readRun(card.folder);
+    return run === null ? null : [card.stop.key, run.started, run.handoffs.length].join(" ");
+  } catch {
+    return null; // A run that can't be read has no key to match.
+  }
+}
+
+/** How long a command may take, in milliseconds. hive stop waits for the card's agent to end. */
+const PATIENCE = 120_000;
+
+/**
+ * Runs `command` in `folder`, as the Dashboard does, and gives back what it
+ * printed and whether it ended well. It is run as from a chat, so that a card
+ * that it goes on with runs on by itself, and the command ends once that is
+ * under way. It is given no notifier's token, which it has no need of.
+ */
+export async function runIn(folder: string, command: string[]): Promise<{ ok: boolean; said: string }> {
+  const [program, ...args] = command;
+  const env: NodeJS.ProcessEnv = { ...process.env, HIVE_CHAT: "1" };
+  for (const key of NOTIFIERS.flatMap(({ keys }) => keys)) delete env[key];
+  return new Promise((resolve) => {
+    execFile(program === "node" ? process.execPath : program!, args, { cwd: folder, env, encoding: "utf8", timeout: PATIENCE }, (error, stdout, stderr) => {
+      const said = `${stderr.trim()}\n${stdout.trim()}`.trim();
+      resolve({ ok: error === null, said: error !== null && said === "" ? error.message : said });
+    });
+  });
+}

@@ -23,7 +23,7 @@ import { HiveError } from "./error.ts";
 import { graphOf, mermaid, readFactory, readRoutine } from "./factory.ts";
 import type { Factory } from "./factory.ts";
 import { stopCard } from "./hold.ts";
-import { FROM_LAUNCHD, installKind, installWatches, setAtLogin, uninstallKind, uninstallWatches } from "./launchd.ts";
+import { FROM_LAUNCHD, installKind, installWatches, uninstallKind, uninstallWatches } from "./launchd.ts";
 import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
 import { notify, pair, sendTest, unpair } from "./notify/run.ts";
@@ -47,7 +47,6 @@ import type { Status } from "./watch.ts";
 import { runTests } from "./tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName } from "./trackers/tracker.ts";
-import { WEB_PORT, serveWeb, webOf } from "./web.ts";
 import { keepAwake, sandboxNote, work } from "./worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
@@ -108,13 +107,6 @@ const USAGE = `Usage:
                               Each card's worktree made from then on gets a copy of them
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
-  hive web [<repo folder>...]
-                              Serve a page for your phone, on this computer alone, until you stop it. It shows whether the dispatcher runs,
-                              and for each of these repos, or the one you are in, whether its watch runs and how its cards stand
-  hive install web [<repo folder>...]
-                              On a Mac, have that page start now, at each login and again when it crashes or ends with an error,
-                              in place of the one that was installed before. So name every repo that it is to show
-  hive uninstall web          Stop the page that was installed, and have it start no more
   hive install watch <repo folder>...
                               On a Mac, have a watch of each of these repos start at each login, and only then
   hive uninstall watch [<repo folder>...]
@@ -146,9 +138,8 @@ try {
   else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
   else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await addWorker(args[1]!, args[2]);
   else if (command === "install" && args[0] === "dispatcher" && args.length === 1) await addDispatcher();
-  else if (command === "install" && args[0] === "web") await addWeb(args.slice(1));
   else if (command === "install" && args[0] === "notifier" && args.length === 1) await addNotifier();
-  else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "web" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
+  else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
   else if (command === "notifier" && args.length === 0) await runNotifier();
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));
@@ -162,7 +153,6 @@ try {
   else if (command === "design" && args.length === 0) say(design());
   else if (command === "design" && args[0] === "saved" && args.length === 2) say(designSaved(args[1]!));
   else if (command === "services" && args.length === 0) say(services());
-  else if (command === "web") await web(args);
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
 } catch (error) {
@@ -628,23 +618,6 @@ async function untilChanged(what: string, stop: AbortSignal, work: (ending: Abor
   return changed;
 }
 
-/** Serves the page that shows how hive stands, with the repos of these folders, or of the one it is run in when there are none, until it is stopped. With new code of its own it starts again. One that launchd started ends as the dispatcher does. It has the main folders from the install, and one that has gone since doesn't keep it from showing the others. */
-async function web(folders: string[]): Promise<void> {
-  const port = portIn(process.env, "HIVE_WEB_PORT", WEB_PORT);
-  const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
-  const repos = isFromLaunchd ? folders : reposOf(folders.length === 0 ? [process.cwd()] : folders, "hive web can't start", "its cards are read there");
-  process.argv.splice(3, Infinity, ...repos); // It starts again from another folder, where the ones it was given would lead elsewhere.
-  try {
-    await untilStopped((stop) => untilChanged("hive web", stop, (ending) => serveWeb(port, repos, (own) => {
-      say(`The page is at http://${HOST}:${own} on this computer, and no other one reaches it there. It shows the dispatcher, and the watch and the cards of:\n${asLines(repos)}\nStop it with Ctrl-C.`);
-      if (port === 0) process.env.HIVE_WEB_PORT = String(own); // Or an open page would lose it when it starts again.
-    }, ending)), isFromLaunchd ? 0 : 130);
-  } catch (error) {
-    if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
-    fail(error.message, 0);
-  }
-}
-
 /** Reads what is sent to hive's bot until it is stopped. With new code of its own it starts again. One that launchd started ends as the dispatcher does. */
 async function runNotifier(): Promise<void> {
   const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
@@ -684,10 +657,6 @@ async function addNotifier(): Promise<void> {
     : starts === "now" ? `The notifier has started, and starts again at each login and each time that it crashes or ends with an error.`
     : `Nobody is signed in on this computer's screen, so the notifier starts at the next login, and ${again}.`;
   say(`${how} It reads the bot's token from the keychain item hive-telegram. ${afterInstall("notifier", log)}`);
-}
-
-function asLines(repos: string[]): string {
-  return repos.map((repo) => `  ${repo}`).join("\n");
 }
 
 /** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, and on HOST alone when that is null. */
@@ -747,22 +716,6 @@ async function addDispatcher(): Promise<void> {
   say(`${how} ${afterInstall("dispatcher", log)}`);
 }
 
-/** Has hive web start by itself from now on, with the repos of these folders, or of the one it is run in when there are none. */
-async function addWeb(folders: string[]): Promise<void> {
-  const repos = reposOf(folders.length === 0 ? [process.cwd()] : folders, "Nothing is installed", "its cards are read there");
-  const port = portIn({ HIVE_WEB_PORT: setAtLogin("HIVE_WEB_PORT") }, "HIVE_WEB_PORT", WEB_PORT);
-  const before = webOf(port);
-  const { starts, log } = await installKind("web", repos, "after an error");
-  const goesOn = before !== null && webOf(port)?.pid === before.pid; // As with the dispatcher.
-  const again = "again each time that it crashes or ends with an error";
-  const how =
-    goesOn ? `A hive web runs already on this port, so that one goes on, with the repos that it has. From the next login, hive web starts by itself, and ${again}.`
-    : starts === "now" ? "hive web has started, and starts again at each login and each time that it crashes or ends with an error."
-    : `Nobody is signed in on this computer's screen, so hive web starts at the next login, and ${again}.`;
-  const where = port === 0 ? "Its page has another port at each start, which its output says" : `Its page is at http://${HOST}:${port} on this computer`;
-  say(`${how} ${where}. What launchd starts shows the dispatcher, and the watch and the cards of:\n${asLines(repos)}\n${afterInstall("web", log)}`);
-}
-
 /** Where the output of what was installed goes, and how to remove it. */
 function afterInstall(kind: Kind, log: string): string {
   return `What it says goes to ${log}. To stop it and have it start no more:\n  ${HIVE} uninstall ${kind}`;
@@ -770,7 +723,6 @@ function afterInstall(kind: Kind, log: string): string {
 
 async function removeKind(kind: Kind): Promise<void> {
   await uninstallKind(kind);
-  if (kind === "web") return say("The hive web that launchd started has stopped, and doesn't start by itself any more. One that you started yourself goes on.");
   const goesOn = (kind === "dispatcher" && dispatcherOf() !== null) || (kind === "notifier" && notifierOf() !== null);
   say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
 }

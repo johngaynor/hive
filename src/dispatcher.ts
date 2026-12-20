@@ -82,7 +82,7 @@ const TIMED_OUT = "The run went on for 1 hour. So hive ended it as failed, with 
 /** How often the dispatcher looks for such a run, in milliseconds. */
 const LOOK = 1000;
 
-/** Why a dispatcher doesn't start while another one runs on this computer, nor a hive web while another one has its port. */
+/** Why a dispatcher doesn't start while another one runs on this computer, nor a notifier while another one runs. */
 export class AlreadyRuns extends HiveError {}
 
 /** What is told of a dispatcher while it runs. */

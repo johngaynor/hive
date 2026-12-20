@@ -828,66 +828,9 @@ Your own computer needs a Mac to be read. Its cell has dashes on another system,
 
 The layout has colours of its own, which are at the top of [`herdr/layouts/hive.json`](herdr/layouts/hive.json).
 
-### Seeing hive on your phone
-
-`hive web` serves one page, laid out for a phone, that shows how hive stands on this computer. Run it in a terminal of its own, in a checkout of the repo, or from anywhere with a folder of each repo to show:
-
-```sh
-hive web
-hive web ~/code/api ~/code/shop
-```
-
-The page shows whether [the dispatcher](#taking-turns-with-the-tests) runs, and for each repo whether [its watch](#watching-the-cards) runs, how many cards run, and how each card stands, in the words that [Agents in Herdr](#your-cards-in-herdr) has.
-
-Machines is a grid with a cell for each machine, two to a row: this computer first, and then each worker of the dispatcher. A cell has the machine's name, without the account of one such as `you@mini-1`, the share of its processors in use now, under that a bar chart of that share over time, a bar for each reading with the newest at the right, and under the chart a meter for its memory, with the share in use. The processors' figure and each bar are orange from 75% and red from 90%. When there are more bars than fit, the oldest are left out. A Mac's memory goes by its own memory pressure, orange at a warning and red when critical, and another machine's by the same shares as the processors.
-
-It also shows how the tests stand: how many runs wait for a machine, and for each machine whether it is busy, idle or unreachable, and for how long. A busy one has what it runs, and how many tests have ended and failed, of how many when that is known. One that can't run the tests says why. Without a dispatcher, there is only this computer, and no run waits.
-
-The page only shows things: it has no buttons, and no request to it changes anything. A card's row is a link, which opens in a new tab: to its pull request, once a watch that runs now has seen one, or else to the issue it came from. A card with neither, such as one you wrote yourself, opens nothing, and so does one whose address isn't `http` or `https`.
-
-- **It reads again by itself,** about every 5 seconds, and at once when you come back to it. It says when it last could. Once `hive web` can't be reached, it keeps the last figures, greyed, and says since when they are old.
-- **What can't be read says why in its place,** such as a repo whose folder has gone, or the tests when the dispatcher can't say how its machines stand, and the rest still shows. Only this computer's own figures differ: its cell has dashes, and why is under the grid. It needs to be a Mac for them.
-- **`hive web` reads the machines all the time that it runs,** about every 5 seconds from its start, whether or not a page is open, and keeps the last 80 readings of each. So a page that you have just opened has a full chart of each machine at once. A page that asks adds no reading, and the readings start again empty when `hive web` does.
-- **A worker that SSH can't read shows as unreachable,** in a greyed cell that keeps its chart and its last memory, with a dash for its processors, and the other machines keep their figures. This computer keeps its chart too when it can't be read, and a worker that the dispatcher no longer has is gone, with its readings. The workers are read together, and no reading of them starts while one is under way. The page never waits for a slow one: under the grid, it says that they are still being read, or shows the last figures, with how old they are once that is over 15 seconds.
-- **It starts itself again after a change to hive's own code,** as the dispatcher does. Ctrl-C stops it.
-
-It listens on `127.0.0.1`, port 4484, and on no other address, so hive itself opens no port to the network. Set `HIVE_WEB_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-page-that-starts-at-login). To reach it from your phone, have [Tailscale](https://tailscale.com) on both, and put the page on your tailnet over HTTPS:
-
-```sh
-tailscale serve --bg 4484
-```
-
-That prints the address to open, such as `https://mac.tail1234.ts.net`. It goes on until you turn it off with `tailscale serve --https=443 off`.
-
-- **Your tailnet decides who sees the page.** It has no sign-in of its own, so whoever the tailnet lets reach this computer can read the titles of your cards and why each one waits, the links to their pull requests and issues, the names of your machines, and which checkouts they run the tests of. Don't use `tailscale funnel` for it, which would put it on the open internet.
-- **It answers only to `127.0.0.1`, `localhost` and names that end in `.ts.net`,** with or without a port. Under any other name it refuses the request, so that no web site can read it through your browser. It also refuses any method but GET.
-
-#### A page that starts at login
-
-On a Mac, one command has launchd start `hive web` at once, at each login, and again about 10 seconds after it crashes, is killed or ends with an error. Name each repo that the page is to show, by any folder in it, or run it in the repo when there is only one:
-
-```sh
-hive install web ~/code/api ~/code/shop
-```
-
-It says where the page is. Another command stops that one, and has it start no more:
-
-```sh
-hive uninstall web
-```
-
-- **One install has all the repos.** A new one takes the place of the one before, so to add a repo, name them all again with the new one.
-- **One that runs already goes on,** such as one in a terminal, with the repos that it has, and the install says so. Once that one ends, launchd starts none before the next login or another install. The uninstall leaves it alone too.
-- **What it says goes to `~/.hive/web.log`,** which only you can read. When the page isn't there, such as when something else listens on its port, the reason is there.
-- **Set `HIVE_WEB_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_WEB_PORT=5001`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
-- **`node` and `git` have to be on the `PATH` of a login shell.** The install checks only `node`, and says so when it isn't there.
-- **The repos and the checkout of hive have to stay where they are.** Once you have moved one, install it again. Until then the page says that a repo that has moved can't be read, and shows the others.
-
-When nobody is signed in on the Mac's screen, as when you install it over SSH, it starts at the next login there, and hive says so.
-
 ### Telegram notifications
 
-hive can tell you things in a Telegram chat on your phone, through a bot of your own. For now it pairs one chat and sends it a test message. Telegram lets only one program read a bot's updates at a time, so one process on the computer, `hive notifier`, owns the bot.
+hive can tell you things in a Telegram chat on your phone, through a bot of your own. The chat mirrors [the Dashboard](#your-cards-in-herdr): it is told what your cards do, and its buttons do what the Dashboard's do. It isn't a chat with Claude, and it starts no card. Telegram lets only one program read a bot's updates at a time, so one process on the computer, `hive notifier`, owns the bot.
 
 First make a bot with [@BotFather](https://t.me/BotFather) in Telegram, and save the token that it gives you in the macOS keychain. This asks for it, so that it isn't in your shell's history:
 
@@ -905,9 +848,13 @@ hive notifier
 
 - **One runs on a computer at most.** A second one refuses and says that one runs already.
 - **Pair your chat** with `hive notifier pair` in another terminal. It prints a code of 8 characters. Send it to the bot, bare or as `/start <code>`, and the bot answers "Paired with hive". The first chat that sends it is the only one paired, and the code is spent then. It has no time limit, and a new `hive notifier pair` replaces it. While a chat is paired, `pair` refuses until you run `hive notifier unpair`, which forgets that chat.
-- **Every other chat is ignored.** It gets no answer, and the notifier notes only its chat id, never what it sent.
+- **Every other chat is ignored.** It gets no answer, and the notifier notes only its chat id, never what it sent. Its presses of buttons and its replies do nothing either.
 - **Check it all works** with `hive notifier test`, which sends the paired chat a test message, whether or not the notifier runs.
-- **What it keeps is in `~/.hive/notifier`,** which only you can read: the paired chat, the code that waits, and how far it has read the updates.
+- **Each new line of [the events file](#the-events-file) is sent to the paired chat, once.** `needs-human`, `failed` and `waiting-on-you` come with sound, and `started`, `pr-opened`, `merged` and `routine-ended` with none. A message has the card's name and title, or the routine's name, the event's one line on what happened, and **Open PR** and **Open in Linear** (**Open issue** for an issue elsewhere) where the card has them. The notifier remembers the last event it has seen to, so that one that starts again sends nothing twice, and sends what was written while it was off. The first time it runs, it starts from the end of the file, and sends nothing from before. With no chat paired, the events are passed over.
+- **When Telegram can't be reached,** the notifier says so and tries the same event again every 5 seconds, in order. Nothing in hive waits for it: a card writes its event and goes on. A message that Telegram refuses for good, as with a 400, is passed over, with why.
+- **Its buttons act on the card in its worktree, as the Dashboard's do.** **Yes**, on a question whose step recommends something, runs `hive answer yes`. **Approve**, at a gate, runs `hive answer approve`. **Resume**, on a card that is stuck, runs `hive resume`. **Stop**, on a card that is working, runs `hive stop`. A reply to the message of a question, or of a failed card that `hive answer` takes, runs `hive answer` with what you wrote. A card that goes on runs on by itself, as one that a chat started does. Which buttons a message has goes by how the card stood when it was sent.
+- **A button acts only while the card stands as it did when the message was sent:** still at that question, still stuck where it was, or still working on the step it was at, with no hand-off since. Otherwise nothing runs. Either way the message is then edited to say what was sent, or why not, such as `Not sent: this was already answered. It is now Working: build.`, with what the command said when it failed, and its action buttons go.
+- **What it keeps is in `~/.hive/notifier`,** which only you can read: the paired chat, the code that waits, how far it has read the updates, the last event it has seen to (`events`), and the messages that it sent of events for 8 days, so that their buttons and replies find their card (`sent`).
 
 **All of this can be done in Herdr too.** The settings, behind the gear, end with a **Telegram** section. Paste the bot's token there and press Save: hive asks Telegram's `getMe` whose bot it is, and keeps the token in `hive-telegram` only when Telegram takes it, and else says why in red. The token goes to hive through a file that only you can open and that is gone at once, never as an argument, and the dialog never shows it. The section says whether a token is set, with a **Remove token** button, and which chat is paired. **Pair**, **Unpair** and **Test message** run `hive notifier pair`, `unpair` and `test`, and show what each said, in red when it failed, such as with no token or no chat paired. While the code from Pair waits, the section looks every 3 seconds whether a chat has sent it, and then shows that chat as paired in place of the code. Start the notifier itself from [Services](#your-cards-in-herdr), whose bell shows whether it runs.
 
@@ -1422,7 +1369,7 @@ jq -rs 'map(select(.commit and (.uncommitted | not) and (.areas | not))) | group
 
 ### The events file
 
-hive writes a line to `~/.hive/events.jsonl` at each moment that you may care about, for something else to bring to your phone. There is one file for the whole computer, which only you can read. Every hive on the computer adds lines to it, each in one write, so that several can write at once. Writing an event never waits on the network, and it never stops a card: when the file can't be written, hive says why once on stderr, the event is lost, and the card goes on.
+hive writes a line to `~/.hive/events.jsonl` at each moment that you may care about, for something else to bring to your phone, such as [the notifier](#telegram-notifications), which sends each line to your Telegram chat. There is one file for the whole computer, which only you can read. Every hive on the computer adds lines to it, each in one write, so that several can write at once. Writing an event never waits on the network, and it never stops a card: when the file can't be written, hive says why once on stderr, the event is lost, and the card goes on.
 
 | Event | When |
 |---|---|
