@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { git } from "../../src/store.ts";
+import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { clonedRepo } from "../fake-claude.ts";
 
@@ -29,7 +29,7 @@ for (const [what, args] of FROM) {
     const { folder } = makeWorktree(checkout, "A card");
     const report = path.join(path.dirname(checkout), "report.tap");
     // One file is enough. It makes its repos and commits as all the others do, with clonedRepo.
-    const tests = `"${process.execPath}" --test --test-reporter=tap --test-reporter-destination="${report}" "${path.join(import.meta.dirname, "../store.test.ts")}"`;
+    const tests = `"${process.execPath}" --test --test-reporter=tap --test-reporter-destination="${report}" "${path.join(import.meta.dirname, "../lock.test.ts")}"`;
     const given = args(tests, checkout);
     const stands = () => [git(checkout, "for-each-ref", "refs/heads"), readFileSync(path.join(checkout, ".git/config"), "utf8")];
     const before = stands();

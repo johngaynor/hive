@@ -6,10 +6,17 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fa
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 const READING = says({ cpu: 63, memory: 81, pressure: "warning" });
-const WIFI = says({ rate: 866, signal: -52 });
+const WIFI = says({ rate: 866, signal: -52, noise: -94 });
 const ETHERNET = says({ ethernet: 2500 });
-/** What wifi.ts --latency answers: the average round-trip in ms and the share lost. */
-const LATENCY = (ms: number | null, lost = 0) => says({ ms, lost: ms === null ? 100 : lost });
+/** A latency as wifi.ts says it: the average round-trip in ms and the share lost. */
+const ping = (ms: number | null, lost = 0) => ({ ms, lost: ms === null ? 100 : lost });
+/** What wifi.ts --latency answers: the latency to the internet, and to the router, 3 ms unless said, or null with no gateway. */
+const LATENCY = (ms: number | null, lost = 0, router: object | null = ping(3)) => says({ router, internet: ping(ms, lost) });
+/** The texts of the cell's latencies, under the rate. */
+const PINGS = (internet: string, router = "3 ms") => ["Router", router, "·", "Internet", internet];
+const UNPINGED = PINGS("–", "–");
+/** The cell's signal line on Wi-Fi, with the noise. */
+const SIGNAL = "-52 dBm · noise -94 dBm";
 /** What each read of a round answers, in the order the Work block asks them: tests.ts, this computer, its Wi-Fi and the latency. */
 const ROUND = [says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI, LATENCY(18)];
 
@@ -19,6 +26,8 @@ const RUNS = (choice: "vibe" | "work") => {
   const terminals = choice === "work" ? [["layout.select", { stack: "right-body", child: "work" }]] : [];
   return [...["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
 };
+/** What Herdr is asked to do in hive-v2: show Vibe's sidebar, hide the middle and the Work block, and show the terminals. */
+const V2_RUNS = [...RUNS("vibe").slice(0, 4), ["layout.hide", { id: "middle" }], ["layout.hide", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]];
 /** Those of the bar's block, which bar.test.ts checks, are left out. */
 const layoutRuns = () => world.runs.filter(([what, asked]: [string, { id?: string }]) => (what === "layout.hide" || what === "layout.show" || what === "layout.select") && asked?.id !== "hive-bar");
 const selects = () => world.runs.filter(([what]: [string]) => what === "layout.select");
@@ -85,7 +94,7 @@ for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
 
 /** Each row is the layout of hive on, from which V2 is clicked. */
 for (const from of ["vibe", "work"] as const) {
-  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, shows Vibe's blocks there, and keeps ${from} for the way back`, async () => {
+  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, shows Vibe's sidebar and the terminals there with the middle hidden, and keeps ${from} for the way back`, async () => {
     await start(from);
     world.layout = stack(from === "work" ? "work" : "dashboard");
     world.answer = (what: string) => {
@@ -93,7 +102,7 @@ for (const from of ["vibe", "work"] as const) {
     };
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     await drawn(new ViewsHead().draw(THEME)).ids.get("view-layout-v2").click({}, context());
-    assert.deepEqual(world.runs.filter(([, asked]: [string, { id?: string }]) => asked?.id !== "hive-bar"), [["layout.switch", { name: "hive-v2" }], ...RUNS("vibe")]);
+    assert.deepEqual(world.runs.filter(([, asked]: [string, { id?: string }]) => asked?.id !== "hive-bar"), [["layout.switch", { name: "hive-v2" }], ...V2_RUNS]);
     assert.equal(world.kept["hive-layout"], from);
   });
 }
@@ -198,7 +207,7 @@ for (const [what, pause, resume] of PAUSES) {
       return { mac: drawn(ids.get("machine-0")).texts.map(({ text }) => text).includes("63%"), wifi: drawn(ids.get("wifi")).texts.map(({ text }) => text) };
     };
     await answerAll();
-    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] });
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", ...PINGS("18 ms"), SIGNAL, "–", "in use", "Click to test speed", "Link with the router"] });
 
     pause();
     tickAll(cx);
@@ -208,9 +217,9 @@ for (const [what, pause, resume] of PAUSES) {
     const latency = world.asked.findLastIndex(([, args]: [string, string[]]) => args.includes("--latency"));
     world.reads.forEach((answer: any, i: number) => i !== latency && answer(ROUND[i % 4]));
     await new Promise(setImmediate);
-    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "–", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] }, "no latency read before the pause, until its next read ends");
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", ...UNPINGED, SIGNAL, "–", "in use", "Click to test speed", "Link with the router"] }, "no latency read before the pause, until its next read ends");
     await answerAll();
-    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] });
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", ...PINGS("18 ms"), SIGNAL, "–", "in use", "Click to test speed", "Link with the router"] });
   });
 }
 
@@ -237,11 +246,12 @@ async function wifiWork(answers: object[], latencies: object[] = []) {
 /** Each row is what wifi.ts answers, read after read, and what the Wi-Fi cell then says, from the top, with the latency's read answered with `latencies`. */
 const WIFI_STATES: [what: string, answers: object[], texts: string[], latencies?: object[]][] = [
   ["while the first read runs", [], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Reading"]],
-  ["connected, while the latency's first read runs", [WIFI], ["Wi-Fi", "866 Mbps", "–", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"]],
-  ["connected, 18 ms from the internet", [WIFI], ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"], [LATENCY(18.4)]],
-  ["on Ethernet, while the latency's first read runs", [ETHERNET], ["Ethernet", "2500 Mbps", "–", "–", "in use", "Click to test speed", "Wired link with the router"]],
-  ["on Ethernet, 18 ms from the internet", [ETHERNET], ["Ethernet", "2500 Mbps", "18 ms", "–", "in use", "Click to test speed", "Wired link with the router"], [LATENCY(18.4)]],
-  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], ["Ethernet", "2500 Mbps", "–", "–", "in use", "Click to test speed", "Wired link with the router"]],
+  ["connected, while the latency's first read runs", [WIFI], ["Wi-Fi", "866 Mbps", ...UNPINGED, SIGNAL, "–", "in use", "Click to test speed", "Link with the router"]],
+  ["connected, 18 ms from the internet", [WIFI], ["Wi-Fi", "866 Mbps", ...PINGS("18 ms"), SIGNAL, "–", "in use", "Click to test speed", "Link with the router"], [LATENCY(18.4)]],
+  ["connected, macOS giving no noise", [says({ rate: 866, signal: -52 })], ["Wi-Fi", "866 Mbps", ...PINGS("18 ms"), "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"], [LATENCY(18.4)]],
+  ["on Ethernet, while the latency's first read runs", [ETHERNET], ["Ethernet", "2500 Mbps", ...UNPINGED, "–", "in use", "Click to test speed", "Wired link with the router"]],
+  ["on Ethernet, 18 ms from the internet", [ETHERNET], ["Ethernet", "2500 Mbps", ...PINGS("18 ms"), "–", "in use", "Click to test speed", "Wired link with the router"], [LATENCY(18.4)]],
+  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], ["Ethernet", "2500 Mbps", ...UNPINGED, "–", "in use", "Click to test speed", "Wired link with the router"]],
   ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Wi-Fi is off"], [LATENCY(18.4)]],
   ["with no Wi-Fi interface", [says({ none: true })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "No Wi-Fi interface"]],
   ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Wi-Fi is on, but joined to no network"], [LATENCY(null)]],
@@ -253,26 +263,40 @@ for (const [what, answers, texts, latencies = []] of WIFI_STATES) {
     const { cell } = await wifiWork(answers, latencies);
     assert.deepEqual(drawn(cell).texts.map(({ text }) => text), texts);
     assert.equal(cell.tip, texts.at(-1));
+    const signal = drawn(cell).ids.get("wifi-signal");
+    if (signal !== undefined) assert.equal(signal.tip, drawn(signal).texts[0]!.text, "the signal line is cut short to fit, so its tooltip has all of it");
   });
 }
 
 const PING_FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: ping gave no answer in 10 seconds\n" };
-/** Each row is what the latency's reads answer, read after read, on Ethernet, and what the cell's latency then says, with its colour. */
-const LATENCY_STATES: [what: string, latencies: object[], text: string, color: string][] = [
-  ["usual", [LATENCY(18), LATENCY(19), LATENCY(18.4)], "18 ms", "muted"],
-  ["high, at 2× its usual and 20 ms above it, after 3 answered reads", [LATENCY(18), LATENCY(19), LATENCY(17), LATENCY(64)], "64 ms", "blocked"],
-  ["high, but with fewer than 3 answered reads", [LATENCY(18), LATENCY(64)], "64 ms", "muted"],
-  ["losing packets", [LATENCY(18), LATENCY(18.2, 33.3)], "18 ms · 33% lost", "ansi1"],
-  ["with no answer, after one", [LATENCY(18), LATENCY(null)], "no answer", "ansi1"],
-  ["when its read fails, after one that answered", [LATENCY(18), PING_FAILS], "ping gave no answer in 10 seconds", "ansi1"],
-  ["when its read fails without a word", [{ code: 3, stdout: "", stderr: "" }], "node ended with 3", "ansi1"],
+/** What the latency's read answers with the internet at 18 ms and the router at `ms`, or with no gateway. */
+const ROUTED = (ms: number | null, lost = 0) => LATENCY(18, 0, ping(ms, lost));
+const NO_GATEWAY = LATENCY(18, 0, null);
+/** Each row is what the latency's reads answer, read after read, on Ethernet, and what the cell's router and internet figures then say, each with its colour, or, with no router, why the read failed. */
+const LATENCY_STATES: [what: string, latencies: object[], router: [text: string, color: string] | null, internet: [text: string, color: string]][] = [
+  ["usual", [LATENCY(18), LATENCY(19), LATENCY(18.4)], ["3 ms", "muted"], ["18 ms", "muted"]],
+  ["high, at 2× its usual and 20 ms above it, after 3 answered reads", [LATENCY(18), LATENCY(19), LATENCY(17), LATENCY(64)], ["3 ms", "muted"], ["64 ms", "blocked"]],
+  ["high, but with fewer than 3 answered reads", [LATENCY(18), LATENCY(64)], ["3 ms", "muted"], ["64 ms", "muted"]],
+  ["losing packets", [LATENCY(18), LATENCY(18.2, 33.3)], ["3 ms", "muted"], ["18 ms · 33% lost", "ansi1"]],
+  ["with no answer, after one, while the router answers", [LATENCY(18), LATENCY(null)], ["3 ms", "muted"], ["no answer", "ansi1"]],
+  ["when its read fails, after one that answered", [LATENCY(18), PING_FAILS], null, ["ping gave no answer in 10 seconds", "ansi1"]],
+  ["when its read fails without a word", [{ code: 3, stdout: "", stderr: "" }], null, ["node ended with 3", "ansi1"]],
+  ["usual, with the router high on its own usual", [ROUTED(3), ROUTED(2.8), ROUTED(3.1), ROUTED(48)], ["48 ms", "blocked"], ["18 ms", "muted"]],
+  ["usual, with the router high but with fewer than 3 answered reads", [ROUTED(3), ROUTED(48)], ["48 ms", "muted"], ["18 ms", "muted"]],
+  ["usual, with the router losing packets", [ROUTED(3), ROUTED(3.2, 33.3)], ["3 ms · 33% lost", "ansi1"], ["18 ms", "muted"]],
+  ["usual, with no answer from the router, after one", [ROUTED(3), ROUTED(null)], ["no answer", "ansi1"], ["18 ms", "muted"]],
+  ["usual, with no gateway", [NO_GATEWAY], ["no gateway", "ansi1"], ["18 ms", "muted"]],
 ];
-for (const [what, latencies, text, color] of LATENCY_STATES) {
-  test(`the Wi-Fi cell's latency to the internet ${what} says "${text}" under the rate, in ${color}, never the figure before it`, async () => {
+for (const [what, latencies, router, [text, color]] of LATENCY_STATES) {
+  const line = router === null ? text : `Router ${router[0]} · Internet ${text}`;
+  test(`the Wi-Fi cell's latencies ${what} say "${line}" under the rate, each figure in its own colour, never the figure before it`, async () => {
     const { cell } = await wifiWork([ETHERNET], latencies);
-    assert.deepEqual(drawn(cell).texts.map(({ text }) => text), ["Ethernet", "2500 Mbps", text, "–", "in use", "Click to test speed", "Wired link with the router"]);
-    const line = drawn(cell).ids.get("wifi-latency");
-    assert.deepEqual([line.color, line.tip], [color, text]);
+    const pings = router === null ? [text] : PINGS(text, router[0]);
+    assert.deepEqual(drawn(cell).texts.map(({ text }) => text), ["Ethernet", "2500 Mbps", ...pings, "–", "in use", "Click to test speed", "Wired link with the router"]);
+    const { ids } = drawn(cell);
+    assert.equal(ids.get("wifi-latency").color, color);
+    assert.equal(ids.get("wifi-router")?.color, router?.[1]);
+    assert.equal(ids.get("wifi-pings").tip, line, "the line is cut short to fit, so its tooltip has all of it");
   });
 }
 
@@ -309,13 +333,13 @@ for (const [after, said] of AGES) {
     await answer(TESTED);
     t.mock.timers.setTime(1_000_000_000_000 + after);
     const line = `↓976 ↑31 Mbps · 33 ms idle · 104 ms loaded · ${said}`;
-    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", line, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", ...PINGS("18 ms"), SIGNAL, "–", "in use", line, "Link with the router"]);
     assert.equal(drawn(cell()).ids.get("wifi-test").tip, line, "the line is cut short in the cell, so its tooltip has all of it");
     tickAll(cx);
     world.reads[lastAsked()](says({ rate: 144, signal: -71 }));
     world.reads[lastAsked("--latency")](LATENCY(21));
     await new Promise(setImmediate);
-    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", "21 ms", "-71 dBm", "–", "in use", line, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", ...PINGS("21 ms"), "-71 dBm", "–", "in use", line, "Link with the router"]);
     assert.equal(testsAsked().length, 1, "a read asks for no test");
   });
 }
@@ -325,7 +349,7 @@ test("on Ethernet, a click on the cell runs one measured test, and the cell then
   click();
   assert.equal(testsAsked().length, 1);
   await answer(says({ down: 212.4, up: 48.1 }));
-  assert.deepEqual(texts(), ["Ethernet", "2500 Mbps", "18 ms", "–", "in use", "↓212 ↑48 Mbps · just now", "Wired link with the router"]);
+  assert.deepEqual(texts(), ["Ethernet", "2500 Mbps", ...PINGS("18 ms"), "–", "in use", "↓212 ↑48 Mbps · just now", "Wired link with the router"]);
 });
 
 test("while a test runs, the Wi-Fi cell says that it is testing, and another click starts no second test", async () => {
@@ -334,7 +358,7 @@ test("while a test runs, the Wi-Fi cell says that it is testing, and another cli
   click();
   assert.equal(testsAsked().length, 1);
   assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit of 90 seconds, which says why");
-  assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", "Testing…", "Link with the router"]);
+  assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", ...PINGS("18 ms"), SIGNAL, "–", "in use", "Testing…", "Link with the router"]);
   await answer(TESTED);
   click();
   assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
@@ -365,7 +389,7 @@ for (const [what, failed, why] of FAILED_TESTS) {
     await answer(TESTED);
     click();
     await answer(failed);
-    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", why, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", ...PINGS("18 ms"), SIGNAL, "–", "in use", why, "Link with the router"]);
     const line = drawn(cell()).ids.get("wifi-test");
     assert.equal(line.color, "ansi1");
     assert.equal(line.tip, why);

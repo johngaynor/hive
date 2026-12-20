@@ -1,6 +1,8 @@
 # The macOS sandbox of sandbox.sb, which the tests run in, on a worker and with
 # no dispatcher in the checkout too. These are only functions, in bash. worker.ts
-# puts this file before worker.sh, and tests.ts before what runs just test.
+# puts this file before worker.sh, and tests.ts before what runs just test. It
+# keeps from the tests the user's keys and sign-ins, what would run later outside
+# the sandbox, and Docker's sockets, through which a container could do all that.
 #
 # They go by these:
 # - $sandbox: sandbox-exec.
@@ -81,6 +83,16 @@ git_lines() {
   done <<< "${git_rules-}"
 }
 
+# Docker's sockets, which would let the tests start a container that has the home folder, as sandbox.sb takes them
+# in SOCKETS: a regular expression for each real path of ~/.docker/run and of /var/run/docker.sock, which matches it
+# and all in it.
+socket_lines() {
+  local place
+  places "$HOME/.docker/run" /var/run/docker.sock | while IFS= read -r place; do
+    echo "^$(plain_regex "$place")(/|$)"
+  done
+}
+
 # Puts in args what sandbox-exec is to be given before the command, for the sandbox of sandbox.sb.
 sandbox_args() {
   local profile
@@ -99,6 +111,7 @@ sandbox_args() {
   esac
   args+=(-D "UNWRITABLE=$(places "$hive_checkout" "$HOME/Library/LaunchAgents" "$@")")
   args+=(-D "GIT=$(git_lines)")
+  args+=(-D "SOCKETS=$(socket_lines)")
 }
 
 # Whether this is in hive's sandbox already: HIVE_SANDBOX names a file that can't be read, as the sandbox has it. A file that is only not there, or that the user may not read, isn't that.

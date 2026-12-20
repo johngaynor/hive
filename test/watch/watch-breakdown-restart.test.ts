@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { holdOf } from "../../src/store.ts";
+import { holdOf } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { worktreesOf } from "../../src/git/worktree.ts";
 import { NEXT, asks, chain, didFor, folderOf, idle, madeOf, sliced, slicing, slicingApart } from "../fake-watch.ts";

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { testsReport } from "../../src/store.ts";
+import { testsReport } from "../../src/tests/tests-report.ts";
 import { RUNS_HERE, startTest } from "../dispatching.ts";
 import { commands, until } from "../fake-claude.ts";
 import { HERE, NONE_FOR_LONG, STILL_RUNNING, UNTIL_GO, clock, overdue } from "../fake-machines.ts";

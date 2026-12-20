@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { git, holdOf, readRun, saveRun } from "../../src/store.ts";
+import { git } from "../../src/git/git.ts";
+import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree } from "../../src/git/worktree.ts";
 import { ME, SOMEONE, didOf, ghPull, newRun } from "../fake-claude.ts";

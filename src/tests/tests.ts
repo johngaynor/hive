@@ -33,7 +33,7 @@ import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/run.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
-import { fileOf, git } from "../git.ts";
+import { fileOf, git } from "../git/git.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
