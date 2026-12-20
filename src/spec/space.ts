@@ -42,12 +42,11 @@ export function spaceOf(checkout: string): string {
 
 /** The main folder of the one repo of the space whose folder is `folder`, or null when `folder` is no space's folder. It throws a HiveError that says what to do when the space has more than one repo, or none, as when its links all lead to no git checkout. */
 export function repoOfSpace(folder: string): string | null {
-  const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
-  if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
-  const space = path.join(all, path.basename(path.resolve(folder)));
+  const space = spaceAt(folder);
+  if (space === null) return null;
   const repos = path.join(space, "repos");
   const found = linksOf(space);
-  const checkouts = found.filter(({ main }) => main !== null && checkoutOf(main) !== null);
+  const checkouts = checkoutsOf(found);
   if (checkouts.length === 1) return checkouts[0]!.main!;
   if (checkouts.length > 1) {
     const list = checkouts.map(({ link, main }) => `  ${link} → ${main}`).join("\n");
@@ -56,6 +55,32 @@ export function repoOfSpace(folder: string): string | null {
   const broken = found.map(({ link }) => `  ${path.join(repos, link)}`);
   const leads = broken.length === 0 ? "" : `\nThese links in it lead to no git checkout:\n${broken.join("\n")}`;
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, name the repo's main folder:\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`);
+}
+
+/** A space whose folder hive is run in, when it has more than one repo: its folder, and the main folder of each repo, by its link in `repos`. */
+export interface SpaceOfRepos {
+  space: string;
+  repos: { name: string; main: string }[];
+}
+
+/** The space whose folder is `folder`, with its repos, when it has more than one repo, or null when `folder` is no space's folder or the space has one repo or none. Links that lead to no git checkout don't count. */
+export function spaceOfRepos(folder: string): SpaceOfRepos | null {
+  const space = spaceAt(folder);
+  if (space === null) return null;
+  const repos = checkoutsOf(linksOf(space)).map(({ link, main }) => ({ name: link, main: main! }));
+  return repos.length > 1 ? { space, repos } : null;
+}
+
+/** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. */
+function spaceAt(folder: string): string | null {
+  const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
+  if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
+  return path.join(all, path.basename(path.resolve(folder)));
+}
+
+/** Those of `links` that lead to a git checkout. */
+function checkoutsOf(links: { link: string; main: string | null }[]): { link: string; main: string | null }[] {
+  return links.filter(({ main }) => main !== null && checkoutOf(main) !== null);
 }
 
 /** Another repo of a card's space, by the name of its link in the space's repos/, and its main folder. */

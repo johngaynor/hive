@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { git, readRun } from "../src/store.ts";
@@ -278,8 +279,18 @@ function saveDesignFile(checkout: string, kind: string, folder = path.join(check
 /** What hive design says of a kind that is named: its link, what it says of its files, and, where the space's hive.yaml names it, so, with the link of the repo's that it overrides, if any. */
 type ToldDesign = [link: string, said: RegExp, space?: { overrides?: string }];
 
-/** Each row is the design that origin's hive.yaml names, the kinds whose files are saved, what saved.json records, what hive design then says of each kind, or that it isn't named, and what the hive.yaml of the repo's space says beside its factory, where it says more. A kind that the space names is saved and recorded in the space's folder. */
-const DESIGNS: [what: string, yaml: string, saved: string[], recorded: object | null, told: Record<string, ToldDesign | null>, space?: string][] = [
+/** Where a test runs hive: in the repo's checkout, which is the default, or in the folder of its space, with the repo as its one repo, or with a second repo linked beside it. */
+type RunsIn = "checkout" | "space with one repo" | "space with two repos";
+
+/** Links a second repo into `space`, as api, so that hive in its folder can't tell which repo is meant, and gives the main folder of each of its repos. */
+function linkSecondRepo(t: TestContext, space: string, checkout: string): string[] {
+  const other = clonedRepo(t, { space: false }).checkout;
+  symlinkSync(other, path.join(space, "repos/api"));
+  return [other, checkout];
+}
+
+/** Each row is the design that origin's hive.yaml names, the kinds whose files are saved, what saved.json records, what hive design then says of each kind, or that it isn't named, what the hive.yaml of the repo's space says beside its factory, where it says more, and where hive runs. A kind that the space names is saved and recorded in the space's folder. */
+const DESIGNS: [what: string, yaml: string, saved: string[], recorded: object | null, told: Record<string, ToldDesign | null>, space?: string, runsIn?: RunsIn][] = [
   ["no design", "commands: []", [], null, { system: null, prototypes: null }],
   ["only prototypes, with nothing saved", `design:\n  prototypes: ${PROTOTYPES}`, [], null, { system: null, prototypes: [PROTOTYPES, /^ +Nothing is saved there yet\. Save its files there, then run hive design saved prototypes\./] }],
   [
@@ -320,20 +331,47 @@ const DESIGNS: [what: string, yaml: string, saved: string[], recorded: object | 
     `design:\n  prototypes: ${PROTOTYPES}\n`,
   ],
   ["no design, while the space's hive.yaml names only its factory", "commands: []", [], null, { system: null, prototypes: null }, ""],
+  [
+    "system, while the space's hive.yaml names prototypes, from the space's folder with one repo, which lists both",
+    `design:\n  system: ${SYSTEM}`,
+    [],
+    null,
+    { system: [SYSTEM, /^ +Nothing is saved there yet\./], prototypes: [PROTOTYPES, /^ +Nothing is saved there yet\./, {}] },
+    `design:\n  prototypes: ${PROTOTYPES}\n`,
+    "space with one repo",
+  ],
+  [
+    "prototypes, while the space's hive.yaml names system, saved and recorded, from the space's folder with two repos, which lists only the space's",
+    `design:\n  prototypes: ${PROTOTYPES}`,
+    ["system"],
+    { system: { link: SYSTEM, at: AT } },
+    { system: [SYSTEM, /^ +Its files were saved there on 2026-12-19 16:46 UTC\./, {}], prototypes: null },
+    `design:\n  system: ${SYSTEM}\n`,
+    "space with two repos",
+  ],
+  ["prototypes, while the space's hive.yaml names only its factory, from the space's folder with two repos", `design:\n  prototypes: ${PROTOTYPES}`, [], null, { system: null, prototypes: null }, "", "space with two repos"],
 ];
 
-for (const [what, yaml, saved, recorded, told, spaceSays] of DESIGNS) {
+for (const [what, yaml, saved, recorded, told, spaceSays, runsIn = "checkout"] of DESIGNS) {
   test(`hive design lists the designs that hive.yaml names, with their folders and when they were saved, when it names ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: spaceSays === undefined });
     const space = spaceSays === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${spaceSays}` });
+    const repos = runsIn === "space with two repos" ? linkSecondRepo(t, space!, checkout) : [];
     commitToOrigin("hive.yaml", yaml);
     writeFileSync(path.join(checkout, "hive.yaml"), `design:\n  system: https://claude.ai/artifacts/mine\n`); // The checkout's own file doesn't count.
     const folderOf = (kind: string) => (told[kind]?.[2] !== undefined ? path.join(space!, "design") : path.join(checkout, ".git/hive-design"));
     for (const kind of saved) saveDesignFile(checkout, kind, folderOf(kind));
     if (recorded !== null) for (const kind of Object.keys(recorded)) writeFileSync(path.join(folderOf(kind), "saved.json"), JSON.stringify(recorded));
-    const { status, stdout, stderr } = hive(checkout, "design");
+    const { status, stdout, stderr } = hive(runsIn === "checkout" ? checkout : space!, "design");
     assert.equal(status, 0, stderr);
     if (Object.values(told).every((one) => one === null)) assert.match(stdout, /names no design/);
+    if (runsIn === "space with two repos") {
+      // The designs that a repo names for itself are listed in that repo, which hive names, with its hive.yaml.
+      for (const repo of repos) assert.ok(stdout.includes(repo), `${repo} is named: ${stdout}`);
+      assert.match(stdout, /run hive design in (that|its) repo/i);
+      assert.ok(!stdout.includes("hive space design"), stdout);
+      if (Object.values(told).every((one) => one === null)) assert.ok(stdout.includes(path.join(space!, "hive.yaml")), `the space's hive.yaml is named: ${stdout}`);
+    }
     for (const [kind, one] of Object.entries(told)) {
       const folder = path.join(folderOf(kind), kind);
       if (one === null) {
@@ -373,8 +411,8 @@ for (const [what, design, wrong] of BAD_SPACE_DESIGNS) {
   });
 }
 
-/** Each row is what origin's hive.yaml names, the kinds whose files are saved, the kind that hive design saved is given, what it then says, or null where it records the link and the time, and what the hive.yaml of the repo's space names beside its factory, where it names more, whose files are saved in the space's folder. */
-const SAVES: [what: string, yaml: string, saved: string[], kind: string, refused: RegExp | null, space?: string][] = [
+/** Each row is what origin's hive.yaml names, the kinds whose files are saved, the kind that hive design saved is given, what it then says, or null where it records the link and the time, what the hive.yaml of the repo's space names beside its factory, where it names more, whose files are saved in the space's folder, and where hive runs. */
+const SAVES: [what: string, yaml: string, saved: string[], kind: string, refused: RegExp | null, space?: string, runsIn?: RunsIn][] = [
   ["a design that is named and saved", `design:\n  system: ${SYSTEM}\n  prototypes: ${PROTOTYPES}`, ["prototypes"], "prototypes", null],
   ["a kind of design that hive doesn't know", `design:\n  prototypes: ${PROTOTYPES}`, ["prototypes"], "colours", /hive design saved takes system or prototypes, not colours/],
   ["a design that hive.yaml doesn't name", `design:\n  prototypes: ${PROTOTYPES}`, ["system"], "system", /names no system design/],
@@ -388,12 +426,32 @@ const SAVES: [what: string, yaml: string, saved: string[], kind: string, refused
     /No file of the prototypes design is saved in .*\/design\/prototypes\./,
     `design:\n  prototypes: ${PROTOTYPES}\n`,
   ],
+  [
+    "a design that the space names and that is saved in its folder, from the space's folder with two repos",
+    `design:\n  system: ${SYSTEM}`,
+    ["prototypes"],
+    "prototypes",
+    null,
+    `design:\n  prototypes: ${PROTOTYPES}\n`,
+    "space with two repos",
+  ],
+  [
+    "a design that only the repo names, from the space's folder with two repos",
+    `design:\n  system: ${SYSTEM}`,
+    [],
+    "system",
+    /names no system design[^]*Run hive design saved system in the repo that names it/,
+    `design:\n  prototypes: ${PROTOTYPES}\n`,
+    "space with two repos",
+  ],
 ];
 
-for (const [what, yaml, saved, kind, refused, spaceSays] of SAVES) {
+for (const [what, yaml, saved, kind, refused, spaceSays, runsIn = "checkout"] of SAVES) {
   test(`hive design saved, given ${what}, ${refused === null ? "records the link and the time" : "is refused and records nothing"}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: spaceSays === undefined });
     const space = spaceSays === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${spaceSays}` });
+    if (runsIn === "space with two repos") linkSecondRepo(t, space!, checkout);
+    const from = runsIn === "checkout" ? checkout : space!;
     commitToOrigin("hive.yaml", yaml);
     const designs = space === null ? path.join(checkout, ".git/hive-design") : path.join(space, "design");
     for (const one of saved) saveDesignFile(checkout, one, designs);
@@ -401,7 +459,7 @@ for (const [what, yaml, saved, kind, refused, spaceSays] of SAVES) {
     const record = path.join(designs, "saved.json");
     const repoRecord = path.join(checkout, ".git/hive-design/saved.json");
     const before = Date.now();
-    const { status, stdout, stderr } = hive(checkout, "design", "saved", kind);
+    const { status, stdout, stderr } = hive(from, "design", "saved", kind);
     assert.equal(record === repoRecord || !existsSync(repoRecord), true, "nothing is recorded in the repo's folder for the space's design");
     if (refused !== null) {
       assert.equal(status, 1, stdout);
@@ -416,6 +474,6 @@ for (const [what, yaml, saved, kind, refused, spaceSays] of SAVES) {
     const at = Date.parse(prototypes!.at);
     assert.ok(at >= before - 1000 && at <= Date.now(), `the time is now: ${prototypes!.at}`);
     assert.match(stdout, new RegExp(`Recorded that the prototypes design, ${PROTOTYPES}, was saved in .* on \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC\\.`));
-    assert.match(hive(checkout, "design").stdout, /Its files were saved there on \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
+    assert.match(hive(from, "design").stdout, /Its files were saved there on \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   });
 }
